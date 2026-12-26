@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/blocking_pack.h"
 
+#include <set>
 #include <utility>
 
 #include "base/command_line.h"
@@ -51,7 +52,18 @@ base::RepeatingClosureList& Changes() {
   return *list;
 }
 
+std::set<base::FilePath>& Held() {
+  static base::NoDestructor<std::set<base::FilePath>> held;
+  return *held;
+}
+
 }  // namespace
+
+void HoldBlockingPackFor(const base::FilePath& profile) { Held().insert(profile); }
+void ReleaseBlockingPackFor(const base::FilePath& profile) {
+  if (Held().erase(profile)) NotifyBlockingPackChanged();
+}
+bool BlockingPackHeldFor(const base::FilePath& profile) { return Held().contains(profile); }
 
 std::string BlockingPackTestValue(const char* name) {
   return IsTestCopy() ? base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(name) : std::string();

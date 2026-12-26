@@ -167,7 +167,16 @@ RemovalEvidence RemovalEvidenceOf(const Json& tree) {
     if (!evidence || !evidence->is_object()) return out;
     out.hidden = IdsOf(*evidence, "hidden");
     out.purged = IdsOf(*evidence, "purged");
-    out.closed = IdsOf(*evidence, "closed");
+    const Json *closed = evidence->Get("closed"), *by = evidence->Get("closedBy"), *device = evidence->Get("device");
+    if (closed && closed->is_array()) {
+      for (size_t i = 0; i < closed->items().size(); ++i) {
+        if (!closed->items()[i].is_string()) continue;
+        const bool said = by && by->is_array() && i < by->items().size() && by->items()[i].is_string();
+        out.closed[closed->items()[i].as_string()] = said ? by->items()[i].as_string() : std::string();
+      }
+    }
+    if (device && device->is_string()) out.device = device->as_string();
+    out.others = IdsOf(*evidence, "others");
     if (const Json* in = evidence->Get("in")) out.trashed_in = TrashedInOf(*in);
     out.known = true;
   } catch (...) {

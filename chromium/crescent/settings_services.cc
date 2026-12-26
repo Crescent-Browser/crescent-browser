@@ -1,8 +1,10 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/blocking_pack.h"
 #include "crescent/boost_engine.h"
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
 #include "crescent/phone_sync.h"
+#include "crescent/phone_sync_collector.h"
 #include "crescent/profile_id_service.h"
 #include "crescent/space_menu.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
@@ -45,6 +47,8 @@
 #include "base/functional/bind.h"
 #include "base/trace_event/trace_event.h"
 #include "base/scoped_observation.h"
+#include "base/no_destructor.h"
+#include "base/time/time.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -58,6 +62,10 @@
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
+#include "crescent/mac_sync.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -436,11 +444,56 @@ void ResumeLibraryMoves(Profile* profile) {
   if (!profile->IsOffTheRecord()) crescent::plan_end::PlanEnd::Get()->WindowOpened(profile);
 }
 #endif
+#if BUILDFLAG(IS_MAC)
+// When a Profile's last window closes, what was changed in it is sent now (docs/plans/all-profiles-sync.md, step 2). Only a close makes this: nothing more is done while the browser is quiet.
+class LastWindowWatch : public BrowserCollectionObserver {
+ public:
+  static void Start() {
+    static base::NoDestructor<LastWindowWatch> watch;  // lives as long as the browser
+    if (watch->browsers_.IsObserving()) return;
+    watch->browsers_.Observe(GlobalBrowserCollection::GetInstance());
+    phone_sync::WhenClosedProfileIsRead(base::BindRepeating(&LastWindowWatch::SendNow));
+  }
+  // A Profile that was loaded with no window has one now (crescent/blocking_pack.h).
+  void OnBrowserCreated(BrowserWindowInterface* browser) override {
+    if (browser && browser->GetProfile()) crescent::ReleaseBlockingPackFor(browser->GetProfile()->GetPath());
+  }
+  void OnBrowserClosed(BrowserWindowInterface* browser) override {
+    Profile* profile = browser ? browser->GetProfile() : nullptr;
+    if (!profile || !profile->IsRegularProfile() || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
+    // Once the close is done. A Profile that unloads before or after that is told of when what it last wrote has been read again (phone_sync_collector.h: WhenClosedProfileIsRead).
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&LastWindowWatch::Look, base::Unretained(this), profile->GetPath()), base::Milliseconds(500));
+  }
+
+ private:
+  friend class base::NoDestructor<LastWindowWatch>;
+  LastWindowWatch() = default;
+  void Look(base::FilePath path) {
+    bool open = false;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+      open = open || (window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !window->IsDeleteScheduled() && window->GetProfile()->GetPath() == path);
+      return !open;
+    });
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!open && manager && manager->GetProfileByPath(path)) SendNow();
+  }
+  static void SendNow() {
+    if (browser_shutdown::HasShutdownStarted() || browser_shutdown::IsTryingToQuit()) return;  // (the next start sends)
+    crescent::mac_sync::MacSync::Get()->WindowClosed();
+    phone_sync::PhoneSync::Get()->WindowClosed();
+  }
+  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_{this};
+};
+#endif
+
 void EnsureSettingsServices(BrowserWindowInterface* browser) {
   if (!browser) return;
 #if BUILDFLAG(IS_MAC)
   // Every kind of window and a private one too: a plan that ended covers them all, from the first window of a start.
   ResumeLibraryMoves(browser->GetProfile());
+  // Sync starts with the browser: the Profile the account is signed in on is loaded now, whichever Profile this window is of (crescent/cloud_account_policy.h: AccountProfileFolder).
+  cloud::CloudAccount::StartAtLaunch();
+  LastWindowWatch::Start();
 #endif
   if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
   // Every regular Profile gets its sync id, or takes it back from its folder's file, as soon as it is loaded (crescent/profile_id_service.h; a no-op after the first call).

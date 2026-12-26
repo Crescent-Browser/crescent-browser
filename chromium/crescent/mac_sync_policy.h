@@ -81,14 +81,16 @@ inline ProfileAccountLine AccountLineOf(const SignedOutProfileFacts& f) {
 // Moving a working Hub to another computer is a separate piece of work (issue #274).
 
 // What the Hub Mac's Remove does to the removed Mac, the next time that Mac learns it (its pairing says DEVICE_REVOKED):
-//   kSignOutAndTell  signed in, the Hub removed this Mac, and it has not been told yet: it is signed out of the account, and says so in plain words (kSignedOutByHubText);
-//   kRejoin          the person signed in again after being told: the removed pairing is set aside (never deleted; the Profile links are kept, see Relink below) and the join starts as a new Mac;
+//   kSignOutAndTell  signed in, and the Hub removed this Mac: it is signed out of the account in every Profile, and says so in plain words (kSignedOutByHubText);
+//   kRejoin          a person signed in again after that, in this Profile: the removed pairing is set aside (never deleted; the Profile links are kept, see Relink below) and the join starts as a new Mac;
 //   kNothing         not removed, or not signed in.
 // There is no "signed in, account without a Hub" state for a removed Mac: its account has a Hub.
 enum class RemovedMacStep { kNothing, kSignOutAndTell, kRejoin };
-inline RemovedMacStep StepForRemovedMac(bool signed_in, bool pairing_revoked, bool already_told) {
+// THE ONE RULE: a computer that was removed never comes back without a real sign-in by a person. A session that was saved before the removal is no sign-in, in whatever Profile it is and whatever brought it back
+// (a start, a crash, an update, another try). `signed_in_since`: a person signed in, in this Profile, after the removal was known here.
+inline RemovedMacStep StepForRemovedMac(bool signed_in, bool pairing_revoked, bool signed_in_since) {
   if (!signed_in || !pairing_revoked) return RemovedMacStep::kNothing;
-  return already_told ? RemovedMacStep::kRejoin : RemovedMacStep::kSignOutAndTell;
+  return signed_in_since ? RemovedMacStep::kRejoin : RemovedMacStep::kSignOutAndTell;
 }
 // What the removed Mac is told, in Settings (the sign-in card) and in Welcome (welcome.js has the same words). Never the raw code "DEVICE_REVOKED", and never a promise it cannot keep.
 inline constexpr std::string_view kSignedOutByHubText =
@@ -450,6 +452,8 @@ inline bool AnswersUsedBy(bool plan_ok, size_t planned) {
 }
 
 enum class RoundReason { kNone, kPull, kLocalChange, kRequested, kOwed, kCoverage };
+// Whether a round of this kind was to send what is here, not only to bring in what is new. One that failed before it could is owed (MacSync::EndRound).
+inline bool SendsWhatIsHere(RoundReason reason) { return reason != RoundReason::kNone && reason != RoundReason::kPull; }
 struct RoundFacts {
   bool busy = false;                  // a round is under way (never two at once)
   int64_t now_ms = 0, last_pull_ms = -1, not_before_ms = 0;
@@ -461,6 +465,8 @@ struct RoundFacts {
   bool coverage_due = false;          // a linked Profile became readable since the last apply
   bool paused = false;                // this Mac is being made the Hub (hub_move.h): the replica holds still, whatever was asked (the person's Sync now too)
 };
+// A round for a send that is owed can end without one (a record that cannot be read, a question that is open, only a managed Profile linked). It is made again after this, not at every tick: each is a whole pull.
+inline constexpr int64_t kOwedAgainMs = 60 * 1000;
 inline RoundReason NextRound(const RoundFacts& f) {
   if (f.busy || f.paused) return RoundReason::kNone;
   if (f.requested) return RoundReason::kRequested;  // the person asked: not held back by a back-off
@@ -481,8 +487,10 @@ inline int64_t BackoffMs(int failures) {
 
 // ---- How often the browser is looked at ----
 // A look builds the whole publish snapshot of the linked Profiles on the UI thread, so a big library must not be read every 5 s: after a look that took `cost_ms`, the next waits at least 100 times
-// that (the look then takes no more than 1% of the UI thread), and never less than kLookEveryMs.
-inline int64_t LookGapMs(int64_t cost_ms) { return std::max<int64_t>(kLookEveryMs, std::max<int64_t>(0, cost_ms) * 100); }
+// that (the look then takes no more than 1% of the UI thread), and never less than kLookEveryMs. The cost is what the thread itself worked (base::ThreadTicks): on a busy computer, or one that slept, the clock says
+// far more. And never more than a minute: a person's change is not to wait for longer than that.
+inline constexpr int64_t kMaxLookGapMs = 60 * 1000;
+inline int64_t LookGapMs(int64_t cost_ms) { return std::clamp<int64_t>(std::max<int64_t>(0, cost_ms) * 100, kLookEveryMs, kMaxLookGapMs); }
 
 // ---- Wake sources ----
 // What starts a round besides the 10 s interval: the Hub's long poll (`changed`), a network change, the Mac waking from sleep, and a person's Sync now. A wake forgets the back-off (the network that
@@ -568,6 +576,11 @@ inline std::vector<Notice> DropNotice(std::vector<Notice> notices, const std::st
 inline Notice ProfileDeletedOnHub(const std::string& profile_id, const std::string& name) {
   const std::string quoted = name.empty() ? std::string("A Profile") : std::string("\xe2\x80\x9c") + name + "\xe2\x80\x9d";
   return {"profile-deleted-on-hub:" + profile_id, quoted + " was deleted on your Hub. It stays on this Mac, with everything in it, and no longer syncs."};
+}
+// A Profile whose link ended because it was signed in to another account, which may have been a mistake: nothing else says so, and it would be missed only when something is not on the other computers.
+inline Notice SyncEndedByAnotherAccount(const std::string& profile_id, const std::string& name) {
+  const std::string quoted = name.empty() ? std::string("A Profile") : std::string("\xe2\x80\x9c") + name + "\xe2\x80\x9d";
+  return {"signed-in-elsewhere:" + profile_id, quoted + " was signed in to a different account, so it no longer syncs with your Hub. Everything in it is still here. To sync it again, sign out in it and choose Add in Settings > Account."};
 }
 // Its id is a hash of the whole text (FNV-1a, 64 bits): the same notice again replaces itself, and two that only begin alike (Spaces of one name in two Profiles) are both kept.
 inline Notice SpacesRemoved(const std::string& text) {
@@ -670,6 +683,80 @@ inline std::optional<HubMacValue> MakeHubMacValue(std::string_view profile_id, s
   const std::string name = HubMacName(computer_name);
   if (!ValidProfileNodeId(profile_id) || name.empty()) return std::nullopt;
   return HubMacValue{std::string(profile_id), name};
+}
+
+// ---- What Settings > Account says of each Profile, and of a failure (docs/plans/all-profiles-sync.md, step 6) ----
+// Every Profile of this computer is listed with what is true of it, in a few words. "Computer", never "Mac".
+enum class ProfileSyncState { kSynced, kSyncing, kSentOnly, kWaitingForWindow, kOnlyHere, kNotSynced };
+struct ProfileSyncFacts {
+  bool linked = false;                // this computer keeps it in step with the library (a Hub Profile is linked to it, or the Hub computer reads it)
+  bool has_window = false;
+  bool read_without_window = false;   // its preferences give what a send needs (PublishSnapshot::windowless)
+  bool kept_apart = false;            // the person keeps it to this computer (it was here before this computer joined)
+  bool managed = false;               // an organization manages it
+  bool other_account = false;         // it is signed in to a different account
+  bool temporary = false;             // it goes when its last window closes
+  bool refused = false;               // the last send of it was refused, and it rests a few minutes
+  bool not_all_here = false;          // the library has pages that it cannot show yet
+  bool stopped = false;               // nothing is going to or from the library just now (it does not answer, or sync hit a fault: the card says which)
+  bool sent = false;                  // a send that spoke for it has gone through in this run
+  bool change_pending = false;        // something changed here has not been sent yet
+  bool held = false;                  // something of it that looks changed here waits to be settled (a Profile with no window)
+  bool cannot_save = false;           // a sync file could not be written (removals.json): what was deleted here waits for it
+  bool accounts_differ = false;       // the Profiles of this computer are signed in to different accounts: nothing syncs
+  bool was_elsewhere = false;         // it was signed in to a different account since it was put in this library: its link has ended
+};
+struct ProfileSyncLine {
+  ProfileSyncState state = ProfileSyncState::kOnlyHere;
+  std::string summary;  // a few words: "Synced", "Updates when you open it"
+  std::string detail;   // a short sentence when there is something to add, else ""
+};
+inline std::string Capital(std::string_view text) {
+  std::string out(text);
+  if (!out.empty() && out[0] >= 'a' && out[0] <= 'z') out[0] = static_cast<char>(out[0] - 'a' + 'A');
+  return out;
+}
+// "Synced" and "Your changes are sent" are said only of a Profile that a send has spoken for and that has nothing left to send.
+inline ProfileSyncLine ProfileSyncLineOf(const ProfileSyncFacts& f, std::string_view library) {
+  using S = ProfileSyncState;
+  if (f.temporary) return {S::kNotSynced, "Not synced", "It is removed when its last window closes."};
+  if (f.managed) return {S::kNotSynced, "Not synced", "An organization manages it."};
+  if (f.other_account) return {S::kNotSynced, "Not synced", "It is signed in to a different account."};
+  if (f.accounts_differ) return {S::kNotSynced, "Not synced", ""};  // (why is said once, with the Profiles' names: AccountsDifferText)
+  if (f.was_elsewhere) return {S::kOnlyHere, "Only on this computer", "It was signed in to a different account."};
+  if (f.kept_apart || !f.linked) return {S::kOnlyHere, "Only on this computer", ""};
+  if (f.stopped) return {S::kNotSynced, "Waiting for " + std::string(library), ""};
+  if (f.refused) return {S::kNotSynced, "Not synced just now", Capital(library) + " refused the last change. It tries again in a few minutes."};
+  if (f.cannot_save) return {S::kNotSynced, "Not synced just now", "This computer cannot save its sync files. Is the disk full?"};
+  const bool settled = f.sent && !f.change_pending && !f.held;
+  if (f.has_window) {
+    if (!settled) return {S::kSyncing, "Syncing", ""};
+    return {S::kSynced, "Synced", f.not_all_here ? "Some pages do not fit here yet." : ""};
+  }
+  if (f.read_without_window && settled) return {S::kSentOnly, "Updates when you open it", "Your changes are sent. New ones arrive when you open it."};
+  return {S::kWaitingForWindow, "Updates when you open it", f.read_without_window ? "Open it to finish syncing." : "Open it to bring in your library."};
+}
+
+// Profiles of this computer are signed in to different accounts: nothing syncs, and Settings says why and what ends it. `signed_in`: each signed-in Profile's name and its account ("" when not known).
+inline std::string AccountsDifferText(const std::vector<std::pair<std::string, std::string>>& signed_in) {
+  std::string who;
+  for (size_t i = 0; i < signed_in.size(); ++i) {
+    if (i) who += i + 1 == signed_in.size() ? " and " : ", ";
+    who += signed_in[i].first + (signed_in[i].second.empty() ? std::string() : " (" + signed_in[i].second + ")");
+  }
+  return "Sync is stopped: " + who + " are signed in to different accounts. Sign out in one of them to go on.";
+}
+
+// The reason a pull failed, said as it is. "Unreachable" is for a request that got no answer; a refusal or a fault of this computer says what it was. `error` is the code the sync core gave.
+inline std::string PullFailureLine(std::string_view error, std::string_view library) {
+  const std::string who(library);
+  if (error == "NOT_THIS_HUB") return "The computer that answered is not the one that holds your library. This computer keeps its changes and looks again.";
+  if (error == "HUB_TOO_OLD") return "Update Crescent Browser on the computer that holds your library.";
+  if (error == "DEVICE_REVOKED") return "This computer was removed from your library.";
+  if (error == "STORAGE_FULL") return who + " has no room left for your library.";
+  if (error == "NOT_READY" || error == "INTERNAL" || error == "STORE_UNREADABLE" || error == "CRYPTO" || error == "BAD_CONFIG") return "This computer could not read its own sync files just now. It tries again.";
+  if (error.empty() || error == "NO_ANSWER" || error == "UNAVAILABLE") return who + " is unreachable. This computer keeps its changes and tries again.";
+  return who + " answered, but this computer could not use the answer (" + std::string(error) + "). It tries again.";
 }
 
 }  // namespace crescent::mac_sync

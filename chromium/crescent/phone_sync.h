@@ -130,6 +130,17 @@ class PhoneSync : private ProfileDeletionObserver {
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }
+  // The last window of a Profile was closed: what was changed in it is sent now (settings_services.cc: the close watch).
+  void WindowClosed() {
+    if (!publish_check_.IsRunning()) return;
+    publish_gate_.Urge();
+    next_look_ = base::TimeTicks();  // (whatever the last look cost)
+    PublishTick();
+  }
+  // What the sends of this run proved, for what Settings says of each Profile: those one has spoken for, those with a change that waits for a window, and whether something is not sent yet.
+  const std::set<std::string>& SentProfiles() const { return sent_profiles_; }
+  const std::set<std::string>& HeldProfiles() const { return held_profiles_; }
+  const std::set<std::string>& UnsentProfiles() const { return unsent_profiles_; }  // (the Hub's ids) whose library is not sent yet, as the last look or send found it
   // The Hub's ids of the browser's nodes, as the last round left them.
   const NodeIds& node_ids() const { return node_ids_; }
 
@@ -286,7 +297,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void OnPublished(PublishOutcome outcome);
   // The ids of what a phone made (ids.json): read at the start, and again at the next look while the file cannot be read.
   void LoadNodeIds();
-  void OnNodeIdsRead(std::optional<std::string> text, bool record_has_things);
+  void OnNodeIdsRead(std::optional<std::string> text, std::string record);
   // After an apply round: what is still under a container the Hub has in the Trash with a mark is moved to its live place (publisher.h: RescueOrphans), and the round comes again within a minute while there are some.
   void RescueRound();
   // Whether the record of what was sent, and the ids with it, can be read: while they can't, nothing is sent or brought in and the person is told why.
@@ -306,6 +317,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // A look with no Profile covered: this computer's own open tabs still owed to the Hub (phone_sync_collect.h: OwnTabsWithoutCoverage).
   void CleanOwnTabs(const crescent::sync::PublishSnapshot& snapshot);
   void OwnTabsOp(OwnTabsAction action, std::set<std::string> profiles);
+  bool CloseTabsLeftOut();
   void OnOwnTabs(OwnTabsAction action, std::set<std::string> profiles, bool ok, std::string error);
   void OnCompactionRead(std::optional<std::string> text);
   void AskCompaction();
@@ -337,7 +349,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void FinishRecordOp();
   // The snapshot every send takes: what the browser has, with the Profiles that were deleted covered (nothing in them).
   // `read_any`, when given, is whether the browser read any Profile (before the Profiles that are gone or deleted are covered with nothing in them).
-  crescent::sync::PublishSnapshot BuildSnapshot(std::map<std::string, std::string>* seen, const NodeIds* ids = nullptr, bool* read_any = nullptr);
+  crescent::sync::PublishSnapshot BuildSnapshot(std::map<std::string, std::string>* seen, const NodeIds* ids = nullptr, bool* read_any = nullptr, bool windowless = false);
   void AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, std::string>& seen);
   void PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);
   void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles);  // PostSend, its Profiles written
@@ -406,6 +418,11 @@ class PhoneSync : private ProfileDeletionObserver {
   std::map<std::string, base::TimeTicks> window_after_;  // folder -> not before: one seen for the first time, or whose window could not be made
   std::set<std::string> window_settled_;         // the folders that have, had or were given a window
   base::RepeatingTimer publish_check_;  // what the browser has, looked at every five seconds while on, and sent to the Hub once it has held still
+  std::set<std::string> sent_profiles_, held_profiles_;
+  std::set<std::string> unsent_profiles_;                  // the ones whose library the last look found changed since it was sent (also while it is still changing)
+  std::map<std::string, uint64_t> library_keys_, sent_library_keys_;  // each Profile's library as the last look found it, and as it was last sent (LibraryKeys)
+  void NoteUnsent();                                       // works `unsent_profiles_` out, and tells Settings when it changed
+  base::TimeTicks next_look_;                              // the look at the whole browser takes at most 1% of the UI thread (mac_sync_policy.h: LookGapMs)
   crescent::phone_sync::PublishGate publish_gate_;  // when what the browser has is sent (phone_sync_gate.h)
   std::map<std::string, int> unplaced_rounds_;  // per Profile: apply rounds in a row that skipped something the browser has no place for (unplaced_policy.h)
   crescent::phone_sync::ApplyCoverage apply_coverage_;  // the Profiles that have had a phone's changes brought in since they could be read
@@ -471,6 +488,8 @@ class PhoneSync : private ProfileDeletionObserver {
   CompactionFile compaction_file_ = CompactionFile::kMissing;  // what compaction.json was when this run read it (an unreadable one is never written to)
   FileSweepClock file_sweep_;          // when the Hub is next asked to sweep the files no node names (phone_sync_collect.h)
   bool own_tabs_queued_ = false;       // a cleanup of this computer's own open tabs is waiting or running
+  std::set<std::string> left_out_closed_;  // the Profiles left out of sync whose open tabs were taken off the Hub (CloseTabsLeftOut)
+  bool left_out_closing_ = false;
   bool own_forget_done_ = false;       // the Hub holds nothing of this computer's open tabs since sharing was last turned off
   std::map<std::string, crescent::sync::OpenTabSaved> open_tab_saved_;  // what the record and the Hub had saved for this computer's rows (a blank title's, the saved page) at the last read: what a look counts in a row's size (OpenTabSavedRows)
   std::set<std::string> own_close_done_;  // the Profiles whose rows were closed on the Hub since their last window closed
@@ -486,6 +505,7 @@ class PhoneSync : private ProfileDeletionObserver {
   bool node_ids_loaded_ = false;
   bool ledger_reading_ = false;  // removals.json is being read
   bool node_ids_loading_ = false;
+  bool ids_file_missing_ = false;  // there is no ids.json: the next apply round writes one, also with nothing in it, so that one that is not there was lost
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
   bool applying_ = false;     // an apply round is under way
   uint64_t commit_generation_ = 0;       // which commit the 20 s watchdog belongs to
@@ -566,6 +586,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void NoteClaims(bool scan_finished);
   // The first read of every unloaded Profile's Preferences has completed: until then the host shows no "On your other computers" (other_computers_rules.h: HostLinksOnceScanned).
   bool claims_scanned_ = false;
+  bool ids_checked_ = false;  // ids.json was looked at with every Profile that can be read (RecoverIdsByProfile): until then nothing is sent
   // Every folder's claim on a Hub Profile id was known when the rows were last projected (other_computers_rules.h: ClaimsKnown): the first scan has finished and no Profile's Preferences is unread or
   // unreadable. While one is, the section stays hidden (an unreadable folder may be a second claimant of the id), and the next scan reads it again.
   bool claims_known_ = false;

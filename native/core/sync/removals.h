@@ -34,15 +34,32 @@ std::optional<std::string> RemovalPosProfileTag(const std::string& pos);
 inline bool IsRemovalPos(const std::string& pos) { return ReadRemovalPos(pos).has_value(); }
 
 // ---- The evidence (7.7) ----
-// What the Hub's CONFIRMED state shows of removals (not this computer's own commands still waiting): the nodes in the Trash or under something that is, the ids that were purged, and the ids
-// that an operation of another device removed with no trace in the tree (tab.close, tab.forget: the core notes them as it applies the journal, the newest 4096). `known`: a host that has read it.
+// What the Hub's CONFIRMED state shows of removals (not this computer's own commands still waiting): the nodes in the Trash or under something that is, the ids that were purged, and the ids of
+// open tabs that an operation removed with no trace in the tree (tab.close, tab.forget: the core notes them as it applies the journal, the newest 4096). `known`: a host that has read it.
 struct RemovalEvidence {
   bool known = false;
-  std::set<std::string> hidden, purged, closed;
+  std::set<std::string> hidden, purged;
+  std::map<std::string, std::string> closed;  // -> the computer that closed its own open tab; "" where that is not known (forgotten with the computer's other tabs, or noted by an earlier build)
+  std::string device;                         // this computer
+  std::set<std::string> others;               // the other computers in the vault now
   // A Space, folder or split in the Trash -> the Profile it was live in when it went there, where its mark says another or it has none (the core saw it in the journal; a computer that began from a snapshot
   // since has no word of it, and goes by the mark).
   std::map<std::string, std::string> trashed_in;
-  bool Removed(const std::string& id) const { return hidden.count(id) > 0 || purged.count(id) > 0 || closed.count(id) > 0; }
+  // THE RULE for a pin and an open tab with one id (a pin keeps the id of the tab it was pinned from, and a tab the id of the pin it was): a pin is gone only when another computer took it for its own open
+  // tab, which it can do only by unpinning it. So an open tab counts that another computer in the vault holds now, or closed. A row of this computer's own that ended counts for nothing, nor does one that
+  // was forgotten, nor one of a computer that is no longer in the vault: that is what this computer was, if it was removed and is back as another device.
+  bool Unpinned(const std::string& id, const std::string& held_by = std::string()) const {
+    const auto at = closed.find(id);
+    return others.count(!held_by.empty() ? held_by : at != closed.end() ? at->second : std::string()) > 0;
+  }
+  // For a pin the record says was told: what ended is no row of this computer's own.
+  bool ClosedElsewhere(const std::string& id) const {
+    const auto at = closed.find(id);
+    return at != closed.end() && (at->second.empty() || at->second != device);
+  }
+  // The open tab of a computer that is no longer in the vault: nobody can write it or take its id over.
+  bool LeftBehind(const std::string& held_by) const { return known && !held_by.empty() && held_by != device && !others.count(held_by); }
+  bool Removed(const std::string& id) const { return hidden.count(id) > 0 || purged.count(id) > 0 || Unpinned(id); }
 };
 // RemovalEvidence::trashed_in as JSON: a list of {id, profile} (a node's id can be longer than a key of an object may be).
 Json TrashedInToJson(const std::map<std::string, std::string>& trashed_in);

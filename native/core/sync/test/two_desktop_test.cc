@@ -41,7 +41,7 @@ void Check(bool ok, const std::string& what) {
   ++g_checks;
   if (!ok) {
     ++g_failures;
-    if (g_failures < 40) std::fprintf(stderr, "FAIL [%s] %s\n", g_scenario.c_str(), what.c_str());
+    if (g_failures < 40 || std::getenv("CRESCENT_TWO_DESKTOP_KEEP_GOING")) std::fprintf(stderr, "FAIL [%s] %s\n", g_scenario.c_str(), what.c_str());
   }
 }
 std::string S(const Json& o, const char* k) { const Json* v = o.Get(k); return v && v->is_string() ? v->as_string() : std::string(); }
@@ -103,7 +103,12 @@ bool Execute(PublishSnapshot* snap, const ApplyAction& a) {
   auto parent_there = [&]() { return Find(snap, Strip(a.parent)) != nullptr; };
   switch (a.kind) {
     case ApplyAction::Kind::kCreate: {
-      if (Find(snap, a.id) || !parent_there()) return false;
+      if (!parent_there()) return false;
+      // The real browser does not refuse a thing it has in another Profile (phone_sync_apply.cc, Adopt: the Hub's id is given to the new one): it makes a second copy. So does this one, and that is a failure.
+      if (Find(snap, a.id)) {
+        Check(false, "the " + a.type + " " + a.id + ", which this browser has, is made a second time under " + a.parent);
+        if (Find(snap, a.id)->parent == a.parent) return true;  // (the same list: "made already")
+      }
       PublishNode n = a.type == "pin" ? Pin(a.id, a.parent, BrowserUrl(a.url), BrowserTitle(a.title)) : Group(a.id, a.type, a.parent, a.name);
       if (a.type == "pin") n.snooze = a.snooze;
       n.icon = a.type == "space" && BrowserIcon(a.icon) ? a.icon : std::string();
@@ -135,8 +140,16 @@ bool Execute(PublishSnapshot* snap, const ApplyAction& a) {
       }
       return true;
     }
-    case ApplyAction::Kind::kUnpin:  // only for a pin another computer holds as an open tab: no scenario here has one (apply_test.cc plays it)
-      return false;
+    case ApplyAction::Kind::kUnpin: {  // the page stays open as this computer's own tab, in the same Space, under an id of its own
+      PublishNode* n = Find(snap, a.id);
+      if (!n) return false;
+      std::string space = n->type == "tab" ? n->parent.substr(n->parent.find(':') + 1) : Strip(n->parent);
+      for (const PublishNode* up = Find(snap, space); up && up->type == "folder"; up = Find(snap, space)) space = up->parent;
+      n->id += "-own";
+      n->type = "tab";
+      n->parent = "today:" + space;
+      return true;
+    }
     case ApplyAction::Kind::kRemoveEmpty: {
       // The host looks: it removes the Space or folder only when nothing is in it any more.
       if (!Find(snap, a.id)) return false;
@@ -166,6 +179,7 @@ bool Execute(PublishSnapshot* snap, const ApplyAction& a) {
       }
       std::vector<PublishNode> placed;
       for (const std::string& id : next) placed.push_back(*Find(snap, id));
+      if (placed.size() != slots.size()) return false;  // (a thing that is here twice)
       for (size_t k = 0; k < slots.size(); ++k) snap->nodes[slots[k]] = placed[k];
       return true;
     }
@@ -229,6 +243,7 @@ struct World {
         if (ops && ops->is_array() && reply.Get("commandId") && reply.Get("commandId")->is_string()) {
           std::vector<std::string> texts;
           for (const Json& op : ops->items()) texts.push_back(CanonicalJson(op));
+          if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (const std::string& text : texts) std::fprintf(stderr, "SEND %s %s\n", on_hub ? "a" : "b/c", text.substr(0, 240).c_str());
           command_ops[reply.Get("commandId")->as_string()] = std::move(texts);
           command_view[reply.Get("commandId")->as_string()] = view_before;
         }
@@ -397,9 +412,24 @@ struct Mac {
   // Removals without questions (docs/plans/removals-without-questions.md): this computer notes every removal the person makes (PublishSnapshot::removals_noted), with a marker each, kept until the
   // send reports it carried out or kept; and moves the orphans it sees (RescueOrphans).
   bool noted = false;
-  std::map<std::string, PublishSnapshot::Removal> removals;
+  std::set<std::string> closed;  // the Profiles with no window: read from their preferences, sent for (PublishSnapshot::windowless), and nothing is applied to them until a window opens
+  std::set<std::string> listed;  // the Profiles with no window whose pins cannot be read (an older build's data): only listed, with their Spaces
+  std::map<std::string, PublishSnapshot::Removal> removals;  // the markers in the Profiles' preferences: one that has ended stays in those of a Profile with no window until one opens
+  std::map<std::string, ProfileStamp> stamps;                // what each Profile's preferences say of themselves
+  std::map<std::string, std::string> held;                   // (what they held when they were last looked at: Touch)
+  std::set<std::string> marks_used;                          // the Profiles whose mark a record may have by now
+  std::set<std::string> ended;                               // removals.json: the markers that have come to their end, which do nothing any more
+  std::map<std::string, std::string> own_move;               // where this computer's person has moved a thing that was not sent yet
+  std::map<std::string, PublishSnapshot::Removal> OpenMarkers() const {
+    std::map<std::string, PublishSnapshot::Removal> out;
+    for (const auto& [id, removal] : removals) if (!ended.count(removal.marker)) out[id] = removal;
+    return out;
+  }
   RescueState rescue;
   size_t marker_next = 0;
+  std::set<std::string> removed_here;                // every id this computer's person removed
+  std::map<std::string, std::string> given;          // the ids that could not be used any more, and what the things have instead (ids.json: also what comes back from an older copy of the preferences has it)
+  std::set<std::string> away;                        // the Profiles that are out of the library for now: no snapshot has anything of them
   std::map<std::string, std::string> known_profile;  // the Profile each node was last seen in here (the host knows it: every marker hangs on a Profile's preferences)
   std::vector<std::pair<int, std::function<void()>>> comebacks;  // what happens to this computer after N more rounds (a lost registry that comes back)
   void RememberProfiles() {
@@ -428,9 +458,29 @@ struct Mac {
     }
     out.keep_profile_places = joined;  // as the browser's send does (a joined Mac never writes a Profile)
     out.removals_noted = noted;
-    out.removals = removals;
+    out.removals = OpenMarkers();
+    if (noted) for (const auto& [id, profile] : known_profile) if (id == "home-" + profile) out.bound_homes.insert(id);  // (a Space of this browser is, or was, bound to it)
+    for (const PublishNode& n : snap.nodes) if (n.type == "profile") out.stamps[n.id] = stamps.count(n.id) ? stamps.at(n.id) : ProfileStamp();
+    if (!closed.empty() || !listed.empty()) out.pins_kept = true;
+    for (const std::string& id : closed) if (out.covered.count(id)) out.windowless.insert(id);
+    for (const std::string& id : listed) out.covered.erase(id);
+    if (!away.empty()) {
+      std::erase_if(out.nodes, [&](const PublishNode& n) { return std::any_of(away.begin(), away.end(), [&](const std::string& id) { return IsBelow(snap, n.type == "tab" ? n.parent.substr(6) : n.id, id); }); });
+      std::erase_if(out.removals, [&](const auto& removal) { return away.count(removal.second.profile) > 0; });
+      for (const std::string& id : away) out.stamps.erase(id);
+    }
+    std::erase_if(out.nodes, [&](const PublishNode& n) { return n.type != "space" && n.type != "profile" && std::any_of(listed.begin(), listed.end(), [&](const std::string& id) { return IsBelow(snap, n.id, id); }); });
     return out;
   }
+  // What an apply round may read: the Profiles that have a window (phone_sync_collector.h: a round never asks for the others).
+  PublishSnapshot ApplyView(const std::map<std::string, HubNode>* hub) const {
+    PublishSnapshot out = View(hub);
+    for (const std::string& id : closed) out.covered.erase(id);
+    out.windowless.clear();
+    return out;
+  }
+  bool NoWindowAtAll() const { return std::all_of(linked.begin(), linked.end(), [this](const std::string& id) { return closed.count(id) || listed.count(id); }) && !(closed.empty() && listed.empty()); }
+  bool NothingToRead() const { return NoWindowAtAll() && closed.empty(); }
   // Some ids have the real length (two UUIDs joined by "_": 73 characters).
   std::string NewId(const char* kind) {
     const int n = ++next;
@@ -584,22 +634,50 @@ struct Mac {
 
 std::set<std::string> g_late;  // folders and Spaces that something was added to while another computer deleted them (a late addition: they may stay, for it, though it is deleted later)
 std::set<std::string> g_empty_folders_removed;  // folders a computer made in a container the Hub deleted, never sent, and empty when the container went: they go with it
+std::set<std::string> g_empty_folders_gone;     // every folder that was removed because it was empty: nothing of the person's is lost with one the Hub never had (it was made in a folder that was being deleted)
 std::map<std::string, std::string> g_removed_from;  // the Profile a person's deletion named (its marker's Profile)
 std::set<std::string> g_removed_by_person;  // every id a Mac's person removed (with a marker when the Mac notes removals), in the removals runs
 
 void Mac::Removed(const std::vector<std::string>& ids) {
   for (const std::string& id : ids) {
     g_removed_by_person.insert(id);
+    removed_here.insert(id);
     if (noted) removals[id] = {tag + "-m" + std::to_string(++marker_next), known_profile.count(id) ? known_profile.at(id) : std::string("pa")};
     g_removed_from[id] = known_profile.count(id) ? known_profile.at(id) : std::string("pa");
   }
 }
 
+// An id the Hub has purged is never used again: what has it here is given another (phone_sync_collect.cc: ReissuePurged), and is a new thing for everybody.
+std::map<std::string, std::string> g_reissued;  // the new id -> the one it had
+void Reissue(Mac* m, const PublishResult& result) {
+  for (const std::string& id : result.purged_ids) {
+    if (!Find(&m->snap, id)) continue;
+    const std::string fresh = m->NewId("again");
+    m->given[id] = fresh;
+    if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) std::fprintf(stderr, "REISSUE %s %s -> %s\n", m->tag.c_str(), id.c_str(), fresh.c_str());
+    g_reissued[fresh] = id;
+    if (g_removed_by_person.count(id)) g_removed_by_person.insert(fresh);
+    for (PublishNode& n : m->snap.nodes) {
+      if (n.id == id) n.id = fresh;
+      if (n.parent == id) n.parent = fresh;
+    }
+    if (m->known_profile.count(id)) m->known_profile[fresh] = m->known_profile.at(id);
+    if (m->snap.displaced.erase(id)) m->snap.displaced.insert(fresh);
+  }
+}
+// The id a thing had first, before any was given another.
+std::string FirstId(std::string id) {
+  while (g_reissued.count(id)) id = g_reissued.at(id);
+  return id;
+}
+
 // What a send reports of the markers: carried out or kept ends the marker (the host's removals.json); a refused one stays.
 void Report(Mac* m, const PublishResult& result) {
   if (!m->noted) return;
+  m->ended.insert(result.carried_out.begin(), result.carried_out.end());
+  m->ended.insert(result.kept.begin(), result.kept.end());
   for (auto it = m->removals.begin(); it != m->removals.end();) {
-    if (result.carried_out.count(it->second.marker) || result.kept.count(it->second.marker)) {
+    if (m->ended.count(it->second.marker) && !m->closed.count(it->second.profile) && !m->listed.count(it->second.profile)) {
       if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) std::fprintf(stderr, "MARKER %s %s %s (%s) of %s\n", m->tag.c_str(), it->first.c_str(), it->second.marker.c_str(), result.carried_out.count(it->second.marker) ? "carried out" : "kept", it->second.profile.c_str());
       it = m->removals.erase(it);
     }
@@ -649,8 +727,11 @@ bool Make(Mac* m, const ApplyAction& a) {
   if (a.kind == ApplyAction::Kind::kRemove && a.type == "space") {
     for (const PublishNode& n : m->snap.nodes) if (n.type == "tab" && n.parent == "today:" + a.id) tabs.push_back(n.id);
   }
+  // (What is in a Profile of which only the Spaces can be read is not seen by anything: a page moved there, never sent, with the record lost, is made again. Not played.)
+  if (a.kind == ApplyAction::Kind::kCreate && a.type != "space" && Find(&m->snap, a.id) && std::any_of(m->listed.begin(), m->listed.end(), [&](const std::string& id) { return IsBelow(m->snap, a.id, id); })) return false;
   if (!Execute(&m->snap, a)) return false;
   if (unsent_folder) g_empty_folders_removed.insert(a.id);
+  if (a.kind == ApplyAction::Kind::kRemoveEmpty && a.type == "folder") g_empty_folders_gone.insert(a.id);
   for (const std::string& page : pages) m->archive["pin:" + page] = into.empty() ? a.id : into;
   for (const std::string& tab : tabs) {
     m->archive["tab:" + tab] = into.empty() ? a.id : into;
@@ -659,6 +740,30 @@ bool Make(Mac* m, const ApplyAction& a) {
   if (a.kind == ApplyAction::Kind::kOrder && a.type == "profile") m->draft_first.clear();
   if (!into.empty()) for (auto& [page, space] : m->archive) if (space == a.id) space = into;
   return true;
+}
+
+// The preferences of a Profile count their changes, each in the write that makes it (here: when they are looked at, before anything else is).
+void Touch(Mac* m) {
+  std::map<std::string, std::string> holds;
+  for (const std::string& profile : m->linked) {
+    for (const PublishNode& n : m->snap.nodes)
+      if (n.type != "profile" && n.type != "tab" && IsBelow(m->snap, n.id, profile)) holds[profile] += n.id + "|" + n.parent + "|" + n.name + "|" + n.icon + "|" + n.url + "|" + n.title + "|" + std::to_string(n.snooze.value_or(0)) + "\n";
+    if (m->held.count(profile) && m->held.at(profile) == holds[profile]) continue;
+    m->held[profile] = holds[profile];
+    static uint64_t fresh = 0;
+    ProfileStamp& stamp = m->stamps[profile];
+    stamp.Change(stamp.since.empty() || m->marks_used.count(profile) ? m->tag + "m" + std::to_string(++fresh) : std::string());
+    m->marks_used.erase(profile);
+  }
+}
+// After a record is written, the preferences of the Profiles that are loaded (those with a window, here) know of it.
+void Acknowledge(Mac* m) {
+  const Published record = Published::Parse(m->record);
+  for (const std::string& profile : m->linked) {
+    m->marks_used.insert(profile);
+    const auto entry = record.entries.find(profile);
+    if (entry != record.entries.end() && !m->closed.count(profile) && !m->listed.count(profile)) m->stamps[profile].Written(entry->second.made_with);
+  }
 }
 
 // What the host does before a send (mac_sync.cc, phone_sync.cc): a send that would trash a mass of a Profile waits for the person, unless that Profile was confirmed.
@@ -674,18 +779,45 @@ bool SendMayGo(Mac* m, const PublishSnapshot& view) {
   return !m->send_held;
 }
 
+// CRESCENT_TWO_DESKTOP_WATCH=<id>: what the Hub has of one thing, after each round that changed it.
+void Watch(World* w, const std::string& tag) {
+  const char* watch = std::getenv("CRESCENT_TWO_DESKTOP_WATCH");
+  if (!watch) return;
+  static std::string last;
+  const std::map<std::string, HubNode> tree = w->HubTree();
+  const auto at = tree.find(watch);
+  const std::string now = at == tree.end() ? "not there" : "under " + at->second.parent + " at " + at->second.pos + " " + at->second.meta + at->second.content;
+  if (now != last) std::fprintf(stderr, "WATCH after %s: %s %s\n", tag.c_str(), watch, now.c_str());
+  last = now;
+}
+
+// The moves of this computer's person that the Hub has now. (One into a folder that is in a deleted container is sent to the live place above it first, and there once the folder is back.)
+void ForgetOwnMoves(World* w, Mac* m) {
+  const std::map<std::string, HubNode> hub = w->HubTree();
+  std::erase_if(m->own_move, [&](const auto& move) {
+    const PublishNode* n = Find(&m->snap, move.first);
+    const auto there = hub.find(move.first);
+    return !n || n->parent != move.second || there == hub.end() || there->second.parent == move.second;
+  });
+}
+
+std::string ReplicaDevice(World* w) { return S(ParseJson(w->join->CallText("status", "{}")), "device"); }
+
 // The Hub Mac's round, as PhoneSync does it: apply what the Hub has that the browser lacks, then publish.
-struct Counts { size_t actions = 0, ops = 0; };
+struct Counts { size_t actions = 0, ops = 0; bool owes = false; };  // `owes`: the last send asked for another apply round
 Counts HubRound(World* w, Mac* m, bool failing) {
   Counts c;
+  Touch(m);
+  if (m->NothingToRead()) return c;
   for (int again = 0; again < 3; ++again) {
     const std::string tree = w->hub->CallText("tree", "{}");
     const std::map<std::string, HubNode> nodes = HubNodesOfAnswer(tree);
-    PublishSnapshot snap = m->View(nullptr);
+    PublishSnapshot snap = m->ApplyView(nullptr);
     const Published rec = Published::Parse(m->record);
     ApplyOptions options = g_apply;
+    if (snap.open_tabs) options.device = S(w->Call("status"), "device");  // (a pin that another computer has as its open tab is unpinned: apply.h)
     if (m->noted) options.evidence = RemovalEvidenceOfAnswer(tree);
-    const ApplyPlan plan = PlanApply(snap, rec, nodes, options);
+    const ApplyPlan plan = m->NoWindowAtAll() ? ApplyPlan() : PlanApply(snap, rec, nodes, options);  // (no window at all: no round is made)
     Check(plan.error.empty(), m->tag + ": the plan is made");
     if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) {
       for (const ApplyAction& a : plan.actions) std::fprintf(stderr, "PLAN %s kind %d %s %s -> %s\n", m->tag.c_str(), static_cast<int>(a.kind), a.type.c_str(), a.id.c_str(), a.parent.c_str());
@@ -696,18 +828,26 @@ Counts HubRound(World* w, Mac* m, bool failing) {
     c.actions += plan.actions.size();
     for (const ApplyAction& a : plan.actions) g_space_removals += a.kind == ApplyAction::Kind::kRemove && a.type == "space";
     for (const ApplySkip& s : plan.skipped) if (s.reason == "KEPT" || s.reason == "KEPT_PURGED") ++m->kept;
-    m->record = RecordTextAfterApply(plan, m->record, done, m->View(nullptr));
+    if (!m->NoWindowAtAll()) {
+      Touch(m);
+      m->record = RecordTextAfterApply(plan, m->record, done, m->ApplyView(nullptr));
+      Acknowledge(m);
+    }
     if (!SendMayGo(m, m->View(nullptr))) break;
     const PublishResult result = PublishNow(m->View(nullptr), m->record, std::string(), [w](const std::string& a, const std::string& b) { return w->Watched(true, a, b); });
     if (result.error.rfind("COMMAND_REFUSED", 0) == 0) ++w->refused;
     m->record = result.record;
+    Acknowledge(m);
     Report(m, result);
+    Reissue(m, result);
+    if (result.error.empty() && m->closed.empty() && m->listed.empty()) ForgetOwnMoves(w, m);  // (with no window a move may wait)
     c.ops += result.ops;
+    c.owes = result.apply_owed;
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
     failing = false;
   }
   c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->Watched(true, a, b); });
-  if (const char* watch = std::getenv("CRESCENT_TWO_DESKTOP_WATCH")) { const auto t = w->HubTree(); if (t.count(watch)) std::fprintf(stderr, "WATCH %s %s parent %s pos %s\n", m->tag.c_str(), watch, t.at(watch).parent.c_str(), t.at(watch).pos.c_str()); }
+  Watch(w, m->tag);
   return c;
 }
 
@@ -722,25 +862,33 @@ bool PullAll(World* w) {
 }
 Counts JoinedRound(World* w, Mac* m, bool failing) {
   Counts c;
+  Touch(m);
   if (!PullAll(w)) return c;  // the Hub did not answer: nothing is queued
+  if (m->NothingToRead()) return c;
   if (m->linked.empty()) return c;  // no Profile is linked (it was let go of): there is nothing to read, apply or send (mac_sync.cc: LinkedFolders().empty())
   for (int again = 0; again < 3; ++again) {
     const std::string tree = w->join->CallText("tree", "{}");
     const std::map<std::string, HubNode> nodes = HubNodesOfAnswer(tree);
-    PublishSnapshot snap = m->View(&nodes);
+    PublishSnapshot snap = m->ApplyView(&nodes);
     const Published rec = Published::Parse(m->record);
     ApplyOptions options = g_apply;
     options.adopt_profile_names = g_apply.profile_names;  // a joined Mac first makes the Hub's name its own
+    if (snap.open_tabs) options.device = ReplicaDevice(w);
     if (m->noted) options.evidence = RemovalEvidenceOfAnswer(tree);
-    const ApplyPlan plan = PlanApply(snap, rec, nodes, options);
+    const ApplyPlan plan = m->NoWindowAtAll() ? ApplyPlan() : PlanApply(snap, rec, nodes, options);
     Check(plan.error.empty(), m->tag + ": the plan is made");
     std::vector<bool> done;
     for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back(!(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
     if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (size_t i = 0; i < plan.actions.size(); ++i) std::fprintf(stderr, "PLAN %s kind %d %s %s -> %s %s\n", m->tag.c_str(), static_cast<int>(plan.actions[i].kind), plan.actions[i].type.c_str(), plan.actions[i].id.c_str(), plan.actions[i].parent.c_str(), done[i] ? "done" : "NOT DONE");
+    if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (const ApplySkip& k : plan.skipped) std::fprintf(stderr, "PLAN %s skip %s %s\n", m->tag.c_str(), k.id.c_str(), k.reason.c_str());
     c.actions += plan.actions.size();
     for (const ApplyAction& a : plan.actions) g_space_removals += a.kind == ApplyAction::Kind::kRemove && a.type == "space";
     for (const ApplySkip& s : plan.skipped) if (s.reason == "KEPT" || s.reason == "KEPT_PURGED") ++m->kept;
-    m->record = RecordTextAfterApply(plan, m->record, done, m->View(&nodes));
+    if (!m->NoWindowAtAll()) {
+      Touch(m);
+      m->record = RecordTextAfterApply(plan, m->record, done, m->ApplyView(&nodes));
+      Acknowledge(m);
+    }
     // What an earlier failed send left in the outbox goes out with this one: it counts as sent, since the Hub Mac has not seen it yet.
     const Json waiting = w->join->Status();
     c.ops += static_cast<size_t>(std::max<int64_t>(0, waiting.Get("pending") && waiting.Get("pending")->is_int() ? waiting.Get("pending")->as_int() : 0));
@@ -753,13 +901,17 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     if (result.error.rfind("COMMAND_REFUSED", 0) == 0) { ++w->refused; std::fprintf(stderr, "refused: %s\n", result.error.c_str()); w->last_refusal = m->record; }
     if (!result.error.empty() && std::getenv("CRESCENT_TWO_DESKTOP_DEBUG")) std::fprintf(stderr, "joined send: %s (ops %zu)\n", result.error.c_str(), result.ops);
     m->record = result.record;
+    Acknowledge(m);
     Report(m, result);
+    Reissue(m, result);
+    if (result.error.empty() && m->closed.empty() && m->listed.empty()) ForgetOwnMoves(w, m);  // (with no window a move may wait)
     c.ops += result.ops;
+    c.owes = result.apply_owed;
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
     failing = false;
   }
   c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->Watched(false, a, b); });
-  if (const char* watch = std::getenv("CRESCENT_TWO_DESKTOP_WATCH")) { const auto t = w->HubTree(); if (t.count(watch)) std::fprintf(stderr, "WATCH %s %s parent %s pos %s\n", m->tag.c_str(), watch, t.at(watch).parent.c_str(), t.at(watch).pos.c_str()); }
+  Watch(w, m->tag);
   return c;
 }
 
@@ -1172,7 +1324,9 @@ std::unique_ptr<Scene> RemovalScene(bool noted, bool two = false) {
   g_removed_from.clear();
   g_rescue_clock = 0;
   g_rescued.clear();
+  g_reissued.clear();
   g_empty_folders_removed.clear();
+  g_empty_folders_gone.clear();
   g_late.clear();
   auto scene = std::make_unique<Scene>();
   World& w = scene->w;
@@ -1291,6 +1445,129 @@ void AnAdditionToADeletedFolder(int order, bool noted, bool hub_adds = false) {
   }
 }
 
+// A computer adds a page to a folder or a Space and closes the Profile's last window; another computer deletes that folder or Space meanwhile (with a mark, or without one as v0.1.5 and a phone do), and what was
+// added is sent with no window. It must be at a live place, on both roles, and nothing may be refused (a refused command stops the whole Profile).
+void AnAdditionInAClosedProfile(bool on_hub, bool space, bool marked) {
+  g_scenario = std::string("a page added to a deleted ") + (space ? "Space" : "folder") + " of a Profile with no window, on the " + (on_hub ? "Hub's computer" : "joined computer") + (marked ? "" : ", deleted without a mark");
+  auto sc = RemovalScene(true);
+  World& w = sc->w;
+  Mac& adder = on_hub ? sc->hub_mac : sc->joined;
+  Mac& other = on_hub ? sc->joined : sc->hub_mac;
+  const auto round = [&](Mac* m) { return m == &sc->hub_mac ? HubRound(&w, m, false) : JoinedRound(&w, m, false); };
+  const std::string gone = space ? "pa_s2" : "pa_f";
+  adder.snap.nodes.push_back(Pin("q", gone, "https://example.com/q", "Q"));
+  adder.closed = {"pa"};
+  if (marked) {
+    RemoveFrom(&other, {gone});
+    round(&other);
+  } else {
+    Check(w.Command(PhoneCommand({TrashOp(gone)})), "it is trashed without a mark");
+  }
+  round(&adder);
+  Check(w.refused == 0, "nothing was refused");
+  Check(LiveOnHub(&w, "q"), "the page is live on the Hub while its Profile has no window");
+  Check(!LiveOnHub(&w, gone), "and what was deleted stays deleted");
+  round(&adder);
+  Check(round(&adder).ops == 0, "and nothing more is sent");
+  adder.closed.clear();
+  Settle(sc.get(), "a window opens");
+  // (A deletion without a mark gives way to a page that was added in it, as with a window: the page is what must not be lost.)
+  Shows(sc.get(), {"q"}, marked ? std::set<std::string>{gone} : std::set<std::string>(), "the page is in the Profile, the deletion stands");
+}
+
+// Two folders are each moved into the other: one here, just before the last window closes, the other elsewhere. The move that would make a circle waits for the window, and what else was done here still goes.
+void FoldersMovedIntoEachOther(bool on_hub) {
+  g_scenario = std::string("two folders moved into each other, one in a Profile with no window, on the ") + (on_hub ? "Hub's computer" : "joined computer");
+  auto sc = RemovalScene(true);
+  World& w = sc->w;
+  Mac& mover = on_hub ? sc->hub_mac : sc->joined;
+  const auto round = [&](Mac* m) { return m == &sc->hub_mac ? HubRound(&w, m, false) : JoinedRound(&w, m, false); };
+  mover.snap.nodes.push_back(Group("pa_g", "folder", "pa_s1", "G"));
+  mover.snap.nodes.push_back(Pin("pa_g1", "pa_g", "https://example.com/g1", "G1"));
+  Settle(sc.get(), "two folders");
+  Find(&mover.snap, "pa_f")->parent = "pa_g";
+  mover.snap.nodes.push_back(Pin("q", "pa_f", "https://example.com/q", "Q"));
+  mover.closed = {"pa"};
+  Check(w.Command(PhoneCommand({MoveOp("pa_g", "pa_f", "m")})), "the other computer's move is on the Hub");
+  round(&mover);
+  const std::map<std::string, HubNode> hub = w.HubTree();
+  Check(w.refused == 0 && hub.count("q") && hub.at("q").parent == "pa_f", "the page added beside it is on the Hub");
+  Check(hub.at("pa_g").parent == "pa_f" && hub.at("pa_f").parent == "pa_s1", "and the other computer's move stands meanwhile");
+  mover.closed.clear();
+  Settle(sc.get(), "a window opens");
+  Shows(sc.get(), {"pa_f", "pa_g", "pa_p1", "pa_p2", "pa_g1", "q"}, {}, "everything is there");
+}
+
+// A folder is moved into one that somebody else deletes, and the folder it was in is moved into it: its place on the Hub is inside itself now. The deletion must still finish, and the computers agree.
+void AFolderMovedIntoADeletedOne(bool on_hub) {
+  g_scenario = std::string("a folder moved into a deleted one, and what it was in moved into it, on the ") + (on_hub ? "Hub's computer" : "joined computer");
+  auto sc = RemovalScene(true);
+  World& w = sc->w;
+  Mac& mover = on_hub ? sc->hub_mac : sc->joined;
+  Mac& other = on_hub ? sc->joined : sc->hub_mac;
+  mover.snap.nodes.push_back(Group("pa_in", "folder", "pa_f", "In"));
+  mover.snap.nodes.push_back(Pin("pa_in1", "pa_in", "https://example.com/in1", "In 1"));
+  mover.snap.nodes.push_back(Group("pa_d", "folder", "pa_s1", "D"));
+  Settle(sc.get(), "three folders");
+  RemoveFrom(&other, {"pa_d"});
+  if (on_hub) JoinedRound(&w, &other, false); else HubRound(&w, &other, false);
+  Find(&mover.snap, "pa_in")->parent = "pa_d";
+  Find(&mover.snap, "pa_f")->parent = "pa_in";
+  Settle(sc.get(), "moved and deleted");
+  Shows(sc.get(), {"pa_f", "pa_in", "pa_in1", "pa_p1", "pa_p2"}, {"pa_d"}, "the deletion is done, and everything else is there");
+  Converged(&w, &sc->hub_mac, &sc->joined, "in the end");
+}
+
+// A page is deleted elsewhere and purged, and here its list was put in another order meanwhile (one new pin can number the whole list again). The page stays deleted.
+void APurgedPageWhoseListWasReordered(bool on_hub) {
+  g_scenario = std::string("a purged page whose list has another order here, on the ") + (on_hub ? "Hub's computer" : "joined computer");
+  auto sc = RemovalScene(true);
+  World& w = sc->w;
+  Mac& here = on_hub ? sc->hub_mac : sc->joined;
+  Mac& other = on_hub ? sc->joined : sc->hub_mac;
+  RemoveFrom(&other, {"pa_p2"});
+  if (on_hub) JoinedRound(&w, &other, false); else HubRound(&w, &other, false);
+  Json purge = Json::MakeObject();
+  purge.Set("op", "node.purge");
+  purge.Set("id", "pa_p2");
+  Check(w.Command(PhoneCommand({purge})), "it is purged");
+  auto at = [&](const char* id) { return std::find_if(here.snap.nodes.begin(), here.snap.nodes.end(), [&](const PublishNode& n) { return n.id == id; }); };
+  std::iter_swap(at("pa_p1"), at("pa_p2"));
+  Settle(sc.get(), "settled");
+  size_t back = 0;
+  for (const auto& [id, n] : w.HubTree()) back += n.type == "pin" && LiveOnHub(&w, id) && n.content.find("https://example.com/p2\"") != std::string::npos;
+  Check(back == 0 && LiveOnHub(&w, "pa_p1"), "it stays deleted, and the other one is there");
+  Converged(&w, &sc->hub_mac, &sc->joined, "in the end");
+}
+
+// Something is put in a folder that was deleted elsewhere, and the Trash is emptied before this computer hears of it. What was put in it stays; the pages that were deleted with the folder do not come back with it.
+void AnAdditionToAPurgedFolder(bool on_hub) {
+  g_scenario = std::string("an addition to a folder that is purged, on the ") + (on_hub ? "Hub's computer" : "joined computer");
+  auto sc = RemovalScene(true);
+  World& w = sc->w;
+  Mac& adder = on_hub ? sc->hub_mac : sc->joined;
+  Mac& other = on_hub ? sc->joined : sc->hub_mac;
+  adder.snap.nodes.push_back(Pin("q", "pa_f", "https://example.com/q", "Q"));
+  RemoveFrom(&other, {"pa_f"});
+  if (on_hub) JoinedRound(&w, &other, false); else HubRound(&w, &other, false);
+  for (const char* id : {"pa_p1", "pa_p2", "pa_f"}) {
+    Json purge = Json::MakeObject();
+    purge.Set("op", "node.purge");
+    purge.Set("id", id);
+    Check(w.Command(PhoneCommand({purge})), std::string(id) + " is purged");
+  }
+  Settle(sc.get(), "settled");
+  size_t added = 0, deleted = 0;
+  for (const auto& [id, n] : w.HubTree()) {
+    if (n.type != "pin" || !LiveOnHub(&w, id)) continue;
+    added += n.content.find("https://example.com/q\"") != std::string::npos;
+    deleted += n.content.find("https://example.com/p1\"") != std::string::npos || n.content.find("https://example.com/p2\"") != std::string::npos;
+  }
+  Check(added == 1, "what was added is on the Hub, once");
+  Check(deleted == 0, "the pages deleted with the folder stay deleted");
+  Converged(&w, &sc->hub_mac, &sc->joined, "in the end");
+}
+
 // A create the Hub never took (a vault restored, a command lost with a store that was rolled back): the page is the only copy, and nobody deleted it.
 void ALostCreate(bool noted) {
   g_scenario = std::string("a refused create") + (noted ? "" : ", a host that notes nothing");
@@ -1371,8 +1648,12 @@ void TwoDeleteTheSameSpace(int order) {
 //  - every marker left at the end has a reason too (here: none may be left).
 // `two`: two shared Profiles, "pa" and "pb", with moves of pins, folders and Spaces between them, last Spaces deleted, purges, a lost record, a deletion made twice with a restore in between, and
 // things displaced by a lost registry; and what ends in a Profile is there only because a person put it there.
-void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = false) {
-  g_scenario = std::string("removals, three computers, seed ") + std::to_string(seed) + (old_computer ? ", one old computer" : "") + (two ? ", two Profiles" : "");
+// `windows`: the last window of a Profile is closed now and then, on any computer, and opened again some rounds later: meanwhile it is sent for as the disk has it (PublishSnapshot::windowless), or only
+// listed; nothing is applied to it, and nobody edits it. Things are renamed too, and a name that somebody has replaced never comes back.
+// `damage`: now and then a computer's files are lost or put back from some rounds ago (the record, the preferences of its Profiles, removals.json, or several of them), with a window open or not. Nothing
+// else changes: what somebody replaced, moved away or deleted does not come back, and nothing is lost but what was never sent from the preferences that were lost.
+void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = false, bool windows = false, bool damage = false, bool leaves = false) {
+  g_scenario = std::string("removals, three computers, seed ") + std::to_string(seed) + (old_computer ? ", one old computer" : "") + (two ? ", two Profiles" : "") + (windows ? ", windows that close" : "") + (leaves ? ", a computer that leaves and comes back" : "") + (damage ? ", files lost or old" : "");
   struct NoQuestions {  // (no question is asked here: what a mass removal would ask is not what these runs are about)
     bool was = g_apply.hold_mass_removals;
     NoQuestions() { g_apply.hold_mass_removals = false; }
@@ -1397,17 +1678,26 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
   Check(Ok(w.join->LinkProfile("Default", "pa")), "the third computer is linked");
   if (two) Check(Ok(w.join->LinkProfile("Profile 1", "pb")), "the third computer is linked to the second Profile");
   w.join.swap(b_replica);
+  std::map<std::string, bool> all_sent;  // after its last round nothing of a computer waited to be sent
   const auto third_round = [&] {
     w.join.swap(b_replica);
     const Counts counts = JoinedRound(&w, &c, false);
+    all_sent["c"] = w.up && !c.NoWindowAtAll() && counts.ops + counts.actions == 0;
     w.join.swap(b_replica);
     return counts;
   };
   // Splits are Hub-only: a phone's split with two pages in a Space that is deleted in some runs.
   Json split = ParseJson(R"({"op":"node.create","id":"sp","type":"split","parent":"pa_s2","pos":"t","layout":{"orientation":"horizontal","children":["sp-a","sp-b"],"ratios":[5000,5000],"focus":"sp-a"}})");
   Check(w.Command(PhoneCommand({split, CreateOp("sp-a", "pin", "sp", "k", Content("https://example.com/a", "A")), CreateOp("sp-b", "pin", "sp", "m", Content("https://example.com/b", "B"))})), "a split is made on the Hub");
-  std::vector<std::string> trace;
-  const bool tracing = std::getenv("CRESCENT_TWO_DESKTOP_TRACE") != nullptr;
+  const bool tracing = std::getenv("CRESCENT_TWO_DESKTOP_TRACE") != nullptr, planning = std::getenv("CRESCENT_TWO_DESKTOP_PLAN") != nullptr;
+  struct Trace {
+    bool now;  // with the plans: said when it happens, else at the end of a run that failed
+    std::vector<std::string> lines = {};
+    void push_back(const std::string& line) {
+      if (now) std::fprintf(stderr, "%s\n", line.c_str());
+      else lines.push_back(line);
+    }
+  } trace{planning};
   // Witnesses. A move waiting in an outbox shows in the view and not in the confirmed state; what each computer erased under a root shows whether two deletions had the same contents.
   std::map<std::string, std::map<std::string, std::set<std::string>>> contents;
   std::map<std::string, std::set<std::string>> pending, overlap;
@@ -1417,6 +1707,8 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
     const auto base = HubNodesOfAnswer(replica->CallText("confirmedTree", "{}"));
     for (const auto& [id, n] : view) {
       if (base.count(id) && base.at(id).parent != n.parent && n.parent != "trash") pending[id].insert(n.parent);
+      // (Another place in its list waits in a queue while somebody deletes the thing: it brings the thing back once, as a move does. Only a computer that is offline that long has one.)
+      if (g_removed_by_person.count(id) && base.count(id) && base.at(id).pos != n.pos && n.parent != "trash") overlap[id].insert(n.parent);
     }
   };
   const auto erase_root = [&](Mac* m, const std::string& root) {
@@ -1439,6 +1731,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
   std::set<std::string> last_spaces;   // the Spaces a person deleted as all of a Profile's Spaces (a Profile keeps one: another computer may keep the first, and the Hub gets it back)
   std::set<std::string> purged_ids;    // what a phone purged (an empty thing in the Trash)
   std::set<std::string> late_added;    // a container a person had deleted, that another computer still had and put something in
+  std::set<std::string> told;          // what the Hub has ever had (an open tab's row says nothing of a pin that was made of it)
   const auto remember = [&] {
     for (Mac* m : {&a, &b, &c}) {
       m->RememberProfiles();
@@ -1455,6 +1748,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       }
     }
     const std::map<std::string, HubNode> hub_now = w.HubTree();
+    for (const auto& [id, n] : hub_now) if (n.type != "tab") told.insert(id);
     for (const auto& [id, n] : hub_now) {
       std::set<std::string>& chain = born_under[id];  // (and every container the Hub has had it in)
       for (std::string at = Strip(n.parent); hub_now.count(at) && !chain.count(at); at = Strip(hub_now.at(at).parent)) chain.insert(at);
@@ -1468,9 +1762,79 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
   const auto put_in_profile = [&](Mac* m, const std::string& root, const std::string& profile) {  // the person put `root` (and what is in it) in `profile`
     for (const PublishNode& n : m->snap.nodes) if (n.id == root || IsBelow(m->snap, n.id, root)) allowed[n.id].insert(profile);
   };
+  // Half of the runs with windows have a calm network (offline spells only: no lost acknowledgement, no queue that arrives late, no lost record): in those a name that somebody has replaced never comes back.
+  const bool calm = windows && seed % 2 == 0;
+  // What the Hub had for each thing before: the names (every name is given once in a run) and the places. No computer puts one of them back, but where its own person moves a thing there again.
+  std::map<std::string, std::set<std::string>> earlier_names, earlier_places;
+  std::set<std::string> forgotten;                    // deletions that were not sent when the files that say so were lost: the thing may be there again
+  const auto hub_name = [&](const HubNode& n) { return S(ParseJson(n.type == "pin" ? n.content : n.meta), n.type == "pin" ? "title" : "name"); };
+  const auto person_moves = [&](Mac* m, const std::string& id, const std::string& dest) { m->own_move[id] = dest; };
+  // A round of a computer, with or without a window: it puts no name and no place back that the Hub had before, and brings nothing out of the Trash.
+  const auto watched = [&](Mac* m, const std::function<void()>& round) {
+    const std::map<std::string, HubNode> was = w.HubTree();
+    const std::map<std::string, std::string> own_move = m->own_move;
+    round();
+    // What a person has put in a thing goes with that thing to the Profile the Hub has it in, which may be another one than on this person's computer.
+    const std::map<std::string, HubNode> put = w.HubTree();
+    for (const auto& [id, dest] : own_move) {
+      if (!put.count(id) || Strip(put.at(id).parent) != dest) continue;
+      std::string at = dest;
+      for (size_t step = 0; step <= put.size() && put.count(at) && put.at(at).type != "profile"; ++step) at = Strip(put.at(at).parent);
+      if (at != "trash") for (const auto& [below, n] : put) if (below == id || IsBelow(m->snap, below, id)) allowed[below].insert(at);
+    }
+    if (!calm) return;
+    const std::string by = m->tag + (m->NoWindowAtAll() ? ", which has no window" : "");
+    const std::map<std::string, HubNode> now = w.HubTree();
+    const auto deleted_in = [](const std::map<std::string, HubNode>& tree, std::string at) {
+      for (size_t step = 0; step <= tree.size() && tree.count(at); ++step) {
+        if (tree.at(at).parent == "trash") return true;
+        at = Strip(tree.at(at).parent);
+      }
+      return at != "root";
+    };
+    const auto deleted = [&](const std::string& at) { return deleted_in(now, at); };  // (what was in a thing that is deleted by now goes to the live place above it, wherever it has been before)
+    for (const auto& [id, n] : now) {
+      const auto before = was.find(id);
+      if (before == was.end() || n.type == "split" || n.type == "tab" || before->second.type == "tab") continue;
+      const std::string now_named = hub_name(n), was_named = hub_name(before->second), was_under = before->second.parent;
+      if (now_named != was_named) {
+        Check(!earlier_names[id].count(now_named), id + " was given the name " + now_named + " again by " + by);
+        earlier_names[id].insert(was_named);
+      }
+      if (n.parent == was_under) continue;
+      if (was_under == "trash") {
+        const bool added_to = !m->NoWindowAtAll() && (late_added.count(id) || last_spaces.count(id) || own_move.count(id));
+        Check(g_rescued.count(id) > 0 || added_to, id + " was brought out of the Trash by " + by);
+      } else if (n.parent != "trash") {
+        // (Its own person's move of this thing; or of something into it, while somebody else moved it into that: one of the two has to give way, and this computer's own stands.)
+        const auto inside = [&](std::string at, const std::string& above) {
+          for (size_t step = 0; step <= now.size() && at != above && now.count(at); ++step) at = Strip(now.at(at).parent);
+          return at == above;
+        };
+        const bool own = (own_move.count(id) && (own_move.at(id) == n.parent || deleted(own_move.at(id)) || deleted_in(was, own_move.at(id)))) || std::any_of(own_move.begin(), own_move.end(), [&, &id = id](const auto& move) { return inside(move.second, id); });
+        Check(own || g_rescued.count(id) || deleted(Strip(was_under)) || !earlier_places[id].count(n.parent), id + " was moved back from " + was_under + " to " + n.parent + " by " + by);
+        earlier_places[id].insert(was_under);
+      }
+    }
+  };
+  const auto shut = [](Mac* m, const std::string& profile) { return m->closed.count(profile) + m->listed.count(profile) + m->away.count(profile) > 0; };
+  const auto name_of = [](PublishNode* n) -> std::string& { return n->type == "pin" ? n->title : n->name; };
+  const auto rename = [&](Mac* m) {
+    std::vector<std::string> any;
+    for (const PublishNode& n : m->snap.nodes) {
+      if (n.type == "profile" || n.type == "tab") continue;
+      const std::string profile = IsBelow(m->snap, n.id, "pa") ? "pa" : "pb";
+      if (!shut(m, profile)) any.push_back(n.id);
+    }
+    if (any.empty()) return;
+    PublishNode* n = Find(&m->snap, OneOf(any));
+    name_of(n) = "Named " + m->tag + std::to_string(++m->next);
+    trace.push_back(m->tag + " renames " + n->id + " to " + name_of(n));
+  };
   const auto edit = [&](Mac* m) {
     const std::string home = two && Pick(2) ? "pb" : "pa";
     const std::string other = home == "pa" ? "pb" : "pa";
+    if (shut(m, home) || (two && shut(m, other))) return;  // (nobody edits what has no window)
     m->RememberProfiles();
     const auto into = [&](const std::string& holder) {  // something is put in `holder` here: if the person deleted it elsewhere, that is a late addition
       for (std::string at = holder; !at.empty();) {
@@ -1502,12 +1866,13 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
           Find(&m->snap, id)->parent = dest;
           for (PublishNode& n : m->snap.nodes) {
             if (changed.count(n.id)) n.id = changed.at(n.id);
-            if (changed.count(n.parent)) n.parent = changed.at(n.parent);
+            if (changed.count(n.parent)) { n.parent = changed.at(n.parent); m->own_move[n.id] = n.parent; }
           }
           crossed.insert(id); crossed_to[id] = other;
           for (const auto& [old_id, new_id] : changed) { allowed[new_id].insert(other); crossed.insert(new_id); crossed_to[new_id] = other; }
           for (const PublishNode& n : m->snap.nodes) if (IsBelow(m->snap, n.id, id) || changed.count(n.id) || n.id == id) allowed[n.id].insert(other);
         } else {
+          person_moves(m, id, dest);
           Find(&m->snap, id)->parent = dest;
           allowed[id].insert(other);
           crossed.insert(id); crossed_to[id] = other;
@@ -1519,6 +1884,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         const std::string id = OneOf(spaces);
         trace.push_back(m->tag + " moves Space " + id + " to the other Profile");
         for (const PublishNode& n : m->snap.nodes) if (IsBelow(m->snap, n.id, id)) moved_meanwhile.insert(n.id);
+        person_moves(m, id, other);
         Find(&m->snap, id)->parent = other;
         put_in_profile(m, id, other);
         crossed.insert(id); crossed_to[id] = other;
@@ -1526,7 +1892,11 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         break;
       }
       case 18:  // the host's record is lost
-        if (m->noted) { m->record.clear(); trace.push_back(m->tag + " loses its record"); }
+        if (m->noted && !calm) {
+          for (const auto& [id, removal] : m->OpenMarkers()) forgotten.insert(id);
+          m->record.clear();
+          trace.push_back(m->tag + " loses its record");
+        }
         break;
       case 19: {  // a thing in the Trash is purged (by a phone)
         std::vector<std::string> trashed;
@@ -1563,9 +1933,10 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
           Find(&m->snap, id)->parent = dest;
           for (PublishNode& n : m->snap.nodes) {
             if (changed.count(n.id)) n.id = changed.at(n.id);
-            if (changed.count(n.parent)) n.parent = changed.at(n.parent);
+            if (changed.count(n.parent)) { n.parent = changed.at(n.parent); m->own_move[n.id] = n.parent; }
           }
         } else {
+          person_moves(m, id, dest);
           Find(&m->snap, id)->parent = dest;
         }
         break;
@@ -1623,11 +1994,61 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         break;
     }
   };
+  // The files of a computer, as they were at the end of each round (`damage`).
+  struct Files { PublishSnapshot snap; std::map<std::string, PublishSnapshot::Removal> removals; std::map<std::string, ProfileStamp> stamps; std::map<std::string, std::string> held; std::set<std::string> ended; std::string record; bool all_sent = false; };
+  std::map<std::string, std::vector<Files>> kept_files;
+  const auto harm = [&](Mac* m) {
+    if (!m->comebacks.empty() || !m->away.empty()) return;  // (not while its registry is lost, nor while a Profile is out of the library)
+    // (Nor again before a window has settled the last: an old record and then old preferences can make one consistent earlier time together, see below.)
+    if (!UnsettledProfiles(m->View(nullptr), Published::Parse(m->record), w.HubTree()).empty()) return;
+    std::vector<Files>& all = kept_files[m->tag];
+    const auto deletions_of = [&](const std::map<std::string, PublishSnapshot::Removal>& open) { for (const auto& [id, removal] : open) forgotten.insert(id); };
+    const Files old = all.empty() ? Files{m->snap, m->removals, m->stamps, m->held, m->ended, m->record} : all[all.size() - 1 - Pick(std::min<size_t>(all.size(), 12))];
+    size_t kind = Pick(6);
+    // (Everything of an earlier time together is a computer that was away since then. What it had not sent then is a change of its own, which nothing can tell from one made now: only copies with nothing unsent.)
+    if (kind == 5 && !old.all_sent) kind = 2;
+    // (An old record alone is known by what the preferences remember of a newer one. Those of a Profile that was sent for with no window could not take note of that yet: what was sent then is taken for not sent.)
+    const Published last = Published::Parse(m->record);
+    for (const std::string& profile : m->linked) if (kind == 1 && last.entries.count(profile) && m->stamps[profile].recorded != last.entries.at(profile).made_with) kind = 0;
+    const char* names[] = {"loses its record", "gets an old record", "gets old preferences", "loses removals.json", "loses its record and removals.json", "gets all its files of before"};
+    trace.push_back(m->tag + " " + names[kind] + (m->NoWindowAtAll() ? " with no window open" : ""));
+    deletions_of(m->OpenMarkers());
+    if (kind == 0 || kind == 4) m->record.clear();
+    if (kind == 1 || kind == 5) m->record = old.record;
+    if (kind == 3 || kind == 4) m->ended.clear();
+    if (kind == 5) m->ended = old.ended;
+    if (kind == 2 || kind == 5) {
+      const PublishSnapshot now = m->snap;
+      m->snap.nodes = old.snap.nodes;
+      for (bool more = true; more;) {
+        more = false;
+        for (PublishNode& n : m->snap.nodes) {
+          for (std::string* id : {&n.id, &n.parent}) if (const auto now_is = m->given.find(*id); now_is != m->given.end()) { *id = now_is->second; more = true; }
+        }
+      }
+      m->snap.removed_spaces = old.snap.removed_spaces;
+      m->snap.displaced = old.snap.displaced;
+      m->removals = old.removals;
+      m->stamps = old.stamps;
+      m->held = old.held;
+      m->marks_used.insert(m->linked.begin(), m->linked.end());  // (files are put back with the browser not running, and each run begins marks of its own)
+      // (An own move that was not sent and is in the old copy too is still one.)
+      std::erase_if(m->own_move, [&](const auto& move) { const PublishNode* n = Find(&m->snap, move.first); return !n || n->parent != move.second; });
+      deletions_of(m->OpenMarkers());
+      // What was only here, and never sent, is lost with the preferences.
+      const std::map<std::string, HubNode> hub_now = w.HubTree();
+      for (const PublishNode& n : m->snap.nodes) if (!told.count(n.id)) forgotten.insert(n.id);  // (made and deleted here since, and nobody was ever told of it)
+      for (const PublishNode& n : now.nodes) {
+        const bool elsewhere = Find(&a.snap, n.id) || Find(&b.snap, n.id) || Find(&c.snap, n.id);
+        if (!elsewhere && !hub_now.count(n.id)) ever.erase(n.id);
+      }
+    }
+  };
   int duplicate_marks = 0;
   // Events of a two-Profile run: the last Spaces of a Profile deleted (with the older note too), a deletion made twice by two computers with a restore in between, and a lost registry that shows the pages
   // of a missing folder in the first Space for a while (the pages are "displaced").
   const auto events = [&](Mac* m) {
-    if (!m->noted) return;
+    if (!m->noted || shut(m, "pa") || shut(m, "pb")) return;
     m->RememberProfiles();
     const std::string home = Pick(2) ? "pb" : "pa";
     switch (Pick(6)) {
@@ -1668,6 +2089,9 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         if (candidates.empty() || !Find(&m->snap, first)) break;
         const std::string folder_id = OneOf(candidates);
         trace.push_back(m->tag + " loses its registry for " + folder_id);
+        // (Deleted and purged elsewhere before the registry is back, it is taken for a folder the person put back, and a page of it for one the person moved out: they come back once.)
+        forgotten.insert(folder_id);
+        for (const PublishNode& n : m->snap.nodes) if (n.type == "pin" && n.parent == folder_id) forgotten.insert(FirstId(n.id));
         size_t at = 0;
         for (size_t i = 0; i < m->snap.nodes.size(); ++i) if (m->snap.nodes[i].id == folder_id) at = i;
         const PublishNode folder = m->snap.nodes[at];
@@ -1677,7 +2101,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         for (const std::string& pin : pins) m->snap.displaced.insert(pin);
         m->comebacks.push_back({1 + static_cast<int>(Pick(3)), [m, folder, at, pins, &purged_ids] {
           // (the registry is back: the folder returns where it was, unless what held it was removed meanwhile; the pages then stay where they are shown)
-          if (!Find(&m->snap, folder.id)) {
+          if (!Find(&m->snap, folder.id) && !m->removed_here.count(folder.id)) {  // (nor when it was made again from the Hub meanwhile, and deleted)
             if (Find(&m->snap, Strip(folder.parent))) m->snap.nodes.insert(m->snap.nodes.begin() + static_cast<long>(std::min(at, m->snap.nodes.size())), folder);
             else purged_ids.insert(folder.id);  // (what held it went meanwhile: the registry is not back for it, and nobody deleted it; it is the lost registry's)
           }
@@ -1692,10 +2116,109 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         break;
     }
   };
+  // `leaves`: now and then a Profile of a joined computer leaves the library and is added again some rounds later, with a page pinned meanwhile that this computer had shared as its open tab (a pin keeps the id
+  // of its tab). Either the Profile was signed in to another account by mistake (its rows are closed, or not yet), or the Hub's computer removed this one, which comes back as another device (the rows are
+  // forgotten, as a Hub of one's own does it, or stay, as in Crescent Cloud).
+  struct Away { int rounds = 0; bool removed = false; };
+  std::map<Mac*, Away> away;
+  const auto on_its_replica = [&](Mac* m, const std::function<void()>& what) {
+    if (m == &c) w.join.swap(b_replica);
+    what();
+    if (m == &c) w.join.swap(b_replica);
+  };
+  const auto quiet_network = [&] { w.up = true; w.fail_every = w.lose_acks = 0; w.block_posts = false; };
+  const auto leave = [&](Mac* m) {
+    if (away.count(m) || !m->comebacks.empty() || m->linked.empty()) return;
+    const std::string profile = two && Pick(2) ? "pb" : "pa";
+    std::string space;
+    for (const PublishNode& n : m->snap.nodes) if (n.type == "space" && n.parent == profile && space.empty()) space = n.id;
+    if (space.empty() || shut(m, profile)) return;
+    quiet_network();
+    // (With two Profiles both go: what is moved from one to the other elsewhere while only one is out of the library is here twice, the copy of the one that is out being this computer's own.)
+    const bool removed = two || Pick(3) == 0, rows_stay = Pick(2) == 0;
+    const std::string id = m->NewId("shared"), url = "https://" + id + ".example.com/";
+    bool left = false;
+    on_its_replica(m, [&] {
+      PublishNode tab = Pin(id, "today:" + space, url, "Shared " + id);
+      tab.type = "tab";
+      m->snap.nodes.push_back(tab);
+      m->snap.open_tabs = true; m->snap.device_name = m->tag; m->snap.device_platform = "macos";
+      watched(m, [&] { JoinedRound(&w, m, false); JoinedRound(&w, m, false); });
+      if (!Find(&m->snap, space)) return;  // (another computer deleted the Space meanwhile)
+      const std::string device = ReplicaDevice(&w);
+      if (removed) {
+        Json revoke = Json::MakeObject();
+        revoke.Set("device", device);
+        Check(Ok(w.Call("revoke", revoke)), "the Hub's computer removes " + m->tag);
+        if (!rows_stay) Check(w.Command(ForgetDeviceCommand(device, 0)), "and forgets its rows");
+        m->record.clear();
+        m->away = m->linked;
+        left = true;
+      } else {
+        const HubCall call = [&](const std::string& action, const std::string& args) { return w.join->CallText(action, args); };
+        call("sync", "{}");
+        if (!rows_stay) {
+          const TabsResult closed = CloseProfileTabs(m->record, profile, call);
+          Check(closed.error.empty(), "its rows are closed: " + closed.error);
+          m->record = closed.record;
+        }
+        if (Ok(w.join->UnlinkProfile(profile == "pa" ? "Default" : "Profile 1"))) {  // (not while something waits to be delivered)
+          m->record = ReleaseProfile(m->record, profile).record;
+          m->away = {profile};
+          left = true;
+        }
+      }
+    });
+    m->snap.open_tabs = false;
+    std::erase_if(m->snap.nodes, [&](const PublishNode& n) { return n.type == "tab"; });
+    if (Find(&m->snap, space)) m->snap.nodes.push_back(Pin(id, space, url, "Shared " + id));  // (the person pins it)
+    if (!left) return;
+    for (const std::string& one : m->away) { m->linked.erase(one); m->closed.erase(one); m->listed.erase(one); }
+    m->own_move.clear();
+    kept_files[m->tag].clear();
+    away[m] = {1 + static_cast<int>(Pick(4)), removed};
+    trace.push_back(m->tag + (removed ? " is removed from the library" : " leaves the library with " + profile) + (rows_stay ? ", its rows stay" : "") + ", and pins its shared tab " + id);
+  };
+  const auto come_back = [&](Mac* m) {
+    quiet_network();
+    on_its_replica(m, [&] {
+      if (away.at(m).removed) {
+        (m == &c ? third : w.join_device).Load(MemoryStore().Dump());
+        w.join = std::make_unique<DesktopReplica>(m == &c ? config : w.join_config);
+        w.Join();
+      }
+      Check(PullAll(&w), m->tag + " reads the library again");
+      for (const std::string& profile : m->away) Check(Ok(w.join->LinkProfile(profile == "pa" ? "Default" : "Profile 1", profile)), profile + " is linked again");
+      const std::string tree = w.join->CallText("tree", "{}");
+      const std::map<std::string, HubNode> hub = HubNodesOfAnswer(tree);
+      const RemovalEvidence evidence = RemovalEvidenceOfAnswer(tree);
+      const std::set<std::string> back = m->away;
+      m->away.clear();
+      m->linked.insert(back.begin(), back.end());
+      Touch(m);
+      for (const std::string& profile : back) m->record = LinkBaseline(m->record, profile, m->View(&hub), hub, nullptr, &evidence).record;
+      Acknowledge(m);
+    });
+    kept_files[m->tag].clear();
+    away.erase(m);
+    trace.push_back(m->tag + " is back in the library");
+  };
   for (int round = 0; round < rounds; ++round) {
+    if (leaves) {
+      for (Mac* m : {&b, &c}) {
+        if (away.count(m)) { if (--away.at(m).rounds <= 0) come_back(m); }
+        else if (Pick(9) == 0) leave(m);
+      }
+    }
     for (Mac* m : {&a, &b, &c}) {
       for (auto it = m->comebacks.begin(); it != m->comebacks.end();) {
         if (--it->first <= 0) { it->second(); it = m->comebacks.erase(it); } else ++it;
+      }
+    }
+    if (windows) {
+      for (Mac* m : {&a, &b, &c}) {
+        for (const std::string& id : m->linked) if (shut(m, id) && Pick(3) == 0) { m->closed.erase(id); m->listed.erase(id); trace.push_back(m->tag + " opens a window of " + id); }
+        if (Pick(2)) rename(m);
       }
     }
     pending.clear();
@@ -1706,36 +2229,77 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
     for (size_t k = Pick(3); k > 0; --k) edit(&c);
     if (two) for (Mac* m : {&a, &b, &c}) if (Pick(4) == 0) events(m);
     remember();
+    if (windows) {
+      for (Mac* m : {&a, &b, &c}) {
+        if (!m->noted || !m->comebacks.empty()) continue;  // (a build that follows the rule; not while its registry is lost)
+        for (const std::string& id : m->linked) {
+          if (shut(m, id) || Pick(4)) continue;
+          (Pick(4) ? m->closed : m->listed).insert(id);
+          trace.push_back(m->tag + " closes the last window of " + id + (m->listed.count(id) ? " (only listed)" : ""));
+        }
+      }
+    }
+    // (A deletion made before a window has settled what the lost files left open is one of those too.)
+    {
+      const std::map<std::string, HubNode> hub_now = w.HubTree();
+      for (Mac* m : {&a, &b, &c}) {
+        const std::set<std::string> open = UnsettledProfiles(m->View(nullptr), Published::Parse(m->record), hub_now);
+        for (const auto& [id, removal] : m->OpenMarkers()) if (open.count(removal.profile)) forgotten.insert(id);
+      }
+    }
     w.up = Pick(6) != 0;
     w.fail_every = Pick(6) == 0 ? 3 + static_cast<int>(Pick(5)) : 0;
     w.lose_acks = Pick(5) == 0 ? 2 + static_cast<int>(Pick(3)) : 0;
     w.block_posts = Pick(5) == 0;
+    if (calm) { w.fail_every = w.lose_acks = 0; w.block_posts = false; }
     const size_t order = Pick(4);
     trace.push_back("-- round " + std::to_string(round) + (w.up ? "" : " (Hub down)") + (w.block_posts ? " (B's sends wait)" : "") + (w.lose_acks ? " (acks lost)" : "") + (w.fail_every ? " (requests fail)" : "") + " order " + std::to_string(order));
-    if (order != 1) HubRound(&w, &a, false);
+    const auto rounded = [&](Mac* m, const Counts& counts) { all_sent[m->tag] = (w.up || m == &a) && !m->NoWindowAtAll() && counts.ops + counts.actions == 0; };
+    all_sent.clear();
+    if (order != 1) watched(&a, [&] { rounded(&a, HubRound(&w, &a, false)); });
     const bool rollback = w.block_posts && order && Pick(3) == 0;
     Json prior;
     if (rollback) prior = w.join_device.Dump();
-    if (order != 0) JoinedRound(&w, &b, false);
+    if (order != 0) watched(&b, [&] { rounded(&b, JoinedRound(&w, &b, false)); });
     if (rollback) {  // B's store is rolled back: its queued commands are lost, its record still says they were sent
       w.join_device.Load(prior);
       w.Restart();
       trace.push_back("B rolls store back");
     }
-    if (Pick(4)) third_round();
-    if (order == 2) HubRound(&w, &a, false);
+    if (Pick(4)) watched(&c, [&] { third_round(); });
+    if (order == 2) watched(&a, [&] { rounded(&a, HubRound(&w, &a, false)); });
     if (Pick(8) == 0) { w.Restart(); trace.push_back("B restarts"); }
     remember();
+    if (damage) {
+      for (Mac* m : {&a, &b, &c}) {
+        if (Pick(9) == 0) harm(m);
+        Touch(m);
+        kept_files[m->tag].push_back({m->snap, m->removals, m->stamps, m->held, m->ended, m->record, all_sent[m->tag]});
+      }
+    }
   }
   w.up = true;
   w.fail_every = 0;
   w.lose_acks = 0;
   w.block_posts = false;
-  int quiet = 0;
-  for (int j = 0; j < 40 && quiet < 3; ++j) {
-    const Counts x = HubRound(&w, &a, false), y = JoinedRound(&w, &b, false), z = third_round();
-    quiet = (x.actions + x.ops + y.actions + y.ops + z.actions + z.ops == 0) ? quiet + 1 : 0;
+  for (Mac* m : {&b, &c}) if (away.count(m)) come_back(m);
+  for (Mac* m : {&a, &b, &c}) {
+    m->closed.clear();
+    m->listed.clear();
+    for (auto& [rounds_left, comes_back] : m->comebacks) comes_back();  // (a lost registry comes back, also when the history ends before it would have)
+    m->comebacks.clear();
   }
+  int quiet = 0;
+  bool owes = false;
+  for (int j = 0; j < 40 && quiet < 3; ++j) {
+    Counts x, y, z;
+    watched(&a, [&] { x = HubRound(&w, &a, false); });
+    watched(&b, [&] { y = JoinedRound(&w, &b, false); });
+    watched(&c, [&] { z = third_round(); });
+    quiet = (x.actions + x.ops + y.actions + y.ops + z.actions + z.ops == 0) ? quiet + 1 : 0;
+    owes = x.owes || y.owes || z.owes;
+  }
+  if (!old_computer) Check(!owes, "with nothing left to send or apply no computer asks for another round (each would be a pull at once, for ever)");
   // With an old computer in the run the three do not always settle: an old computer applies an unmarked trash as it always did, and a computer that follows the rule keeps what it has unsent, as before. What
   // is asserted then is the safety: nothing undeleted is lost (it is on the Hub or on a computer), and nothing the person deleted comes back without a reason (7.11).
   if (!old_computer) {
@@ -1774,6 +2338,8 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
     }
   }
   Check(hub.count("sp-a") && hub.at("sp-a").parent == "sp" && hub.count("sp-b") && hub.at("sp-b").parent == "sp", "the split stayed together");
+  std::set<std::string> given_another;  // (a thing whose id could not be used any more is looked at under its new one)
+  for (const auto& [fresh, old] : g_reissued) given_another.insert(old);
   size_t lost = 0, back = 0, unnamed = 0;
   for (const std::string& id : ever) {
     if (id == "pa" || id == "pb") continue;
@@ -1788,7 +2354,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
         at = hub.at(at).parent;
       }
     }
-    if (!is_live && !rescued_folder && !wiped && !purged_ids.count(id) && !g_removed_by_person.count(id) && !g_empty_folders_removed.count(id) && !((old_computer || two) && in_a_browser.count(id)) && !(old_computer && two && !hub.count(id))) { ++lost; Check(false, id + " is gone from the Hub and nobody deleted it (" + (hub.count(id) ? hub.at(id).type + " under " + hub.at(id).parent + " pos " + hub.at(id).pos : std::string("not on the Hub")) + ")"); }
+    if (!is_live && !rescued_folder && !wiped && !given_another.count(id) && !purged_ids.count(id) && !g_removed_by_person.count(id) && !g_empty_folders_removed.count(id) && !(g_empty_folders_gone.count(id) && !told.count(id)) && !((old_computer || two) && in_a_browser.count(id)) && !(old_computer && two && !hub.count(id))) { ++lost; Check(false, id + " is gone from the Hub and nobody deleted it (" + (hub.count(id) ? hub.at(id).type + " under " + hub.at(id).parent + " pos " + hub.at(id).pos : std::string("not on the Hub")) + ")"); }
     if (!is_live || !g_removed_by_person.count(id)) continue;
     ++back;
     bool different = false;
@@ -1798,7 +2364,10 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       for (const auto& [tag, members] : by_device) had += members.count(id);
       if (had && had < by_device.size()) different = true;
     }
-    const bool queued = overlap[id].count(hub.at(id).parent) != 0;
+    std::vector<std::string> names = {id};  // (what was given a new id is the thing it was)
+    while (g_reissued.count(names.back())) names.push_back(g_reissued.at(names.back()));
+    const auto noted_in = [&](const std::set<std::string>& ids) { return std::any_of(names.begin(), names.end(), [&](const std::string& name) { return ids.count(name) > 0; }); };
+    const bool queued = std::any_of(names.begin(), names.end(), [&](const std::string& name) { return overlap[name].count(hub.at(id).parent) > 0; });
     bool below_crossed = false, space_kept = false, rescued_above = false;
     for (std::string at = id; hub.count(at) && !below_crossed; at = Strip(hub.at(at).parent)) {
       below_crossed = crossed.count(at) > 0;
@@ -1806,12 +2375,12 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       rescued_above = rescued_above || g_rescued.count(at) > 0 || orphan_while_deleted.count(at) > 0;  // (what is in a thing that was moved out of a deleted container went with it)
     }
     const bool in_a_home = hub.count(hub.at(id).parent) && (hub.at(id).parent.rfind("home-", 0) == 0 || hub.at(id).parent.rfind("rescued-home-", 0) == 0);  // (what ends in a Profile's Home was an orphan, or sent there)
-    const char* why = queued ? "queued" : late_added.count(id) ? "late addition" : id.rfind("home-", 0) == 0 || id.rfind("rescued-home-", 0) == 0 ? "a Home made for what was left" : in_a_home ? "sent at the Home" : below_crossed ? "moved to another Profile" : space_kept ? "last Space kept" : moved_meanwhile.count(id) ? "moved meanwhile" : rescued_above || orphan_while_deleted.count(id) || g_rescued.count(id) ? "rescue queued" : different ? "different" : old_computer ? "old computer" : "unnamed";
+    const char* why = queued ? "queued" : noted_in(forgotten) ? "a deletion that was not sent when the files were lost" : noted_in(late_added) ? "late addition" : id.rfind("home-", 0) == 0 || id.rfind("rescued-home-", 0) == 0 ? "a Home made for what was left" : in_a_home ? "sent at the Home" : below_crossed ? "moved to another Profile" : space_kept ? "last Space kept" : noted_in(moved_meanwhile) ? "moved meanwhile" : rescued_above || orphan_while_deleted.count(id) || g_rescued.count(id) ? "rescue queued" : different ? "different" : old_computer ? "old computer" : "unnamed";
     if (std::getenv("CRESCENT_TWO_DESKTOP_BACK")) std::fprintf(stderr, "BACK %llu %s under %s: %s\n", static_cast<unsigned long long>(seed), id.c_str(), hub.at(id).parent.c_str(), why);
     if (std::string(why) == "unnamed") { ++unnamed; Check(false, id + " is a deleted thing that is live, and no reason can be named for it (parent " + hub.at(id).parent + ")"); }
   }
   for (const Mac* m : {&a, &b, &c}) {
-    for (const auto& [id, marker] : m->removals) {
+    for (const auto& [id, marker] : m->OpenMarkers()) {
       if (!m->noted || old_computer) continue;
       const auto on_hub = hub.find(id);
       const Published rec = Published::Parse(m->record);
@@ -1860,8 +2429,398 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
     dump(&b, w.join->CallText("tree", "{}"));
     dump(&c, b_replica->CallText("tree", "{}"));
   }
-  if (g_failures && tracing) for (const std::string& line : trace) std::fprintf(stderr, "%s\n", line.c_str());
+  if (g_failures && tracing) for (const std::string& line : trace.lines) std::fprintf(stderr, "%s\n", line.c_str());
   if (g_failures) std::fprintf(stderr, "(%s: %zu lost, %zu back, %zu unnamed, %zu ids, %zu deleted)\n", g_scenario.c_str(), lost, back, unnamed, ever.size(), g_removed_by_person.size());
+}
+
+// ---- A computer that has lost or old knowledge must not act as if it knew (docs/plans/all-profiles-sync.md, section 10) ----
+struct Pair {  // `here` is the computer the scenario is about, `other` the one that does things meanwhile
+  std::unique_ptr<Scene> scene;
+  Mac *here, *other;
+  bool on_hub;
+  Pair(const std::string& what, bool on_hub_, bool two = false) : on_hub(on_hub_) {
+    g_scenario = what + (on_hub ? ", on the Hub's computer" : ", on the joined computer");
+    scene = RemovalScene(true, two);
+    here = on_hub ? &scene->hub_mac : &scene->joined;
+    other = on_hub ? &scene->joined : &scene->hub_mac;
+  }
+  World& w() { return scene->w; }
+  Counts Round(Mac* m) { return m == &scene->hub_mac ? HubRound(&scene->w, m, false) : JoinedRound(&scene->w, m, false); }
+  // The other computer's own command, of the device that it is.
+  bool Command(Mac* m, Json command) {
+    if (m == &scene->hub_mac) return scene->w.Command(std::move(command));
+    PullAll(&scene->w);
+    Json args = Json::MakeObject();
+    args.Set("command", std::move(command));
+    const bool ok = Ok(ParseJson(scene->w.join->CallText("command", CanonicalJson(args))));
+    return Ok(ParseJson(scene->w.join->CallText("sync", "{}"))) && ok;
+  }
+  std::string ParentOnHub(const std::string& id) {
+    const std::map<std::string, HubNode> hub = scene->w.HubTree();
+    return hub.count(id) ? hub.at(id).parent : "nowhere";
+  }
+};
+size_t CopiesOf(const Mac& m, const std::string& id) { return static_cast<size_t>(std::count_if(m.snap.nodes.begin(), m.snap.nodes.end(), [&](const PublishNode& n) { return n.id == id; })); }
+
+// A Space went to another Profile elsewhere. Here its old Profile has no window, the record is lost, and the other Profile has a window: the Space is not made there a second time.
+void ASpaceMovedOutOfAClosedProfile(bool on_hub) {
+  Pair p("a Space moved to another Profile, its old one closed here and the record lost", on_hub, /*two=*/true);
+  Find(&p.other->snap, "pa_s2")->parent = "pb";
+  p.Round(p.other);
+  p.here->closed = {"pa"};
+  p.here->record.clear();
+  for (int i = 0; i < 3; ++i) p.Round(p.here);
+  Check(CopiesOf(*p.here, "pa_s2") == 1 && CopiesOf(*p.here, "pa_w") == 1, "the Space and its page are here once");
+  Check(p.ParentOnHub("pa_s2") == "pb", "and the Hub has the Space where the person put it");
+  p.here->closed.clear();
+  Settle(p.scene.get(), "a window opens");
+  Check(CopiesOf(*p.here, "pa_s2") == 1 && p.ParentOnHub("pa_s2") == "pb" && p.w().refused == 0, "nor does a window move it back");
+}
+
+enum class Gone { kMarked, kUnmarked, kPurged, kClosed };
+// `m` takes pa_x away, in one of the ways a thing goes: deleted with a mark, trashed with none (v0.1.5 and a phone), purged after that, or unpinned and then closed.
+void TakeAway(Pair* p, Mac* m, Gone how) {
+  if (how == Gone::kClosed) {
+    Json hold = MoveOp("pa_x", "today:pa_s1", "m");
+    hold.Set("hold", true);
+    Check(p->Command(m, PhoneCommand({hold})), "it is unpinned elsewhere");
+    Json close = Json::MakeObject();
+    close.Set("op", "tab.close");
+    close.Set("id", "pa_x");
+    Check(p->Command(m, PhoneCommand({close})), "and closed there");
+    m->snap.nodes.erase(std::remove_if(m->snap.nodes.begin(), m->snap.nodes.end(), [](const PublishNode& n) { return n.id == "pa_x"; }), m->snap.nodes.end());
+    p->Round(m);
+    return;
+  }
+  if (how == Gone::kMarked) RemoveFrom(m, {"pa_x"});
+  else Check(p->w().Command(PhoneCommand({TrashOp("pa_x")})), "it is trashed");
+  p->Round(m);
+  if (how != Gone::kPurged) return;
+  Json purge = Json::MakeObject();
+  purge.Set("op", "node.purge");
+  purge.Set("id", "pa_x");
+  Check(p->w().Command(PhoneCommand({purge})), "it is purged");
+  p->Round(m);
+}
+std::string Named(Gone how) { return how == Gone::kMarked ? "deleted" : how == Gone::kUnmarked ? "trashed with no mark" : how == Gone::kPurged ? "purged" : "unpinned and closed"; }
+// Nothing of a page that went elsewhere is on the Hub or on a computer, under any id.
+void StaysAway(Pair* p, const std::string& what) {
+  size_t copies = 0;
+  for (const auto& [id, n] : p->w().HubTree()) copies += n.type == "pin" && n.content.find("https://example.com/x") != std::string::npos && LiveOnHub(&p->w(), id);
+  for (const Mac* m : {p->here, p->other}) for (const PublishNode& n : m->snap.nodes) copies += n.type == "pin" && n.url == "https://example.com/x";
+  Check(copies == 0, what + ": the page does not come back (" + std::to_string(copies) + " copies)");
+}
+
+// A page went elsewhere while its Profile has no window here, and the record is lost (or not): it does not come back, and what this computer sends comes to an end.
+void AThingGoneWhileClosed(bool on_hub, Gone how, bool record_lost) {
+  Pair p("a page " + Named(how) + " while its Profile has no window here" + (record_lost ? ", the record lost" : ""), on_hub);
+  p.here->closed = {"pa"};
+  TakeAway(&p, p.other, how);
+  if (record_lost) p.here->record.clear();
+  for (int i = 0; i < 3; ++i) p.Round(p.here);
+  Check(!LiveOnHub(&p.w(), "pa_x"), "it is not sent again with no window");
+  Check(p.Round(p.here).ops == 0 && p.w().refused == 0, "and there is an end to what is sent");
+  p.here->closed.clear();
+  Settle(p.scene.get(), "a window opens");
+  StaysAway(&p, "a window opens");
+  Check(LiveOnHub(&p.w(), "pa_p1") && Find(&p.here->snap, "pa_p1"), "the rest is as it was");
+}
+
+// A page that this computer shares as an open tab is pinned (Cmd+D), and the Profile's last window is closed at once, before anything is sent.
+void AnOpenTabPinnedBeforeTheWindowCloses(bool on_hub, bool rows_closed) {
+  Pair p(std::string("a shared tab is pinned and the window closed") + (rows_closed ? ", with this computer's rows closed" : ""), on_hub);
+  for (Mac* m : {p.here, p.other}) { m->snap.open_tabs = true; m->snap.device_name = m->tag; m->snap.device_platform = "macos"; }
+  for (const std::string name : {"t", "u"}) {
+    PublishNode tab = Pin("pa_" + name, "today:pa_s1", "https://example.com/" + name, name);
+    tab.type = "tab";
+    p.here->snap.nodes.push_back(tab);
+  }
+  Settle(p.scene.get(), "the tabs are shared");
+  Check(p.ParentOnHub("pa_t") == "today:pa_s1", "it is on the Hub as this computer's open tab");
+  p.here->snap.nodes.erase(std::remove_if(p.here->snap.nodes.begin(), p.here->snap.nodes.end(), [](const PublishNode& n) { return n.type == "tab"; }), p.here->snap.nodes.end());
+  p.here->snap.nodes.push_back(Pin("pa_t", "pa_s1", "https://example.com/t", "T"));
+  p.here->closed = {"pa"};
+  if (rows_closed) p.here->snap.no_open_tabs = {"pa"};  // (its last window was closed, and with it its open tabs)
+  p.Round(p.here);
+  const std::map<std::string, HubNode> hub = p.w().HubTree();
+  Check(hub.count("pa_t") && hub.at("pa_t").type == "pin" && hub.at("pa_t").parent == "pa_s1" && hub.at("pa_t").held_device.empty(), "it is a pin on the Hub at once, with no window (it is under " + p.ParentOnHub("pa_t") + ")");
+  p.Round(p.here);
+  Check(p.ParentOnHub("pa_t") == "pa_s1" && p.w().refused == 0, "and stays one");
+  Check(p.Round(p.here).ops == 0, "and nothing more is sent");
+  p.Round(p.other);
+  Check(Find(&p.other->snap, "pa_t") && Find(&p.other->snap, "pa_t")->type == "pin", "the other computer has the pin");
+}
+
+// The files of a computer are lost or put back from yesterday, after a day in which both computers changed things. Everything ends as the day left it.
+enum class Harm { kRecordLost, kRecordOld, kPreferencesOld, kBothOld };
+void FilesOfYesterday(bool on_hub, Harm harm, bool closed) {
+  const std::string names[] = {"the record lost", "the record of yesterday", "the preferences of yesterday", "all files of yesterday"};
+  Pair p(names[static_cast<int>(harm)] + (closed ? ", with no window" : ", with a window"), on_hub);
+  Mac& here = *p.here;
+  Mac& other = *p.other;
+  // (Yesterday was a day with a change too.)
+  Find(&here.snap, "pa_f")->name = "F of yesterday";
+  Settle(p.scene.get(), "yesterday");
+  const std::vector<PublishNode> nodes = here.snap.nodes;
+  const std::map<std::string, ProfileStamp> stamps = here.stamps;
+  const std::map<std::string, std::string> held = here.held;
+  const std::string record = here.record;
+  // The day: each computer renames, moves, adds and deletes, and all of it reaches everybody.
+  Find(&here.snap, "pa_x")->title = "X of today";
+  Find(&here.snap, "pa_w")->parent = "pa_s1";
+  here.snap.nodes.push_back(Group("pa_s3", "space", "pa", "New today"));
+  here.snap.nodes.push_back(Pin("pa_n", "pa_s3", "https://example.com/n", "N"));
+  Settle(p.scene.get(), "the morning");
+  Find(&other.snap, "pa_s2")->name = "Reading of today";
+  Find(&other.snap, "pa_p1")->parent = "pa_s2";
+  RemoveFrom(&other, {"pa_p2"});
+  Settle(p.scene.get(), "the afternoon");
+  if (harm == Harm::kRecordLost) here.record.clear();
+  if (harm == Harm::kRecordOld || harm == Harm::kBothOld) here.record = record;
+  if (harm == Harm::kPreferencesOld || harm == Harm::kBothOld) { here.snap.nodes = nodes; here.stamps = stamps; here.held = held; }
+  if (closed) here.closed = {"pa"};
+  const auto as_the_day_left_it = [&](const std::string& when) {
+    const std::map<std::string, HubNode> hub = p.w().HubTree();
+    const auto text = [&](const std::string& id) { return hub.at(id).type == "pin" ? S(ParseJson(hub.at(id).content), "title") : S(ParseJson(hub.at(id).meta), "name"); };
+    Check(text("pa_x") == "X of today" && text("pa_s2") == "Reading of today", when + ": the names of today stand on the Hub (" + text("pa_x") + ", " + text("pa_s2") + ")");
+    Check(hub.at("pa_w").parent == "pa_s1" && hub.at("pa_p1").parent == "pa_s2" && hub.at("pa_n").parent == "pa_s3", when + ": the places of today stand (" + hub.at("pa_w").parent + ", " + hub.at("pa_p1").parent + ", " + hub.at("pa_n").parent + ")");
+    Check(!LiveOnHub(&p.w(), "pa_p2") && LiveOnHub(&p.w(), "pa_n") && LiveOnHub(&p.w(), "pa_s3"), when + ": what was deleted is gone, and what was made is there");
+  };
+  for (int i = 0; i < 3; ++i) p.Round(&here);
+  as_the_day_left_it("at once");
+  if (closed) {
+    Check(p.Round(&here).ops == 0, "nothing is sent for it");
+    here.closed.clear();
+  }
+  Settle(p.scene.get(), "a window opens");
+  as_the_day_left_it("with a window");
+  Shows(p.scene.get(), {"pa_x", "pa_w", "pa_p1", "pa_n", "pa_s3"}, {"pa_p2"}, "in the end");
+  // And an ordinary change goes at once again.
+  Find(&here.snap, "pa_x")->title = "X of tomorrow";
+  here.closed = {"pa"};
+  p.Round(&here);
+  Check(S(ParseJson(p.w().HubTree().at("pa_x").content), "title") == "X of tomorrow", "a change made after that is sent at once, with no window");
+}
+
+// removals.json is lost: the marker of a deletion that was carried out is still in the preferences of a Profile with no window. The page was put back elsewhere since, and stays.
+void AnOldMarkerAfterItsLedgerIsLost(bool on_hub, bool record_lost, bool closed) {
+  Pair p(std::string("removals.json lost, a page put back elsewhere") + (record_lost ? ", the record lost too" : "") + (closed ? ", with no window" : ", with a window"), on_hub);
+  RemoveFrom(p.here, {"pa_x"});
+  p.here->closed = {"pa"};
+  p.Round(p.here);
+  p.Round(p.here);
+  Check(!LiveOnHub(&p.w(), "pa_x") && p.here->OpenMarkers().empty() && p.here->removals.count("pa_x"), "it is deleted, and the marker has ended");
+  p.Round(p.other);
+  Check(p.w().Command(PhoneCommand({MoveOp("pa_x", "pa_s1", PosIn(&p.w(), "pa_s1", false))})), "it is put back elsewhere");
+  p.Round(p.other);
+  p.Round(p.here);
+  p.here->ended.clear();
+  if (record_lost) p.here->record.clear();
+  if (!closed) p.here->closed.clear();
+  for (int i = 0; i < 3; ++i) p.Round(p.here);
+  Check(LiveOnHub(&p.w(), "pa_x"), "it is not deleted again");
+  p.here->closed.clear();
+  Settle(p.scene.get(), "a window opens");
+  Shows(p.scene.get(), {"pa_x"}, {}, "it is everywhere");
+  RemoveFrom(p.here, {"pa_x"});
+  Settle(p.scene.get(), "deleted here again");
+  Shows(p.scene.get(), {}, {"pa_x"}, "a new deletion counts");
+}
+
+// The link of a Profile is ended (a mistaken sign-in, Stop syncing), a page of it goes elsewhere meanwhile, and the Profile is added again.
+void AddedAgainAfterAPageWent(Gone how) {
+  Pair p("a page " + Named(how) + " while the link was ended, and the Profile added again", /*on_hub=*/false);
+  Mac& here = *p.here;
+  const ReleaseResult released = ReleaseProfile(here.record, "pa");
+  Check(released.error.empty(), "the link is ended");
+  here.record = released.record;
+  here.linked.clear();
+  here.snap.nodes.push_back(Pin("pa_new", "pa_s1", "https://example.com/new", "New here"));
+  TakeAway(&p, p.other, how);
+  PullAll(&p.w());
+  const std::string tree = p.w().join->CallText("tree", "{}");
+  const std::map<std::string, HubNode> hub = HubNodesOfAnswer(tree);
+  here.linked = {"pa"};
+  const RemovalEvidence evidence = RemovalEvidenceOfAnswer(tree);
+  const LinkResult linked = LinkBaseline(here.record, "pa", here.View(&hub), hub, nullptr, &evidence);
+  Check(linked.error.empty(), "the Profile is added again");
+  here.record = linked.record;
+  Settle(p.scene.get(), "added again");
+  StaysAway(&p, "added again");
+  Shows(p.scene.get(), {"pa_new", "pa_p1", "pa_w"}, {}, "what was made here meanwhile goes to the Hub, and the rest is as it was");
+}
+
+// A page is open here and shared as this computer's open tab; its Profile leaves the library, by a sign-in to another account that was a mistake (its rows are closed: ReleaseTask, or not yet), or because
+// the Hub's computer removed this one, which joins again as a new device (a Hub of one's own forgets the rows of a removed computer; Crescent Cloud leaves them, and nobody else may write them).
+// Meanwhile the person pins the page, and a pin keeps its tab's id. Added again, it is a pin here and on the other computer: that the row ended, or is somebody's, says nothing of the pin.
+enum class Left { kSignedInElsewhere, kRowsStillThere, kRemovedAndForgotten, kRemovedRowsStay };
+void ASharedTabPinnedWhileTheLinkWasEnded(Left how) {
+  const char* names[] = {"signed in to another account by mistake", "the same, with its rows still there", "removed from the Hub, and back", "removed from Crescent Cloud, and back"};
+  Pair p(std::string("a shared tab is pinned while its Profile is out of the library: ") + names[static_cast<int>(how)], /*on_hub=*/false);
+  Mac& here = *p.here;
+  World& w = p.w();
+  here.snap.open_tabs = true; here.snap.device_name = "b"; here.snap.device_platform = "macos";
+  for (const std::string name : {"t", "u"}) {
+    PublishNode tab = Pin("pa_" + name, "today:pa_s1", "https://example.com/" + name, name);
+    tab.type = "tab";
+    here.snap.nodes.push_back(tab);
+  }
+  Settle(p.scene.get(), "the tabs are shared");
+  Check(p.ParentOnHub("pa_t") == "today:pa_s1" && p.ParentOnHub("pa_u") == "today:pa_s1", "they are on the Hub as this computer's open tabs");
+  const HubCall call = [&w](const std::string& action, const std::string& args) { return w.join->CallText(action, args); };
+  MemoryStore new_store;
+  if (how == Left::kSignedInElsewhere || how == Left::kRowsStillThere) {
+    if (how == Left::kSignedInElsewhere) {
+      const TabsResult closed = CloseProfileTabs(here.record, "pa", call);
+      Check(closed.error.empty() && closed.closed == 2, "its rows are closed");
+      here.record = closed.record;
+    }
+    here.record = ReleaseProfile(here.record, "pa").record;
+  } else {
+    const std::string old_device = ReplicaDevice(&w);
+    Json revoke = Json::MakeObject();
+    revoke.Set("device", old_device);
+    Check(Ok(w.Call("revoke", revoke)), "the Hub's computer removes this one");
+    if (how == Left::kRemovedAndForgotten) Check(w.Command(ForgetDeviceCommand(old_device, 0)), "and forgets its rows");
+    here.record.clear();
+  }
+  here.linked.clear();
+  // The person pins one of the pages; the other stays an open tab.
+  here.snap.nodes.erase(std::remove_if(here.snap.nodes.begin(), here.snap.nodes.end(), [](const PublishNode& n) { return n.id == "pa_t"; }), here.snap.nodes.end());
+  here.snap.nodes.push_back(Pin("pa_t", "pa_s1", "https://example.com/t", "T"));
+  if (how == Left::kRemovedAndForgotten || how == Left::kRemovedRowsStay) {
+    w.join_config.store = new_store.table();
+    w.join = std::make_unique<DesktopReplica>(w.join_config);
+    w.Join();
+    Check(Ok(w.join->LinkProfile("Default", "pa")), "it is back as another device, with its Profile linked again");
+  }
+  PullAll(&w);
+  const std::string tree = w.join->CallText("tree", "{}");
+  const std::map<std::string, HubNode> hub = HubNodesOfAnswer(tree);
+  here.linked = {"pa"};
+  const RemovalEvidence evidence = RemovalEvidenceOfAnswer(tree);
+  const LinkResult linked = LinkBaseline(here.record, "pa", here.View(&hub), hub, nullptr, &evidence);
+  Check(linked.error.empty(), "the Profile is added again");
+  here.record = linked.record;
+  Settle(p.scene.get(), "added again");
+  const auto pins = [](const std::vector<PublishNode>& nodes) { return std::count_if(nodes.begin(), nodes.end(), [](const PublishNode& n) { return n.type == "pin" && n.url == "https://example.com/t" && n.parent == "pa_s1"; }); };
+  Check(pins(here.snap.nodes) == 1, "the page is still a pin here, once");
+  size_t on_hub = 0;
+  for (const auto& [id, n] : w.HubTree()) on_hub += n.type == "pin" && n.parent == "pa_s1" && n.content.find("https://example.com/t\"") != std::string::npos;
+  Check(on_hub == 1, "and a pin on the Hub, once (" + std::to_string(on_hub) + ")");
+  Check(pins(p.other->snap.nodes) == 1, "and on the other computer");
+  Check(LiveOnHub(&w, "pa_x") && LiveOnHub(&w, "pa_p1") && w.refused == 0, "the rest is as it was, and nothing was refused");
+  if (how == Left::kSignedInElsewhere || how == Left::kRowsStillThere) Check(p.ParentOnHub("pa_u") == "today:pa_s1", "the page that is only open is this computer's open tab again");
+  Check(p.Round(&here).ops == 0, "and there is an end to what is sent");
+}
+
+// The record of this computer lost its entry for a page, which is deleted elsewhere (with no mark: v0.1.5, a phone). What it does not know stays deleted, and goes from here.
+void AnUnknownThingInTheTrash(bool on_hub) {
+  Pair p("a page the record has nothing of is in the Trash", on_hub);
+  Published record = Published::Parse(p.here->record);
+  record.entries.erase("pa_x");
+  p.here->record = record.Serialize();
+  Check(p.Command(p.other, PhoneCommand({TrashOp("pa_x")})), "it is deleted elsewhere");
+  for (int i = 0; i < 3; ++i) p.Round(p.here);
+  Check(!LiveOnHub(&p.w(), "pa_x"), "it is not brought out of the Trash");
+  Settle(p.scene.get(), "settled");
+  Check(!LiveOnHub(&p.w(), "pa_x") && !Find(&p.here->snap, "pa_x") && !Find(&p.other->snap, "pa_x"), "it is gone from both computers");
+  Check(LiveOnHub(&p.w(), "pa_p1") && Find(&p.here->snap, "pa_w") && p.w().refused == 0, "and the rest is as it was");
+}
+
+// The other side of it: a pin that another computer unpinned while the link was ended is no pin here either, also while that computer still has the page open.
+void APinOpenElsewhereWhenAddedAgain() {
+  Pair p("a pin was unpinned elsewhere, where the page is still open, and the Profile is added again", /*on_hub=*/false);
+  Mac& here = *p.here;
+  for (Mac* m : {p.here, p.other}) { m->snap.open_tabs = true; m->snap.device_name = m->tag; m->snap.device_platform = "macos"; }
+  Settle(p.scene.get(), "both share");
+  here.record = ReleaseProfile(here.record, "pa").record;
+  here.linked.clear();
+  PublishNode* pin = Find(&p.other->snap, "pa_x");
+  pin->type = "tab";
+  pin->parent = "today:pa_s1";
+  p.Round(p.other);
+  Check(p.ParentOnHub("pa_x") == "today:pa_s1", "it is the other computer's open tab");
+  PullAll(&p.w());
+  const std::string tree = p.w().join->CallText("tree", "{}");
+  const std::map<std::string, HubNode> hub = HubNodesOfAnswer(tree);
+  here.linked = {"pa"};
+  const RemovalEvidence evidence = RemovalEvidenceOfAnswer(tree);
+  here.record = LinkBaseline(here.record, "pa", here.View(&hub), hub, nullptr, &evidence).record;
+  Settle(p.scene.get(), "added again");
+  StaysAway(&p, "added again");
+  Check(p.ParentOnHub("pa_x") == "today:pa_s1" && p.w().refused == 0, "the other computer's open tab is as it was");
+}
+
+// A page is unpinned and closed on a computer that is removed from the library after that (a new one took its place). Here its Profile had no window all the while: the page goes all the same.
+void APinUnpinnedByAComputerThatIsGone() {
+  Pair p("a page unpinned and closed on a computer that was removed after that", /*on_hub=*/true);
+  p.here->closed = {"pa"};
+  TakeAway(&p, p.other, Gone::kClosed);
+  p.Round(p.here);
+  Json revoke = Json::MakeObject();
+  revoke.Set("device", ReplicaDevice(&p.w()));
+  Check(Ok(p.w().Call("revoke", revoke)), "that computer is removed");
+  for (int i = 0; i < 3; ++i) p.Round(p.here);
+  Check(!LiveOnHub(&p.w(), "pa_x"), "it is not sent again with no window");
+  p.here->closed.clear();
+  for (int i = 0; i < 4; ++i) p.Round(p.here);
+  Check(!LiveOnHub(&p.w(), "pa_x") && !Find(&p.here->snap, "pa_x") && p.w().refused == 0, "nor with one, and it is gone here");
+  Check(LiveOnHub(&p.w(), "pa_p1") && Find(&p.here->snap, "pa_w"), "the rest is as it was");
+}
+
+// A Space is deleted elsewhere. Here a page is open in it, shared as this computer's open tab, and something was just pinned in it: the pin goes to a live Space, the row waits with the Space, and nothing is refused.
+void AnOpenTabInADeletedSpace(bool on_hub, bool was_shared) {
+  Pair p(std::string("a page is open in a Space that is deleted elsewhere") + (was_shared ? ", and was shared before" : ""), on_hub);
+  p.here->snap.open_tabs = true; p.here->snap.device_name = p.here->tag; p.here->snap.device_platform = "macos";
+  PublishNode tab = Pin("pa_t", "today:pa_s2", "https://example.com/t", "T");
+  tab.type = "tab";
+  if (was_shared) p.here->snap.nodes.push_back(tab);
+  Settle(p.scene.get(), "both share");
+  RemoveFrom(p.other, {"pa_s2"});
+  p.Round(p.other);
+  if (!was_shared) p.here->snap.nodes.push_back(tab);
+  p.here->snap.nodes.push_back(Pin("pa_n", "pa_s2", "https://example.com/n", "N"));
+  p.Round(p.here);
+  Check(LiveOnHub(&p.w(), "pa_n") && p.w().refused == 0, "the new pin is on the Hub at once, and nothing was refused (" + std::to_string(p.w().refused) + ")");
+  Settle(p.scene.get(), "settled");
+  Check(LiveOnHub(&p.w(), "pa_n") && !LiveOnHub(&p.w(), "pa_s2") && !Find(&p.here->snap, "pa_s2") && p.w().refused == 0, "in the end the Space is gone, the pin is there");
+}
+
+void LostOrOldKnowledge() {
+  for (const bool on_hub : {false, true}) for (const bool was_shared : {false, true}) AnOpenTabInADeletedSpace(on_hub, was_shared);
+  APinOpenElsewhereWhenAddedAgain();
+  APinUnpinnedByAComputerThatIsGone();
+  for (const Left how : {Left::kSignedInElsewhere, Left::kRowsStillThere, Left::kRemovedAndForgotten, Left::kRemovedRowsStay}) ASharedTabPinnedWhileTheLinkWasEnded(how);
+  for (const bool on_hub : {false, true}) {
+    AnUnknownThingInTheTrash(on_hub);
+    ASpaceMovedOutOfAClosedProfile(on_hub);
+    for (const Gone how : {Gone::kMarked, Gone::kUnmarked, Gone::kPurged, Gone::kClosed}) for (const bool lost : {false, true}) AThingGoneWhileClosed(on_hub, how, lost);
+    for (const bool rows_closed : {false, true}) AnOpenTabPinnedBeforeTheWindowCloses(on_hub, rows_closed);
+    for (const Harm harm : {Harm::kRecordLost, Harm::kRecordOld, Harm::kPreferencesOld, Harm::kBothOld}) for (const bool closed : {false, true}) FilesOfYesterday(on_hub, harm, closed);
+    for (int i = 0; i < 4; ++i) AnOldMarkerAfterItsLedgerIsLost(on_hub, (i & 1) != 0, (i & 2) != 0);
+  }
+  for (const Gone how : {Gone::kMarked, Gone::kUnmarked, Gone::kPurged, Gone::kClosed}) AddedAgainAfterAPageWent(how);
+}
+
+// Every second one has two Profiles, two of four have files that are lost or old, and in every third one a joined computer leaves the library and comes back.
+void AHistoryWithWindowsThatClose(uint64_t i) { RemovalsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, 60, false, i % 2 == 0, true, i % 4 > 1, i % 3 == 0); }
+
+// The Profiles with no window (docs/plans/all-profiles-sync.md, section 10).
+void ClosedProfiles() {
+  for (int i = 0; i < 8; ++i) AnAdditionInAClosedProfile((i & 1) != 0, (i & 2) != 0, (i & 4) == 0);
+  for (const bool on_hub : {false, true}) {
+    FoldersMovedIntoEachOther(on_hub);
+    AFolderMovedIntoADeletedOne(on_hub);
+    AnAdditionToAPurgedFolder(on_hub);
+    APurgedPageWhoseListWasReordered(on_hub);
+  }
+  LostOrOldKnowledge();
+  const char* more = std::getenv("CRESCENT_TWO_DESKTOP_CLOSED");  // (=N for more histories; the usual run has a few)
+  const uint64_t count = std::max<uint64_t>(4, more ? std::strtoull(more, nullptr, 10) : 0);
+  const char* from_text = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_FROM");
+  const uint64_t from = from_text ? std::strtoull(from_text, nullptr, 10) : 0;
+  for (uint64_t i = from + 1; i <= from + count && (g_failures < 6 || std::getenv("CRESCENT_TWO_DESKTOP_KEEP_GOING")); ++i) AHistoryWithWindowsThatClose(i);
 }
 
 // All of the above: the sequences of the plan, with both orders of arrival, and the random runs (a few, for the normal suite; CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS=N for more).
@@ -1870,6 +2829,7 @@ void RemovalsWithoutQuestions() {
   for (int order = 0; order < 4; ++order) AnAdditionToADeletedFolder(order, true, true);
   AnAdditionToADeletedFolder(0, false);
   AnAdditionToADeletedFolder(1, false);
+  ClosedProfiles();
   ALostCreate(true);
   ALostCreate(false);
   ALaterDeletionStands();
@@ -2688,7 +3648,6 @@ PublishNode OpenTabOf(const std::string& id, const std::string& space, const std
   n.id = id; n.type = "tab"; n.parent = "today:" + space; n.url = url; n.title = title;
   return n;
 }
-std::string ReplicaDevice(World* w) { return S(ParseJson(w->join->CallText("status", "{}")), "device"); }
 // What the other computer's rows are, as a tree answer tells them: the tabs another device holds, as "<holder>/<id>=<url>".
 std::set<std::string> RowsOfOthers(const std::string& tree_answer, const std::string& self) {
   std::set<std::string> out;
@@ -3005,7 +3964,7 @@ void RefuseUnknownVariables() {
   static const char* const kKnown[] = {"CRESCENT_TWO_DESKTOP_DEBUG", "CRESCENT_TWO_DESKTOP_DEBUG_END", "CRESCENT_TWO_DESKTOP_PLAN", "CRESCENT_TWO_DESKTOP_TRACE", "CRESCENT_TWO_DESKTOP_BACK", "CRESCENT_TWO_DESKTOP_WATCH",
                                        "CRESCENT_TWO_DESKTOP_SEEDS", "CRESCENT_TWO_DESKTOP_TABS", "CRESCENT_TWO_DESKTOP_ONE", "CRESCENT_TWO_DESKTOP_ADDED", "CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE", "CRESCENT_TWO_DESKTOP_REMOVALS",
                                        "CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL2_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL_ONE",
-                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING"};
+                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING", "CRESCENT_TWO_DESKTOP_CLOSED", "CRESCENT_TWO_DESKTOP_CLOSED_ONE"};
   for (char** at = environ; at && *at; ++at) {
     const std::string entry = *at, name = entry.substr(0, entry.find('='));
     if (name.rfind("CRESCENT_TWO_DESKTOP_", 0) != 0) continue;
@@ -3026,6 +3985,17 @@ int main() {
   // CRESCENT_TWO_DESKTOP_REMOVALS=1: only the removals-without-questions scenarios.
   if (const char* one = std::getenv("CRESCENT_TWO_DESKTOP_REMOVAL_ONE")) {  // seed number i of the longer list, alone (to look at a failure)
     { const uint64_t i = std::strtoull(one, nullptr, 10); RemovalsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, 80, i % 5 == 0); }
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
+  if (const char* one = std::getenv("CRESCENT_TWO_DESKTOP_CLOSED_ONE")) {  // history number i of the ones with windows that close, alone (to look at a failure)
+    AHistoryWithWindowsThatClose(std::strtoull(one, nullptr, 10));
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
+  // CRESCENT_TWO_DESKTOP_CLOSED=1: only the scenarios of a Profile with no window.
+  if (std::getenv("CRESCENT_TWO_DESKTOP_CLOSED")) {
+    ClosedProfiles();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
   }
