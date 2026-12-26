@@ -247,7 +247,9 @@ try {
     await finishWelcome(['Default']);  // (while Welcome is open the browser adds no other Profile)
     await start('Default');
     const has = await waited(async () => { const list = await urls(); return pins.every(url => list.includes(url)); }, 120000);
-    record('[founding] the pins of the second Profile are in the library, and no window of it was opened', has !== null && (await targets()).length === 1, `${took(has)}, ${(await targets()).length} page, ${JSON.stringify((await events()).filter(e => String(e.event).startsWith('library-')))}`);
+    const pages = (await withBrowser(cdp => cdp.send('Target.getTargets'))).targetInfos.filter(t => t.type === 'page'), profiles = new Set(pages.map(t => t.browserContextId));
+    record('[founding] the pins of the second Profile are in the library', has !== null, `${took(has)}, ${JSON.stringify((await events()).filter(e => String(e.event).startsWith('library-')))}`);
+    record('[founding] and no window of it was opened: every page is the first Profile\'s', pages.length > 0 && profiles.size === 1, `${pages.length} pages of ${profiles.size} Profile`);
     const nodes = await tree(), names = [...nodes.values()].filter(n => n.type === 'profile').map(n => n.meta?.name);
     record('[founding] each Profile is there once', names.length === 2, names.join(', '));
     // What is changed on disk while it is closed goes too, at the next start of the other Profile.
@@ -396,6 +398,9 @@ try {
     const again = await waited(async () => [...(await tree()).values()].some(n => n.type === 'pin' && n.content?.url === page && n.parent !== 'trash'), 60000);
     await pause(15000);
     record('the page that was pinned meanwhile is a pin on both computers, once', again !== null && live(await tree()).filter(n => n.content?.url === page && n.type === 'pin').length === 1 && (await kept(work)).filter(u => u === page).length === 1, `${took(again)}, ${(await kept(work)).filter(u => u === page).length} here`);
+    const finished = async prefix => JSON.parse(await readFile(join(profileDir, (await readdir(profileDir)).find(name => name.startsWith(prefix)), 'removals.json'), 'utf8')).finished;
+    const [then, now] = [await finished('Crescent Retired Client'), await finished('Crescent Sync Client')];
+    record('what has come of the deletions made here is known after the return', then.length > 0 && then.every(id => now.includes(id)), `${then.length} then, ${now.length} now`);
     record('the pin deleted before the removal stays deleted', !(await kept(work)).includes(gone) && !(await urls()).includes(gone));
     await quit();
     await start(work);
