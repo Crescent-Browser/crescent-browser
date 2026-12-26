@@ -1390,7 +1390,7 @@ void MacSync::Tick() {
   // The look reads the whole of every linked Profile on the UI thread, so how often it is made follows what it costs (mac_sync_policy.h: LookGapMs): a big library is read less often, never more
   // than 1% of the thread. The cost is in the QA trace (lookMicros).
   if (!links_.empty() && now >= not_before_ms_ && now >= next_look_ms_) {
-    const base::TimeTicks began = base::TimeTicks::Now();
+    const base::ThreadTicks began = base::ThreadTicks::Now();
     const std::set<std::string> folders = SourceFolders();
     RefreshWindowlessLinked();
     // (With the ids as the last round left them: the saved pages are keyed by the Hub's id of a row, and a tab whose id was remapped must be looked at under that id, as the send names it.)
@@ -1412,7 +1412,7 @@ void MacSync::Tick() {
         observed = "send";
       }
     }
-    const int64_t micros = (base::TimeTicks::Now() - began).InMicroseconds();
+    const int64_t micros = (base::ThreadTicks::Now() - began).InMicroseconds();
     // The timer is the 5 s cadence; a look that was cheap holds the next back by half of it (so that a Tick the long poll asks for does not look again at once, and no tick of the timer is skipped), a dear one by its gap.
     const int64_t gap = LookGapMs((micros + 999) / 1000);
     next_look_ms_ = now + gap - kLookEveryMs / 2;  // at least 2.5 s: a Tick that a long poll's end asks for does not look again at once, and the 5 s timer's own tick always may

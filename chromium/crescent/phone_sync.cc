@@ -1122,7 +1122,7 @@ void PhoneSync::PublishTick() {
     if (link_running_) return;  // this look must not publish a folder the step is about to hold
   }
   if (base::TimeTicks::Now() < next_look_) return;
-  const base::TimeTicks began = base::TimeTicks::Now();
+  const base::ThreadTicks began = base::ThreadTicks::Now();
   std::map<std::string, std::string> seen;
   const std::set<std::string> excluded = ExcludedFolders();
   PrepareLibraryWindow(excluded);
@@ -1154,7 +1154,7 @@ void PhoneSync::PublishTick() {
   const uint64_t structure = SnapshotKey(snapshot, /*with_pin_titles=*/false), library = SnapshotKey(snapshot, /*with_pin_titles=*/false, /*with_open_tabs=*/false);
   library_keys_ = LibraryKeys(snapshot);
   NoteUnsent();
-  const int64_t micros = (base::TimeTicks::Now() - began).InMicroseconds();
+  const int64_t micros = (base::ThreadTicks::Now() - began).InMicroseconds();
   // (Half the timer's own interval less, so that no tick of it is skipped after a look that was cheap; as on a joined computer.)
   next_look_ = base::TimeTicks::Now() + base::Milliseconds(crescent::mac_sync::LookGapMs((micros + 999) / 1000) - crescent::mac_sync::kLookEveryMs / 2);
   if (crescent::RemovalLedger::Get()->TakeBound()) publish_gate_.Urge();  // (a deletion in a Profile that is not loaded has just been bound to its id: it goes now)

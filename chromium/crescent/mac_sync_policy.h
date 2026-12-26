@@ -487,8 +487,10 @@ inline int64_t BackoffMs(int failures) {
 
 // ---- How often the browser is looked at ----
 // A look builds the whole publish snapshot of the linked Profiles on the UI thread, so a big library must not be read every 5 s: after a look that took `cost_ms`, the next waits at least 100 times
-// that (the look then takes no more than 1% of the UI thread), and never less than kLookEveryMs.
-inline int64_t LookGapMs(int64_t cost_ms) { return std::max<int64_t>(kLookEveryMs, std::max<int64_t>(0, cost_ms) * 100); }
+// that (the look then takes no more than 1% of the UI thread), and never less than kLookEveryMs. The cost is what the thread itself worked (base::ThreadTicks): on a busy computer, or one that slept, the clock says
+// far more. And never more than a minute: a person's change is not to wait for longer than that.
+inline constexpr int64_t kMaxLookGapMs = 60 * 1000;
+inline int64_t LookGapMs(int64_t cost_ms) { return std::clamp<int64_t>(std::max<int64_t>(0, cost_ms) * 100, kLookEveryMs, kMaxLookGapMs); }
 
 // ---- Wake sources ----
 // What starts a round besides the 10 s interval: the Hub's long poll (`changed`), a network change, the Mac waking from sleep, and a person's Sync now. A wake forgets the back-off (the network that
