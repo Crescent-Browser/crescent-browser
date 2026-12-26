@@ -256,9 +256,10 @@ async function makeTodayTabs(each = 3) {
   const contexts = [...new Set(got.list.map(t => t.browserContextId))];
   // A Profile's blank tab is sent to a page of links, and each link is clicked with Command held: a background tab of that Profile, as the person makes one.
   const refused = [];
-  for (const [c, context] of contexts.entries()) {
-    const target = got.list.find(t => t.browserContextId === context && (t.url === 'about:blank' || /^(chrome|crescent):\/\/(newtab|new-tab-page)/.test(t.url)));
-    if (!target) { refused.push('no blank tab'); continue; }
+  for (const [c, context] of contexts.entries()) for (let attempt = 0; attempt < 3; attempt++) {  // (a busy computer may not answer in time: asked again)
+    const target = (await got.cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.browserContextId === context &&
+      (t.url === 'about:blank' || /^(chrome|crescent):\/\/(newtab|new-tab-page)/.test(t.url) || t.url.startsWith(`${siteOrigin}/links/${c}?`)));
+    if (!target) { refused.push('no blank tab'); break; }
     try {
       const {sessionId} = await got.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
       await got.cdp.send('Page.enable', {}, sessionId);
@@ -266,14 +267,16 @@ async function makeTodayTabs(each = 3) {
       await until(async () => (await got.cdp.send('Runtime.evaluate', {expression: `document.readyState === 'complete' && !!document.getElementById('l${each - 1}')`, returnByValue: true}, sessionId)).result.value, 'the page of links', 20000);
       await pause(500);
       for (let n = 0; n < each; n++) {
+        if (todayMade.includes(`/today/${c}/${n}`)) continue;
         const point = (await got.cdp.send('Runtime.evaluate', {expression: `(() => { const r = document.getElementById('l${n}').getBoundingClientRect(); return {x: r.x + 5, y: r.y + 5}; })()`, returnByValue: true}, sessionId)).result.value;
-        todayMade.push(`/today/${c}/${n}`);
         for (let click = 0; click < 2; click++) {  // (a busy computer can miss one)
           for (const type of ['mousePressed', 'mouseReleased']) await got.cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1, modifiers: 4}, sessionId);
           if (await waited(async () => (await openTabs()).includes(`/today/${c}/${n}`), 20000, 900) !== null) break;
         }
+        todayMade.push(`/today/${c}/${n}`);
       }
-    } catch (error) { refused.push(String(error.message).slice(0, 120)); }
+      break;
+    } catch (error) { refused.push(String(error.message).slice(0, 120)); await pause(5000); }
   }
   if (refused.length) log('Today pages refused:', refused.join(' | '));
   got.cdp.close();
