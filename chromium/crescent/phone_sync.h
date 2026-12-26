@@ -435,7 +435,6 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // The Hub of a test with two browsers (phone_sync_qa.h): changes from a file the test writes, and what the browser has, for the test to read.
   void StartQaHub();
-  void RunQaHub(bool marked);
   void QaHubStep();
   void OnQaHubEdits(std::string text);
   bool MakeQaHubEdit(const base::DictValue& edit);
