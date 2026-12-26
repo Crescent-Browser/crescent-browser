@@ -5669,4 +5669,6 @@ While Mission Control is open, each Little Crescent window that is behind a larg
 
 Also there: lifted about 0.1 s after opening, also when every small window is wholly covered and when another app is active; back behind the large window about 0.1 s after closing begins; the order afterwards is the one from before (five small windows, App Exposé); a small window picked stays in front and the others go back (also with the app active only then, and with its main thread busy for 0.25 s); the large window picked; a second display; a large window of 700 x 520 points; Show Desktop lifts nothing.
 
+**In the browser** (QA build of this branch, macOS 27.2.1, setting on; a 1720 x 1400 main window, 1000 x 780 Little Crescent windows opened as links from another app): with two and with three of them, partly and wholly covered, they came in front of the main window 0.05 to 0.17 s after the windows began to shrink, the page in the main window kept the focus, and the order afterwards was the one from before. A Little Crescent window picked there stayed in front with the focus, and the other went back.
+
 **Not tried:** the setting off and Stage Manager on (read from the preferences, not switched on this computer), a trackpad swipe that turns back, going to another Space inside Mission Control and back.
