@@ -2392,7 +2392,7 @@ void AbsenceIsNotRemoval() {
   plan = PlanWithEvidence(&host, snap2, rec2, g_options, nothing);
   Check(Count(plan, ApplyAction::Kind::kRemove) == 0 && Skipped(plan, "p1_b", "ABSENT"), "a purge the evidence does not show: absent, kept");
   RemovalEvidence closed = nothing;
-  closed.closed = {"p1_b"};
+  closed.closed = {{"p1_b", ""}};
   plan = PlanWithEvidence(&host, snap2, rec2, g_options, closed);
   Check(Count(plan, ApplyAction::Kind::kRemove) == 1, "an id another device's tab.close removed: removed");
   // A folder and what is in it, absent: all kept, all let go of.
