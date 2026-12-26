@@ -106,7 +106,7 @@ void SetAsideHistoryOnlyHub(const base::FilePath& directory) {
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
   const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
-  base::Move(directory, directory.DirName().AppendASCII(hub_move::SetAsideHubFolder(stamp)));
+  RenameFolder(directory, directory.DirName().AppendASCII(hub_move::SetAsideHubFolder(stamp)));
 }
 
 }  // namespace

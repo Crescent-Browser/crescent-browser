@@ -40,6 +40,7 @@
 #include "crescent/mac_sync.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/phone_sync.h"
+#include "crescent/private_folder.h"
 #include "crescent/replica_slots.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
@@ -171,7 +172,7 @@ bool SetAsideFolder(const base::FilePath& hub, const base::FilePath& aside) {
   if (!base::PathExists(hub)) return true;
   base::FilePath to = aside;
   for (int n = 2; base::PathExists(to) && n < 100; ++n) to = base::FilePath(aside.value() + base::FilePath::FromASCII("-" + base::NumberToString(n)).value());
-  return !base::PathExists(to) && base::Move(hub, to);
+  return !base::PathExists(to) && RenameFolder(hub, to);
 }
 
 bool QaOn() {

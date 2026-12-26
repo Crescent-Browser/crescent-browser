@@ -30,6 +30,7 @@
 #include "base/json/json_writer.h"
 #include "base/values.h"
 #include "crescent/mac_sync_policy.h"
+#include "crescent/private_folder.h"
 #include "crescent/replica_slots.h"
 #include "native/core/sync/publisher.h"
 
@@ -275,7 +276,7 @@ inline bool SetAsideClient(const base::FilePath& from, const base::FilePath& to,
     for (const base::Value& value : *list) links->Append(value.Clone());
   }
   if (!WriteSetAsideRecord(from, ClientSetAsideRecord(account, *links))) return false;
-  if (base::Move(from, to)) return true;
+  if (RenameFolder(from, to)) return true;
   base::DeleteFile(from.AppendASCII(kSetAsideFile));
   return false;
 }

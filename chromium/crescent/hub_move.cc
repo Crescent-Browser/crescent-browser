@@ -49,6 +49,7 @@
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_model.h"
+#include "crescent/private_folder.h"
 #include "crescent/profile_delete_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/sync_network.h"
@@ -1596,7 +1597,7 @@ void HubMove::DoSwapStep(SwapStep step) {
       // Record files only (no hub.sqlite, no device.sqlite): moved aside whole, never deleted; refused when the aside name is taken or the folder now holds a store.
       runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce([](base::FilePath hub, base::FilePath aside) {
                                             if (base::PathExists(aside) || base::PathExists(hub.AppendASCII("hub.sqlite")) || base::PathExists(hub.AppendASCII("device.sqlite"))) return false;
-                                            return base::Move(hub, aside);
+                                            return RenameFolder(hub, aside);
                                           }, root.AppendASCII(kHubFolder), root.AppendASCII(StaleHubRecordsFolder(Str("stamp")))),
                                           base::BindOnce(&HubMove::AfterSwapStep, weak_.GetWeakPtr()));
       return;

@@ -18,6 +18,7 @@
 #include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_model.h"
+#include "crescent/private_folder.h"
 #include "crescent/profile_delete_policy.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/replica_slots_prefs.h"
@@ -205,7 +206,7 @@ bool FinishStagedClient(const base::FilePath& hub, const base::FilePath& partial
   return WriteWhole(partial.AppendASCII("account"), relationship) && WriteWhole(partial.AppendASCII("join-role"), "join\n") &&
          WriteWhole(partial.AppendASCII("enabled"), "enabled\n") && WriteWhole(partial.AppendASCII("first-join.json"), "{\"done\":true}") &&
          // The pending and rejoin pairs this Hub held go back as lists of the new client folder (and the guarded kept-apart folders), and are never links (LinksOfHub left them out).
-         mac_sync::CarryToClient(hub, partial, user_data) && base::Move(partial, staging);
+         mac_sync::CarryToClient(hub, partial, user_data) && RenameFolder(partial, staging);
 }
 
 bool CopyHubRecords(const base::FilePath& hub, const base::FilePath& staging) {
@@ -223,13 +224,13 @@ bool CopyHubRecords(const base::FilePath& hub, const base::FilePath& staging) {
 
 bool PlaceStagedClient(const base::FilePath& staging, const base::FilePath& client) {
   if (base::PathExists(client)) return false;  // never written over
-  return base::Move(staging, client);
+  return RenameFolder(staging, client);
 }
 
 bool SetHubAside(const base::FilePath& hub, const base::FilePath& retired) {
   if (!base::PathExists(hub)) return true;
   if (base::PathExists(retired) || base::IsLink(hub)) return false;
-  return base::Move(hub, retired);
+  return RenameFolder(hub, retired);
 }
 
 DemoteDisk ReadDemoteFiles(const base::FilePath& user_data, const std::string& move_id, const std::string& stamp, const std::string& account) {
@@ -301,7 +302,7 @@ bool PlaceStagedHub(const base::FilePath& staged, const base::FilePath& hub, con
   if (std::string known_text; base::ReadFileToString(staged.AppendASCII("profiles.json"), &known_text)) {
     for (const auto& entry : ParseKnownProfiles(known_text).folders) linked.insert(entry.second);
   }
-  return mac_sync::CarryToHub(retired_client, staged, linked) && mac_sync::MarkHeldCarried(staged) && base::Move(staged, hub);
+  return mac_sync::CarryToHub(retired_client, staged, linked) && mac_sync::MarkHeldCarried(staged) && RenameFolder(staged, hub);
 }
 
 bool WriteEnabledMark(const base::FilePath& hub) { return WriteWhole(hub.AppendASCII("enabled"), "1"); }

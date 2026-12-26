@@ -4,6 +4,7 @@
 #define CRESCENT_PRIVATE_FOLDER_H_
 
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "build/build_config.h"
 
 namespace crescent {
@@ -23,6 +24,17 @@ namespace crescent {
 // takes its name; the old one (`<name>.crescent-old`, then deleted) is all that an earlier handle reaches. Refused while something in it is held open. Cut short
 // at any point, one of the two is whole, and the next call, or RecoverPrivateFolders, finishes or drops the copy (`<name>.crescent-new`).
 [[nodiscard]] bool MakePrivateFolder(const base::FilePath& folder, bool mode_required = true);
+
+// The folder `from` takes the name `to` on the same disk, or stays where it is: what every move of a pairing, a Hub or a staged copy uses. On Windows
+// base::Move answers a refused rename (a file inside is held open) by copying the folder and deleting what it can, which leaves part of it under each
+// name; base::ReplaceFile only renames. A name that is taken is the caller's to refuse first. Blocks.
+inline bool RenameFolder(const base::FilePath& from, const base::FilePath& to) {
+#if BUILDFLAG(IS_WIN)
+  return base::ReplaceFile(from, to, nullptr);
+#else
+  return base::Move(from, to);
+#endif
+}
 
 #if BUILDFLAG(IS_WIN)
 // Gives a file that is there an access list of its own, protected from the folder's: this Windows account's, and nobody else's. False when it cannot.

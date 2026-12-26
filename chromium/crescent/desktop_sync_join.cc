@@ -496,7 +496,7 @@ void DesktopSyncJoin::RetireForPromotion(const std::string& account_id, const st
         if (!base::PathExists(from)) return true;  // already set aside by an earlier run
         const base::FilePath to = root.AppendASCII(cloud::RetiredClientFolder(stamp));
         if (base::PathExists(to) || base::IsLink(from)) return false;  // a name that exists is never written over
-        return base::Move(from, to);
+        return RenameFolder(from, to);
       }, user_data, folder, stamp),
       base::BindOnce([](base::WeakPtr<DesktopSyncJoin> self, base::OnceCallback<void(bool)> done, std::string key, std::string relationship, bool legacy, bool moved) {
         if (!self) { std::move(done).Run(false); return; }
