@@ -1482,6 +1482,28 @@ void AFolderMovedIntoADeletedOne(bool on_hub) {
   Converged(&w, &sc->hub_mac, &sc->joined, "in the end");
 }
 
+// A page is deleted elsewhere and purged, and here its list was put in another order meanwhile (one new pin can number the whole list again). The page stays deleted.
+void APurgedPageWhoseListWasReordered(bool on_hub) {
+  g_scenario = std::string("a purged page whose list has another order here, on the ") + (on_hub ? "Hub's computer" : "joined computer");
+  auto sc = RemovalScene(true);
+  World& w = sc->w;
+  Mac& here = on_hub ? sc->hub_mac : sc->joined;
+  Mac& other = on_hub ? sc->joined : sc->hub_mac;
+  RemoveFrom(&other, {"pa_p2"});
+  if (on_hub) JoinedRound(&w, &other, false); else HubRound(&w, &other, false);
+  Json purge = Json::MakeObject();
+  purge.Set("op", "node.purge");
+  purge.Set("id", "pa_p2");
+  Check(w.Command(PhoneCommand({purge})), "it is purged");
+  auto at = [&](const char* id) { return std::find_if(here.snap.nodes.begin(), here.snap.nodes.end(), [&](const PublishNode& n) { return n.id == id; }); };
+  std::iter_swap(at("pa_p1"), at("pa_p2"));
+  Settle(sc.get(), "settled");
+  size_t back = 0;
+  for (const auto& [id, n] : w.HubTree()) back += n.type == "pin" && LiveOnHub(&w, id) && n.content.find("https://example.com/p2\"") != std::string::npos;
+  Check(back == 0 && LiveOnHub(&w, "pa_p1"), "it stays deleted, and the other one is there");
+  Converged(&w, &sc->hub_mac, &sc->joined, "in the end");
+}
+
 // Something is put in a folder that was deleted elsewhere, and the Trash is emptied before this computer hears of it. What was put in it stays; the pages that were deleted with the folder do not come back with it.
 void AnAdditionToAPurgedFolder(bool on_hub) {
   g_scenario = std::string("an addition to a folder that is purged, on the ") + (on_hub ? "Hub's computer" : "joined computer");
@@ -1959,7 +1981,8 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       m->stamps = old.stamps;
       m->held = old.held;
       m->marks_used.insert(m->linked.begin(), m->linked.end());  // (files are put back with the browser not running, and each run begins marks of its own)
-      m->own_move.clear();
+      // (An own move that was not sent and is in the old copy too is still one.)
+      std::erase_if(m->own_move, [&](const auto& move) { const PublishNode* n = Find(&m->snap, move.first); return !n || n->parent != move.second; });
       deletions_of(m->OpenMarkers());
       // What was only here, and never sent, is lost with the preferences.
       const std::map<std::string, HubNode> hub_now = w.HubTree();
@@ -2496,6 +2519,7 @@ void ClosedProfiles() {
     FoldersMovedIntoEachOther(on_hub);
     AFolderMovedIntoADeletedOne(on_hub);
     AnAdditionToAPurgedFolder(on_hub);
+    APurgedPageWhoseListWasReordered(on_hub);
   }
   LostOrOldKnowledge();
   const char* more = std::getenv("CRESCENT_TWO_DESKTOP_CLOSED");  // (=N for more histories; the usual run has a few)

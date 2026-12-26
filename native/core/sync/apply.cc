@@ -710,7 +710,8 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     // A Space the person renamed here since the Hub was last told is theirs to keep, as a Space they moved is.
     const bool changed_here = b->type == "space" && b->meta != rec->meta;
     // (A Space under a Profile that is in the Trash is never removed here: it "went with something that stays", the Profile, which the stabilising pass below keeps whole.)
-    if (removable && !changed_here && b->parent == rec->parent && b->pos == rec->pos && !put_in_the_discarded(id)) removing.insert(id);
+    // (Another place in the same list is no reason to keep it: one pin put between two can number the whole list again.)
+    if (removable && !changed_here && b->parent == rec->parent && (by_evidence || b->pos == rec->pos) && !put_in_the_discarded(id)) removing.insert(id);
   }
   std::set<std::string> empty_unsent;
   if (opted_in) {
@@ -826,7 +827,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     const Published::Entry* b = browser.at(id);
     const Published::Entry* rec = rec_live(id);
     const HubNode* h = hub_at(id);
-    const bool moved = b->parent != rec->parent || b->pos != rec->pos;
+    const bool moved = b->parent != rec->parent || (!by_evidence && b->pos != rec->pos);
     if (!h) {
       skip(id, moved ? "BROWSER_CHANGED" : "KEPT_PURGED");  // it cannot be moved back, and what the browser keeps of it is not on the phone
       // What the person has moved since, and a pin that stays, are the person's to keep: the record lets go of it, and it is sent as a new thing. (A folder or Space that is only here for what is in it goes when that has.)
