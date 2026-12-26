@@ -308,12 +308,16 @@ export class Person extends Run {
   copies = async profile => (await readdir(join(this.directory, profile, 'Sessions'))).filter(f => f.startsWith('crescent-crash-')).length;
   // Each Space is visited; the ones that did not open.
   async visit() {
-    // One press each; the next only when the Space's pages are there, as a second press gives up on the first.
+    // One press each; the next only when the Space's pages are there, as a second press gives up on the first, and when the page that had
+    // the press is off the screen: a window another Profile's is taking over from goes while the next key is sent to it.
     const unopened = [];
     for (const [i, {name}] of SPACES.entries()) {
-      await this.go(i, 700);
+      const left = await this.front();
+      await this.press('space' + i, left);
+      await pause(700);
       let open = false;
       for (let n = 0; n < 150 && !open; n++, await pause(100)) open = (await this.live()).some(p => p.startsWith(name + '-'));
+      for (let n = 0; n < 50 && open && !left.url.startsWith(`${origin}${name}-`) && await this.evaluate(left, 'document.visibilityState') === 'visible'; n++) await pause(100);
       if (!open) unopened.push(name);
     }
     return unopened;
