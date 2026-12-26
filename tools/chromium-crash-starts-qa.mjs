@@ -261,6 +261,7 @@ const CASES = [
   }, true],
   ['k', 'a start by a link after a kill, then a kill and a start', async person => {
     await person.kill();
+    person.shown = WINDOWS;  // (one without a screen takes no links there)
     await person.start(WINDOWS);  // (there a program started before the first one is ready would be the browser)
     await sendEvent(person, origin + 'link-1');
     if (!WINDOWS) await person.connect();
@@ -434,7 +435,7 @@ const CASES = [
     await pause(800);
     await move('d', 3);
     await move('c', 0);
-    assert.equal(look(person).big, 2, 'the windows of Delta and Coral are not hidden');  // (Beta's still shows, behind)
+    assert.equal(look(person).big, WINDOWS ? 1 : 2, 'the windows of Delta and Coral are not hidden');  // (on macOS Beta's still shows, behind)
     const before = look(person), moved = [];
     const watch = async (ms, what) => {
       for (const end = Date.now() + ms; Date.now() < end; await pause(150)) {
@@ -454,13 +455,16 @@ const CASES = [
       const deadline = Date.now() + 16000;
       while (Date.now() < deadline && !pages.every(p => person.now?.includes(p))) { await watch(300, 'back in ' + SPACES[index].name); person.now = await person.live(); }
       await watch(1500, 'after the pages of ' + SPACES[index].name);
-      assert.ok(pages.every(p => person.now.includes(p)), `${SPACES[index].name}: open are ${person.now}; saved ${(await savedTabs(person.directory, SPACES[index].profile)).map(t => t.page)}`);
+      assert.ok(pages.every(p => person.now.includes(p)), `${SPACES[index].name}: open are ${person.now}${WINDOWS ? '' : '; saved ' + (await savedTabs(person.directory, SPACES[index].profile)).map(t => t.page)}`);
     }
     assert.deepEqual(moved, [], 'something took the front');
     assert.ok(!away.some(p => /^(d-\d|two-)/.test(p)), 'pages came while the person was away: ' + away);
-    const open = today(await person.live()).sort();
+    const all = await person.targets(), open = today(await person.live()).sort();
     assert.equal(new Set(open).size, open.length, 'a page came twice: ' + open);
-    assert.equal((await person.targets()).filter(t => !t.url.startsWith(origin)).length, 0, 'an empty window stayed');
+    // (on Windows the window of Beta, where nobody has been, still waits with its question and a new tab)
+    const beta = WINDOWS && all.find(t => t.url === origin + 'b-pin')?.browserContextId;
+    const empty = all.filter(t => !t.url.startsWith(origin) && t.browserContextId !== beta);
+    assert.equal(empty.length, 0, 'an empty window stayed');
     person.note = `${look(person).big} windows at the end, front one the same throughout`;
     person.done = true;
   }, true],
