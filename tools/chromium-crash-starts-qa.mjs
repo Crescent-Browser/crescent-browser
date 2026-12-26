@@ -393,6 +393,7 @@ const CASES = [
   }, true],
   ['q', 'a start has not lasted while its pages are still loading', async person => {
     await person.kill();
+    person.slow = true;
     site.delay = 40000;
     try {
       await person.begun();
