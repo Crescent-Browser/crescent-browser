@@ -36,6 +36,8 @@ const site = createHttpServer((req, res) => res.writeHead(200, {'content-type': 
 await new Promise(r => site.listen(0, '127.0.0.1', r));
 const todayOrigin = `http://127.0.0.1:${site.address().port}/today/`;
 const todayOpen = async () => (await targets()).filter(t => t.url.startsWith(todayOrigin)).map(t => t.url.slice(todayOrigin.length)).sort().join();
+// (Once they have loaded: a page that has not is not in the saved session of a browser that quits, however it is quit.)
+const todayLoaded = async () => (await targets()).filter(t => t.url.startsWith(todayOrigin) && t.title === new URL(t.url).pathname).length;
 const record = (what, ok, more = '') => { results.push(!!ok); console.log(`${ok ? 'OK  ' : 'FAIL'} ${what}${more ? ' (' + more + ')' : ''}`); };
 async function until(check, why, ms = 90000, step = 500) {
   const deadline = Date.now() + ms;
@@ -147,6 +149,7 @@ try {
     const context = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url.startsWith('chrome://crescent-welcome'))?.browserContextId;
     for (const n of [1, 2, 3]) await cdp.send('Target.createTarget', {url: todayOrigin + n, ...(context ? {browserContextId: context} : {})});
     cdp.close();
+    await waited(async () => await todayLoaded() === 3, 60000);
     await pause(5000);
     record('three Today pages opened in the account\'s Profile', await todayOpen() === '1,2,3', await todayOpen());
   }
@@ -223,7 +226,7 @@ try {
   command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'nother', {url: 'https://example.com/from-hub/work', title: 'work'})]);
   const work = await waited(async () => (await lastState())?.nodes.some(n => n.url === 'https://example.com/from-hub/work'), 90000);
   record('the account\'s own Profile gets its changes once a window of it opens', work !== null, work === null ? '' : work + ' s');
-  await pause(3000);
+  await waited(async () => await todayOpen() === '1,2,3', 60000);
   record('... and its Today pages are back, though it was loaded with no window', await todayOpen() === '1,2,3', await todayOpen());
   await quit();
 

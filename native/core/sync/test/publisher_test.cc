@@ -7006,6 +7006,37 @@ void WindowlessProfileSpeaksForPinsNotTabs() {
 
 // A Profile with no window is read from what is on disk, which may be behind the Hub: it sends only what can be shown to be a change made here (a thing the Hub never had, a removal with its
 // note, a field that differs from a record whose own word the Hub still has). Anything else waits for a window, where the apply side settles it first.
+// A Space is deleted in a Profile that is only listed (its pins cannot be read), and later its preferences are put back to before that. The record has the deletion, so it has the mark of the preferences that made it.
+void AListedProfileNotesItsMark() {
+  g_scenario = "a Profile that is only listed notes its mark";
+  Host host;
+  const HubCall call = CallOn(&host);
+  PublishSnapshot all = Basic();
+  all.nodes.push_back(Group("prof2", "profile", "root", "Home"));
+  all.nodes.push_back(Group("space3", "space", "prof2", "Third"));
+  all.nodes.push_back(Group("space4", "space", "prof2", "Fourth"));
+  all.covered = {"prof1", "prof2"};
+  all.pins_kept = all.removals_noted = true;
+  all.stamps["prof1"].Change("x");
+  all.stamps["prof2"].Change("a");
+  const PublishResult first = PublishNow(all, "", "", call);
+  Check(first.error.empty() && Published::Parse(first.record).entries.at("prof2").made_with == "a.1", "the library is on the Hub, and the record has the mark");
+  PublishSnapshot listed = all;
+  listed.covered = {"prof1"};
+  listed.nodes.pop_back();
+  listed.removals["space4"] = {"m-space4-0001", "prof2"};
+  listed.stamps["prof2"].Written("a.1");
+  listed.stamps["prof2"].Change("b");
+  const PublishResult second = PublishNow(listed, first.record, "", call);
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  Check(second.error.empty() && hub().at("space4").parent == "trash", "the deletion is on the Hub");
+  Check(Published::Parse(second.record).entries.at("prof2").made_with == "b.1", "and the record has the mark it was made with");
+  // The preferences of before: the Space is there again, and nobody put it there.
+  Check(UnsettledProfiles(all, Published::Parse(second.record), hub()) == std::set<std::string>{"prof2"}, "the old preferences are known to be old");
+  const PublishResult third = PublishNow(all, second.record, "", call);
+  Check(third.waiting.count("prof2") && hub().at("space4").parent == "trash", "nothing is sent for them: the Space stays deleted");
+}
+
 void WindowlessProfileWaitsWhenUnsure() {
   g_scenario = "a Profile with no window waits when it is not sure";
   Host host;
@@ -10105,7 +10136,7 @@ int main() {
     OpenTabsSkipsWhatItShould();
     OpenTabsProfileWithNoWindow();
     WindowlessProfileSpeaksForPinsNotTabs();
-    WindowlessProfileWaitsWhenUnsure();
+  WindowlessProfileWaitsWhenUnsure();
     ListedProfileWaitsWhenUnsure();
     WindowlessProfileKnowsItsOwnForms();
   ADeletedProfileThatIsThereAgainComesBack();
@@ -10267,6 +10298,7 @@ int main() {
   OpenTabsSkipsWhatItShould();
   OpenTabsProfileWithNoWindow();
   WindowlessProfileSpeaksForPinsNotTabs();
+  AListedProfileNotesItsMark();
   WindowlessProfileWaitsWhenUnsure();
   PreferencesKnowTheirRecord();
   ListedProfileWaitsWhenUnsure();

@@ -2962,9 +2962,10 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     result.kept.insert(plan.kept.begin(), plan.kept.end());
     if (!after.is_null()) {
       NoteDoneMarkers(snapshot, result.carried_out, result.kept, HubNodes(after), &kept);
-      std::set<std::string> spoken_for = snapshot.covered;
-      for (const std::string& profile : unsettled) spoken_for.erase(profile);
-      NoteStamps(snapshot, spoken_for, &kept);
+      // Every Profile but those: a send may have said something of one that is only listed too (a Space deleted or renamed there).
+      std::set<std::string> known;
+      for (const PublishNode& n : snapshot.nodes) if (n.type == "profile" && !unsettled.count(n.id)) known.insert(n.id);
+      NoteStamps(snapshot, known, &kept);
     }
     // Nothing learned (or nothing changed): the text that was given, byte for byte.
     result.record = kept.Serialize() == before.Serialize() ? record_text : kept.Serialize();

@@ -243,11 +243,11 @@ async function contextOf(k) {
   await openWindow(k);
   return until(async () => [...await contexts()].find(id => !before.has(id)), `a window of Profile ${k}`, 30000);
 }
-async function openTabs() {
+async function openTabs(loaded = false) {
   const got = await pageTargets();
   if (!got) return [];
   got.cdp.close();
-  return got.list.filter(t => t.url.startsWith(siteOrigin + '/today/')).map(t => t.url.slice(siteOrigin.length)).sort();
+  return got.list.filter(t => t.url.startsWith(siteOrigin + '/today/') && (!loaded || t.title === t.url.slice(siteOrigin.length))).map(t => t.url.slice(siteOrigin.length)).sort();
 }
 const todayMade = [];
 async function makeTodayTabs(each = 3) {
@@ -267,14 +267,17 @@ async function makeTodayTabs(each = 3) {
       await pause(500);
       for (let n = 0; n < each; n++) {
         const point = (await got.cdp.send('Runtime.evaluate', {expression: `(() => { const r = document.getElementById('l${n}').getBoundingClientRect(); return {x: r.x + 5, y: r.y + 5}; })()`, returnByValue: true}, sessionId)).result.value;
-        for (const type of ['mousePressed', 'mouseReleased']) await got.cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1, modifiers: 4}, sessionId);
         todayMade.push(`/today/${c}/${n}`);
-        await pause(900);
+        for (let click = 0; click < 2; click++) {  // (a busy computer can miss one)
+          for (const type of ['mousePressed', 'mouseReleased']) await got.cdp.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1, modifiers: 4}, sessionId);
+          if (await waited(async () => (await openTabs()).includes(`/today/${c}/${n}`), 20000, 900) !== null) break;
+        }
       }
     } catch (error) { refused.push(String(error.message).slice(0, 120)); }
   }
   if (refused.length) log('Today pages refused:', refused.join(' | '));
   got.cdp.close();
+  await waited(async () => (await openTabs(true)).length >= todayMade.length, 60000);  // (a page that has not loaded is not in the saved session of a browser that ends)
   await pause(5000);
   const open = await openTabs();
   record('setup', `Today tabs opened in ${contexts.length} Profiles`, contexts.length === 4 && todayMade.length === 4 * each && todayMade.every(p => open.includes(p)), `${todayMade.filter(p => open.includes(p)).length} of ${todayMade.length}, ${contexts.length} Profiles with a window`);
