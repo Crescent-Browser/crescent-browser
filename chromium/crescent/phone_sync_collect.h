@@ -5,6 +5,7 @@
 #ifndef CRESCENT_PHONE_SYNC_COLLECT_H_
 #define CRESCENT_PHONE_SYNC_COLLECT_H_
 
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -317,6 +318,9 @@ struct MovedSpace {
   // written in the journal. With it the transfer is an assignment ("the receiving Profile's node is this Hub id"), which gives the same ids however often it is applied, whatever the old Profile's
   // own ids say by then (a Space that goes A, B, A has no binding left to look at). Empty for a move whose ids could not be read: the transfer then looks at the ids as they are.
   std::map<std::string, std::string> hubs;
+  // On a computer that joined a Hub: the folder of the pairing whose ids these are (replica_slots.h), looked up when the move began, so that they never go into another pairing's. "" for a Hub's own, and when no
+  // pairing was known. `pairing_hub`: which Hub it was paired with then (the folder's "account" file), "" for one without an account.
+  std::string pairing, pairing_hub;
 };
 // Fills `moved.hubs` from `ids` as they are now: the Hub id of the Space, its folders and its pins in the old Profile.
 void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids);
@@ -326,12 +330,46 @@ void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids);
 // journal's clearing changes nothing, also when the Space went A, B, A and the Hub id is the one A would make. Without `hubs` (a move whose ids were not read) a node that already has an id of its
 // own on the Hub is left as it is. True when something was bound.
 bool KeepMovedSpace(const MovedSpace& moved, NodeIds* ids);
+// The same move the other way, each node back under the Hub id it had: for a move taken back because the ids could not be saved (crescent/space_menu.cc). It needs `hubs`.
+MovedSpace ReversedMove(const MovedSpace& moved);
 // Whether `ids` already holds everything `moved` would bind: applying it again changes nothing (the ids file, read back, holds the move).
 bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids);
 // ids.json as it is on disk, through its two copies only (ReadIdsFile, WriteIdsFile): whether it holds every one of `moves` (read back, so that a move's entry is cleared only when it is there), and the
 // moves put into it when phone sync is off (what is read of the two copies, with the moves added, written to both). False when the file cannot be read, or the moves are not in it after. Blocks.
 bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves);
 bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves);
+// The same, saying why not. kLost: no copy gives the ids while the record (`record_file`) has things, or cannot say: they are made again from the Hub and the record (RecoverLostIds) before anything is sent, and
+// nothing may be written meanwhile, or what is written would pass for all the ids there are. kUnreadable: they cannot be read, and there is nothing to make them again from. Blocks.
+// ResolveMovedHubs from the ids on disk, when they say what is which: lost ids (as below) and ids that cannot be read leave `moved` without them, and its transfer then looks at the ids as they are, made again
+// by then. Blocks.
+void ResolveMovedHubsIn(const base::FilePath& ids_file, const base::FilePath& record_file, MovedSpace* moved);
+// Who comes first for a move's ids: the one that writes them, or the one that has waited long enough. Asked from any sequence; one of the two answers true, once.
+class MoveClaim {
+ public:
+  bool Begin() { return Take(1); }
+  bool GiveUp() { return Take(2); }
+  bool begun() const { return state_ == 1; }
+  bool given_up() const { return state_ == 2; }
+
+ private:
+  bool Take(int as) {
+    int none = 0;
+    return state_.compare_exchange_strong(none, as);
+  }
+  std::atomic<int> state_{0};
+};
+enum class KeptMoves { kKept, kNotKept, kLost, kUnreadable };
+// Which pairing's ids a move on a joined computer is about: a client folder's name, "" when there is none (nothing was ever sent), nullopt when nothing says whose. The one written down with the move
+// (`recorded`), when it is still there (`recorded_there`); else the one in use (`in_use`: open, or the signed-in account's); else, with nobody signed in, the only one on this computer that has ids (`with_ids`).
+std::optional<std::string> PairingOfAMove(const std::string& recorded, bool recorded_there, const std::optional<std::string>& in_use, bool signed_in, const std::vector<std::string>& with_ids);
+KeptMoves KeepMovedSpacesIn(const base::FilePath& ids_file, const base::FilePath& record_file, const std::vector<MovedSpace>& moves);
+// The moves put into the ids `text` (as they are in memory, with a Hub running) and written to `file`, in one go with their claims: `begun` says which were not given up, and `saved` whether the file, read back, holds
+// those. A folder that is not there (the Hub has moved away) is not made again. Blocks.
+struct WrittenMoves {
+  std::vector<bool> begun;
+  bool saved = false;
+};
+WrittenMoves WriteMovedSpaces(const base::FilePath& file, const std::string& text, const std::vector<MovedSpace>& moves, const std::vector<std::shared_ptr<MoveClaim>>& claims);
 // A small file of the sync data (removals.json: what has come of the person's deletions) goes with the Hub when it moves from one computer to another within the same vault: the whole file, kept as it is. True
 // when `from_folder` has none, or it was written to `to_folder` and reads back the same; false when it is there and cannot be read or written (the move waits). A file of another vault does no harm (the ledger
 // ignores it). Blocks.

@@ -66,6 +66,7 @@
 #include "crescent/space_menu.h"
 #include "crescent/window_pins_policy.h"
 #include "crescent/workspace_commands.h"
+#include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
 #include "ui/base/base_window.h"
 #include "url/gurl.h"
@@ -196,7 +197,7 @@ Collected CollectPins(BrowserWindowInterface* source) {
     SpaceTabSpec spec;
     spec.identity = TabArchiveIdentity(contents);
     // A pin being closed on purpose, its page still asking whether to leave, is not one of the Profile's pins any more (ForgetPinWhenClosed).
-    if (!url.is_valid() || spec.identity.empty() || IsPinClosing(contents)) continue;
+    if (!url.is_valid() || spec.identity.empty() || IsPinClosing(contents) || IsLeftoverOfAMovedSpace(contents)) continue;
     spec.url = url.spec();
     spec.title = PinPageTitle(contents);
     spec.folder = TabFolder(contents);
@@ -1164,6 +1165,7 @@ void FlushNotes() {
     if (note.kind == PinChangeKind::kLoad) continue;  // nothing changed but the rows
     const bool made_pin = note.kind == PinChangeKind::kPin || note.kind == PinChangeKind::kPinnedHere;
     if (made_pin && facts.pinned && !source) continue;  // gone before it was seen
+    if (source && IsLeftoverOfAMovedSpace(source)) continue;  // (about to be closed: it says nothing of the pin, which the Profile may keep elsewhere)
 
     std::vector<BrowserWindowInterface*> windows;
     std::vector<WindowHolds> holds;
@@ -1185,6 +1187,10 @@ void FlushNotes() {
           continue;
         }
         if (TabArchiveIdentity(contents) != facts.identity) {
+          ++others;
+          continue;
+        }
+        if (IsLeftoverOfAMovedSpace(contents)) {  // (no copy of the pin: a live one goes on without it)
           ++others;
           continue;
         }
@@ -1638,13 +1644,20 @@ std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile) {
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
       if (!IsNormalProfileWindow(window, profile)) return true;
       TabStripModel* model = window->GetTabStripModel();
-      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) held.insert(TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()));
+      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
+        content::WebContents* contents = model->GetTabAtIndex(i)->GetContents();
+        if (!IsLeftoverOfAMovedSpace(contents)) held.insert(TabArchiveIdentity(contents));  // (no window reads the pin from one)
+      }
       return true;
     });
     pins = WithCarriedPins(std::move(pins), carried, held);
   }
   if (pins.empty() && !Snapshots().contains(profile->GetPath())) return std::nullopt;
   return pins;
+}
+
+std::vector<RetainedPin> SavedProfilePins(Profile* profile) {
+  return WithCarriedPins(SnapshotPins(profile), CarriedPins(profile), {});
 }
 
 std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profile, const std::string& split) {
@@ -1811,6 +1824,23 @@ class PinClosing : public content::WebContentsObserver, public content::WebConte
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PinClosing);
 
 }  // namespace
+
+bool IsLeftoverOfAMovedSpace(content::WebContents* contents) {
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (!profile || profile->IsOffTheRecord()) return false;
+  PrefService* prefs = profile->GetPrefs();
+  const base::ListValue& dead = prefs->GetList(kDeadSpacesPref);
+  if (dead.empty()) return false;
+  const std::string space = TabSpace(contents);
+  if (space.empty() || std::ranges::none_of(dead, [&](const base::Value& id) { return id.is_string() && id.GetString() == space; })) return false;
+  if (const base::ListValue* spaces = prefs->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
+    for (const base::Value& living : *spaces) {
+      const std::string* id = living.is_dict() ? living.GetDict().FindString("id") : nullptr;
+      if (id && *id == space) return false;
+    }
+  }
+  return !DeadTabStays(prefs->GetDict(kDeadSpaceCopiesPref), space, TabArchiveIdentity(contents), IsFavorite(contents));
+}
 
 ScopedPinReason::ScopedPinReason(removals::Why why) : previous_(g_pin_reason) { g_pin_reason = why; }
 ScopedPinReason::~ScopedPinReason() { g_pin_reason = previous_; }

@@ -758,6 +758,7 @@ class CreateFolderDelegate : public ui::DialogModelDelegate {
       : window_(browser->GetWeakPtr()), space_(std::move(space)) {}
   bool Accept() {
     if (!window_ || !CanUseFolders(window_.get())) return true;
+    if (NoteIfSpaceTakesNoFolder(window_.get(), space_)) return true;
     auto* prefs = window_->GetProfile()->GetPrefs();
     auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
     const auto name = dialog_model()->GetTextfieldByUniqueId(kFolderNameField)->text();

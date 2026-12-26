@@ -630,6 +630,37 @@ void ABindingInTheJournal() {
   Check(from_text.HubId(kB, "aaaaaaaa-0000-4000-8000-0000000000a2") == Hid(kA, kSpaceA, h) && from_text.HubId(kB, "fold-b") == Hid(kA, "fold-a", h) && from_text.HubId(kB, "pin-a1") == Hid(kA, "pin-a1", h),
         "the Space, its folder and its pin are under the Hub ids they had");
   Check(RepairOf(false, true) == MoveRepair::kComplete && RepairOf(true, true) == MoveRepair::kRollBack, "a move that was done is completed, one that was not is taken back (and then moves nothing)");
+  Check(RepairOf(true, true, true) == MoveRepair::kFinish, "a move marked final is finished even with the old Profile still holding the Space (and then moves the ids)");
+}
+
+// 9b. The ids moved and could not be saved: the old Profile has lost nothing yet, the ids are given back and the move is taken back (crescent/space_menu.cc). Everything, a phone's pin too, is
+// published under the ids it had.
+void AMoveWhoseHubIdsAreGivenBack() {
+  g_scenario = "a move whose Hub ids are given back";
+  Host h;
+  Setup(&h, /*b_has_window=*/true);
+  h.Send("the first send");
+  const std::string phone_pin = "CCCCCCCC-0000-4000-8000-000000000003";
+  h.PhonePin(phone_pin, Hid(kA, kSpaceA, h));
+  const Host::Round round = h.Apply();
+  Check(round.ran && round.made == 1, "the browser makes the phone's pin");
+  h.Send("after the round");
+  const std::string raw = *h.ids.RawId(kA, phone_pin);
+  MovedSpace moved;
+  moved.from_profile = kA;
+  moved.to_profile = kB;
+  moved.space_from = kSpaceA;
+  moved.space_to = "aaaaaaaa-0000-4000-8000-0000000000a2";
+  moved.folders = {{"fold-a", "fold-b"}};
+  moved.pins = {"pin-a1", "pin-a2", "pin-a3", raw};
+  ResolveMovedHubs(&moved, h.ids);
+  const std::string space_hub = Hid(kA, kSpaceA, h), folder_hub = Hid(kA, "fold-a", h), pin_hub = Hid(kA, "pin-a1", h);
+  Check(KeepMovedSpace(moved, &h.ids) && h.ids.HubId(kB, raw) == phone_pin, "the ids go to the receiving Profile");
+  const MovedSpace back = ReversedMove(moved);
+  Check(KeepMovedSpace(back, &h.ids) && MovedSpaceHolds(back, h.ids), "and come back");
+  Check(h.ids.HubId(kA, kSpaceA) == space_hub && h.ids.HubId(kA, "fold-a") == folder_hub && h.ids.HubId(kA, "pin-a1") == pin_hub && h.ids.HubId(kA, raw) == phone_pin, "the old Profile has the ids it had");
+  const PublishResult after = h.Send("after the ids were given back");
+  Check(after.ops == 0 && h.hub.Live(phone_pin) && h.hub.Live(space_hub) && h.hub.Live(pin_hub), "nothing is sent and the Space and its pins stay as they were");
 }
 
 // 10. A deletion nobody told the host of (the review's sixth and seventh findings). Chromium records a deletion in Local State and finishes it at the next start, a crash can come between that and
@@ -1093,6 +1124,7 @@ int main() {
   AOnePurgedPin();
   AMoveTakenBackKeepsTheHubIds();
   ABindingInTheJournal();
+  AMoveWhoseHubIdsAreGivenBack();
   ADeletionNobodyToldTheHostOf();
   WhichProfileADeletionIs();
   AMoveReplayedAfterACrash();

@@ -1659,20 +1659,21 @@ index 2e0fd2be9d..107945677a 100644
    }
  
 diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
-index 432dd10978..49d4d81f13 100644
+index 432dd10978..8b84450337 100644
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
-@@ -286,6 +286,9 @@ source_set("interactive_ui_tests") {
+@@ -286,6 +286,10 @@ source_set("interactive_ui_tests") {
    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
    sources = [
      "//chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper_interactive_uitest.cc",
 +    "//crescent/sidebar_drag_interactive_uitest.cc",
 +    "//crescent/sidebar_interactive_test.cc",
 +    "//crescent/sidebar_interactive_test.h",
++    "//crescent/space_move_interactive_uitest.cc",
      "split_tab_view_interactive_uitest.cc",
      "tab_collection_animating_layout_manager_interactive_uitest.cc",
      "tab_collection_node_interactive_uitest.cc",
-@@ -318,6 +321,12 @@ source_set("interactive_ui_tests") {
+@@ -318,6 +322,12 @@ source_set("interactive_ui_tests") {
      "//ui/views",
    ]
  

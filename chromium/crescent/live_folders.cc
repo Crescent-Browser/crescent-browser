@@ -301,6 +301,7 @@ class NewLiveFolderDelegate : public ui::DialogModelDelegate {
     GURL feed(text);
     if (!feed.is_valid() && !text.empty()) feed = GURL(u"https://" + text);
     if (!IsFeedAddress(feed)) return false;
+    if (NoteIfSpaceTakesNoFolder(window_.get(), space_)) return true;
     auto* prefs = window_->GetProfile()->GetPrefs();
     if (!HasWritableSidebarFolders(prefs)) return true;
     const auto& registry = prefs->GetDict(kWorkspaceRegistryPref);

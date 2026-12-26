@@ -49,16 +49,4 @@ inline std::optional<std::vector<std::string>> ReadSpaceIdList(const base::DictV
   return ids;
 }
 
-// Whether the icon of Space `space` of Profile `profile` (folder names) is one of the two copies of a Space
-// a pending move journal entry (the Local State list, in the browser's own format) names: it cannot be
-// lifted while the move is pending. Stops at the first match.
-inline bool SpaceIsMoving(const base::ListValue& pending, const std::string& profile, const std::string& space) {
-  for (const auto& value : pending) {
-    const auto entry = ParseMoveJournalEntry(value);
-    if (!entry) continue;
-    if ((entry->source == profile && entry->space == space) || (entry->target == profile && entry->adopted == space)) return true;
-  }
-  return false;
-}
-
 }  // namespace crescent

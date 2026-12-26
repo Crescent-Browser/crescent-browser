@@ -53,8 +53,12 @@ bool CommitHeld(MoveStep committed, const MoveDisk& disk) {
       return disk.journal_present && disk.old_has_space;  // (an interrupted move is taken back to the old Profile's file: the Space is in it before the other takes anything)
     case MoveStep::kReceivingCommitted:
       return disk.journal_present && disk.receiving_has_adopted;
+    case MoveStep::kFinalCommitted:  // (the entry read is compared whole, mark and all)
+      return disk.journal_present && disk.receiving_has_adopted && disk.old_has_space;
+    case MoveStep::kFinalUnmarkCommitted:
+      return disk.journal_present && disk.old_has_space;
     case MoveStep::kOldCommitted:
-      return disk.receiving_has_adopted && !disk.old_has_space;
+      return disk.receiving_has_adopted && !disk.old_has_space && disk.old_marked_dead;
     case MoveStep::kUndoCommitted:
       return !disk.receiving_has_adopted;
     case MoveStep::kClearCommitted:
@@ -72,11 +76,15 @@ std::optional<MoveDisk> MoveDiskFrom(const MoveJournalEntry& entry, const MoveFi
   disk.journal_present = LocalStateHasEntry(*local_state.text, entry);
   disk.receiving_has_adopted = !receiving_new && PreferencesHaveSpace(*receiving.text, entry.adopted);
   disk.old_has_space = PreferencesHaveSpace(*old_profile.text, entry.space);
+  disk.old_marked_dead = PreferencesHaveDeadSpace(*old_profile.text, entry.space);
   return disk;
 }
 
 std::vector<MoveStep> RecoveryAfterUnheldCommit(MoveStep failed) {
   using S = MoveStep;
+  if (failed == S::kFinalUnmarkCommitted) return {};  // the mark stays: the next start finishes the move
+  // The mark may be on disk and only not have been read back: it comes off there before the receiving Profile's copy goes.
+  if (failed == S::kFinalCommitted) return {S::kFinalUnmarked, S::kFinalUnmarkCommitted, S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted};
   // What the move has written when the commit `failed` does not hold: everything before it in its steps (the commit itself is not taken: the move reads the file back and it is not there).
   MoveWrites writes;
   const bool undoing = failed == S::kUndoCommitted;
@@ -87,6 +95,43 @@ std::vector<MoveStep> RecoveryAfterUnheldCommit(MoveStep failed) {
   // The old Profile's loss, the undo and the clearing that did not reach the disk leave the entry for the next start.
   const bool keep_journal = failed == S::kOldCommitted || failed == S::kUndoCommitted || failed == S::kClearCommitted;
   return SettleSteps(writes, /*ok=*/false, keep_journal);
+}
+
+std::optional<MoveRepair> RepairAtStart(const MoveJournalEntry& entry, const MoveProfileFacts& old_profile, const MoveProfileFacts& receiving) {
+  if (!old_profile.exists || !receiving.exists) return MoveRepair::kClear;
+  if (old_profile.unreadable || receiving.unreadable) return std::nullopt;
+  return RepairEntryOf(entry, old_profile.spaces, receiving.spaces);
+}
+
+bool IsUnreadableFile(const MoveFile& file) {
+  return !file.missing && !(file.text && IsJsonObjectText(*file.text));
+}
+
+bool OldProfileMayLoseIt(bool receiving_has_space, bool receiving_being_deleted) {
+  return receiving_has_space && !receiving_being_deleted;
+}
+
+std::set<std::string> PagesThatWent(const std::optional<std::vector<std::string>>& copied, const std::vector<MovePageSeen>& old_pages, const std::vector<MovePageSeen>& receiving_pages) {
+  if (copied) return {copied->begin(), copied->end()};
+  std::set<std::string> went;
+  for (const MovePageSeen& page : old_pages) {
+    if (std::ranges::any_of(receiving_pages, [&](const MovePageSeen& there) { return there.identity == page.identity || (there.address == page.address && there.title == page.title); }))
+      went.insert(page.identity);
+  }
+  return went;
+}
+
+AfterIds AfterIdsTransfer(IdsTransfer result, bool can_give_back) {
+  if (result == IdsTransfer::kSaved || result == IdsTransfer::kUnreadable) return AfterIds::kGoOn;
+  return result == IdsTransfer::kNotSaved && can_give_back ? AfterIds::kGiveBack : AfterIds::kLeave;
+}
+
+std::set<std::string> PinsKeptInLivingSpaces(const std::vector<std::pair<std::string, std::string>>& pins, const std::set<std::string>& registry_ids) {
+  std::set<std::string> kept;
+  for (const auto& [identity, space] : pins) {
+    if (registry_ids.count(space)) kept.insert(identity);
+  }
+  return kept;
 }
 
 bool LocalStateHasEntry(std::string_view local_state, const MoveJournalEntry& entry) {
@@ -113,6 +158,23 @@ bool PreferencesHaveSpace(std::string_view preferences, std::string_view space_i
     if (id && *id == space_id) return true;
   }
   return false;
+}
+
+bool PreferencesHaveDeadSpace(std::string_view preferences, std::string_view space_id) {
+  const std::optional<base::Value> root = base::JSONReader::Read(preferences, base::JSON_PARSE_RFC);
+  const base::DictValue* dict = root ? root->GetIfDict() : nullptr;
+  const base::ListValue* dead = dict ? dict->FindListByDottedPath("crescent.dead_spaces") : nullptr;
+  if (!dead) return false;
+  return std::ranges::any_of(*dead, [&](const base::Value& id) { return id.is_string() && id.GetString() == space_id; });
+}
+
+std::set<std::string> StillAsCopied(const std::map<std::string, std::string>& copied, const std::map<std::string, std::string>& now) {
+  std::set<std::string> same;
+  for (const auto& [identity, address] : copied) {
+    const auto found = now.find(identity);
+    if (found == now.end() || found->second == address) same.insert(identity);  // (one with no tab now is as the Profile keeps it)
+  }
+  return same;
 }
 
 std::string PinFingerprint(const PinRecord& pin) {
@@ -151,7 +213,7 @@ MovePage RetainedPinInAMove(bool favorite, bool is_pin_address) {
 
 std::vector<MoveStep> SettleSteps(const MoveWrites& writes, bool ok, bool keep_journal) {
   using S = MoveStep;
-  if (keep_journal) return {};
+  if (keep_journal || writes.MarkedFinal()) return {};
   if (!ok && writes.ReceivingHoldsIt()) return {S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted};
   if (writes.JournalHeld()) return {S::kJournalCleared, S::kClearCommitted};
   return {};
@@ -178,19 +240,64 @@ std::optional<MoveJournalEntry> ParseMoveJournalEntry(const base::Value& value) 
   };
   const std::optional<std::string> adopted = optional_text("adopted", *space);
   const std::optional<std::string> binding = optional_text("binding", std::string());
-  if (!adopted || !binding) return std::nullopt;
-  MoveJournalEntry entry{*source, *target, *space, *adopted, *binding};
+  const base::Value* final = dict->Find("final");
+  if (!adopted || !binding || (final && !final->is_bool())) return std::nullopt;
+  MoveJournalEntry entry{*source, *target, *space, *adopted, *binding, final && final->GetBool()};
+  if (const base::Value* list = dict->Find("copied")) {
+    if (!list->is_list()) return std::nullopt;
+    entry.copied.emplace();
+    for (const base::Value& identity : list->GetList()) {
+      if (!identity.is_string()) return std::nullopt;
+      entry.copied->push_back(identity.GetString());
+    }
+  }
   if (!IsValidMoveJournalEntry(entry)) return std::nullopt;
   return entry;
 }
 
-MoveRepair RepairOf(bool old_profile_has_space, bool receiving_profile_has_adopted) {
-  if (MoveNeedsRollBack(old_profile_has_space, receiving_profile_has_adopted)) return MoveRepair::kRollBack;
+base::DictValue MoveJournalDict(const MoveJournalEntry& entry) {
+  base::DictValue written = base::DictValue().Set("source", entry.source).Set("target", entry.target).Set("space", entry.space).Set("adopted", entry.adopted);
+  if (!entry.binding.empty()) written.Set("binding", entry.binding);
+  if (entry.final) written.Set("final", true);
+  if (entry.copied) {
+    base::ListValue copied;
+    for (const std::string& identity : *entry.copied) copied.Append(identity);
+    written.Set("copied", std::move(copied));
+  }
+  return written;
+}
+
+bool MarkMoveEntry(base::ListValue& pending, const MoveJournalEntry& entry, bool final) {
+  for (base::Value& value : pending) {
+    std::optional<MoveJournalEntry> written = ParseMoveJournalEntry(value);
+    if (!written || !(*written == entry)) continue;
+    written->final = final;
+    value = base::Value(MoveJournalDict(*written));
+    return true;
+  }
+  return false;
+}
+
+bool SpaceIsMoving(const base::ListValue& pending, const std::string& profile, const std::string& space, const std::function<bool(const MoveJournalEntry&)>& under_way) {
+  for (const base::Value& value : pending) {
+    const std::optional<MoveJournalEntry> entry = ParseMoveJournalEntry(value);
+    if (!entry || (under_way && !under_way(*entry))) continue;
+    if ((entry->source == profile && (space.empty() || entry->space == space)) || (entry->target == profile && (space.empty() || entry->adopted == space))) return true;
+  }
+  return false;
+}
+
+std::u16string UnsettledMoveNote() {
+  return u"This Space's move is not saved yet. Crescent will finish it the next time it starts. If this comes back, make sure the disk is not full.";
+}
+
+MoveRepair RepairOf(bool old_profile_has_space, bool receiving_profile_has_adopted, bool final) {
+  if (MoveNeedsRollBack(old_profile_has_space, receiving_profile_has_adopted)) return final ? MoveRepair::kFinish : MoveRepair::kRollBack;
   return !old_profile_has_space && receiving_profile_has_adopted ? MoveRepair::kComplete : MoveRepair::kClear;
 }
 
 MoveRepair RepairEntryOf(const MoveJournalEntry& entry, const std::set<std::string>& old_profile_space_ids, const std::set<std::string>& receiving_profile_space_ids) {
-  return RepairOf(old_profile_space_ids.count(entry.space) > 0, receiving_profile_space_ids.count(entry.adopted) > 0);
+  return RepairOf(old_profile_space_ids.count(entry.space) > 0, receiving_profile_space_ids.count(entry.adopted) > 0, entry.final);
 }
 
 std::string IdToTakeOut(const MoveJournalEntry& entry) {
@@ -199,18 +306,28 @@ std::string IdToTakeOut(const MoveJournalEntry& entry) {
 
 std::vector<MoveStep> MoveSteps(bool completed) {
   using S = MoveStep;
-  if (completed) return {S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingSessionWritten, S::kOldRemoved, S::kOldCommitted, S::kJournalCleared, S::kClearCommitted};
+  if (completed) return {S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingSessionWritten, S::kFinalMarked, S::kFinalCommitted, S::kHubIdsMoved,
+                         S::kOldRemoved, S::kOldCommitted, S::kJournalCleared, S::kClearCommitted};
   return {S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted};
 }
 
-std::vector<MoveStep> RepairSteps() {
+std::vector<MoveStep> RepairSteps(MoveRepair what) {
   using S = MoveStep;
-  return {S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted};
+  switch (what) {
+    case MoveRepair::kRollBack:
+      return {S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted};
+    case MoveRepair::kFinish:
+    case MoveRepair::kComplete:  // (the old Profile has lost the Space already: its loss is made sure of, with the dead id, and read back)
+      return {S::kHubIdsMoved, S::kOldRemoved, S::kOldCommitted, S::kJournalCleared, S::kClearCommitted};
+    case MoveRepair::kClear:
+      return {S::kJournalCleared, S::kClearCommitted};
+  }
 }
 
 bool MoveStepMayFollow(std::optional<MoveStep> last, MoveStep next) {
   using S = MoveStep;
-  if (!last) return next == S::kJournalWritten || next == S::kReceivingUndone || next == S::kJournalCleared;  // (a repair starts at the undo, or at the clear when there is nothing to undo)
+  // (a repair starts at the undo, at the Hub ids when it finishes a move, or at the clear when there is nothing to do)
+  if (!last) return next == S::kJournalWritten || next == S::kReceivingUndone || next == S::kHubIdsMoved || next == S::kJournalCleared;
   switch (*last) {
     case S::kJournalWritten:
       return next == S::kJournalCommitted || next == S::kJournalCleared;  // (stopped before the commit came back: the entry is cleared; a stale one on disk is cleared at the start)
@@ -221,7 +338,19 @@ bool MoveStepMayFollow(std::optional<MoveStep> last, MoveStep next) {
     case S::kReceivingCommitted:
       return next == S::kReceivingSessionWritten || next == S::kReceivingUndone;  // (the old Profile loses the Space only after the pins are on disk)
     case S::kReceivingSessionWritten:
-      return next == S::kOldRemoved || next == S::kReceivingUndone;
+      return next == S::kFinalMarked || next == S::kReceivingUndone;
+    case S::kFinalMarked:
+      return next == S::kFinalCommitted || next == S::kFinalUnmarked;  // (a mark not seen on disk may be there all the same: it is taken off there before the receiving Profile's copy goes)
+    case S::kFinalCommitted:
+      return next == S::kHubIdsMoved || next == S::kFinalUnmarked;
+    case S::kHubIdsMoved:
+      return next == S::kOldRemoved || next == S::kKeptInOld;
+    case S::kKeptInOld:
+      return next == S::kJournalCleared;
+    case S::kFinalUnmarked:
+      return next == S::kFinalUnmarkCommitted;
+    case S::kFinalUnmarkCommitted:
+      return next == S::kReceivingUndone;
     case S::kOldRemoved:
       return next == S::kOldCommitted;
     case S::kOldCommitted:
@@ -558,6 +687,16 @@ std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const
     if (IsDeadSpace(dead, tab_spaces[i]) && !registry_ids.count(tab_spaces[i])) out.push_back(i);  // (a Space the registry has again is not dead)
   }
   return out;
+}
+
+bool DeadTabStays(const base::DictValue& copies, const std::string& space, const std::string& identity, bool favorite) {
+  if (favorite) return true;
+  const base::ListValue* copied = copies.FindList(space);
+  if (!copied) return false;
+  for (const base::Value& id : *copied) {
+    if (id.is_string() && id.GetString() == identity) return false;
+  }
+  return true;
 }
 
 bool IsJsonObjectText(std::string_view text) {

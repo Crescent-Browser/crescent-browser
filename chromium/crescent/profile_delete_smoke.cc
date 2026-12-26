@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -21,6 +22,7 @@
 #include "base/json/json_reader.h"
 #include "base/strings/escape.h"
 #include "base/strings/utf_string_conversions.h"
+#include "crescent/kept_pins.h"
 #include "crescent/pin_state.h"
 #include "crescent/profile_delete_policy.h"
 #include "crescent/snapshot_policy.h"
@@ -182,158 +184,282 @@ void Reconciling() {
 
 // ---------------------------------------------------------------- what is on disk at a crash --
 
-// The three files a move changes, as the browser writes them: each has the value it has in memory and the values it has had since it was last written; a crash leaves on disk any of the
-// values from the last forced commit to now (the browser's own timer may commit any file at any time, up to ten seconds after a change, and a forced commit is the only thing that says a
-// value is on disk).
-// The fourth file is the receiving Profile's session, which holds the moved pins ("pins") once they are in its tab strip and has them on disk only when its writer has run: Chromium's timer
-// (half a second after a change, at any point of the walk) or the move's own forced write (MoveStep::kReceivingSessionWritten).
-enum File { kLocal = 0, kReceiving = 1, kOld = 2, kSession = 3 };
+// What a move changes, as the browser writes it: Local State (the journal's entry "J" and its mark "final"), each Profile's Preferences (its Spaces, its "dead:" ids and the "copies:" list of one taken back, the "kept:" pins it keeps
+// saved), each Profile's session (the pages that are tabs of the Space) and the Hub ids ("at-receiving" once they are the receiving Profile's). Each has the value it has in memory and the values
+// it has had since its last forced commit; a crash leaves on disk any of those for each, whatever the others have (the browser's own timers write any of them at any time: up to ten seconds after a
+// change, half a second for a session). A forced commit is the only thing that says a value is on disk.
+// The pages: "t" (a Today page of the Space: in its session only) and "p" (a pin: in the session and saved in Preferences). "u" and "q" are a page and a pin the person makes in the receiving Profile
+// during a move or after one could not be saved. "n" is a pin the old Profile has that the move did not copy.
+enum File { kLocal, kReceiving, kOld, kSession, kOldSession, kIds, kFiles };
 using Registry = std::set<std::string>;
-struct Disk {
-  Registry local, receiving, old, session;
-};
+using Disk = std::array<Registry, kFiles>;
 
 struct Files {
-  std::array<Registry, 4> mem;
-  std::array<std::vector<Registry>, 4> versions;
-  std::array<size_t, 4> forced = {0, 0, 0, 0};
-  void Start(const Registry& local, const Registry& receiving, const Registry& old, const Registry& session = {}) {
-    mem[kLocal] = local;
-    mem[kReceiving] = receiving;
-    mem[kOld] = old;
-    mem[kSession] = session;
-    for (int f = 0; f < 4; ++f) versions[f] = {mem[f]};
+  Disk mem;
+  std::array<std::vector<Registry>, kFiles> versions;
+  std::array<size_t, kFiles> forced = {};
+  void Start(const Disk& disk) {
+    mem = disk;
+    for (int f = 0; f < kFiles; ++f) versions[f] = {mem[f]};
   }
-  void Changed(int f) { versions[f].push_back(mem[f]); }
+  void Changed(int f) {
+    if (versions[f].back() != mem[f]) versions[f].push_back(mem[f]);
+  }
   void Forced(int f) { forced[f] = versions[f].size() - 1; }
 };
+
+// Every disk a crash could leave now: each file with any of the values it may have.
+void EachDisk(const Files& files, const std::function<void(const Disk&)>& look, Disk* disk, int f = 0) {
+  if (f == kFiles) {
+    look(*disk);
+    return;
+  }
+  for (size_t v = files.forced[f]; v < files.versions[f].size(); ++v) {
+    (*disk)[f] = files.versions[f][v];
+    EachDisk(files, look, disk, f + 1);
+  }
+}
 
 struct Ids {
   std::string old_id = "S", adopted = "S", own = "";  // `own`: the receiving Profile's Space that has the old id, when the move had to give the Space another
 };
 
-// The start's repair, as the browser makes it: by the journal and the two registries (by the ids each holds the Space under); it goes by RepairSteps.
+// What the browser does; the walk can be asked for what an earlier build did instead.
+struct Rules {
+  bool receiving_dead = true;  // a move taken back records the Space's id as dead in the write that removes it from the receiving Profile
+  bool old_dead = true;        // and a finished one does the same in the old Profile
+  bool final_mark = true;      // a start finishes a move whose entry is marked final (without it: it takes back whatever both Profiles hold)
+  bool listed = true;          // the entry lists what the move copied (an entry of an earlier build does not)
+  bool keeps_uncopied = true;  // the old Profile keeps a pin that did not go with the Space
+};
+Rules g_rules;
+
 MoveJournalEntry EntryOf(const Ids& ids) {
-  return {"Default", "Profile 2", ids.old_id, ids.adopted};
+  MoveJournalEntry entry{"Default", "Profile 2", ids.old_id, ids.adopted};
+  if (g_rules.listed) entry.copied = std::vector<std::string>{"t", "p"};
+  return entry;
 }
 
-bool g_mark_dead = true;  // a rollback records the Space's id as dead in the same write that removes it (the browser does; the walk can be asked for the old behaviour)
-
-void Repair(Disk* disk, const Ids& ids) {
-  if (disk->local.empty()) return;
-  const MoveJournalEntry entry = EntryOf(ids);
-  if (RepairEntryOf(entry, disk->old, disk->receiving) == MoveRepair::kRollBack) {
-    disk->receiving.erase(IdToTakeOut(entry));
-    if (g_mark_dead) disk->receiving.insert("dead:" + IdToTakeOut(entry));
+// One step's writes. `goes_on`: the move goes on to add the pages (not when it has just found that the receiving Profile's commit did not hold); `fails`: the step's write does not reach the disk.
+void Apply(Files* files, MoveStep step, const Ids& ids, bool fails, bool goes_on = true) {
+  Disk& mem = files->mem;
+  const auto commit = [&](File f) {
+    if (!fails) files->Forced(f);
+  };
+  switch (step) {
+    case MoveStep::kJournalWritten: mem[kLocal] = {"J"}; break;
+    case MoveStep::kJournalCommitted: commit(kLocal); break;
+    case MoveStep::kReceivingAdopted:
+      mem[kReceiving].erase("dead:" + ids.adopted);
+      mem[kReceiving].erase("copies:" + ids.adopted);
+      mem[kReceiving].insert(ids.adopted);
+      break;
+    case MoveStep::kReceivingCommitted:
+      commit(kReceiving);
+      if (goes_on) {  // the pages are added now; their writers run on their own time
+        mem[kSession].insert({"t", "p"});
+        mem[kReceiving].insert("kept:p");
+      }
+      break;
+    case MoveStep::kReceivingSessionWritten: commit(kSession); break;  // made to write now, and waited for (or the answer did not hold: SessionWriteHeld)
+    case MoveStep::kFinalMarked: mem[kLocal].insert("final"); break;
+    case MoveStep::kFinalCommitted: commit(kLocal); break;
+    case MoveStep::kHubIdsMoved:
+      if (!fails) {  // saved and read back
+        mem[kIds] = {"at-receiving"};
+        files->Changed(kIds);
+        files->Forced(kIds);
+      }
+      break;
+    case MoveStep::kOldRemoved: {  // one task: the Space, its tabs, the saved pins that went with it, and its id dead; a pin that did not go is kept (in Home)
+      std::vector<MovePageSeen> old_pins, receiving_pins;
+      for (const std::string page : {"p", "n"}) {
+        if (mem[kOld].count("kept:" + page)) old_pins.push_back({page, "https://" + page, page});
+        if (mem[kReceiving].count("kept:" + page)) receiving_pins.push_back({page, "https://" + page, page});
+      }
+      const std::set<std::string> went = PagesThatWent(EntryOf(ids).copied, old_pins, receiving_pins);
+      for (const MovePageSeen& pin : old_pins) {
+        if (!g_rules.keeps_uncopied || !RehomeKeptPin(pin.identity, ids.old_id, ids.old_id, went)) mem[kOld].erase("kept:" + pin.identity);
+      }
+      mem[kOld].erase(ids.old_id);
+      if (g_rules.old_dead) mem[kOld].insert("dead:" + ids.old_id);
+      mem[kOldSession].clear();
+      break;
+    }
+    case MoveStep::kOldCommitted: commit(kOld); break;
+    case MoveStep::kKeptInOld:  // the receiving Profile has lost the Space (deleted there, and that is on disk): the old one keeps it, and the Hub ids are given back
+      mem[kReceiving].erase(ids.adopted);
+      mem[kReceiving].erase("kept:p");
+      mem[kSession].clear();
+      mem[kIds].clear();
+      for (const File f : {kReceiving, kSession, kIds}) {
+        files->Changed(f);
+        files->Forced(f);
+      }
+      break;
+    case MoveStep::kFinalUnmarked:  // the Hub ids go back, saved, and then the mark comes off
+      mem[kIds].clear();
+      files->Changed(kIds);
+      files->Forced(kIds);
+      mem[kLocal].erase("final");
+      break;
+    case MoveStep::kFinalUnmarkCommitted: commit(kLocal); break;
+    case MoveStep::kReceivingUndone:
+      mem[kLocal].erase("final");  // (a mark that did not reach the disk is taken off in memory before the copy goes)
+      mem[kReceiving].erase(ids.adopted);
+      if (g_rules.receiving_dead) mem[kReceiving].insert("dead:" + ids.adopted);
+      if (g_rules.listed) mem[kReceiving].insert("copies:" + ids.adopted);
+      if (mem[kOld].count("kept:p")) mem[kReceiving].erase("kept:p");  // the old Profile keeps the pin: the copy of it goes
+      break;
+    case MoveStep::kUndoCommitted: commit(kReceiving); break;
+    case MoveStep::kJournalCleared: mem[kLocal].clear(); break;
+    case MoveStep::kClearCommitted: commit(kLocal); break;
   }
-  disk->local.clear();
+  for (int f = 0; f < kFiles; ++f) files->Changed(f);
 }
 
-int g_lost = 0, g_both = 0, g_own = 0, g_journal = 0, g_double = 0, g_points = 0, g_pins = 0, g_orphans = 0;
+// The start's repair, as the browser makes it: by the entry and the two registries on disk, in the steps of RepairSteps. `fails`: the step whose write does not reach the disk; the repair stops
+// there and the entry stays. `look` sees every disk a crash inside it could leave.
+void Repair(Disk* disk, const Ids& ids, const std::function<void(const Disk&)>& look = {}, std::optional<MoveStep> fails = std::nullopt) {
+  if ((*disk)[kLocal].empty()) return;
+  MoveJournalEntry entry = EntryOf(ids);
+  entry.final = g_rules.final_mark && (*disk)[kLocal].count("final") > 0;
+  Files files;
+  files.Start(*disk);
+  const std::optional<MoveRepair> what = RepairAtStart(entry, {true, false, (*disk)[kOld]}, {true, false, (*disk)[kReceiving]});
+  if (!what) return;
+  if (*what == MoveRepair::kClear && entry.final && (*disk)[kOld].count(ids.old_id)) {  // the Hub ids are given back first: read back, or the entry stays
+    if (fails == MoveStep::kHubIdsMoved) return;
+    files.mem[kIds].clear();
+    files.Changed(kIds);
+    files.Forced(kIds);
+  }
+  for (MoveStep step : RepairSteps(*what)) {
+    const bool failed = fails == step;
+    Apply(&files, step, ids, failed);
+    if (look) {
+      Disk inside;
+      EachDisk(files, look, &inside);
+    }
+    if (failed) break;
+  }
+  *disk = files.mem;
+}
 
-void Judge(const Disk& crashed, const Ids& ids, bool inside_repair) {
+// Whether a Profile shows a page after a start: it keeps it saved as a pin, or its session has its tab (shown in the Space, or in Home when the registry does not have that id and it is not dead or
+// the sweep keeps the tab: DeadTabStays).
+bool HasPage(const Disk& disk, File preferences, File session, const std::string& space, const std::string& page) {
+  if (disk[preferences].count("kept:" + page)) return true;
+  if (!disk[session].count(page)) return false;
+  if (disk[preferences].count(space) || !disk[preferences].count("dead:" + space)) return true;
+  base::DictValue copies;
+  if (disk[preferences].count("copies:" + space)) copies.Set(space, base::ListValue().Append("t").Append("p"));
+  return DeadTabStays(copies, space, page);
+}
+bool InOld(const Disk& disk, const Ids& ids, const std::string& page) {
+  return HasPage(disk, kOld, kOldSession, ids.old_id, page);
+}
+bool InReceiving(const Disk& disk, const Ids& ids, const std::string& page) {
+  return HasPage(disk, kReceiving, kSession, ids.adopted, page);
+}
+
+// lost: a page or the Space in neither Profile; both: in both after the start; new: what the person made in the receiving Profile, on disk at the crash and gone after the start.
+struct Tally {
+  int lost = 0, both = 0, fresh = 0, own = 0, journal = 0, twice = 0, ids = 0, points = 0;
+  bool Clean() const { return lost == 0 && both == 0 && fresh == 0 && own == 0 && journal == 0 && twice == 0 && ids == 0; }
+};
+Tally g_tally;
+
+void Judge(const Disk& crashed, const Ids& ids) {
+  ++g_tally.points;
   Disk after = crashed;
   Repair(&after, ids);
-  ++g_points;
-  const bool has_old = after.old.count(ids.old_id) > 0 && !(ids.adopted == ids.old_id && false);
-  const bool has_new = after.receiving.count(ids.adopted) > 0;
-  if (!has_old && !has_new) ++g_lost;                                    // the Space is in neither registry
-  if (!has_old && has_new && after.session.count("pins") == 0) ++g_pins;  // the receiving Profile has the Space and, after a restart, not its pins
-  // The receiving Profile's session has the pins, the move was taken back (the Space is not in its registry) and the Space is not marked dead: the pins are restored into Home, duplicates of the ones
-  // the old Profile still has.
-  if (after.session.count("pins") > 0 && !has_new && after.receiving.count("dead:" + ids.adopted) == 0) ++g_orphans;
-  if (has_old && has_new) ++g_both;                                      // in both, with nothing left to say so
-  if (!ids.own.empty() && after.receiving.count(ids.own) == 0) ++g_own;  // the receiving Profile's own Space was removed
-  if (!after.local.empty()) ++g_journal;                                 // the entry is still there
+  for (const char* page : {"t", "p"}) {
+    if (!InOld(crashed, ids, page) && !InReceiving(crashed, ids, page)) ++g_tally.lost;  // (before the start has done anything)
+    const int homes = InOld(after, ids, page) + InReceiving(after, ids, page);
+    if (homes == 0) ++g_tally.lost;
+    if (homes > 1) ++g_tally.both;
+  }
+  if (!crashed[kOld].count("kept:n") || !after[kOld].count("kept:n")) ++g_tally.lost;  // the pin that was not copied stays
+  for (const char* page : {"u", "q"}) {
+    if (InReceiving(crashed, ids, page) && !InReceiving(after, ids, page)) ++g_tally.fresh;
+  }
+  const bool old_has = after[kOld].count(ids.old_id) > 0, receiving_has = after[kReceiving].count(ids.adopted) > 0;
+  if (!old_has && !receiving_has) ++g_tally.lost;
+  if (old_has && receiving_has) ++g_tally.both;
+  if (!ids.own.empty() && !after[kReceiving].count(ids.own)) ++g_tally.own;  // the receiving Profile's own Space was removed
+  if (!after[kLocal].empty()) ++g_tally.journal;                               // the entry is still there
+  if ((after[kIds].count("at-receiving") > 0) != receiving_has) ++g_tally.ids;  // the Hub ids are where the Space is
   Disk again = after;
   Repair(&again, ids);
-  if (again.receiving != after.receiving || again.old != after.old || again.local != after.local) ++g_double;
-  (void)inside_repair;
+  if (again != after) ++g_tally.twice;
 }
 
-// What this models is the registry of each Profile and the journal: not the moved pins (the receiving Profile's session writer saves them on its own time; the known limit is in profile_delete_policy.h).
-// Walks every crash point of `steps` (each point with every disk the browser's timers could have left) and, for each, every crash inside the repair that follows. `fail_at`: the index of a
-// step whose commit does not reach the disk although its callback comes (Chromium answers after the pending I/O whether or not the write worked; -1 for none). With `recover` the move reads the
-// file back, finds the commit is not there and takes the steps of RecoveryAfterUnheldCommit; without it the move goes on as if it was (what the first build of this did).
 bool IsCommit(MoveStep step) {
-  return step == MoveStep::kJournalCommitted || step == MoveStep::kReceivingCommitted || step == MoveStep::kReceivingSessionWritten || step == MoveStep::kOldCommitted || step == MoveStep::kUndoCommitted || step == MoveStep::kClearCommitted;
+  return step == MoveStep::kJournalCommitted || step == MoveStep::kReceivingCommitted || step == MoveStep::kReceivingSessionWritten || step == MoveStep::kFinalCommitted ||
+         step == MoveStep::kOldCommitted || step == MoveStep::kFinalUnmarkCommitted || step == MoveStep::kUndoCommitted || step == MoveStep::kClearCommitted;
 }
 
-void Walk(const std::vector<MoveStep>& steps, const Ids& ids, int fail_at = -1, bool recover = true) {
+// Walks every crash point of `steps` (each with every disk the browser's timers could have left) and every crash inside the repair made from it, with the repair's own saves failing too.
+// `fail_at`: the index of a step whose commit does not reach the disk although its callback comes (Chromium answers after the pending I/O whether or not the write worked; -1 for none). With
+// `recover` the move reads the file back, finds the commit is not there and takes the steps of RecoveryAfterUnheldCommit; without it the move goes on as if it was. `person_acts`: once the move
+// has stopped, the person opens a page and makes a pin in the receiving Profile; `acts_after`: the same, right after the step of that index, while the move is under way.
+Tally Walk(const std::vector<MoveStep>& steps, const Ids& ids, int fail_at = -1, bool recover = true, bool person_acts = false, int acts_after = -1) {
+  g_tally = {};
   Files files;
-  Registry receiving = {ids.own.empty() ? std::string("T") : ids.own, "T"};
-  files.Start({}, receiving, {ids.old_id, "U"});
-  const auto crash = [&]() {
-    // every combination of the values each file may hold on disk now
-    for (const Registry& local : std::vector<Registry>(files.versions[kLocal].begin() + files.forced[kLocal], files.versions[kLocal].end())) {
-      for (const Registry& rec : std::vector<Registry>(files.versions[kReceiving].begin() + files.forced[kReceiving], files.versions[kReceiving].end())) {
-        for (const Registry& old : std::vector<Registry>(files.versions[kOld].begin() + files.forced[kOld], files.versions[kOld].end())) {
-         for (const Registry& session : std::vector<Registry>(files.versions[kSession].begin() + files.forced[kSession], files.versions[kSession].end())) {
-          Disk disk{local, rec, old, session};
-          Judge(disk, ids, false);
-          // a crash inside the repair: it is made again at the next start from whatever it left
-          Files repair;
-          repair.Start(disk.local, disk.receiving, disk.old, disk.session);
-          if (!disk.local.empty() && RepairEntryOf(EntryOf(ids), disk.old, disk.receiving) == MoveRepair::kRollBack) {
-            const std::vector<MoveStep> steps = RepairSteps();
-            const auto inner = [&](const Files& f) {
-              for (const Registry& l : std::vector<Registry>(f.versions[kLocal].begin() + f.forced[kLocal], f.versions[kLocal].end()))
-                for (const Registry& r : std::vector<Registry>(f.versions[kReceiving].begin() + f.forced[kReceiving], f.versions[kReceiving].end()))
-                  Judge(Disk{l, r, f.versions[kOld].back(), f.versions[kSession].back()}, ids, true);
-            };
-            for (MoveStep step : steps) {
-              switch (step) {
-                case MoveStep::kReceivingUndone: repair.mem[kReceiving].erase(IdToTakeOut(EntryOf(ids))); if (g_mark_dead) repair.mem[kReceiving].insert("dead:" + IdToTakeOut(EntryOf(ids))); repair.Changed(kReceiving); break;
-                case MoveStep::kUndoCommitted: repair.Forced(kReceiving); break;
-                case MoveStep::kJournalCleared: repair.mem[kLocal].clear(); repair.Changed(kLocal); break;
-                case MoveStep::kClearCommitted: repair.Forced(kLocal); break;
-                default: break;
-              }
-              inner(repair);
-            }
-          }
-         }
-        }
-      }
-    }
+  Disk start;
+  start[kReceiving] = {ids.own.empty() ? std::string("T") : ids.own, "T"};
+  start[kOld] = {ids.old_id, "U", "kept:p", "kept:n"};
+  start[kOldSession] = {"t", "p"};
+  files.Start(start);
+  std::set<Disk> crashed, judged;  // (what is found of a disk depends on the disk alone: each is looked at once)
+  const std::function<void(const Disk&)> look = [&](const Disk& disk) {
+    if (judged.insert(disk).second) Judge(disk, ids);
   };
-  const auto apply = [&](MoveStep step, bool commit_fails) {
-    switch (step) {
-      case MoveStep::kJournalWritten: files.mem[kLocal] = {"J"}; files.Changed(kLocal); break;
-      case MoveStep::kJournalCommitted: if (!commit_fails) files.Forced(kLocal); break;
-      case MoveStep::kReceivingAdopted: files.mem[kReceiving].insert(ids.adopted); files.Changed(kReceiving); break;
-      case MoveStep::kReceivingCommitted:
-        if (!commit_fails) files.Forced(kReceiving);
-        // The pins are put in the receiving Profile's tab strip now; its session writer will write them on its own time (a change, and any of its values may be on disk at a crash).
-        files.mem[kSession] = {"pins"};
-        files.Changed(kSession);
-        break;
-      case MoveStep::kReceivingSessionWritten: if (!commit_fails) files.Forced(kSession); break;  // made to write now, and waited for (or the answer did not hold: SessionWriteHeld)
-      case MoveStep::kOldRemoved: files.mem[kOld].erase(ids.old_id); files.Changed(kOld); break;
-      case MoveStep::kOldCommitted: if (!commit_fails) files.Forced(kOld); break;
-      case MoveStep::kReceivingUndone: files.mem[kReceiving].erase(ids.adopted); if (g_mark_dead) files.mem[kReceiving].insert("dead:" + ids.adopted); files.Changed(kReceiving); break;
-      case MoveStep::kUndoCommitted: if (!commit_fails) files.Forced(kReceiving); break;
-      case MoveStep::kJournalCleared: files.mem[kLocal].clear(); files.Changed(kLocal); break;
-      case MoveStep::kClearCommitted: if (!commit_fails) files.Forced(kLocal); break;
-    }
+  const auto crash = [&]() {
+    Disk disk;
+    EachDisk(files, [&](const Disk& now) {
+      if (!crashed.insert(now).second) return;
+      look(now);
+      for (std::optional<MoveStep> fails : {std::optional<MoveStep>(), std::optional<MoveStep>(MoveStep::kHubIdsMoved), std::optional<MoveStep>(MoveStep::kOldCommitted)}) {
+        Disk repaired = now;
+        Repair(&repaired, ids, look, fails);
+      }
+    }, &disk);
+  };
+  const auto act = [&]() {
+    files.mem[kSession].insert({"u", "q"});
+    files.mem[kReceiving].insert("kept:q");
+    files.Changed(kSession);
+    files.Changed(kReceiving);
+    crash();
   };
   crash();  // before the first step
   for (size_t i = 0; i < steps.size(); ++i) {
-    const bool fails = static_cast<int>(i) == fail_at && IsCommit(steps[i]);
-    apply(steps[i], fails);
+    const bool fails = static_cast<int>(i) == fail_at && (IsCommit(steps[i]) || steps[i] == MoveStep::kHubIdsMoved);
+    Apply(&files, steps[i], ids, fails, /*goes_on=*/!fails || !recover);
     crash();
+    if (static_cast<int>(i) == acts_after) act();
     if (fails && recover) {
-      for (MoveStep step : RecoveryAfterUnheldCommit(steps[i])) {
-        apply(step, false);
+      if (steps[i] == MoveStep::kFinalUnmarkCommitted) {  // the mark stays: it is set again, written and waited for
+        files.mem[kLocal].insert("final");
+        files.Changed(kLocal);
+        crash();
+        files.Forced(kLocal);
         crash();
       }
-      return;
+      for (MoveStep step : RecoveryAfterUnheldCommit(steps[i])) {
+        Apply(&files, step, ids, false);
+        crash();
+      }
+      break;
     }
   }
+  if (person_acts) act();
+  return g_tally;
 }
 
-// Every legal sequence of steps, from the start to the end: a move that finishes, one taken back after the receiving Profile's disk has the Space, one taken back before it has, one that stops
-// before it has anything.
+// Every legal sequence of steps, from the start to the end: a move that finishes, those taken back at each point, and those that stop before the receiving Profile has anything.
 void Paths(std::optional<MoveStep> last, std::vector<MoveStep>* path, std::vector<std::vector<MoveStep>>* out) {
   if (last && *last == MoveStep::kClearCommitted) {
     out->push_back(*path);
@@ -348,92 +474,132 @@ void Paths(std::optional<MoveStep> last, std::vector<MoveStep>* path, std::vecto
   }
 }
 
+int IndexOf(const std::vector<MoveStep>& steps, MoveStep step) {
+  return static_cast<int>(std::find(steps.begin(), steps.end(), step) - steps.begin());
+}
+
 void TheWritesOfAMove() {
+  using S = MoveStep;
   // The order of a move's writes is safe at every crash point, whichever ids the Space has in the two Profiles.
   struct Case {
     const char* name;
     Ids ids;
   };
   const Case cases[] = {{"the receiving Profile does not have the id", {"S", "S", ""}}, {"the receiving Profile already has a Space with that id (the moved one is given another)", {"S", "S2", "S"}}};
+  const std::vector<MoveStep> moved = MoveSteps(true);
+  const std::vector<MoveStep> until_final(moved.begin(), moved.begin() + IndexOf(moved, S::kFinalCommitted) + 1);
   for (const Case& c : cases) {
     for (const bool completed : {true, false}) {
-      g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-      Walk(MoveSteps(completed), c.ids);
+      const Tally t = Walk(MoveSteps(completed), c.ids);
       const std::string what = std::string(completed ? "a move that finishes" : "a move taken back") + ", " + c.name;
-      Check(g_points > 20, (what + ": the crash points are walked").c_str());
-      Check(g_lost == 0, (what + ": the Space is never in neither registry").c_str());
-      Check(g_pins == 0, (what + ": the receiving Profile never has the Space without its pins, whatever its session timer has written").c_str());
-      Check(g_orphans == 0, (what + ": a move taken back leaves no restored pin of its Space behind (the Space's id is dead from the same write that removed it)").c_str());
-      Check(g_both == 0, (what + ": nor in both, once the start has put it right").c_str());
-      Check(g_own == 0, (what + ": the receiving Profile's own Space is never removed").c_str());
-      Check(g_journal == 0, (what + ": the journal is empty after the repair").c_str());
-      Check(g_double == 0, (what + ": a second repair changes nothing").c_str());
+      Check(t.points > 5, (what + ": the crash points are walked").c_str());
+      Check(t.lost == 0, (what + ": no page and no Space is ever in neither Profile").c_str());
+      Check(t.both == 0, (what + ": nor in both, once the start has put it right").c_str());
+      Check(t.own == 0, (what + ": the receiving Profile's own Space is never removed").c_str());
+      Check(t.journal == 0, (what + ": the journal is empty after the repair").c_str());
+      Check(t.twice == 0, (what + ": a second repair changes nothing").c_str());
+      Check(t.ids == 0, (what + ": the Hub ids end where the Space is").c_str());
     }
+    // The old Profile's removal cannot be saved, and the person goes on in the receiving Profile: nothing they make there is lost, and each page ends in one Profile.
+    Check(Walk(moved, c.ids, IndexOf(moved, S::kOldCommitted), /*recover=*/true, /*person_acts=*/true).Clean(),
+          (std::string("the old Profile cannot be saved and the person opens a page and makes a pin in the receiving one, ") + c.name + ": the start finishes the move and loses nothing").c_str());
+    // The Hub ids cannot be saved and cannot be given back either: the mark stays, both keep the Space, and the start finishes the move.
+    Check(Walk(until_final, c.ids, -1, true, /*person_acts=*/true).Clean(), (std::string("a move left marked final with the old Profile untouched, ") + c.name + ": the start finishes it").c_str());
+    // The final mark cannot be saved: taken back, whether or not the mark reached the disk after all.
+    Check(Walk(moved, c.ids, IndexOf(moved, S::kFinalCommitted)).Clean(), (std::string("a final mark that did not hold takes the move back, ") + c.name).c_str());
     // And every legal sequence, the ones that stop on the way too.
     std::vector<std::vector<MoveStep>> all;
     std::vector<MoveStep> path;
     Paths(std::nullopt, &path, &all);
-    Check(all.size() == 6, "there are six legal sequences of steps: two that stop before the receiving Profile has the Space (before and after the journal's commit), three taken back (before its commit, after it, after its session was written) and one that finishes");
-    g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-    for (const std::vector<MoveStep>& steps : all) Walk(steps, c.ids);
-    Check(g_lost == 0 && g_both == 0 && g_own == 0 && g_journal == 0 && g_double == 0 && g_pins == 0 && g_orphans == 0, (std::string("every legal sequence, ") + c.name + ": nothing lost, in both, removed or left, the pins always with the Space and none left behind by a move taken back").c_str());
+    Check(all.size() == 9, "there are nine legal sequences of steps: two that stop before the receiving Profile has the Space (before and after the journal's commit), four taken back before the point of no return (before the receiving commit, after it, after its session was written, after the mark that did not hold), one taken back after the Hub ids could not be saved, one that leaves the Space in the old Profile because the receiving one lost it, and one that finishes");
+    bool clean = true;
+    for (const std::vector<MoveStep>& steps : all) clean = Walk(steps, c.ids).Clean() && clean;
+    Check(clean, (std::string("every legal sequence, ") + c.name + ": nothing lost, in both, removed or left, and the Hub ids with the Space").c_str());
   }
   // The legal sequences include the two the move uses.
   std::vector<std::vector<MoveStep>> all;
   std::vector<MoveStep> path;
   Paths(std::nullopt, &path, &all);
   Check(std::find(all.begin(), all.end(), MoveSteps(true)) != all.end() && std::find(all.begin(), all.end(), MoveSteps(false)) != all.end(), "a move and a move taken back are legal sequences");
-  Check(std::find(all.begin(), all.end(), RepairSteps()) == all.end(), "(the repair is not one of a move's: it has its own start)");
-  Check(MoveStepMayFollow(std::nullopt, RepairSteps().front()), "a repair may start at the undo");
+  Check(std::find(all.begin(), all.end(), RepairSteps(MoveRepair::kRollBack)) == all.end(), "(the repair is not one of a move's: it has its own start)");
+  Check(MoveStepMayFollow(std::nullopt, RepairSteps(MoveRepair::kRollBack).front()) && MoveStepMayFollow(std::nullopt, RepairSteps(MoveRepair::kFinish).front()) &&
+            MoveStepMayFollow(std::nullopt, RepairSteps(MoveRepair::kClear).front()),
+        "a repair may start at the undo, at the Hub ids or at the clear");
+  for (MoveRepair what : {MoveRepair::kClear, MoveRepair::kRollBack, MoveRepair::kFinish, MoveRepair::kComplete}) {
+    MoveWrites writes = MoveWrites::ForRepair();
+    bool legal = true;
+    for (MoveStep step : RepairSteps(what)) legal = writes.Take(step) && legal;
+    Check(legal && !writes.JournalHeld(), "each repair is a legal sequence that ends with the entry cleared");
+  }
 
-  // A commit whose write does not reach the disk although its callback comes (the review's third finding: the receiving Profile's Preferences cannot be written, say). The move reads the file
-  // back, finds it is not there, and takes RecoveryAfterUnheldCommit: at every such failure, in every legal sequence, with and without an id collision, the Space is never lost.
+  // A commit whose write does not reach the disk although its callback comes (the receiving Profile's Preferences cannot be written, say). The move reads the file back, finds it is not there, and
+  // takes RecoveryAfterUnheldCommit: at every such failure, in every legal sequence, with and without an id collision, nothing is lost.
   for (const Case& c2 : cases) {
     std::vector<std::vector<MoveStep>> every;
     std::vector<MoveStep> walk_path;
     Paths(std::nullopt, &walk_path, &every);
     int failures_walked = 0;
-    g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
+    bool clean = true;
     for (const std::vector<MoveStep>& steps : every) {
       for (size_t i = 0; i < steps.size(); ++i) {
         if (!IsCommit(steps[i])) continue;
-        Walk(steps, c2.ids, static_cast<int>(i), /*recover=*/true);
+        clean = Walk(steps, c2.ids, static_cast<int>(i), /*recover=*/true, /*person_acts=*/steps[i] == S::kOldCommitted || steps[i] == S::kFinalUnmarkCommitted).Clean() && clean;
         ++failures_walked;
       }
     }
-    Check(failures_walked >= 10 && g_lost == 0 && g_both == 0 && g_own == 0 && g_journal == 0 && g_double == 0,
-          (std::string("a commit that fails with its callback, at every step of every sequence, ") + c2.name + ": nothing lost, in both, removed or left").c_str());
+    Check(failures_walked >= 10 && clean, (std::string("a commit that fails with its callback, at every step of every sequence, ") + c2.name + ": nothing lost, in both, removed or left").c_str());
   }
   // The first build went on as if the commit had held: the same walk finds the Space lost (the receiving Profile's write failed, then the old Profile's removal and the entry's clearing went
   // through), and in both registries with no entry to say so (the old Profile's removal failed, then the entry was cleared).
-  g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-  Walk(MoveSteps(true), {"S", "S", ""}, /*fail_at=*/3, /*recover=*/false);
-  Check(g_lost > 0, "going on after the receiving Profile's write failed loses the Space: the walk sees it");
-  g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-  Walk(MoveSteps(true), {"S", "S", ""}, /*fail_at=*/6, /*recover=*/false);
-  Check(g_both > 0, "going on after the old Profile's removal failed leaves the Space in both with no entry: the walk sees it");
+  Check(Walk(moved, {"S", "S", ""}, IndexOf(moved, S::kReceivingCommitted), /*recover=*/false).lost > 0, "going on after the receiving Profile's write failed loses the Space: the walk sees it");
+  Check(Walk(moved, {"S", "S", ""}, IndexOf(moved, S::kOldCommitted), /*recover=*/false).both > 0, "going on after the old Profile's removal failed leaves the Space in both with no entry: the walk sees it");
+
+  // Issue #123, the build before the final mark: no mark, no dead id in the old Profile, and a start that takes back whatever both Profiles hold.
+  {
+    const std::vector<MoveStep> marked_never = {S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingSessionWritten,
+                                                S::kOldRemoved,     S::kOldCommitted,     S::kJournalCleared,   S::kClearCommitted};
+    g_rules = {/*receiving_dead=*/true, /*old_dead=*/false, /*final_mark=*/false, /*listed=*/false};
+    Check(Walk(marked_never, {"S", "S", ""}, IndexOf(marked_never, S::kOldCommitted), /*recover=*/true, /*person_acts=*/true).fresh > 0,
+          "a start that takes back a move whose old Profile could not be saved throws away what the person made in the receiving Profile since: the walk sees it");
+    Check(Walk(marked_never, {"S", "S", ""}).both > 0, "a journal cleared while the old Profile's session still has the tabs brings them back into its Home: the walk sees it");
+    g_rules = {/*receiving_dead=*/true, /*old_dead=*/false, /*final_mark=*/true};
+    Check(Walk(moved, {"S", "S", ""}).both > 0, "without the old Profile's dead id a finished move does the same: the walk sees it");
+    g_rules = {};
+  }
   // What a commit has to have put on disk, and what is done when it did not.
   MoveDisk disk;
-  Check(!CommitHeld(MoveStep::kJournalCommitted, disk) && !CommitHeld(MoveStep::kReceivingCommitted, disk) && !CommitHeld(MoveStep::kOldCommitted, disk) && CommitHeld(MoveStep::kUndoCommitted, disk) && CommitHeld(MoveStep::kClearCommitted, disk), "nothing on disk: no commit that was to put something there held");
-  disk = {true, true, false};
-  Check(!CommitHeld(MoveStep::kJournalCommitted, disk) && CommitHeld(MoveStep::kReceivingCommitted, disk) && CommitHeld(MoveStep::kOldCommitted, disk) && !CommitHeld(MoveStep::kUndoCommitted, disk) && !CommitHeld(MoveStep::kClearCommitted, disk), "the receiving Profile's copy and the old Profile's loss on disk: those commits held, and a move does not begin from there");
+  Check(!CommitHeld(S::kJournalCommitted, disk) && !CommitHeld(S::kReceivingCommitted, disk) && !CommitHeld(S::kFinalCommitted, disk) && !CommitHeld(S::kOldCommitted, disk) && CommitHeld(S::kUndoCommitted, disk) &&
+            CommitHeld(S::kClearCommitted, disk),
+        "nothing on disk: no commit that was to put something there held");
+  disk = {true, true, false, true};
+  Check(!CommitHeld(S::kJournalCommitted, disk) && CommitHeld(S::kReceivingCommitted, disk) && CommitHeld(S::kOldCommitted, disk) && !CommitHeld(S::kFinalCommitted, disk) && !CommitHeld(S::kUndoCommitted, disk) &&
+            !CommitHeld(S::kClearCommitted, disk),
+        "the receiving Profile's copy and the old Profile's loss on disk: those commits held, and a move does not begin from there");
+  disk = {true, true, false, false};
+  Check(!CommitHeld(S::kOldCommitted, disk), "the Space gone from the old Profile's file with its id not dead there: the loss did not hold");
   disk = {true, true, true};
-  Check(!CommitHeld(MoveStep::kOldCommitted, disk), "the old Profile still holding the Space on disk: its removal did not hold");
+  Check(!CommitHeld(S::kOldCommitted, disk) && CommitHeld(S::kFinalCommitted, disk) && CommitHeld(S::kFinalUnmarkCommitted, disk), "the old Profile still holding the Space on disk: its removal did not hold, the mark does");
+  disk = {false, true, true};
+  Check(!CommitHeld(S::kFinalCommitted, disk) && !CommitHeld(S::kFinalUnmarkCommitted, disk), "an entry that is not on disk as written: neither the mark nor its removal held");
   disk = {true, false, false};
-  Check(!CommitHeld(MoveStep::kJournalCommitted, disk), "the entry on disk and the Space not in the old Profile's file (its write failed): the move does not begin");
+  Check(!CommitHeld(S::kJournalCommitted, disk), "the entry on disk and the Space not in the old Profile's file (its write failed): the move does not begin");
   disk = {true, false, true};
-  Check(CommitHeld(MoveStep::kJournalCommitted, disk) && !CommitHeld(MoveStep::kReceivingCommitted, disk), "the receiving Profile without the Space on disk: its commit did not hold");
-  for (MoveStep failed : {MoveStep::kJournalCommitted, MoveStep::kReceivingCommitted, MoveStep::kReceivingSessionWritten}) {
+  Check(CommitHeld(S::kJournalCommitted, disk) && !CommitHeld(S::kReceivingCommitted, disk) && !CommitHeld(S::kFinalCommitted, disk), "the receiving Profile without the Space on disk: its commit did not hold, and nothing is final");
+  for (MoveStep failed : {S::kJournalCommitted, S::kReceivingCommitted, S::kReceivingSessionWritten, S::kFinalCommitted}) {
     // from the step before the failed commit (or the session write that did not hold), every recovery step is one that may follow
-    std::optional<MoveStep> at = failed == MoveStep::kJournalCommitted ? MoveStep::kJournalWritten : failed == MoveStep::kReceivingCommitted ? MoveStep::kReceivingAdopted : MoveStep::kReceivingCommitted;
+    std::optional<MoveStep> at = failed == S::kJournalCommitted            ? S::kJournalWritten
+                                 : failed == S::kReceivingCommitted       ? S::kReceivingAdopted
+                                 : failed == S::kReceivingSessionWritten  ? S::kReceivingCommitted
+                                                                          : S::kFinalMarked;
     bool legal = true;
     for (MoveStep step : RecoveryAfterUnheldCommit(failed)) {
       legal = legal && MoveStepMayFollow(at, step);
       at = step;
     }
-    Check(legal && at == MoveStep::kClearCommitted, "the recovery after a commit that did not hold is a legal sequence that ends with the entry cleared and committed");
+    Check(legal && at == S::kClearCommitted, "the recovery after a commit that did not hold is a legal sequence that ends with the entry cleared and committed");
   }
-  Check(RecoveryAfterUnheldCommit(MoveStep::kOldCommitted).empty() && RecoveryAfterUnheldCommit(MoveStep::kUndoCommitted).empty(), "a loss that cannot be undone leaves the entry for the next start");
+  Check(RecoveryAfterUnheldCommit(S::kOldCommitted).empty() && RecoveryAfterUnheldCommit(S::kUndoCommitted).empty() && RecoveryAfterUnheldCommit(S::kFinalUnmarkCommitted).empty(),
+        "a loss that cannot be undone, or a mark that cannot be taken off, leaves the entry for the next start");
   // The files as text.
   const MoveJournalEntry written{"Default", "Profile 1", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"};
   // The three files together. A Profile made for the move has no Preferences file until Chromium first writes it: it holds no Space, and the entry held all the same. Any other file that says nothing
@@ -449,6 +615,23 @@ void TheWritesOfAMove() {
     Check(!MoveDiskFrom(written, entry_file, unread, empty) && !MoveDiskFrom(written, entry_file, broken, empty), "a receiving Profile's file that is there and says nothing stops the step");
     Check(!MoveDiskFrom(written, missing, empty, empty) && !MoveDiskFrom(written, entry_file, empty, missing) && !MoveDiskFrom(written, broken, empty, empty) && !MoveDiskFrom(written, entry_file, empty, broken),
           "Local State and the old Profile's file are never taken as empty");
+    const MoveFile dead_file{"{\"crescent\":{\"dead_spaces\":[\"11111111-1111-4111-8111-111111111111\"]}}"};
+    const auto lost_it = MoveDiskFrom(written, entry_file, empty, dead_file);
+    Check(lost_it && lost_it->old_marked_dead && !lost_it->old_has_space && fresh && !fresh->old_marked_dead, "the old Profile's file says whether the Space's id is dead there");
+  }
+  // The mark in Local State: set, read back as part of the entry, and taken off.
+  {
+    base::ListValue pending;
+    pending.Append(MoveJournalDict(written));
+    MoveJournalEntry marked = written;
+    marked.final = true;
+    Check(MarkMoveEntry(pending, written, true) && ParseMoveJournalEntry(pending[0]) == marked && !MarkMoveEntry(pending, written, true), "the mark is set on the entry, which is then another one");
+    Check(MarkMoveEntry(pending, marked, false) && ParseMoveJournalEntry(pending[0]) == written, "and taken off again");
+    base::DictValue typed = MoveJournalDict(written);
+    typed.Set("final", "yes");
+    Check(!ParseMoveJournalEntry(base::Value(std::move(typed))), "a mark that is not true or false leaves the entry alone");
+    const std::string marked_text = "{\"crescent\":{\"pending_space_moves\":[{\"source\":\"Default\",\"target\":\"Profile 1\",\"space\":\"11111111-1111-4111-8111-111111111111\",\"adopted\":\"22222222-2222-4222-8222-222222222222\",\"final\":true}]}}";
+    Check(LocalStateHasEntry(marked_text, marked) && !LocalStateHasEntry(marked_text, written), "the file is read for the entry with its mark");
   }
   Check(LocalStateHasEntry("{\"crescent\":{\"pending_space_moves\":[{\"source\":\"Default\",\"target\":\"Profile 1\",\"space\":\"11111111-1111-4111-8111-111111111111\",\"adopted\":\"22222222-2222-4222-8222-222222222222\"}]}}", written),
         "Local State's text with the entry has it");
@@ -458,56 +641,45 @@ void TheWritesOfAMove() {
   Check(PreferencesHaveSpace("{\"crescent\":{\"workspace_registry\":{\"version\":1,\"spaces\":[{\"id\":\"a\",\"name\":\"Home\"},{\"id\":\"b\",\"name\":\"Reading\"}]}}}", "b") &&
             !PreferencesHaveSpace("{\"crescent\":{\"workspace_registry\":{\"version\":1,\"spaces\":[{\"id\":\"a\",\"name\":\"Home\"}]}}}", "b") && !PreferencesHaveSpace("{}", "b") && !PreferencesHaveSpace("", "b"),
         "a Preferences text has the Space when its registry lists the id");
+  Check(PreferencesHaveDeadSpace("{\"crescent\":{\"dead_spaces\":[\"a\",\"b\"]}}", "b") && !PreferencesHaveDeadSpace("{\"crescent\":{\"dead_spaces\":[\"a\"]}}", "b") && !PreferencesHaveDeadSpace("{}", "b"),
+        "and has its id dead when the list names it");
+  // Which pages are still as they were copied when the old Profile loses the Space.
+  Check(StillAsCopied({{"a", "https://a/"}, {"b", "https://b/"}, {"c", "https://c/"}}, {{"a", "https://a/"}, {"b", "https://elsewhere/"}, {"d", "https://d/"}}) == std::set<std::string>({"a", "c"}),
+        "a page taken elsewhere since it was copied stays, and so does a new one; one as it was, or gone, goes");
 
   // The moved pins are in the receiving Profile's tab strip and its session writer saves them on a half-second timer: a move that lets the old Profile lose the Space before the session is written (the
-  // order of the build under the third review) has a crash point with the Space in the receiving Profile and the pins nowhere. The walk sees it; with the forced write it does not.
+  // order of the build under the third review) has a crash point with the Space in the receiving Profile and the pages nowhere. The walk sees it; with the forced write it does not.
   {
-    using S = MoveStep;
-    const std::vector<MoveStep> without_session = {S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kOldRemoved, S::kOldCommitted, S::kJournalCleared, S::kClearCommitted};
-    g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-    Walk(without_session, {"S", "S", ""});
-    Check(g_pins > 0, "without the forced session write, the walk finds a crash that leaves the Space in the receiving Profile without its pins");
-    g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-    Walk(MoveSteps(true), {"S", "S", ""});
-    Check(g_pins == 0, "with it, no crash point does");
+    std::vector<MoveStep> without_session = moved;
+    std::erase(without_session, S::kReceivingSessionWritten);
+    Check(Walk(without_session, {"S", "S", ""}).lost > 0, "without the forced session write, the walk finds a crash that leaves the Space in the receiving Profile without its pages");
+    Check(Walk(moved, {"S", "S", ""}).lost == 0, "with it, no crash point does");
     // The third review's session cases. A forced write that did not hold (the backend answered while an encrypted append waited in memory for the key, or reported an error): the move does not go on.
-    const std::vector<MoveStep> steps_ok = MoveSteps(true);
-    const int session_index = static_cast<int>(std::find(steps_ok.begin(), steps_ok.end(), S::kReceivingSessionWritten) - steps_ok.begin());
-    g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-    Walk(steps_ok, {"S", "S", ""}, session_index, /*recover=*/true);
-    Check(g_pins == 0 && g_lost == 0 && g_both == 0 && g_orphans == 0 && g_journal == 0 && g_double == 0, "a session write that did not hold stops the move and takes it back: nothing lost, in both or left, at any crash point");
-    g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-    Walk(steps_ok, {"S", "S", ""}, session_index, /*recover=*/false);
-    Check(g_pins > 0, "going on as if it had held (the old reading of the backend's answer, with the append still queued) loses the pins: the walk sees it");
+    const int session_index = IndexOf(moved, S::kReceivingSessionWritten);
+    Check(Walk(moved, {"S", "S", ""}, session_index, /*recover=*/true).Clean(), "a session write that did not hold stops the move and takes it back: nothing lost, in both or left, at any crash point");
+    Check(Walk(moved, {"S", "S", ""}, session_index, /*recover=*/false).lost > 0, "going on as if it had held (the old reading of the backend's answer, with the append still queued) loses the pages: the walk sees it");
     // The old rollback removed the receiving registry's copy and left the pins its session had: they come back in Home.
-    for (const std::vector<MoveStep>& taken_back : {std::vector<MoveStep>(steps_ok.begin(), steps_ok.begin() + session_index + 1)}) {
-      std::vector<MoveStep> sequence = taken_back;
-      for (MoveStep step : {S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted}) sequence.push_back(step);
-      g_mark_dead = false;
-      g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-      Walk(sequence, {"S", "S", ""});
-      Check(g_orphans > 0, "a rollback that only removes the receiving Space (the old one) leaves restored pins that resolve to Home: the walk sees it");
-      g_mark_dead = true;
-      g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-      Walk(sequence, {"S", "S", ""});
-      Check(g_orphans == 0, "with the id marked dead in the same write, none is left");
-    }
-    const std::vector<MoveStep> production = MoveSteps(true);
-    const auto session_at = std::find(production.begin(), production.end(), S::kReceivingSessionWritten);
-    const auto removed_at = std::find(production.begin(), production.end(), S::kOldRemoved);
-    Check(session_at != production.end() && removed_at != production.end() && session_at < removed_at, "in the steps the move takes, the session is written before the old Profile loses the Space");
+    std::vector<MoveStep> sequence(moved.begin(), moved.begin() + session_index + 1);
+    for (MoveStep step : {S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted}) sequence.push_back(step);
+    g_rules.receiving_dead = false;
+    Check(Walk(sequence, {"S", "S", ""}).both > 0, "a rollback that only removes the receiving Space (the old one) leaves restored pages that resolve to Home: the walk sees it");
+    g_rules = {};
+    Check(Walk(sequence, {"S", "S", ""}).both == 0, "with the id marked dead in the same write, none is left");
+    const auto session_at = std::find(moved.begin(), moved.end(), S::kReceivingSessionWritten);
+    const auto marked_at = std::find(moved.begin(), moved.end(), S::kFinalCommitted);
+    const auto ids_at = std::find(moved.begin(), moved.end(), S::kHubIdsMoved);
+    const auto removed_at = std::find(moved.begin(), moved.end(), S::kOldRemoved);
+    Check(removed_at != moved.end() && session_at < marked_at && marked_at < ids_at && ids_at < removed_at,
+          "in the steps the move takes, the session is written, the move marked final and the Hub ids moved before the old Profile loses the Space");
   }
   // What the browser did before this order (the journal and the two changes, nothing forced) is found to lose the Space and to leave it in both: the walk can see the faults.
-  const std::vector<MoveStep> before = {MoveStep::kJournalWritten, MoveStep::kReceivingAdopted, MoveStep::kOldRemoved, MoveStep::kJournalCleared};
-  g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-  Walk(before, {"S", "S", ""});
-  Check(g_lost > 0 && g_both > 0, "with nothing forced, the walk finds the Space in neither registry and in both");
-  g_lost = g_both = g_own = g_journal = g_double = g_points = g_pins = g_orphans = 0;
-  Walk(before, {"S", "S2", "S"});
-  Check(g_own > 0 || g_lost > 0, "and the receiving Profile's own Space removed or the moved one lost, when the ids collide");
+  const std::vector<MoveStep> before = {S::kJournalWritten, S::kReceivingAdopted, S::kOldRemoved, S::kJournalCleared};
+  const Tally unforced = Walk(before, {"S", "S", ""});
+  Check(unforced.lost > 0 && unforced.both > 0, "with nothing forced, the walk finds the Space in neither registry and in both");
+  const Tally collided = Walk(before, {"S", "S2", "S"});
+  Check(collided.own > 0 || collided.lost > 0, "and the receiving Profile's own Space removed or the moved one lost, when the ids collide");
 
   // MoveWrites refuses a step out of order.
-  using S = MoveStep;
   const auto accepts = [](std::vector<MoveStep> steps) {
     MoveWrites writes;
     for (MoveStep step : steps) {
@@ -515,14 +687,23 @@ void TheWritesOfAMove() {
     }
     return true;
   };
+  const std::vector<MoveStep> ready = {S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingSessionWritten};
+  const auto after_ready = [&](std::initializer_list<MoveStep> more) {
+    std::vector<MoveStep> steps = ready;
+    steps.insert(steps.end(), more);
+    return accepts(steps);
+  };
   Check(accepts(MoveSteps(true)) && accepts(MoveSteps(false)), "the writes of a move are accepted in order");
   Check(!accepts({S::kReceivingAdopted}) && !accepts({S::kJournalWritten, S::kReceivingAdopted}), "the receiving Profile is not written before the journal is committed");
   Check(!accepts({S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kOldRemoved}), "the old Profile loses the Space only after the receiving Profile's disk has it");
-  Check(!accepts({S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kOldRemoved}), "the old Profile loses the Space only after the moved pins are in the receiving Profile's session on disk");
-  Check(!accepts({S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingSessionWritten, S::kOldRemoved, S::kJournalCleared}), "the journal is cleared only after the old Profile's removal is committed");
-  Check(!accepts({S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingSessionWritten, S::kOldRemoved, S::kOldCommitted, S::kReceivingUndone}), "a move whose old Profile has lost the Space is not taken back");
-  Check(!accepts({S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingSessionWritten, S::kReceivingUndone, S::kOldRemoved}), "nor is one taken back and finished");
-  Check(accepts({S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kReceivingSessionWritten, S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted}), "a move taken back after the session was written undoes the receiving Profile's copy");
+  Check(!accepts({S::kJournalWritten, S::kJournalCommitted, S::kReceivingAdopted, S::kReceivingCommitted, S::kFinalMarked}), "a move is final only after the moved pins are in the receiving Profile's session on disk");
+  Check(!after_ready({S::kOldRemoved}) && !after_ready({S::kFinalMarked, S::kOldRemoved}) && !after_ready({S::kFinalMarked, S::kFinalCommitted, S::kOldRemoved}),
+        "the old Profile loses the Space only after the final mark is on disk and the Hub ids have moved");
+  Check(!after_ready({S::kFinalMarked, S::kFinalCommitted, S::kHubIdsMoved, S::kOldRemoved, S::kJournalCleared}), "the journal is cleared only after the old Profile's removal is committed");
+  Check(!after_ready({S::kFinalMarked, S::kFinalCommitted, S::kReceivingUndone}) && !after_ready({S::kFinalMarked, S::kFinalCommitted, S::kHubIdsMoved, S::kOldRemoved, S::kOldCommitted, S::kReceivingUndone}),
+        "a move that is final on disk is not taken back without the mark coming off first");
+  Check(!after_ready({S::kReceivingUndone, S::kFinalMarked}), "nor is one taken back and finished");
+  Check(after_ready({S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted}), "a move taken back after the session was written undoes the receiving Profile's copy");
   Check(accepts({S::kJournalWritten, S::kJournalCommitted, S::kJournalCleared, S::kClearCommitted}), "a move that stops before the receiving Profile has the Space only clears its entry");
   MoveWrites writes;
   writes.Take(S::kJournalWritten);
@@ -531,9 +712,15 @@ void TheWritesOfAMove() {
   writes.Take(S::kReceivingAdopted);
   Check(writes.ReceivingHoldsIt() && !writes.OldProfileLostIt(), "after the adoption it holds the Space and the old Profile has not lost it");
   writes.Take(S::kReceivingCommitted);
-  Check(!writes.Take(S::kOldRemoved), "the removal does not follow the commit of the receiving Profile's registry: the pins first");
+  Check(!writes.Take(S::kFinalMarked), "the mark does not follow the commit of the receiving Profile's registry: the pins first");
   writes.Take(S::kReceivingSessionWritten);
-  Check(writes.ReceivingHoldsIt() && !writes.OldProfileLostIt(), "with the session written the receiving Profile still holds the Space and the old Profile has not lost it");
+  writes.Take(S::kFinalMarked);
+  Check(writes.MarkedFinal() && !writes.ReceivingHoldsIt() && !MoveStepMayFollow(S::kFinalMarked, S::kReceivingUndone) && SettleSteps(writes, false, false).empty(),
+        "with the mark on its way to disk the copy is not taken back before the mark is off the disk again");
+  writes.Take(S::kFinalCommitted);
+  Check(writes.MarkedFinal() && !writes.ReceivingHoldsIt() && !writes.OldProfileLostIt() && SettleSteps(writes, false, false).empty(), "with the mark on disk, settling leaves the entry for the start to finish");
+  writes.Take(S::kHubIdsMoved);
+  Check(writes.MarkedFinal() && !writes.OldProfileLostIt(), "so it is with the Hub ids moved");
   writes.Take(S::kOldRemoved);
   Check(!writes.ReceivingHoldsIt() && writes.OldProfileLostIt(), "after the removal the old Profile has lost it");
   writes.Take(S::kOldCommitted);
@@ -559,7 +746,162 @@ void TheWritesOfAMove() {
   bad.space = "";
   Check(!IsValidMoveJournalEntry(bad), "an entry that does not name the Space is refused");
   Check(RepairOf(true, true) == MoveRepair::kRollBack && RepairOf(true, false) == MoveRepair::kClear && RepairOf(false, true) == MoveRepair::kComplete && RepairOf(false, false) == MoveRepair::kClear,
-        "a move is taken back only when both Profiles hold the Space; it is completed (its Hub ids move) only when the old Profile has lost it and the receiving one has it");
+        "a move not marked final (an earlier build's entry has no mark) is taken back when both Profiles hold the Space, and completed when only the receiving one does");
+  Check(RepairOf(true, true, true) == MoveRepair::kFinish && RepairOf(true, false, true) == MoveRepair::kClear && RepairOf(false, true, true) == MoveRepair::kComplete &&
+            RepairOf(false, false, true) == MoveRepair::kClear,
+        "a final one is finished, never taken back; when the receiving Profile does not have the Space, the old one keeps it");
+  {
+    const std::optional<MoveJournalEntry> older = ParseMoveJournalEntry(base::Value(base::DictValue().Set("source", "Default").Set("target", "Profile 2").Set("space", "a").Set("adopted", "a")));
+    Check(older && !older->final && RepairEntryOf(*older, {"a"}, {"a"}) == MoveRepair::kRollBack, "a journal entry of an older build has no mark and is taken back as before");
+  }
+}
+
+// ---------------------------------------------------------------- a second move while the first is not settled (issue #123) --
+
+// A->B saves B's copy and cannot save A's removal: the entry stays and the move is over. A move of B's copy on to C used to go through (moves were kept apart by the Profile they start from);
+// after a restart A has the Space on disk and B does not, so A's entry is only cleared, and A and C both keep it. With SpaceIsMoving the second move is refused until the start has settled it.
+void ASecondMove() {
+  for (const Ids& ids : {Ids{"S", "S", ""}, Ids{"S", "S2", "S"}}) {
+    MoveJournalEntry entry = EntryOf(ids);
+    entry.final = true;
+    base::ListValue pending;
+    pending.Append(MoveJournalDict(entry));
+    const auto copies_after = [&](bool refuse_what_an_entry_names) {
+      Registry a = {ids.old_id}, b = {ids.adopted}, c;  // as the disks have them: A's removal was never written
+      if (!ids.own.empty()) b.insert(ids.own);
+      if (!refuse_what_an_entry_names || !SpaceIsMoving(pending, entry.target, ids.adopted)) {
+        b.erase(ids.adopted);
+        c.insert(ids.adopted);
+      }
+      if (RepairEntryOf(entry, a, b) == MoveRepair::kFinish) a.erase(ids.old_id);
+      return a.count(ids.old_id) + b.count(ids.adopted) + c.count(ids.adopted);
+    };
+    Check(copies_after(false) == 2, "the old rule lets the receiving Profile's copy be moved on, and a restart leaves the Space in two Profiles: the walk sees it");
+    Check(copies_after(true) == 1, "a Space a pending entry names is not moved on: one copy after the restart");
+    Check(SpaceIsMoving(pending, entry.source, ids.old_id) && SpaceIsMoving(pending, entry.target, ids.adopted), "the entry holds the Space in both Profiles, each under its own id");
+    if (!ids.own.empty()) Check(!SpaceIsMoving(pending, entry.target, ids.own), "the receiving Profile's own Space with the old id is not held");
+    const auto live = [](const MoveJournalEntry&) { return true; };
+    const auto over = [](const MoveJournalEntry&) { return false; };
+    Check(SpaceIsMoving(pending, entry.source, ids.old_id, live) && SpaceIsMoving(pending, entry.target, ids.adopted, live) && SpaceIsMoving(pending, entry.source, "", live) &&
+              SpaceIsMoving(pending, entry.target, "", live) && !SpaceIsMoving(pending, "Profile 3", "", live),
+          "while the move is being settled neither copy of the Space nor either Profile is deleted");
+    Check(!SpaceIsMoving(pending, entry.source, ids.old_id, over) && !SpaceIsMoving(pending, entry.source, "", over), "and they may be once it is over, entry or not");
+    Check(!SpaceIsMoving(pending, "Profile 3", ids.adopted) && !SpaceIsMoving(base::ListValue(), entry.target, ids.adopted), "another Profile's Space is not held, and nothing is once the entry is cleared");
+  }
+  Check(Has(UnsettledMoveNote(), u"finish it the next time it starts") && Has(UnsettledMoveNote(), u"disk is not full") && !Has(UnsettledMoveNote(), u"Mac"), "the note says what happens next, in our own words");
+}
+
+// ---------------------------------------------------------------- the third round of issue #123 --
+
+void OnlyWhatIsSafeLeavesTheOldProfile() {
+  // A Profile that cannot be read at the start keeps the entry: it is not one without the Space.
+  MoveJournalEntry entry = EntryOf(Ids());
+  entry.final = true;
+  const MoveProfileFacts has{true, false, {"S"}}, locked{true, true, {}}, gone;
+  Check(RepairAtStart(entry, has, has) == MoveRepair::kFinish && !RepairAtStart(entry, has, locked) && !RepairAtStart(entry, locked, has),
+        "a Profile whose Preferences cannot be read keeps the entry for the next start");
+  Check(RepairAtStart(entry, gone, locked) == MoveRepair::kClear && RepairAtStart(entry, has, gone) == MoveRepair::kClear, "a Profile that is gone leaves only the entry to clear");
+  Check(IsUnreadableFile({std::nullopt, false}) && IsUnreadableFile({"{\"cr"}) && !IsUnreadableFile({std::nullopt, true}) && !IsUnreadableFile({"{}"}),
+        "a file that is there and says nothing is unreadable; a missing one is not");
+
+  // The Hub ids.
+  Check(AfterIdsTransfer(IdsTransfer::kSaved, true) == AfterIds::kGoOn && AfterIdsTransfer(IdsTransfer::kUnreadable, true) == AfterIds::kGoOn &&
+            AfterIdsTransfer(IdsTransfer::kUnreadable, false) == AfterIds::kGoOn,
+        "saved ids, and an ids file that cannot be read, let the move go on");
+  Check(AfterIdsTransfer(IdsTransfer::kNotSaved, true) == AfterIds::kGiveBack && AfterIdsTransfer(IdsTransfer::kNotSaved, false) == AfterIds::kLeave &&
+            AfterIdsTransfer(IdsTransfer::kNoAnswer, true) == AfterIds::kLeave,
+        "ids that did not save are given back when they can be; with no answer the move is left for the next start");
+
+  // The receiving Profile loses the Space while the Hub ids are being saved: the old one keeps all of it.
+  for (const Ids& ids : {Ids{"S", "S", ""}, Ids{"S", "S2", "S"}}) {
+    Files files;
+    Disk start;
+    start[kReceiving] = {ids.own.empty() ? std::string("T") : ids.own, "T"};
+    start[kOld] = {ids.old_id, "U", "kept:p", "kept:n"};
+    start[kOldSession] = {"t", "p"};
+    files.Start(start);
+    MoveWrites writes;
+    for (MoveStep step : MoveSteps(true)) {
+      if (step == MoveStep::kOldRemoved) break;
+      writes.Take(step);
+      Apply(&files, step, ids, false);
+    }
+    files.mem[kReceiving].erase(ids.adopted);
+    Check(!OldProfileMayLoseIt(files.mem[kReceiving].count(ids.adopted) > 0, false) && !OldProfileMayLoseIt(true, true) && OldProfileMayLoseIt(true, false),
+          "the old Profile loses the Space only while the receiving one holds it and is not being deleted");
+    Check(writes.Take(MoveStep::kKeptInOld), "a move may end with the Space kept in the old Profile");
+    Apply(&files, MoveStep::kKeptInOld, ids, false);
+    for (MoveStep step : SettleSteps(writes, false, false)) {
+      writes.Take(step);
+      Apply(&files, step, ids, false);
+    }
+    Check(!writes.JournalHeld() && files.mem[kLocal].empty() && files.mem[kIds].empty() && InOld(files.mem, ids, "t") && InOld(files.mem, ids, "p") && InOld(files.mem, ids, "n"),
+          "the entry is cleared, the Hub ids go back and the old Profile has every page");
+  }
+
+  // Only what was copied leaves; a page made there since stays.
+  const std::vector<MovePageSeen> old_pages = {{"a", "https://a/", "A"}, {"b", "https://b/", "B"}, {"c", "https://c/", "C"}, {"d", "https://d/", "D"}};
+  const std::vector<MovePageSeen> there = {{"a", "https://elsewhere/", "x"}, {"y", "https://b/", "B"}, {"z", "https://c/", "another title"}};
+  Check(PagesThatWent(std::vector<std::string>{"a", "c"}, old_pages, there) == std::set<std::string>({"a", "c"}), "with the entry's list, what is on it went");
+  Check(PagesThatWent(std::nullopt, old_pages, there) == std::set<std::string>({"a", "b"}), "without one, only what the receiving Profile has, by identity or by address and title");
+  g_rules.listed = false;
+  Check(Walk(MoveSteps(true), Ids()).lost == 0, "an entry of an earlier build: nothing is lost at any crash point");
+  g_rules = {};
+  g_rules.keeps_uncopied = false;
+  Check(Walk(MoveSteps(true), Ids()).lost > 0, "forgetting every pin of the Space loses one the move did not copy: the walk sees it");
+  g_rules = {};
+
+  // The sweep of a dead Space's tabs.
+  Check(PinsKeptInLivingSpaces({{"p", "Home"}, {"q", "S"}, {"r", "gone"}}, {"Home", "U"}) == std::set<std::string>({"p"}),
+        "a dead Space's tab does not forget the pin of its identity that lives in another Space");
+  // The saved records are asked for that with no regard to the open tabs: the stale tab of the dead Space holds the identity of the pin that was re-homed.
+  std::vector<RetainedPin> saved(1);
+  saved[0].identity = "p";
+  saved[0].space = "Home";
+  const auto living = [&](const std::set<std::string>& held) {
+    std::vector<std::pair<std::string, std::string>> pins;
+    for (const RetainedPin& pin : WithCarriedPins({}, saved, held)) pins.emplace_back(pin.identity, pin.space);
+    return PinsKeptInLivingSpaces(pins, {"Home", "U"});
+  };
+  Check(living({}).count("p") > 0 && living({"p"}).empty(), "a re-homed pin is seen while a stale tab holds its identity only when the open tabs are not left out");
+  const base::DictValue copies = base::DictValue().Set("S", base::ListValue().Append("t"));
+  Check(!DeadTabStays(copies, "S", "t") && DeadTabStays(copies, "S", "u") && !DeadTabStays(copies, "gone", "u"), "a dead Space's tab stays only when the move taken back did not copy its page");
+  Check(DeadTabStays(copies, "gone", "f", /*favorite=*/true), "a Favorite made in a Space that was moved away stays: the move did not carry it");
+
+  // The person opens a page and makes a pin in the receiving Profile while the move is still under way, and the browser stops before the mark: the start's take-back keeps both there.
+  for (const Ids& ids : {Ids{"S", "S", ""}, Ids{"S", "S2", "S"}}) {
+    const std::vector<MoveStep> moved = MoveSteps(true);
+    const int after = IndexOf(moved, MoveStep::kReceivingSessionWritten);
+    Check(Walk(moved, ids, -1, true, false, after).Clean(), "what was added in the receiving Profile during a move survives the take-back at a start");
+    g_rules.listed = false;
+    Check(Walk(moved, ids, -1, true, false, after).fresh > 0, "an entry of an earlier build does not say what was copied, and the take-back closes it: the walk sees it");
+    g_rules = {};
+  }
+
+  // A start keeps the Space in the old Profile and cannot give its Hub ids back: the entry stays for the next one.
+  Disk kept;
+  kept[kLocal] = {"J", "final"};
+  kept[kReceiving] = {"T"};
+  kept[kOld] = {"S", "U", "kept:p", "kept:n"};
+  kept[kOldSession] = {"t", "p"};
+  kept[kIds] = {"at-receiving"};
+  Repair(&kept, Ids(), {}, MoveStep::kHubIdsMoved);
+  Check(!kept[kLocal].empty() && kept[kIds].count("at-receiving") > 0, "ids that are not read back as the old Profile's own keep the entry");
+  Repair(&kept, Ids());
+  Check(kept[kLocal].empty() && kept[kIds].empty() && InOld(kept, Ids(), "t") && InOld(kept, Ids(), "p"), "a later start gives them back and clears it");
+
+  // The list in the journal.
+  const MoveJournalEntry plain{"Default", "Profile 1", "a", "a"};
+  MoveJournalEntry listed = plain;
+  listed.copied = std::vector<std::string>{"x", "y"};
+  Check(ParseMoveJournalEntry(base::Value(MoveJournalDict(listed))) == listed && !ParseMoveJournalEntry(base::Value(MoveJournalDict(plain)))->copied, "the list is written and read back; an entry without one has none");
+  listed.copied->clear();
+  Check(ParseMoveJournalEntry(base::Value(MoveJournalDict(listed))) == listed, "a move that copied no page has an empty list, which is not no list");
+  base::DictValue typed = MoveJournalDict(plain);
+  typed.Set("copied", "x");
+  base::DictValue numbers = MoveJournalDict(plain);
+  numbers.Set("copied", base::ListValue().Append(1));
+  Check(!ParseMoveJournalEntry(base::Value(std::move(typed))) && !ParseMoveJournalEntry(base::Value(std::move(numbers))), "a list that is not one of texts leaves the entry alone");
 }
 
 // ---------------------------------------------------------------- the pages a move carries --
@@ -1335,6 +1677,8 @@ int main() {
   TheList();
   Reconciling();
   TheWritesOfAMove();
+  ASecondMove();
+  OnlyWhatIsSafeLeavesTheOldProfile();
   ProfilesBeingDeleted();
   Favorites();
   PagesInAMove();

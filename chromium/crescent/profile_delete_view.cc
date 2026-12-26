@@ -56,6 +56,7 @@
 #include "crescent/profile_delete_policy.h"
 #include "crescent/settings_profile_counts.h"
 #include "crescent/space_menu.h"
+#include "crescent/space_row.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
@@ -89,7 +90,6 @@ namespace {
 constexpr int kDialogWidth = 480;
 constexpr int kDialogInset = 20;
 constexpr base::TimeDelta kStatisticsWait = base::Seconds(4);
-constexpr base::TimeDelta kMoveWait = base::Seconds(45);  // the watchdog of a move (space_menu.cc) is shorter: it rolls the move back first
 
 // The window a deletion was started from, kept while the deletion runs and for minutes after it. On Aura a gfx::NativeWindow is a plain pointer that dangles when the window closes, so the window
 // is tracked there and this is null from then on.
@@ -506,6 +506,10 @@ class Flow : public std::enable_shared_from_this<Flow> {
       Fail(u"The Profile the Spaces were to move to is being deleted, so nothing was deleted. Open the dialog again and choose another.");
       return;
     }
+    if (SpaceMoveUnderWay(SpaceRowProfileName(path_), std::string())) {
+      Fail(UnsettledMoveNote() + u" The Profile was not deleted.");
+      return;
+    }
     token_ = BeginDeletion(path_);
     if (!token_) {
       Fail(u"This Profile is already being deleted.");
@@ -802,14 +806,16 @@ void Flow::Move(size_t index) {
       FROM_HERE, base::BindOnce([](std::weak_ptr<Flow> weak, size_t index) {
                    if (auto flow = weak.lock(); flow && flow->next_ == index) flow->OnMoved(index, false);
                  }, std::weak_ptr<Flow>(self), index),
-      kMoveWait);
+      kMoveDeleteWait);
 }
 
 void Flow::OnMoved(size_t index, bool ok) {
   if (index != next_ || stopped_) return;
   if (!ok) {
     stopped_ = true;
-    Fail(page_arrived_ ? PageArrivedBeforeMoveNote() : std::u16string(u"A Space could not be moved, so nothing was deleted. Spaces moved so far stay moved."));
+    Fail(page_arrived_ ? PageArrivedBeforeMoveNote()
+         : SpaceMovesNow(SpaceRowProfileName(path_), move_ids_[index]) ? UnsettledMoveNote() + u" The Profile was not deleted."
+                                                                       : std::u16string(u"A Space could not be moved, so nothing was deleted. Spaces moved so far stay moved."));
     return;
   }
   ++next_;
@@ -839,8 +845,15 @@ void ShowDeleteProfileDialog(gfx::NativeWindow parent, const base::FilePath& pro
 }
 
 void DeleteProfileAfterConfirmation(gfx::NativeWindow parent, const base::FilePath& profile_path, base::OnceCallback<void(bool)> done) {
+  if (SpaceMoveUnderWay(SpaceRowProfileName(profile_path), std::string())) {
+    ShowNote(parent, u"The Profile was not deleted", UnsettledMoveNote());
+    if (done) std::move(done).Run(false);
+    return;
+  }
+  // The others are counted before this one takes its place among the deletions, as the dialog does: counted after, the last but one would be refused as the only Profile.
+  const bool others = OthersRemain();
   std::shared_ptr<DeletionToken> token = BeginDeletion(profile_path);
-  if (!token || !OthersRemain()) {
+  if (!token || !others) {
     ShowNote(parent, u"The Profile was not deleted", token ? LastProfileNote() : std::u16string(u"This Profile is already being deleted."));
     if (done) std::move(done).Run(false);
     return;

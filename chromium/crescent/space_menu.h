@@ -77,6 +77,12 @@ void RefreshSpaceTitle(BrowserWindowInterface* browser);
 void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id,
                         const base::FilePath& target, base::OnceCallback<void(bool)> done = {}, base::RepeatingCallback<bool()> may_go_on = {});
 
+// Tests only: a move stops at each of these points and goes on when `go_on` is run. Never run (and never destroyed, which takes the move back), it leaves on disk what a browser that stopped there
+// leaves. kSessionWritten: the receiving Profile has all of it, the entry has no mark. kMarkedFinal: the mark is on disk, the old Profile is as it was.
+enum class MoveHold { kSessionWritten, kMarkedFinal };
+void ExportSpaceForTesting(BrowserWindowInterface* window, const std::string& space_id, const std::string& target_id);  // the menu's Export into
+void HoldSpaceMovesForTesting(base::RepeatingCallback<void(MoveHold at, base::OnceClosure go_on)> hold);
+
 // At the start of the browser: a move that was interrupted (the browser quit or crashed after the receiving Profile had the Space and before the old one lost it) is taken back, so that no
 // Space is left in two Profiles' registries.
 void RepairInterruptedSpaceMoves();
@@ -92,6 +98,8 @@ size_t UnopenedImportedInSpace(Profile* profile, const std::string& space_id);
 std::set<std::string> OpenPageIdentitiesHeldBy(Profile* profile, bool normal_windows_only);
 // When the Space cannot be moved (see above), or is not in the Profile any more: says why in a note over the window and returns true. For the flows that make a Profile for the move: they ask first, so that none is made for a refusal.
 bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& space_id);
+// When the Space is being moved to another Profile, or its move waits for the next start: a folder made in it now could go with the copy that is left behind. Says so in a note and returns true.
+bool NoteIfSpaceTakesNoFolder(BrowserWindowInterface* window, const std::string& space_id);
 
 // Removes a Space now (no confirmation): its tabs close, its folders go.
 // Not for a Profile's last Space. Its pages are kept in the Archive under

@@ -163,6 +163,8 @@ inline PinRecord RetainedPinRecord(const RetainedPin& pin, size_t position) {
 // and a single window's tab strip is not. The record outlives the browser (crescent/kept_pins.h): a pin the session did not bring back to a window is still the Profile's.
 // nullopt when the Profile has no such record yet (no pin kept by an earlier run, and no window has held one since this one started).
 std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile);
+// Every record the Profile keeps, one whose identity an open tab holds included (RetainedProfilePins leaves that one for the reader to take from the window): what is asked when the tab is about to be closed.
+std::vector<RetainedPin> SavedProfilePins(Profile* profile);
 // The identities of the pins an older build noted as removed from the Profile (workspace_registry.h: kRemovedPinsPref). No longer written: a removal is a marker (removal_prefs.h).
 std::set<std::string> RemovedProfilePins(Profile* profile);
 // The markers of the pins removed here that the Profile's preferences do not hold yet (the next pass of the kept pins writes them).
@@ -209,6 +211,11 @@ void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why);
 
 // Whether a pinned tab is being closed that way and has not been kept: what the Profile has pinned leaves it out.
 bool IsPinClosing(content::WebContents* contents);
+
+// Whether a tab the session brought back is a leftover of a Space that moved to another Profile, which the sweep closes at the end of the turn (space_menu.cc: SweepDeadSpacesIn). Its Space is not in the
+// registry, so everything that asks for it is told Home: a look at the pins before the sweep passes it over, or it would be kept there for good. The Profile may have a pin with its identity all the
+// same (one made after the move had copied the Space), which this tab says nothing about.
+bool IsLeftoverOfAMovedSpace(content::WebContents* contents);
 
 // The tab shows the browser's own page for one that could not be loaded (no connection, an unknown host, a bad certificate). Its title is the host, which is no title of the page.
 bool ShowsErrorPage(content::WebContents* contents);

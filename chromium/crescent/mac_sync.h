@@ -41,6 +41,7 @@
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_gate.h"
+#include "crescent/profile_delete_policy.h"
 #include "native/core/sync/apply.h"
 #include "native/core/sync/publisher.h"
 
@@ -180,6 +181,10 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   Profile* AccountProfile() const { return SignedInProfile(); }
   // The folders (names in the user data directory) of the Profiles this Mac keeps in step with its Hub: the only ones it reads and sends (site icon sync asks, on every pass).
   std::set<std::string> LinkedFolders() const;
+  // A Space moved to another Profile on this computer (PhoneSync::NoteMovedSpace and ResolveMovedSpace, which come here on a joined computer): the same two questions, answered with the ids of this pairing's
+  // folder. They are looked at between rounds only (a round writes the ids it read), and none starts while a Space moves.
+  void NoteMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, std::shared_ptr<phone_sync::MoveClaim> claim);
+  void ResolveMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(phone_sync::MovedSpace)> then);
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }
   // Whether `profile` (not signed in itself) belongs to the account signed in on another Profile of this Mac (mac_sync_policy.h: ProfileAccountLine). Settings > Account and Welcome never offer such a
@@ -351,6 +356,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // was taken up by it.
   bool OwnTabsOwed(uint64_t round, const std::set<std::string>& closed_profiles);
   void SendStep(uint64_t round);
+  bool EndForSpaceMove(uint64_t id);
   void OnSent(uint64_t round, SendResult sent);
   void EndRound(uint64_t round, bool failed);
   // Crescent Cloud's sweep of unused saved pages (mac_sync_policy.h: MaySweep).
@@ -386,6 +392,10 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::vector<CutLink> cut_links_;
   uint64_t pairing_generation_ = 0;  // bumped whenever the active pairing closes (PairingClosed); a round remembers the one it was asked under
   std::unique_ptr<Round> round_;
+  // `then` runs when no round is under way and the pairing's folder is known (a start asks before the pairing is opened), at once when that is so now.
+  void BetweenRounds(base::OnceClosure then, int tries = 0);
+  void RunBetweenRounds();
+  std::vector<base::OnceClosure> between_rounds_;
   Choice choice_ = Choice::kNone;
   base::WeakPtr<BrowserWindowInterface> choice_window_;
   std::vector<std::pair<std::string, std::string>> links_;  // (local folder, remote Profile id), as the replica has them

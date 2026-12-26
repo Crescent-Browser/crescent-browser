@@ -1897,6 +1897,42 @@ void TheTwoCopiesAndTheCarriedFile() {
   Check(KeepMovedSpacesInFile(file, moves) && ChooseIdsText(ReadSyncFile(file), ReadSyncFile(file.AddExtensionASCII("backup"))) == ReadSyncFile(file), "writing the same move again makes the first copy whole");
   // Neither copy can be read: left as it is, the entry stays.
   const base::FilePath none = dir.GetPath().AppendASCII("none").AppendASCII("ids.json");
+  {
+    // Ids that are gone while the record has things are lost: nothing is written, or the file would pass for all the ids there are.
+    const base::FilePath folder = none.DirName().AppendASCII("kept"), ids = folder.AppendASCII("ids.json"), record = folder.AppendASCII("published.json");
+    const std::string had = R"({"v":1,"nodes":[{"id":"11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222","t":"space","p":"11111111-1111-4111-8111-111111111111","o":"a1"}]})";
+    Check(RecordHasThings(had), "the record has things");
+    Check(base::CreateDirectory(folder) && base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && !base::PathExists(ids), "ids that are gone are lost: a move is not written into a new file");
+    MovedSpace asked = moves.front();
+    asked.hubs.clear();
+    ResolveMovedHubsIn(ids, record, &asked);
+    Check(asked.hubs.empty(), "a move that begins while they are lost keeps none that were guessed");
+    Check(base::WriteFile(ids, "{not ids") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && ReadSyncFile(ids) == std::optional<std::string>("{not ids"), "nor over one that cannot be read");
+    Check(base::WriteFile(record, "{not a record") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost, "a record that cannot be read may have things");
+    Check(base::DeleteFile(record) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kUnreadable, "with no record there is nothing to make them again from");
+    Check(base::DeleteFile(ids) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept && IdsFileHolds(ids, moves), "a computer that never sent anything keeps the move");
+    Check(base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept, "and so does one whose ids are there");
+    ResolveMovedHubsIn(ids, record, &asked);
+    Check(!asked.hubs.empty(), "ids that are there are the move's");
+    const base::FilePath hub_ids = folder.AppendASCII("hub").AppendASCII("ids.json");
+    const auto given_up = std::make_shared<MoveClaim>(), free = std::make_shared<MoveClaim>();
+    given_up->GiveUp();
+    Check(!WriteMovedSpaces(hub_ids, NodeIds().Serialize(), moves, {nullptr}).saved && !base::PathExists(hub_ids), "a Hub's folder that has gone is not made again for a move");
+    Check(base::CreateDirectory(hub_ids.DirName()), "the Hub's folder");
+    const WrittenMoves none_written = WriteMovedSpaces(hub_ids, NodeIds().Serialize(), moves, {given_up});
+    Check(!none_written.saved && none_written.begun == std::vector<bool>{false} && !base::PathExists(hub_ids), "nothing of a move that was given up is written");
+    const WrittenMoves both = WriteMovedSpaces(hub_ids, NodeIds().Serialize(), {moves.front(), moves.front()}, {given_up, free});
+    Check(both.saved && both.begun == std::vector<bool>({false, true}) && free->begun() && IdsFileHolds(hub_ids, moves), "one that was not is claimed and written in one go");
+    MoveClaim writes, waited;
+    Check(PairingOfAMove("Client a", true, "Client b", true, {"Client a", "Client b"}) == "Client a" && PairingOfAMove("Client a", false, "Client b", true, {"Client b"}) == "", "a move's ids are its own pairing's, whichever is in use since");
+    Check(PairingOfAMove("", false, "Client b", true, {"Client a"}) == "Client b" && !PairingOfAMove("", false, std::nullopt, true, {"Client a"}), "one that begins now goes by the pairing in use, never by another account's");
+    Check(PairingOfAMove("", false, std::nullopt, false, {"Client a"}) == "Client a" && !PairingOfAMove("", false, std::nullopt, false, {"Client a", "Client b"}) && PairingOfAMove("", false, std::nullopt, false, {}) == "", "with nobody signed in, the only one there is");
+    asked.pairing = "Client a";
+    asked.pairing_hub = "hub-1";
+    const std::optional<MovedSpace> read = MovedSpaceFromJson(MovedSpaceToJson(asked));
+    Check(read && read->pairing == "Client a" && read->pairing_hub == "hub-1" && read->hubs == asked.hubs && ReversedMove(*read).pairing == "Client a" && ReversedMove(*read).pairing_hub == "hub-1", "the journal keeps whose ids they are");
+    Check(writes.Begin() && !writes.GiveUp() && !writes.Begin() && waited.GiveUp() && !waited.Begin(), "a move's ids are written, or given up, never both");
+  }
   Check(base::CreateDirectory(none.DirName()) && base::WriteFile(none, "{not ids") && base::WriteFile(none.AddExtensionASCII("backup"), "{nor this") && !KeepMovedSpacesInFile(none, moves), "ids that cannot be read are left as they are");
   // removals.json goes with the Hub: none is nothing to carry, one is carried whole.
   const base::FilePath old_hub = dir.GetPath().AppendASCII("old"), new_hub = dir.GetPath().AppendASCII("new");

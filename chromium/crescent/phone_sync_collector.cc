@@ -263,6 +263,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
     }
     for (int i = 0; i < pins; ++i) {
       content::WebContents* contents = model->GetTabAtIndex(i)->GetContents();
+      if (IsLeftoverOfAMovedSpace(contents)) continue;  // (a pin the Profile keeps under its identity is one all the same)
       if (IsPinClosing(contents)) {
         closing.insert(TabArchiveIdentity(contents));
         continue;  // closed on purpose, its page still asking whether to leave: no longer pinned
@@ -342,7 +343,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
     TabStripModel* model = window->GetTabStripModel();
     for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
       content::WebContents* contents = model->GetTabAtIndex(i)->GetContents();
-      if (have.contains(TabArchiveIdentity(contents)) || IsPinClosing(contents) || closing.contains(TabArchiveIdentity(contents))) {
+      if (have.contains(TabArchiveIdentity(contents)) || IsLeftoverOfAMovedSpace(contents) || IsPinClosing(contents) || closing.contains(TabArchiveIdentity(contents))) {
         continue;
       }
       if (std::optional<CollectedPin> pin = PinOfTab(contents)) {

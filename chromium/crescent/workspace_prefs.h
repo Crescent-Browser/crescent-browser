@@ -104,6 +104,8 @@ inline constexpr char kWelcomeLibraryPref[] = "crescent.onboarding.library";
 inline constexpr char kThemeDefaultsVersionPref[] = "crescent.theme.defaults_version";
 // The ids of Spaces a move taken back removed from this Profile (its Preferences; profile_delete_policy.h: DeadSpacesAfterRollback): a tab restored with one of them is closed (space_menu.cc).
 inline constexpr char kDeadSpacesPref[] = "crescent.dead_spaces";
+// By a dead id whose move was taken back: the identities of the pages that move had copied there (profile_delete_policy.h: DeadTabStays).
+inline constexpr char kDeadSpaceCopiesPref[] = "crescent.dead_space_copies";
 // Local State: "Sync my themes" (issue #281), a choice of this computer. Its home is settings.toml ([sync] themes; native/core/config/settings_map.cc).
 inline constexpr char kSyncThemesPref[] = "crescent.sync.themes";
 // Local State: per library, what this computer and the vault last agreed each look is (look_sync.h: LookMemory), key -> [this computer's fingerprint, the record's].
@@ -144,6 +146,7 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kImportInPlaceUndoPref);
   registry->RegisterDictionaryPref(kWorkspaceRegistryPref);
   registry->RegisterListPref(kDeadSpacesPref);
+  registry->RegisterDictionaryPref(kDeadSpaceCopiesPref);
   // Boosts (boost_policy.h): per-site looks of this Profile; never synced, never exported.
   boost::RegisterBoostPrefs(registry);
   registry->RegisterStringPref(kProfileEmojiPref, "");
