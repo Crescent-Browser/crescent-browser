@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/canvas.h"
@@ -34,6 +35,7 @@
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/insets.h"
@@ -140,7 +142,16 @@ class RenameHost : public views::View {
     flags.setColor(SkColorSetA(ink_, 0x24));
     canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), 4.5f, flags);
   }
-  bool OnKeyPressed(const ui::KeyEvent& event) override { return true; }
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+#if !BUILDFLAG(IS_MAC)
+    // Elsewhere than on a Mac the input method types a key's letter only when no view took the key. The row acts on none but Space, which is typed here.
+    const int modifiers = ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN;
+    const char16_t letter = event.GetCharacter();
+    if (letter == u' ') field_->InsertChar(event);
+    else if (letter > u' ' && letter != 0x7f && (!(event.flags() & modifiers) || (event.flags() & ui::EF_ALTGR_DOWN))) return false;
+#endif
+    return true;
+  }
   bool OnKeyReleased(const ui::KeyEvent& event) override { return true; }
 
  private:

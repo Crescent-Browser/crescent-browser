@@ -44,6 +44,7 @@
 #include "crescent/kept_pins.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/profile_handoff.h"
+#include "crescent/row_rename.h"
 #include "crescent/sidebar_interactive_test.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/space_menu.h"
@@ -153,6 +154,26 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, TheCommandBarOpensAPageAndEscGivesTheKey
   Type("blank");
   Press(ui::VKEY_RETURN);
   EXPECT_TRUE(Soon([&] { return !IsCommandBarOpen(browser()) && model()->count() == tabs + 1; })) << model()->count();
+}
+
+// The row's name becomes a text field, with the name selected. The row behind it takes no key: Space opens nothing, Home stays in the text.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ADoubleClickRenamesATab) {
+  OpenEditor();
+  ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
+  for (int click = 0; click < 2; ++click) ASSERT_TRUE(ui_test_utils::SendMouseEventsSync(ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP));
+  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()); }));
+  Type("name");
+  Press(ui::VKEY_SPACE);
+  Press(ui::VKEY_B, kShift);
+  Press(ui::VKEY_HOME);
+  Type("my");
+  EXPECT_TRUE(IsRenamingTab(model()->GetActiveTab()));
+  Press(ui::VKEY_RETURN);
+  EXPECT_TRUE(Soon([&] { return PinName(page()) == u"myname B"; })) << PinName(page());
+  EXPECT_FALSE(IsRenamingTab(model()->GetActiveTab()));
+  // The page has the keyboard again, and had none of the letters.
+  Type("ok");
+  EXPECT_TRUE(Soon([&] { return Text() == "ok"; })) << Text();
 }
 
 // An error page is titled with its host. A pin opened while its page cannot be reached keeps the title it had, in what the Profile keeps and in what sync sends to the other devices.
