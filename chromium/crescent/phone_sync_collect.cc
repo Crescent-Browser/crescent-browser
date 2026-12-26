@@ -1205,11 +1205,13 @@ bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSp
 namespace {
 // What the ids on disk are: kKept when they can be used as they are.
 KeptMoves IdsOnDisk(const std::optional<std::string>& text, const base::FilePath& record_file) {
-  const bool readable = text && NodeIds::Read(*text).has_value();
-  if (readable && !text->empty()) return KeptMoves::kKept;
+  const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
+  const bool missing = text && text->empty();
   const std::optional<std::string> record = ReadSyncFile(record_file);
-  if (!record || !crescent::sync::Published::Readable(*record) || RecordHasThings(*record)) return KeptMoves::kLost;
-  return readable ? KeptMoves::kKept : KeptMoves::kUnreadable;
+  const bool record_read = record && crescent::sync::Published::Readable(*record);
+  if (ids && !missing) return record_read && IdsAreLost(&*ids, false, *record, /*linked=*/false) ? KeptMoves::kLost : KeptMoves::kKept;  // (an older copy than the record's is no better than none)
+  if (!record_read || IdsAreLost(ids ? &*ids : nullptr, missing, *record, /*linked=*/false)) return KeptMoves::kLost;
+  return ids ? KeptMoves::kKept : KeptMoves::kUnreadable;
 }
 }  // namespace
 
