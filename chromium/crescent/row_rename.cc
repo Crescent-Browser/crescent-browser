@@ -120,6 +120,8 @@ END_METADATA
 
 // The field's parent in the row. A key the field does not use goes up to its parent, and the rows and lists above would act on it (Space
 // opens the row, arrows select another one): this takes every key that is left, so nothing reaches the list while the field is there.
+// Off the Mac, all but the keys that type: there the input method puts in a key's letters (more than one on some layouts) only when no view
+// took the key, and the character of Alt and digits when Alt is let go.
 class RenameHost : public views::View {
   METADATA_HEADER(RenameHost, views::View)
 
@@ -143,16 +145,42 @@ class RenameHost : public views::View {
     canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), 4.5f, flags);
   }
   bool OnKeyPressed(const ui::KeyEvent& event) override {
-#if !BUILDFLAG(IS_MAC)
-    // Elsewhere than on a Mac the input method types a key's letter only when no view took the key. The row acts on none but Space, which is typed here.
-    const int modifiers = ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN;
-    const char16_t letter = event.GetCharacter();
-    if (letter == u' ') field_->InsertChar(event);
-    else if (letter > u' ' && letter != 0x7f && (!(event.flags() & modifiers) || (event.flags() & ui::EF_ALTGR_DOWN))) return false;
-#endif
+#if BUILDFLAG(IS_MAC)
     return true;
+#else
+    if ((event.flags() & (ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN)) && !(event.flags() & ui::EF_ALTGR_DOWN)) return true;
+    switch (event.key_code()) {
+      case ui::VKEY_SPACE:
+        field_->InsertChar(event);  // the one key that types and that the row acts on
+        return true;
+      case ui::VKEY_RETURN:
+      case ui::VKEY_ESCAPE:
+      case ui::VKEY_TAB:
+      case ui::VKEY_BACK:
+      case ui::VKEY_DELETE:
+      case ui::VKEY_INSERT:
+      case ui::VKEY_HOME:
+      case ui::VKEY_END:
+      case ui::VKEY_PRIOR:
+      case ui::VKEY_NEXT:
+      case ui::VKEY_LEFT:
+      case ui::VKEY_RIGHT:
+      case ui::VKEY_UP:
+      case ui::VKEY_DOWN:
+      case ui::VKEY_APPS:
+        return true;
+      default:
+        return event.key_code() >= ui::VKEY_F1 && event.key_code() <= ui::VKEY_F24;
+    }
+#endif
   }
-  bool OnKeyReleased(const ui::KeyEvent& event) override { return true; }
+  bool OnKeyReleased(const ui::KeyEvent& event) override {
+#if BUILDFLAG(IS_MAC)
+    return true;
+#else
+    return event.key_code() != ui::VKEY_MENU;
+#endif
+  }
 
  private:
   raw_ptr<RenameField> field_ = nullptr;
