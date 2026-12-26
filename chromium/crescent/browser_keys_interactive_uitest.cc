@@ -502,6 +502,21 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ATickBackDuringTheSlideReturns) {
   EXPECT_TRUE(Soon([&] { return Shows(browser()) && IsHiddenByHandOff(other_); }));
 }
 
+// Something in the hidden window asks for it (its page's notification was clicked, "Switch to tab", an extension): it comes on screen and takes the keys, and is not left hidden with them.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, AHiddenWindowThatIsAskedForShows) {
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_) && other_->GetWindow()->IsActive(); }));
+  content::WebContents* const page = browser()->GetTabStripModel()->GetActiveWebContents();
+  page->GetDelegate()->ActivateContents(page);
+  EXPECT_TRUE(Soon([&] { return Shows(browser()) && browser()->GetWindow()->IsActive(); }));
+  // It is an ordinary window again: closing the other leaves it.
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 1; }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(browser()));
+}
+
 // The other Profile's window is behind the scenes: closing the one on screen ends the browser, and does not leave it running with nothing on screen.
 IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTheShownWindowQuits) {
   PointAtSidebar();
