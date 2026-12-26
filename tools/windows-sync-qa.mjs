@@ -115,7 +115,7 @@ async function reachOther(where, secretFile) {
       far.pipe(near);
     });
   };
-  let tunnel = 0, door, doorAt;
+  let tunnel = 0, door;
   side.other = {
     ...about,
     async code(url) {
@@ -125,17 +125,15 @@ async function reachOther(where, secretFile) {
       if (!hubPort) throw Error('the code names no Hub on this computer');
       if (!tunnel) for (tunnel = 0; tunnel < 12; ++tunnel) await lead(hubPort);
     },
-    // The Hub is over there: whoever connects to its port on this computer's 127.0.0.1 is led to it.
+    // The Hub is over there: whoever connects to the port its code names on this computer's 127.0.0.1 is led to it, at whatever port it has since a restart.
     async open(url) {
+      if (door) return;
       const {routes} = JSON.parse(Buffer.from(new URL(url).searchParams.get('d'), 'base64url'));
       const hubPort = routes.find(r => r.host === '127.0.0.1')?.port;
       if (!hubPort) throw Error('the code names no Hub on 127.0.0.1');
-      if (doorAt === hubPort) return;
-      door?.close();
-      doorAt = hubPort;
       door = createServer({pauseOnConnect: true}, near => {
         near.on('error', () => {});
-        dial({kind: 'hub', port: hubPort}).then(far => { for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); a.pipe(b); } near.resume(); }, () => near.destroy());
+        dial({kind: 'hub'}).then(far => { for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); a.pipe(b); } near.resume(); }, () => near.destroy());
       });
       await new Promise((done, fail) => { door.once('error', fail); door.listen(hubPort, '127.0.0.1', done); });
     },
