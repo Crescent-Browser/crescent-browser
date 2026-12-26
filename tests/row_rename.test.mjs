@@ -21,11 +21,14 @@ test('the policy limits agree with SetPinName', () => {
   assert.match(crescent('pin_state.h'), /if \(value\.size\(\) > 256\) return false;/);
 });
 
-test('the field saves with Return, drops with Escape, and keeps every key', () => {
+test('the field saves with Return, drops with Escape, and keeps the keys its row acts on', () => {
   assert.match(rename, /VKEY_RETURN\) \{\n\s*Finish\(\/\*save=\*\/true/);
   assert.match(rename, /VKEY_ESCAPE\) \{\n\s*Finish\(\/\*save=\*\/false/);
   assert.match(rename, /event\.key_code\(\) == ui::VKEY_TAB \|\|/, 'Tab moves no focus');
-  assert.match(rename, /class RenameHost : public views::View[\s\S]*bool OnKeyPressed\(const ui::KeyEvent& event\) override \{ return true; \}/, 'a key the field does not use stops at its parent');
+  assert.match(rename, /class RenameHost : public views::View[\s\S]*bool OnKeyPressed\(const ui::KeyEvent& event\) override \{\n#if BUILDFLAG\(IS_MAC\)\n\s*return true;/, 'a key the field does not use stops at its parent');
+  assert.match(rename, /case ui::VKEY_SPACE:\n\s*field_->InsertChar\(event\);[^\n]*\n\s*return true;/, 'elsewhere Space is typed and stops there');
+  for (const key of ['RETURN', 'HOME', 'LEFT', 'RIGHT', 'UP', 'DOWN', 'APPS'])
+    assert.match(rename, new RegExp(`\\n\\s*case ui::VKEY_${key}:`), 'so do the keys that type nothing');
   assert.match(rename, /field->GetViewAccessibility\(\)\.SetName\(u"Tab name"\)/);
 });
 
