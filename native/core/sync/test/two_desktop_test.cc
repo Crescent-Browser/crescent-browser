@@ -1748,19 +1748,28 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
   const auto person_moves = [&](Mac* m, const std::string& id, const std::string& dest) { m->own_move[id] = dest; };
   // A round of a computer, with or without a window: it puts no name and no place back that the Hub had before, and brings nothing out of the Trash.
   const auto watched = [&](Mac* m, const std::function<void()>& round) {
-    if (!calm) return round();
     const std::map<std::string, HubNode> was = w.HubTree();
     const std::map<std::string, std::string> own_move = m->own_move;
     round();
+    // What a person has put in a thing goes with that thing to the Profile the Hub has it in, which may be another one than on this person's computer.
+    const std::map<std::string, HubNode> put = w.HubTree();
+    for (const auto& [id, dest] : own_move) {
+      if (!put.count(id) || Strip(put.at(id).parent) != dest) continue;
+      std::string at = dest;
+      for (size_t step = 0; step <= put.size() && put.count(at) && put.at(at).type != "profile"; ++step) at = Strip(put.at(at).parent);
+      if (at != "trash") for (const auto& [below, n] : put) if (below == id || IsBelow(m->snap, below, id)) allowed[below].insert(at);
+    }
+    if (!calm) return;
     const std::string by = m->tag + (m->NoWindowAtAll() ? ", which has no window" : "");
     const std::map<std::string, HubNode> now = w.HubTree();
-    const auto deleted = [&](std::string at) {  // (what was in a thing that is deleted by now goes to the live place above it, wherever it has been before)
-      for (size_t step = 0; step <= now.size() && now.count(at); ++step) {
-        if (now.at(at).parent == "trash") return true;
-        at = Strip(now.at(at).parent);
+    const auto deleted_in = [](const std::map<std::string, HubNode>& tree, std::string at) {
+      for (size_t step = 0; step <= tree.size() && tree.count(at); ++step) {
+        if (tree.at(at).parent == "trash") return true;
+        at = Strip(tree.at(at).parent);
       }
       return at != "root";
     };
+    const auto deleted = [&](const std::string& at) { return deleted_in(now, at); };  // (what was in a thing that is deleted by now goes to the live place above it, wherever it has been before)
     for (const auto& [id, n] : now) {
       const auto before = was.find(id);
       if (before == was.end() || n.type == "split") continue;
@@ -1779,7 +1788,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
           for (size_t step = 0; step <= now.size() && at != above && now.count(at); ++step) at = Strip(now.at(at).parent);
           return at == above;
         };
-        const bool own = (own_move.count(id) && own_move.at(id) == n.parent) || std::any_of(own_move.begin(), own_move.end(), [&, &id = id](const auto& move) { return inside(move.second, id); });
+        const bool own = (own_move.count(id) && (own_move.at(id) == n.parent || deleted(own_move.at(id)) || deleted_in(was, own_move.at(id)))) || std::any_of(own_move.begin(), own_move.end(), [&, &id = id](const auto& move) { return inside(move.second, id); });
         Check(own || g_rescued.count(id) || deleted(Strip(was_under)) || !earlier_places[id].count(n.parent), id + " was moved back from " + was_under + " to " + n.parent + " by " + by);
         earlier_places[id].insert(was_under);
       }
