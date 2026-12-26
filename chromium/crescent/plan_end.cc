@@ -27,6 +27,7 @@
 #include "chrome/common/chrome_paths.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/cloud_account.h"
+#include "crescent/computer_word.h"
 #include "crescent/desktop_sync_join.h"
 #include "crescent/device_names_policy.h"
 #include "crescent/hosted_move.h"
@@ -180,7 +181,7 @@ void PlanEnd::ReadName() {
   if (!share->loaded()) return;
   std::string name = phone_sync::SanitizeDeviceName(share->settings().name);
   if (name.empty()) name = phone_sync::SanitizeDeviceName(ComputerName());
-  name_ = name.empty() ? std::string("Mac") : name;
+  name_ = name.empty() ? std::string(CRESCENT_COMPUTER) : name;
 }
 
 // ---- the account ----

@@ -58,6 +58,13 @@ Json Object(std::initializer_list<std::pair<const char*, Json>> members) {
 }
 bool NullOrString(const Json& value) { return value.is_null() || value.is_string(); }
 
+// The kind of computer this is, as the service lists it to the person who chooses one (plan_end_text.h: KindText).
+#if defined(_WIN32)
+constexpr char kPlatform[] = "windows";
+#else
+constexpr char kPlatform[] = "macos";
+#endif
+
 std::optional<Status> StatusOf(const Json& o) {
   const Json& version = At(o, "choiceVersion");
   const Json& moving = At(o, "moving");
@@ -531,7 +538,7 @@ void Engine::Report(const Here& here, const std::string& key) {
   const uint64_t generation = generation_;
   auto put = [this, name, vault, key, generation](int64_t library_bytes) {
     if (generation != generation_) return;
-    Json body = Object({{"name", name}, {"platform", "macos"}, {"vault", vault.empty() ? Json() : Json(vault)}});
+    Json body = Object({{"name", name}, {"platform", kPlatform}, {"vault", vault.empty() ? Json() : Json(vault)}});
     if (!vault.empty() && library_bytes >= 0) body.Set("vaultBytes", library_bytes);
     Request("PUT", "/api/computers/this", Text(body), [this, key](const Answer& answer) {
       const int64_t now = host_->Now();
