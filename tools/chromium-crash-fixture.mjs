@@ -238,9 +238,13 @@ export class Person extends Run {
       await pause(500);
       for (const n of [1, 2, 3]) await person.open(space, `${space.name}-${n}`, first.browserContextId);
     }
+    if (WINDOWS) for (const page of person.all()) await person.loaded(page);  // (one still loading is no page yet, and is not saved)
     const wrong = await person.saved(undefined, 40000);
     assert.equal(wrong.length, 0, 'the pages were not saved: ' + wrong);
     await person.quit();
+    // On Windows the files can be read only now.
+    const lost = WINDOWS ? await person.saved() : [];
+    assert.equal(lost.length, 0, 'the pages were not saved at the quit: ' + lost);
     return person;
   }
   static async from(filled, extension) {
