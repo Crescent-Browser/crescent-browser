@@ -2818,14 +2818,15 @@ void MissionControlPile() {
   // Drawn as in Mission Control: both windows away from their place, and not by the same way.
   using crescent::DrawnInPile;
   using Rect = crescent::PileRect;
-  const Rect big{0, 30, 1720, 1410}, small{1238, 488, 1000, 752};
-  CHECK(DrawnInPile({big, {1177, 88, 1104, 905}}, {small, {1389, 549, 643, 483}}));
-  CHECK(DrawnInPile({small, {1238, 88, 1000, 752}}, {big, {900, 200, 1720, 1410}}));  // room enough for their full size
-  CHECK(!DrawnInPile({big, big}, {small, small}));
-  CHECK(!DrawnInPile({big, {1, 31, 1719, 1410}}, {small, {1237, 488, 1001, 752}}));    // rounding
-  CHECK(!DrawnInPile({big, {300, 30, 1720, 1410}}, {small, small}));                   // one is dragged
-  CHECK(!DrawnInPile({big, big}, {small, {1300, 520, 500, 376}}));                     // one opens or closes
-  CHECK(!DrawnInPile({big, {-900, 30, 1720, 1410}}, {small, {338, 488, 1000, 752}}));  // their Space slides away
+  const Rect large{0, 30, 1720, 1410}, little_one{1238, 488, 1000, 752};
+  CHECK(DrawnInPile({large, {1177, 88, 1104, 905}}, {little_one, {1389, 549, 643, 483}}));
+  CHECK(DrawnInPile({little_one, {1238, 88, 1000, 752}}, {large, {900, 200, 1720, 1410}}));  // room enough for their full size
+  CHECK(DrawnInPile({large, {215, 206, 1290, 1058}}, {little_one, {1144, 542, 750, 564}}));     // both smaller, about one point
+  CHECK(!DrawnInPile({large, large}, {little_one, little_one}));
+  CHECK(!DrawnInPile({large, {1, 31, 1719, 1410}}, {little_one, {1237, 488, 1001, 752}}));    // rounding
+  CHECK(!DrawnInPile({large, {300, 30, 1720, 1410}}, {little_one, little_one}));                   // one is dragged
+  CHECK(!DrawnInPile({large, large}, {little_one, {1300, 520, 500, 376}}));                     // one opens or closes
+  CHECK(!DrawnInPile({large, {-900, 30, 1720, 1410}}, {little_one, {338, 488, 1000, 752}}));  // their Space slides away
 
   // Mission Control closes: each window goes straight back (as measured on macOS 27.2.1).
   using crescent::HeadingHome;
@@ -2839,6 +2840,7 @@ void MissionControlPile() {
   CHECK(!HeadingHome(main_rest, {935, 260, 1045, 857}, main_place));   // the pile rearranges
   CHECK(!HeadingHome(main_rest, {1100, 200, 926, 759}, main_place));   // and gets smaller
   CHECK(!HeadingHome({10, 30, 1720, 1410}, {5, 30, 1720, 1410}, main_place));
+  CHECK(!HeadingHome({400, 30, 1720, 1410}, {200, 30, 1720, 1410}, main_place));  // one side alone doesn't tell
 
   // Dismissed: directly behind what was in front of it. Another app's window counts.
   CHECK_EQ(PileReturn(kA, Numbers{kMain}, Numbers{kA, kB, kMain, kApp}), kMain);
@@ -2856,6 +2858,7 @@ void MissionControlPile() {
   CHECK(PileReturns(lifted, Numbers{kB, kA, kC, kMain, kApp}, kB) == (Moves{{kA, kMain}, {kC, kApp}}));
   CHECK(PileReturns(lifted, Numbers{kMain, kApp}, 0).empty());
   CHECK(PileReturns({}, Numbers{kA, kMain}, 0).empty());
+  CHECK(PileReturns(lifted, Numbers{kC, kA, kMain}, 0) == (Moves{{kC, kMain}, {kA, kMain}}));  // kB is on another Space; back to kMain, kA, kC
   // Behind them already, or none of them is on screen.
   CHECK_EQ(PileReturn(kA, Numbers{kMain}, Numbers{kMain, kC, kA}), 0);
   CHECK_EQ(PileReturn(kA, Numbers{kMain}, Numbers{kA, kC}), 0);

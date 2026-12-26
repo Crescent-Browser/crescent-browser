@@ -1,13 +1,14 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // macOS does not tell an app that Mission Control opened, and what draws it differs between versions (the Dock, WindowManager). What every version does is draw the
 // app's windows somewhere else than they are, which the window server reports without any permission. So while a Little Crescent window is behind a larger Crescent
-// window, and only then, this compares where the two are drawn with where they are. Nothing runs unless "Group windows by application" is on.
+// window, and only then, this compares where the two are drawn with where they are. No window is looked at unless "Group windows by application" is on.
 #include "crescent/mission_control_mac.h"
 
 #import <AppKit/AppKit.h>
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -19,8 +20,9 @@ namespace {
 // Waiting for Mission Control to open, and to close.
 constexpr NSTimeInterval kWaitInterval = 0.2;
 constexpr NSTimeInterval kOpenInterval = 1.0 / 30;
-// Looks without anything moving after which Mission Control is taken to have stayed open.
+// Looks without anything moving after which Mission Control is taken to have stayed open, and after which looking less often will do.
 constexpr int kStillLooks = 10;
+constexpr int kLongStillLooks = 300;
 
 bool PreferenceIsOn(CFStringRef key, CFStringRef app) {
   Boolean valid = false;
@@ -78,6 +80,17 @@ std::vector<int64_t> WindowsOnScreen() {
   return numbers;
 }
 
+// Crescent's own windows on the Spaces in view, front to back.
+std::vector<int64_t> OwnWindowsInView() {
+  std::vector<int64_t> numbers;
+  for (NSNumber* number in [NSWindow windowNumbersWithOptions:0]) numbers.push_back(number.longLongValue);
+  return numbers;
+}
+
+bool Contains(const std::vector<int64_t>& numbers, int64_t number) {
+  return std::ranges::find(numbers, number) != numbers.end();
+}
+
 NSWindow* WindowNumbered(int64_t number) {
   return [NSApp windowWithWindowNumber:static_cast<NSInteger>(number)];
 }
@@ -93,6 +106,8 @@ NSWindow* WindowNumbered(int64_t number) {
   NSHashTable<NSWindow*>* _little;
   // The lifted windows, each with the windows that were in front of it.
   std::map<int64_t, std::vector<int64_t>> _lifted;
+  // Those put back since.
+  std::set<int64_t> _returned;
   // While Mission Control is open: the windows that show when it closes, where each was drawn at the last look, and where when it last stood still.
   std::vector<int64_t> _open;
   std::map<int64_t, crescent::PileRect> _drawn;
@@ -105,7 +120,10 @@ NSWindow* WindowNumbered(int64_t number) {
   if ((self = [super init])) {
     _little = [NSHashTable weakObjectsHashTable];
     // What can put a Little Crescent window behind a larger window, or bring that one into sight.
-    for (NSNotificationName name in @[ NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification, NSWindowDidChangeOcclusionStateNotification ])
+    for (NSNotificationName name in @[
+           NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification, NSWindowDidChangeOcclusionStateNotification,
+           NSWindowDidChangeScreenNotification, NSWindowDidEndLiveResizeNotification
+         ])
       [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowsChanged:) name:name object:nil];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
                                                        selector:@selector(windowsChanged:)
@@ -120,10 +138,9 @@ NSWindow* WindowNumbered(int64_t number) {
 }
 
 - (std::vector<crescent::PileLift>)liftsNow {
-  if (!_little.anyObject) return {};
   std::vector<crescent::PileWindow> windows;
-  for (NSNumber* number in [NSWindow windowNumbersWithOptions:0]) {
-    NSWindow* window = crescent::WindowNumbered(number.longLongValue);
+  for (const int64_t number : crescent::OwnWindowsInView()) {
+    NSWindow* window = crescent::WindowNumbered(number);
     // Sheets, bubbles and panels go with the window they belong to.
     if (!window || window.parentWindow || window.level != NSNormalWindowLevel || !window.canBecomeMainWindow) continue;
     NSNumber* screen = window.screen.deviceDescription[@"NSScreenNumber"];
@@ -136,6 +153,11 @@ NSWindow* WindowNumbered(int64_t number) {
 }
 
 - (void)windowsChanged:(NSNotification*)notification {
+  // The one picked in Mission Control is in front, also when the app heard of the pick only after it had put the window back.
+  if ([notification.name isEqualToString:NSWindowDidBecomeMainNotification]) {
+    NSWindow* window = notification.object;
+    if (_returned.erase(window.windowNumber)) [window orderWindow:NSWindowAbove relativeTo:0];
+  }
   if (_open.empty()) [self look];
 }
 
@@ -158,12 +180,20 @@ NSWindow* WindowNumbered(int64_t number) {
 
 // Whether a Little Crescent window is hidden in a pile now. Looks again soon while one could be.
 - (void)look {
-  if (!_lifted.empty()) [self putBack];
+  if (_lifted.empty() && (!_little.anyObject || !crescent::WindowsArePiled())) return [self runEvery:0];
+  // Left lifted on a Space that went out of view in Mission Control, and in view again. The next look sees the new order.
+  if (!_lifted.empty()) {
+    const std::vector<int64_t> in_view = crescent::OwnWindowsInView();
+    if (std::ranges::any_of(_lifted, [&](const auto& entry) { return crescent::Contains(in_view, entry.first); })) {
+      [self putBack];
+      return [self runEvery:crescent::kWaitInterval];
+    }
+  }
   const std::vector<crescent::PileLift> lifts = [self liftsNow];
-  bool in_sight = false;
-  for (const crescent::PileLift& lift : lifts)
-    in_sight = in_sight || (crescent::WindowNumbered(lift.above).occlusionState & NSWindowOcclusionStateVisible);
   // A larger window that is out of sight comes into sight when Mission Control opens, which macOS does tell.
+  const bool in_sight = std::ranges::any_of(lifts, [](const crescent::PileLift& lift) {
+    return (crescent::WindowNumbered(lift.above).occlusionState & NSWindowOcclusionStateVisible) != 0;
+  });
   if (!in_sight || !crescent::WindowsArePiled()) return [self runEvery:0];
   [self lift:lifts];
   [self runEvery:_open.empty() ? crescent::kWaitInterval : crescent::kOpenInterval];
@@ -181,11 +211,15 @@ NSWindow* WindowNumbered(int64_t number) {
   for (const crescent::PileLift& lift : lifts) {
     if (!drawn.contains(lift.window) || !drawn.contains(lift.above) || !crescent::DrawnInPile(shown(lift.window), shown(lift.above))) continue;
     if (order.empty()) order = crescent::WindowsOnScreen();
+    // Where it goes back to has to be known: a list that does not have the two in this order is not up to date.
+    const auto place = std::ranges::find(order, lift.window);
+    if (place == order.end() || std::find(order.begin(), place, lift.above) == place) continue;
     // A window lifted before, and not put back yet, keeps the place it had first.
-    _lifted.emplace(lift.window, std::vector<int64_t>(order.begin(), std::ranges::find(order, lift.window)));
+    _lifted.emplace(lift.window, std::vector<int64_t>(order.begin(), place));
+    _returned.erase(lift.window);
     [crescent::WindowNumbered(lift.window) orderWindow:NSWindowAbove relativeTo:lift.above];
     for (const int64_t number : {lift.window, lift.above})
-      if (std::ranges::find(_open, number) == _open.end()) _open.push_back(number);
+      if (!crescent::Contains(_open, number)) _open.push_back(number);
     _drawn.clear();
     _rest.clear();
     _still = 0;
@@ -194,10 +228,11 @@ NSWindow* WindowNumbered(int64_t number) {
 
 - (void)lookForClose {
   const std::map<int64_t, crescent::PileRect> drawn = crescent::DrawnPlaces(_open);
+  const std::vector<int64_t> in_view = crescent::OwnWindowsInView();
   bool closed = true, moved = false, home = false;
   for (const auto& [number, rect] : drawn) {
     NSWindow* window = crescent::WindowNumbered(number);
-    if (!window || !window.onActiveSpace) continue;
+    if (!window || !crescent::Contains(in_view, number)) continue;
     const crescent::PileRect place = crescent::Place(window);
     closed = closed && crescent::SamePlace(rect, place);
     const auto before = _drawn.find(number);
@@ -214,8 +249,9 @@ NSWindow* WindowNumbered(int64_t number) {
   _drawn = drawn;
   _still = moved ? 0 : _still + 1;
   if (!moved && !home) _rest = drawn;
-  // It did not close after all (a swipe on the trackpad that went back).
-  if (_still >= crescent::kStillLooks && _lifted.empty()) [self lift:[self liftsNow]];
+  // It did not close after all (a swipe on the trackpad that went back), or a window was not in the pile yet at the first look.
+  if (_still == crescent::kStillLooks) [self lift:[self liftsNow]];
+  [self runEvery:_still < crescent::kLongStillLooks ? crescent::kOpenInterval : crescent::kWaitInterval];
 }
 
 - (void)putBack {
@@ -223,10 +259,12 @@ NSWindow* WindowNumbered(int64_t number) {
   // The one picked in Mission Control stays in front; a bubble of it may be what has the keyboard.
   NSWindow* picked = NSApp.keyWindow;
   while (picked.parentWindow) picked = picked.parentWindow;
-  for (const crescent::PileMove& move : crescent::PileReturns(_lifted, now, picked.windowNumber))
+  for (const crescent::PileMove& move : crescent::PileReturns(_lifted, now, picked.windowNumber)) {
     [crescent::WindowNumbered(move.window) orderWindow:NSWindowBelow relativeTo:move.behind];
+    _returned.insert(move.window);
+  }
   // Those on a Space out of view go back when it is in view again.
-  std::erase_if(_lifted, [&](const auto& entry) { return std::ranges::find(now, entry.first) != now.end() || !crescent::WindowNumbered(entry.first); });
+  std::erase_if(_lifted, [&](const auto& entry) { return crescent::Contains(now, entry.first) || !crescent::WindowNumbered(entry.first); });
 }
 
 @end
