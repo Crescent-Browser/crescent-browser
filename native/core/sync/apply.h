@@ -129,6 +129,9 @@ struct ApplyPlan {
     std::set<std::string> ids = {};        // the nodes held: what the person's "remove" is about (ApplyOptions::confirmed_removals)
   };
   std::vector<Held> held;
+  // The Profiles this round settles (publisher.h: UnsettledProfiles); and the record it was planned with when that is not the one it was given (SettledRecord): RecordAfterApply goes on from that one.
+  std::set<std::string> settled;
+  std::optional<Published> base;
 };
 
 struct ApplyOptions {

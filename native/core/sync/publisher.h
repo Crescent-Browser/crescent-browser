@@ -50,6 +50,21 @@ struct OpenTabSaved {
   size_t capture_bytes = 0;                 // the canonical length of the saved page the Hub shows on the row (0 when it has none)
 };
 
+// What a Profile's preferences say of themselves, so that an older copy of them, or of the record, is known for one (docs/plans/all-profiles-sync.md, section 10). Every stretch of changes of the Profile's Spaces,
+// folders and pins has a mark, "<random>.<count>": written with each change, in the same write, one higher in its count; a new stretch begins once a record may have been made with the last mark. The record has the
+// mark it was made with (Published::Entry::made_with), and the preferences remember which that was: the two belong together when the record's mark is one the preferences remember, and no copy from before can have it.
+struct ProfileStamp {
+  std::string recorded;            // the mark of the last record the Profile knows to be written ("" for none)
+  std::vector<std::string> since;  // its marks since then, the oldest first
+  const std::string& Now() const { return since.empty() ? recorded : since.back(); }
+  // Whether preferences that say this have in them what the record that was made with `made_with` has.
+  bool Has(const std::string& made_with) const;
+  // Something changed: `fresh` is the random part of the mark of a new stretch, or "" to count on in this one.
+  void Change(const std::string& fresh);
+  // The record made with `made_with` is written. True when this changed what is remembered. (Written after the record: a crash between the two loses nothing, the mark is still in `since`.)
+  bool Written(const std::string& made_with);
+};
+
 // Everything the browser has right now. The nodes with one parent are in the order the person sees them; no order is needed across parents (a parent may follow its child).
 struct PublishSnapshot {
   std::vector<PublishNode> nodes;
@@ -147,6 +162,11 @@ struct PublishSnapshot {
   //     usual, by PlanOpenTabs along with the move.
   std::string device;
   int64_t now_ms = 0;
+  // What each Profile's preferences say of themselves (ProfileStamp), by Profile id: an empty one for preferences that say nothing. A Profile that is not here is not asked about (a host that keeps none). See
+  // UnsettledProfiles.
+  std::map<std::string, ProfileStamp> stamps;
+  // The number of the ids the nodes were read with (the host's ids.json: every write of it has a higher one). The record keeps it, so that the host can tell a file that is older than the record.
+  uint64_t ids_number = 0;
 };
 
 // The same URL and title rules the publisher uses for a new pin.
@@ -178,6 +198,11 @@ struct Published {
     // The browser dropped it because a marker said the person removed it (not because the Hub's own removal was taken): the marker's id, "-" for a removal an older note (removed_pins, removed_spaces)
     // names with no marker. Only what a marker once dropped is trashed again when a node comes back (PublishSnapshot::removals_noted); an older build's record has none, and the thing comes back (7.3).
     std::string mark;
+    // The Hub was seen to have done what the marker `mark` asked: the errand is over, also when the thing is there again since (somebody restored it, and the entry is live). A marker that is found again (the host's
+    // list of finished markers was lost, or old) does nothing then.
+    bool mark_done = false;
+    // Type "profile" only: the mark its preferences had when this record was made with them (ProfileStamp).
+    std::string made_with;
     // A Profile the person deleted (type "profile" only; set by ForgetDeletedProfile alone): PurgeNow removes it from the Hub in time. Cleared when the browser has the Profile again.
     // A Profile the publisher only stopped seeing is never marked: it goes to the Trash like anything else, and stays there.
     bool deleted_profile = false;
@@ -210,6 +235,7 @@ struct Published {
   // off send the one tab.forget.
   std::string label;
   bool shared = false;
+  uint64_t ids_number = 0;  // the number of the ids it was written with (PublishSnapshot::ids_number)
   uint64_t generation = 0;  // counts the plans that dropped something: orders the entries that are gone, the oldest is forgotten first
   // The Profiles (their node ids) that PurgeNow moved a page into, out of a deleted Profile, and that no apply round has reached since: the browser has something to bring in
   // (PurgeResult::apply_owed says so on every look). RecordAfterApply takes a Profile off once a round has looked at it (ApplyPlan::reached), which a round that cannot read it (a
@@ -245,6 +271,8 @@ struct PublishPlan {
   std::set<std::string> pinned, opened;
   // The Profiles with no window (PublishSnapshot::windowless) that have something which looks changed here and could not be sent: it waits for a window.
   std::set<std::string> waiting;
+  // Something is left to an apply round, which has to come first: the Hub has it and the record has never heard of it.
+  bool apply_owed = false;
   std::set<std::string> released;  // dropped by the browser and left where the Hub has them, under another live Profile: out of the record, for apply.h to bring in
   // Dropped with a node that comes back into a Profile the snapshot cannot read (same generation): left on the Hub where it is, and live in the record again, as that Profile's (id -> Profile).
   std::map<std::string, std::string> revived;
@@ -459,16 +487,43 @@ inline bool CompactionDue(int64_t head, int64_t head_then, int64_t seconds_since
   return head - head_then >= kCompactAfterEntries || seconds_since >= kCompactAfterSeconds;
 }
 
+// ---- What is known of a Profile (docs/plans/all-profiles-sync.md, section 10) ----
+// Three things that belong together: the record, the ids, and the Profile's own lists in its preferences. When one of them is lost, or is from another time than the others, this computer does not know what was
+// changed here and what elsewhere, and says nothing for the Profile (PublishNow leaves it out, with its deletions). A window settles it (PlanApply): the Profile is joined to the Hub again as a person's Add
+// does it. Where the two differ the Hub's stands, what was removed elsewhere goes here too, and only what the Hub has never heard of is new. An ordinary change waits for nothing.
+// The Profiles the snapshot has (read, or only listed) that are not settled, of those the Hub has live: the record has nothing of the Profile, or it was made with a mark the Profile's preferences do not remember, so that
+// one of the two is from before the other (ProfileStamp). A Profile the record knows as deleted is not one: a deletion that was called off comes back at once. Empty for a host that does not note removals.
+std::set<std::string> UnsettledProfiles(const PublishSnapshot& now, const Published& record, const std::map<std::string, HubNode>& hub);
+// The record an apply round is planned with. In every Profile of `profiles` a thing that the Hub has live and the record has never heard of (a crash between a send and its record) is taken as the Hub has it. Those of
+// `settling` are settled: what the record had of each is let go of, and it is linked again from the browser and the Hub as they are (LinkBaseline, with the evidence). A deletion of theirs that was noted here and is
+// not on the Hub cannot be shown to be newer than what the Hub has: it does nothing (Published::Entry::mark_done), and the thing comes here again. PlanApply makes this.
+Published SettledRecord(const PublishSnapshot& now, const Published& record, const std::map<std::string, HubNode>& hub, const std::set<std::string>& profiles, const std::set<std::string>& settling,
+                        const RemovalEvidence* evidence);
+// `record` is made with the preferences of `profiles` as `now` has them, and with its ids: it takes their marks and the number.
+void NoteStamps(const PublishSnapshot& now, const std::set<std::string>& profiles, Published* record);
+// Takes out the markers whose errand the record says is over (Published::Entry::mark_done): they do nothing any more, whatever the host's own list of finished markers says. They go to `ended`.
+void EndDoneMarkers(PublishSnapshot* now, const Published& record, std::set<std::string>* ended);
+// The Profiles a snapshot speaks for: those it names, or (it names none) every one it lists.
+std::set<std::string> SpokenFor(const PublishSnapshot& snapshot);
+// Takes every deletion of `profiles` out of `snapshot`: what the person deleted from them is not told. This is the one place that lists what a snapshot holds of a Profile's deletions (the markers, the
+// pin and Space notes, the emptied and tab-less Profiles, their open tabs): whoever adds another such field adds it here, and mac_sync_smoke's LeaveOut check sets each one.
+// A marker is honoured by the planner for a Profile that is not covered too, so leaving the Profile out of `covered` alone would still send its markers.
+void DropDeletionsOf(PublishSnapshot* snapshot, const std::set<std::string>& profiles);
+// Leaves `profiles` out of what is sent, whole: no node of theirs is in the snapshot any more (not a name, not a pin), nothing of theirs is taken for removed, and none of their deletions is told. False when
+// nothing is left to speak for: nothing may be sent then (no name in `covered` would speak for every Profile).
+bool LeaveOut(PublishSnapshot* snapshot, const std::set<std::string>& profiles);
+
 // ---- Linking a Profile to the Hub's (a joined Mac, docs/design/mac-to-mac-sync.md 3.3) ----
 // A Mac that links a Profile it already has to the Hub's own has nodes the Hub has not, and the Hub has nodes it has not, and some it has under the same id. The record is the whole
 // difference engine, so linking is a record: LinkBaseline seeds it so that the next apply round and the next send between them make a union and remove nothing.
 //   - A node only this Mac has: no entry, so the publisher creates it on the Hub.
 //   - A node only the Hub has: no entry, so apply makes it here.
 //   - A node both have under one id (live on the Hub, of the same type): an entry holding THIS Mac's own form of it (its place among its siblings, its name, its address), so apply sees "the
-//     Hub differs and the browser has not changed it" and takes the Hub's, and the publisher has nothing to send for it. A Hub node in the Trash is not seeded: the publisher moves the
-//     node out of the Trash, since linking removes nothing. The Profile's own entry carries the Hub's text for it, and is not `name_synced`: this Mac's own name for the Profile is not the
+//     Hub differs and the browser has not changed it" and takes the Hub's, and the publisher has nothing to send for it. The Profile's own entry carries the Hub's text for it, and is not `name_synced`: this Mac's own name for the Profile is not the
 //     Hub's yet, and is never sent over it. The first apply round that covers the Profile makes the Hub's name this Mac's (apply.h: ApplyOptions::adopt_profile_names) and only then is a
 //     change of the name this Mac's to send.
+//   - A node this Mac has and the Hub shows as removed (in the Trash, purged, or closed: `evidence`): the same id means that this Mac once had it from this library or gave it to it, and somebody removed it
+//     since. An entry too, so apply takes it out here (its pages go to the Archive) and nothing brings it back. Without evidence it is not seeded, and the publisher moves it out of the Trash.
 // Entries the record already has are left as they are, so calling it again changes nothing. Pure.
 struct LinkResult {
   std::string error;   // "" or RECORD_UNREADABLE (`record_text` cannot be read: nothing was done)
@@ -479,7 +534,7 @@ struct LinkResult {
 // `own_name`: what the browser called the Profile before MatchProfileText gave the snapshot the Hub's text; kept in the Profile's entry (Published::Entry::linked_name). Without it the
 // entry has none, and the first apply round takes the Hub's name whatever the browser's is.
 LinkResult LinkBaseline(const std::string& record_text, const std::string& profile, const PublishSnapshot& snapshot, const std::map<std::string, HubNode>& hub,
-                        const std::string* own_name = nullptr);
+                        const std::string* own_name = nullptr, const RemovalEvidence* evidence = nullptr);
 // What a joined Mac keeps of a Profile's text. Sets the emoji and theme of each node of `snapshot` that is a Profile of `linked` to what the Hub has for it (the joined Mac never writes
 // them). The name too, unless `record` says the Profile's name is this Mac's own to send (its entry is `name_synced`): that node keeps the browser's name. (With no `record` every Profile
 // takes the Hub's name: what linking does.) For a `name_synced` Profile the emoji and theme are the record's, not the Hub's current, so that no later send carries them.

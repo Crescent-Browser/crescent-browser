@@ -7013,11 +7013,12 @@ void WindowlessProfileWaitsWhenUnsure() {
   auto windowless = [](PublishSnapshot s) {
     s.covered = {"prof1"};
     s.windowless = {"prof1"};
-    s.pins_kept = true;
+    s.pins_kept = s.removals_noted = true;
     return s;
   };
   PublishSnapshot old = Basic();
-  old.pins_kept = true;
+  old.pins_kept = old.removals_noted = true;
+  old.covered = {"prof1"};
   PublishResult first = PublishNow(old, "", "", call);
   Check(first.error.empty(), "the library is on the Hub: " + first.error);
   // Another computer changes a title, a place and a Space's name.
@@ -7040,13 +7041,28 @@ void WindowlessProfileWaitsWhenUnsure() {
     return now.count(id) && now.at(id).parent == before.at(id).parent && now.at(id).meta == before.at(id).meta && now.at(id).content == before.at(id).content;
   };
   const std::map<std::string, HubNode> newer = hub();
-  // 1. The record is gone (published.json missing): what the Hub holds is not written over; what it never had still goes.
+  // 1. The record is gone (published.json missing): nothing can be told of the Profile, not what is new either (it may have been removed elsewhere since). It says nothing, and waits for a window to settle it.
   PublishSnapshot added = windowless(old);
   added.nodes.push_back(Pin("pin9", "space2", "https://example.com/new"));
   PublishResult lost = PublishNow(added, "", "", call);
   std::map<std::string, HubNode> after = hub();
-  Check(lost.error.empty() && unchanged(after, newer, "pin1") && unchanged(after, newer, "pin2") && unchanged(after, newer, "space1"), "with no record, an old read writes over nothing newer: " + lost.error);
-  Check(after.count("pin9") == 1, "and the pin made here reaches the Hub");
+  Check(lost.error.empty() && lost.ops == 0 && lost.waiting.count("prof1") && unchanged(after, newer, "pin1") && unchanged(after, newer, "pin2") && unchanged(after, newer, "space1"), "with no record, a Profile with no window says nothing: " + lost.error);
+  Check(after.count("pin9") == 0, "a pin nobody knows of waits with it");
+  {
+    PublishSnapshot shown = added;
+    shown.windowless.clear();
+    Check(PublishNow(shown, "", "", call).apply_owed && hub().count("pin9") == 0, "with a window an apply round comes first");
+    ApplyOptions options;
+    options.profile_names = true;
+    options.evidence = RemovalEvidenceOf(host.hub->Call("tree", Json::MakeObject()));
+    const ApplyPlan plan = PlanApply(shown, Published(), hub(), options);
+    Check(plan.settled == std::set<std::string>{"prof1"} && plan.base, "which settles it");
+    const auto takes = [&](const std::string& id, ApplyAction::Kind kind) { return std::any_of(plan.actions.begin(), plan.actions.end(), [&](const ApplyAction& a) { return a.id == id && a.kind == kind; }); };
+    Check(takes("pin2", ApplyAction::Kind::kMove) && takes("space1", ApplyAction::Kind::kSetMeta), "the Hub's places and names are taken");
+    Check(!plan.base->entries.count("pin9"), "and what the Hub has never heard of is new");
+    const PublishResult settled = PublishNow(windowless(added), RecordTextAfterApply(plan, "", std::vector<bool>(plan.actions.size(), false), added), "", call);
+    Check(settled.error.empty() && hub().count("pin9") == 1 && unchanged(hub(), newer, "pin1") && unchanged(hub(), newer, "pin2"), "it goes once the Profile is settled, and what the browser has not made yet of the Hub's still waits: " + settled.error);
+  }
   // 2. The record is there but the Hub has moved on since: the same things wait, and a change made here to something nobody else touched goes.
   PublishSnapshot edited = windowless(old);
   for (PublishNode& n : edited.nodes) {
@@ -7067,6 +7083,66 @@ void WindowlessProfileWaitsWhenUnsure() {
   // With the tree of the Hub not readable, nothing of such a Profile is sent over what may be there.
   const PublishPlan blind = PlanPublish(edited, Published::Parse(first.record), "br0wser1");
   Check(blind.ops == 0, "with no tree to check against, nothing of a Profile with no window is sent");
+}
+
+// The marks by which preferences and a record are known to belong together (ProfileStamp).
+void PreferencesKnowTheirRecord() {
+  g_scenario = "preferences know their record";
+  ProfileStamp stamp;
+  Check(stamp.Has("") && !stamp.Has("a.1") && stamp.Now().empty(), "preferences of an earlier build go with a record of one, and with no other");
+  stamp.Change("a");
+  stamp.Change("");
+  Check(stamp.Now() == "a.2" && stamp.Has("") && stamp.Has("a.1") && stamp.Has("a.2") && !stamp.Has("a.3"), "each change counts on in its stretch: a record of a later count was made with newer preferences");
+  const ProfileStamp yesterday = stamp;
+  Check(stamp.Written("a.2") && stamp.recorded == "a.2" && stamp.since.empty() && !stamp.Written("a.2") && stamp.Has("a.2") && !stamp.Has(""), "once the record is written, the ones before it are no longer this Profile's");
+  stamp.Change("b");
+  stamp.Change("c");  // (a record may have been made with "b.1" and lost)
+  Check(stamp.Has("a.2") && stamp.Has("b.1") && stamp.Has("c.1"), "what may have been recorded since is remembered");
+  Check(!stamp.Written("x.1") && stamp.Written("b.1") && stamp.Has("c.1") && !stamp.Has("a.2"), "until one of them is known to be written");
+  ProfileStamp old = yesterday;
+  for (int i = 0; i < 50; ++i) old.Change(i ? "" : "d");
+  Check(!old.Has("b.1") && !old.Has("c.1"), "preferences of yesterday never have the mark of today, whatever is changed in them since");
+  const Published kept = [] {
+    Published record;
+    Published::Entry e;
+    e.type = "profile";
+    e.parent = "root";
+    e.pos = "m";
+    e.meta = "{\"name\":\"Work\"}";
+    e.owner = "prof1";
+    e.made_with = "b.1";
+    record.entries["prof1"] = e;
+    e.type = "pin";
+    e.parent = "space1";
+    e.made_with.clear();
+    e.mark = "m1";
+    e.mark_done = true;
+    record.entries["pin1"] = e;
+    record.ids_number = 7;
+    return record;
+  }();
+  const Published read = Published::Parse(kept.Serialize());
+  Check(read.entries.at("prof1").made_with == "b.1" && read.ids_number == 7 && read.entries.at("pin1").mark == "m1" && read.entries.at("pin1").mark_done && read.Serialize() == kept.Serialize(), "all of it is in the record's text");
+  PublishSnapshot now;
+  now.removals_noted = true;
+  now.nodes = {Group("prof1", "profile", "root", "Work")};
+  now.covered = {"prof1"};
+  std::map<std::string, HubNode> hub;
+  Check(UnsettledProfiles(now, Published(), hub).empty(), "a Profile the Hub does not have has nothing to be behind of");
+  hub["prof1"].type = "profile";
+  hub["prof1"].parent = "root";
+  Check(UnsettledProfiles(now, Published(), hub).count("prof1") == 1 && UnsettledProfiles(now, kept, hub).empty(), "one it has and the record has not is not settled; a host that keeps no marks is not asked for them");
+  now.stamps["prof1"] = stamp;
+  Check(UnsettledProfiles(now, kept, hub).empty(), "the two go together");
+  now.stamps["prof1"] = old;
+  Check(UnsettledProfiles(now, kept, hub).count("prof1") == 1, "old preferences do not");
+  now.stamps["prof1"] = stamp;
+  now.stamps["prof1"].Change("e");
+  now.stamps["prof1"].Written("e.1");
+  Check(UnsettledProfiles(now, kept, hub).count("prof1") == 1, "nor does an old record");
+  Published gone = kept;
+  gone.entries.at("prof1").gone_at = 3;
+  Check(UnsettledProfiles(now, gone, hub).empty(), "a deletion that was called off comes back at once");
 }
 
 // A Profile that is listed and not covered (no window, and its pins cannot be read: an older build's data) is read from what is on disk too, so its name and Spaces are under the same rule as the pins of one
@@ -10192,6 +10268,7 @@ int main() {
   OpenTabsProfileWithNoWindow();
   WindowlessProfileSpeaksForPinsNotTabs();
   WindowlessProfileWaitsWhenUnsure();
+  PreferencesKnowTheirRecord();
   ListedProfileWaitsWhenUnsure();
   WindowlessProfileKnowsItsOwnForms();
   ADeletedProfileThatIsThereAgainComesBack();
