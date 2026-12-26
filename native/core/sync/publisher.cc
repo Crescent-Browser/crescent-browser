@@ -1314,7 +1314,8 @@ bool PlanOpenTabs(const PublishSnapshot& now, const Published& before, const std
     std::string owner;
     if (reason.empty()) {
       owner = space_owner(space);
-      if (owner.empty()) reason = "BAD_PARENT";
+      // (Nor one in a Space that is in the Trash, deleted elsewhere and still here: no row can be put there, and one that is refused would hold back all that is sent with it.)
+      if (owner.empty() || (hub && HiddenIn(*hub, space))) reason = "BAD_PARENT";
     }
     const HubNode* there = reason.empty() ? hub_at(n.id) : nullptr;
     if (reason.empty() && there) {
@@ -2066,9 +2067,10 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
           continue;
         }
       }
-      // With a window it is the same for a thing the Hub has live and the record has never heard of (a crash between a send and its record): the apply round takes the Hub's (SettledRecord), and then this goes on.
+      // With a window it is the same for a thing the Hub has and the record has never heard of (a crash between a send and its record): the apply round takes the Hub's word for it (SettledRecord), its place and
+      // name, or that it is in the Trash, and then this goes on.
       if (now.removals_noted && now.covered.count(level.owner) && hub && !before.entries.count(item.node.id)) {
-        if (const auto there = hub->find(item.node.id); there != hub->end() && there->second.type == item.node.type && !HiddenIn(*hub, item.node.id)) {
+        if (const auto there = hub->find(item.node.id); there != hub->end() && there->second.type == item.node.type && (item.node.type != "profile" || !HiddenIn(*hub, item.node.id))) {
           plan.apply_owed = true;
           if (item.node.type != "pin") queue.push_back({item.node.id, item.node.type, level.owner, place_for_new(item.node.id, level.owner)});
           continue;
@@ -2862,7 +2864,12 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     // A tree that cannot be read is no tree: the plan is made without it, and the record is not advanced afterwards.
     const std::map<std::string, std::string> parents = tree.is_null() ? std::map<std::string, std::string>() : HubParents(tree);
     const std::map<std::string, HubNode> nodes = tree.is_null() ? std::map<std::string, HubNode>() : HubNodes(tree);
-    const std::set<std::string> purged = tree.is_null() ? std::set<std::string>() : Tombstones(tree);
+    std::set<std::string> purged = tree.is_null() ? std::set<std::string>() : Tombstones(tree);
+    // The id of an open tab of a computer that is no longer in the vault is as good as purged: nobody can write that row, so a pin that has the id here gets another.
+    if (snapshot.removals_noted && !tree.is_null()) {
+      const RemovalEvidence evidence = RemovalEvidenceOf(tree);
+      for (const auto& [id, node] : nodes) if (evidence.LeftBehind(node.held_device)) purged.insert(id);
+    }
     // What the Hub has under devices/<this device>: the label's delivery and an opt-out are decided by the Hub's word (publisher.h: PlanPublish).
     const std::string hub_label = tree.is_null() ? std::string() : HubDeviceLabel(tree, snapshot.device);
     // A Profile of which the record, the ids or the preferences are lost or old says nothing until a window has settled it (UnsettledProfiles): the apply round of one that has a window is asked for.
@@ -3158,13 +3165,16 @@ Published SettledRecord(const PublishSnapshot& now, const Published& record, con
   };
   const bool unheard_of = std::any_of(now.nodes.begin(), now.nodes.end(), [&](const PublishNode& n) {
     const auto there = hub.find(n.id);
-    return there != hub.end() && there->second.type == n.type && !record.entries.count(n.id) && !HiddenIn(hub, n.id) && in_one_of_them(n.id);
+    return there != hub.end() && there->second.type == n.type && !record.entries.count(n.id) && (n.type != "profile" || !HiddenIn(hub, n.id)) && in_one_of_them(n.id);
   });
   if (settling.empty() && !unheard_of) return record;
+  // (Of a single thing in a Profile that is known, only that it is in the Trash says that it was deleted: one the Hub has not at all may be the person's, let go of by the record to be sent as a new thing.)
+  RemovalEvidence in_the_trash;
+  if (evidence) { in_the_trash.known = evidence->known; in_the_trash.hidden = evidence->hidden; }
   std::string text = record.Serialize();
   for (const std::string& profile : profiles) {
     if (settling.count(profile)) text = ReleaseProfile(text, profile).record;
-    text = LinkBaseline(text, profile, now, hub, nullptr, settling.count(profile) ? evidence : nullptr).record;
+    text = LinkBaseline(text, profile, now, hub, nullptr, settling.count(profile) ? evidence : &in_the_trash).record;
   }
   Published out = Published::Parse(text);
   for (const PublishNode& n : now.nodes) {
@@ -3272,7 +3282,7 @@ LinkResult LinkBaseline(const std::string& record_text, const std::string& profi
       const auto there = hub.find(item.node.id);
       const bool live = there != hub.end() && there->second.type == item.node.type && !HiddenIn(hub, item.node.id);
       const bool went = evidence && evidence->known && item.node.type != "profile" &&
-                        (there == hub.end() ? evidence->Removed(item.node.id) : there->second.type == item.node.type ? evidence->hidden.count(item.node.id) > 0 : !there->second.held_device.empty());
+                        (there == hub.end() ? evidence->Removed(item.node.id) : there->second.type == item.node.type ? evidence->hidden.count(item.node.id) > 0 : evidence->Unpinned(item.node.id, there->second.held_device));
       if (!(live || went) || record.entries.count(item.node.id)) continue;
       by_parent[item.node.type == "profile" ? "root" : item.node.parent].push_back(&item);
     }

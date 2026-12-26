@@ -622,7 +622,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   const bool by_evidence = opted_in;
   const auto confirmed_removal = [&](const std::string& id) {
     if (!by_evidence) return true;
-    return hub_at(id) ? options.evidence->hidden.count(id) > 0 : options.evidence->purged.count(id) > 0 || options.evidence->closed.count(id) > 0;
+    return hub_at(id) ? options.evidence->hidden.count(id) > 0 : options.evidence->purged.count(id) > 0 || options.evidence->ClosedElsewhere(id);
   };
   std::vector<std::string> deleted, absent;
   std::set<std::string> owned;

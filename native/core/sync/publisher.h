@@ -522,7 +522,7 @@ bool LeaveOut(PublishSnapshot* snapshot, const std::set<std::string>& profiles);
 //     Hub differs and the browser has not changed it" and takes the Hub's, and the publisher has nothing to send for it. The Profile's own entry carries the Hub's text for it, and is not `name_synced`: this Mac's own name for the Profile is not the
 //     Hub's yet, and is never sent over it. The first apply round that covers the Profile makes the Hub's name this Mac's (apply.h: ApplyOptions::adopt_profile_names) and only then is a
 //     change of the name this Mac's to send.
-//   - A node this Mac has and the Hub shows as removed (in the Trash, purged, or closed: `evidence`): the same id means that this Mac once had it from this library or gave it to it, and somebody removed it
+//   - A node this Mac has and the Hub shows as removed (in the Trash, purged, or unpinned by another computer: `evidence`, RemovalEvidence::Removed): the same id means that this Mac once had it from this library or gave it to it, and somebody removed it
 //     since. An entry too, so apply takes it out here (its pages go to the Archive) and nothing brings it back. Without evidence it is not seeded, and the publisher moves it out of the Trash.
 // Entries the record already has are left as they are, so calling it again changes nothing. Pure.
 struct LinkResult {
