@@ -3079,7 +3079,9 @@ namespace {
 std::string StretchOf(const std::string& mark) { return mark.substr(0, mark.rfind('.')); }
 uint64_t CountOf(const std::string& mark) {
   const size_t dot = mark.rfind('.');
-  return dot == std::string::npos ? 0 : std::strtoull(mark.c_str() + dot + 1, nullptr, 10);
+  uint64_t count = 0;
+  for (size_t i = dot == std::string::npos ? mark.size() : dot + 1; i < mark.size(); ++i) count = count * 10 + static_cast<uint64_t>(mark[i] - '0');
+  return count;
 }
 constexpr size_t kMaxStretches = 200;  // (one more for each run that changed something and wrote no record: a computer that was offline all that time)
 }  // namespace
