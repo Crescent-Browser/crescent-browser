@@ -408,15 +408,15 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AVerticalTurnDuringTheSlideIsTheLists) {
   gfx::Animation::SetPrefersReducedMotionForTesting(false);
   no_animation_.reset();
   OpenEditor();
-  AddSpace(u"Second");
   ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
   WheelWatcher watcher(browser(), browser_view().tab_strip_view());
   const auto seen = [&] { return watcher.taken + watcher.left_during_slide + watcher.left_later; };
-  // The fingers' gesture is a new one after a pause of 200 ms, and the slide takes 320: a busy computer may need another go.
+  // The fingers' gesture is a new one after a pause of 200 ms, and the slide takes 320 (160 to a Space seen before, whose picture is there: each go is to a new one). A busy computer may need another go.
   for (int go = 1; go <= 8 && !watcher.taken && !watcher.left_during_slide; ++go) {
     const int before = seen();
-    TurnSideways(go % 2 ? WHEEL_DELTA : -WHEEL_DELTA);
-    ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding; }));
+    const std::string next = AddSpace(u"Next");
+    TurnSideways(WHEEL_DELTA);
+    ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding || ActiveSpace(browser()) == next; }));
     Pause(base::Milliseconds(205));
     TurnSideways(1);
     Pause(base::Milliseconds(40));  // HWNDMessageHandler takes an up and down with the message time of a sideways turn (ticks of 16 ms) for sideways too: a mouse driver sent both
@@ -425,6 +425,7 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AVerticalTurnDuringTheSlideIsTheLists) {
     input.mi.dwFlags = MOUSEEVENTF_WHEEL;
     ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
     ASSERT_TRUE(Soon([&] { return seen() > before; }));
+    ASSERT_TRUE(Soon([&] { return ActiveSpace(browser()) == next && !SpaceSlideStateForTesting(browser()).sliding; }));
     Pause(base::Milliseconds(500));
   }
   EXPECT_EQ(watcher.taken, 0);
