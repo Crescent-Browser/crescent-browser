@@ -494,7 +494,7 @@
     if (previous && reachable(previous)) show(previous);
   }
 
-  // The way into Import (step 2). A PC cannot import from another browser yet, and the step would say only that: it goes on to Appearance, whose Back leads where Import's would.
+  // The way into Import (step 2). A PC whose build or account offers no import would see only that there: it goes on to Appearance, whose Back leads where Import's would.
   const importSkipped = () => onPc() && !state.server?.importAvailable && !hubReusedNote;
   function toImport() {
     if (!importSkipped()) return show(2);
@@ -695,6 +695,7 @@
             el('span', {text: `Also import saved passwords. macOS will ask to let Crescent use “${source.passwordsItem}”.`}))));
         }
         if (preview.encryptedNote) card.append(el('p', {class: 'small muted', text: preview.encryptedNote}));
+        if (preview.heldNote) card.append(el('p', {class: 'small muted', text: preview.heldNote}));
       }
       card.append(el('div', {}, ...(source.tags || []).map(t => el('span', {class: 'tag', text: t}))));
       if (source.leftOut) card.append(el('p', {class: 'small muted', text: source.leftOut}));

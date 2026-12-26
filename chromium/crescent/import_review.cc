@@ -115,6 +115,25 @@ const std::vector<IssueGroup>& IssueGroups() {
       {{"missing-session", "session-truncated-tail", "session-commands-skipped", "invalid-session-tab"},
        "Some open tabs from the browser’s last session couldn’t be read and stay behind.", nullptr},
       {{"trash-not-imported"}, "Bookmarks in the browser’s trash stay behind.", nullptr},
+      // Windows: what the running browser held open (ImportSourceHeldFiles).
+      {{"source-session-locked"},
+       "The browser is using the file with its open tabs, so they weren’t read. Quit it, then preview the import "
+       "again to bring them.",
+       nullptr},
+      {{"source-sidebar-locked"},
+       "The browser is using its sidebar file, so its Spaces, folders, pins and tabs weren’t read. Quit it, then "
+       "preview the import again to bring them.",
+       nullptr},
+      {{"source-bookmarks-locked"},
+       "The browser is using a bookmarks file, so some bookmarks weren’t read. Quit it, then preview the import again "
+       "to bring them.",
+       nullptr},
+      {{"source-settings-locked"},
+       "The browser is using its settings file, so extensions to review may be missing. Quit it, then preview the "
+       "import again.",
+       nullptr},
+      {{"source-names-locked"},
+       "The browser is using the file that names its Profiles, so they keep their folder names.", nullptr},
       {{"capacity-exceeded", "depth-or-capacity-exceeded"},
        "The source holds more than one import brings, or folders nested too deep: the rest stays behind.",
        nullptr},
@@ -470,6 +489,17 @@ bool ImportLeftOutChanged(const base::DictValue& stored, const base::DictValue& 
   const Before now = ReadBefore(applied);
   return before.left_spaces != now.left_spaces || before.left_nodes != now.left_nodes ||
          before.left_keys != now.left_keys || before.left_bookmarks != now.left_bookmarks;
+}
+
+bool ImportSourceHeldFiles(const base::ListValue& issues) {
+  for (const auto& value : issues) {
+    const auto* issue = value.GetIfDict();
+    const auto* reason = issue ? issue->FindString("reason") : nullptr;
+    if (reason && (*reason == "source-session-locked" || *reason == "source-sidebar-locked" ||
+                   *reason == "source-bookmarks-locked" || *reason == "source-settings-locked"))
+      return true;
+  }
+  return false;
 }
 
 std::vector<std::string> ImportLeftOutSentences(const base::ListValue& issues) {

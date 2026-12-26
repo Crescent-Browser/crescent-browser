@@ -9,6 +9,7 @@
 #include "crescent/space_icon_policy.h"
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
+#include "build/build_config.h"
 #include "crescent/import_review.h"
 #include "crescent/import_review_view.h"
 #include "crescent/browser_import.h"
@@ -16,6 +17,8 @@
 #include "crescent/import_sources.h"
 #include "crescent/import_keychain.h"
 #include "base/containers/span.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/base/models/simple_combobox_model.h"
 #include <algorithm>
 #include <optional>
@@ -849,15 +852,22 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
       : origin_(Profile::FromBrowserContext(contents->GetBrowserContext())->GetWeakPtr()),
         host_(contents->GetWeakPtr()),
         window_(browser ? browser->GetWeakPtr() : nullptr) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (auto* account = cloud::CloudAccount::ForProfile(origin_.get())) account->Refresh();
 #endif
     profile_observation_.Observe(&g_browser_process->profile_manager()->GetProfileAttributesStorage());
     // A first setup that was cut short in the middle of an import into Default is put back before anything else.
     RecoverInPlaceImportImpl(origin_.get());
-    SetPreferredSize(gfx::Size(620,680));
+    // As high as the screen has room for with the sheet's title and frame: at 150% on a laptop the button at the bottom would be below the screen. The list above it scrolls.
+    const int room=display::Screen::Get()->GetDisplayNearestWindow(contents->GetTopLevelNativeWindow()).work_area().height();
+    SetPreferredSize(gfx::Size(620,std::clamp(room-72,480,680)));
     auto* layout=SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets(20),12));
+#if BUILDFLAG(IS_WIN)
+    // Windows keeps some of a running browser's files, its open tabs first, to itself.
+    auto description=std::make_unique<views::Label>(u"Each source Profile becomes a Crescent Profile with its Spaces, icons, colours, folders, pinned pages and Favorites. The source browser is never changed; quit it first so that all of it can be read. Pages load when first opened.");
+#else
     auto description=std::make_unique<views::Label>(u"Each source Profile becomes a Crescent Profile with its Spaces, icons, colours, folders, pinned pages and Favorites. The source browser can stay open and is never changed. Pages load when first opened.");
+#endif
     description->SetMultiLine(true); description_=AddChildView(std::move(description));
     std::vector<ui::SimpleComboboxModel::Item> names;
     for(const auto& source:kImportSources) names.emplace_back(base::UTF8ToUTF16(source.name));
@@ -868,8 +878,12 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
     limits_=AddChildView(std::make_unique<views::Label>());
     limits_->SetMultiLine(true);
     limits_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    auto never=std::make_unique<views::Label>(u"Cookies and history are never read, and saved passwords only if you choose. "+
-        base::UTF8ToUTF16(kUnsupportedImportSources));
+#if BUILDFLAG(IS_WIN)
+    constexpr char16_t kNever[]=u"Cookies, history and saved passwords are never read: Crescent doesn’t import another browser’s passwords on a PC. ";
+#else
+    constexpr char16_t kNever[]=u"Cookies and history are never read, and saved passwords only if you choose. ";
+#endif
+    auto never=std::make_unique<views::Label>(kNever+base::UTF8ToUTF16(kUnsupportedImportSources));
     never->SetMultiLine(true);never->SetHorizontalAlignment(gfx::ALIGN_LEFT);never_=AddChildView(std::move(never));
     path_=AddChildView(std::make_unique<views::Textfield>());
     path_->SetPlaceholderText(u"Browser data folder (absolute path)");
@@ -940,8 +954,12 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
     std::u16string text=base::UTF8ToUTF16(source.name)+u" brings "+base::UTF8ToUTF16(source.brings)+u".";
     if(!source.left_out.empty()) text+=u" "+base::UTF8ToUTF16(source.left_out);
     if(source.id=="chromium")
+#if BUILDFLAG(IS_WIN)
+      text+=u" Also use this for another Chromium-based browser that isn’t listed: choose its data folder.";
+#else
       text+=u" Also use this for another Chromium-based browser that isn’t listed: choose its data folder. What that "
             u"browser keeps only encrypted, and its saved passwords, stay behind: its key has its own name.";
+#endif
     limits_->SetText(text);
     // A Crescent export is one file; the others are a data folder.
     path_->SetPlaceholderText(source.file?u"Export file (absolute path)":u"Browser data folder (absolute path)");
@@ -952,8 +970,9 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
       Status(u"Choose the file Settings › Advanced › Export Data… wrote (Crescent Data.json).");
       return;
     }
-    Status(u"Choose "+base::UTF8ToUTF16(source.name)+u"’s data folder, usually ~/Library/Application Support/"+
-           base::UTF8ToUTF16(source.folder)+u".");
+    const auto usual=UsualSourceFolderWords(source);
+    Status(u"Choose "+base::UTF8ToUTF16(source.name)+u"’s data folder"+
+           (usual.empty()?u", the one that holds its “Local State” file":u", usually "+base::UTF8ToUTF16(usual))+u".");
   }
   void SourceChanged() { Reset(); Describe(); }
   void Reset() { showing_results_=false;document_.clear(); profile_choices_.clear(); reviews_.clear(); ++review_generation_; passwords_=nullptr; rows_->RemoveAllChildViews(); import_->SetEnabled(false); UpdateIntro(); }
@@ -993,7 +1012,9 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
           FILE_PATH_LITERAL("json"),GetWidget()->GetNativeWindow());
       return;
     }
-    picker_->SelectFile(ui::SelectFileDialog::SELECT_FOLDER,u"Choose source browser data folder",base::FilePath(),nullptr,0,
+    // On a PC it opens where the browser keeps its data (hidden under AppData).
+    picker_->SelectFile(ui::SelectFileDialog::SELECT_FOLDER,u"Choose source browser data folder",
+        SourcePickerStart(Source(),SystemImportFolders()),nullptr,0,
         base::FilePath::StringType(),GetWidget()->GetNativeWindow());
   }
   void FileSelectionCanceled() override {
@@ -1004,7 +1025,12 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
   }
   void PreviewPath() {
     if(!origin_) return;
-    const auto path=base::FilePath::FromUTF16Unsafe(path_->GetText());
+    std::u16string typed(path_->GetText());
+#if BUILDFLAG(IS_WIN)
+    // Explorer's "Copy as path" puts the path in quotes.
+    base::TrimString(typed,u"\"",&typed);
+#endif
+    const auto path=base::FilePath::FromUTF16Unsafe(typed);
     Reset(); Busy(true); Working(Source().file?u"Reading the export…":u"Reading the browser’s saved files…");
     const std::string browser(Source().name);
     source_root_=path; source_browser_=browser;
@@ -1088,13 +1114,16 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
       review.slot=rows_->AddChildView(std::move(slot));
       reviews_.push_back(std::move(review));
     }
+#if !BUILDFLAG(IS_WIN)
     // Saved passwords come across only when asked for (owner decision
     // 2026-11-16). Firefox and Zen keep theirs in a format Crescent doesn't read.
+    // A PC offers none (SourceSafeStorage::CanRead); never_ says so.
     if(!Source().safe_storage.empty()) {
       passwords_=rows_->AddChildView(std::make_unique<views::Checkbox>(u"Also import saved passwords. macOS will ask "
           u"to let Crescent use “"+base::UTF8ToUTF16(KeychainItem(Source()))+u"”."));
       passwords_->SetChecked(false);
     }
+#endif
     if(const auto text=EncryptedFilesNote(Source(),key_?key_->state():SourceSafeStorage::State::kNotAsked,
                                           encrypted,"Choose Preview import again");!text.empty()) {
       auto note=std::make_unique<views::Label>(base::UTF8ToUTF16(text));
@@ -1121,9 +1150,14 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
         note->SetHorizontalAlignment(gfx::ALIGN_LEFT);rows_->AddChildView(std::move(note));
       }
     }
+    bool held=false;
+    for(const auto& value:*document_.FindList("profiles"))
+      held|=ImportSourceHeldFiles(*value.GetDict().FindList("issues"));
+    std::u16string open;
+    if(held) open=u" The source browser is open and some of its files couldn’t be read (noted above). Quit it, then choose Preview import again.";
+    else if(source_running_) open=u" The source browser is open: Crescent read its saved files without changing them, so pages opened in the last few seconds may be missing. Quit it first for a complete copy.";
     Status(base::NumberToString16(document_.FindList("profiles")->size())+u" Profiles, "+base::NumberToString16(nodes)+u" items. "+
-        u"Unsupported items stay saved but cannot run. Extension installation requires a separate review."+
-        (source_running_?u" The source browser is open: Crescent read its saved files without changing them, so pages opened in the last few seconds may be missing. Quit it first for a complete copy.":u""));
+        u"Unsupported items stay saved but cannot run. Extension installation requires a separate review."+open);
     Busy(false);
     StartChosenOnPage();
   }
@@ -1222,7 +1256,7 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
   void Start() {
     if(!origin_ || document_.empty() || !g_browser_process->profile_manager()) return;
     if(origin_.get()->GetPrefs()->GetBoolean(prefs::kForceEphemeralProfiles)) { Status(u"Your administrator requires temporary Profiles; durable import is unavailable."); return; }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     auto* account = cloud::CloudAccount::ForProfile(origin_.get());
     if (!account || !account->MayImportHere()) {
       Status(u"Open Welcome to Crescent to check your account’s Hub. Run shared imports on the hosting " CRESCENT_PEER ".");

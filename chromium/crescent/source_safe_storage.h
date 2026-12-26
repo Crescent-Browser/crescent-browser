@@ -41,6 +41,16 @@ class SourceSafeStorage : public base::RefCountedThreadSafe<SourceSafeStorage> {
 
   const std::string& account() const { return account_; }
 
+  // Whether a source's key can be had on this computer at all: only from the
+  // macOS Keychain (and from Chromium's --use-mock-keychain, for test
+  // Profiles). A PC seals it to the browser that made it, and Crescent leaves
+  // what it encrypts alone: encrypted files and saved passwords aren't opened,
+  // with that switch or without.
+  static bool CanRead();
+  // Windows only, for a smoke that reads the files it made up as a mock
+  // keychain "encrypted" them: lets the switch count there too.
+  static void AllowMockKeychainForTesting();
+
   // Decrypts one "v10" or "v11" value. The Keychain is read on first use
   // only.
   std::optional<std::string> Decrypt(base::span<const uint8_t> value);
