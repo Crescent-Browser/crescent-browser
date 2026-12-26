@@ -144,6 +144,19 @@ index a4c3c2498d..0d9455edc3 100644
    static const char* const kDinosaurEasterEggSwitches[] = {
        error_page::switches::kDisableDinosaurEasterEgg,
        error_page::switches::kEnableDinosaurEasterEggAltGameImages,
+diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+index 0feb5e3a23..3357ec4c25 100644
+--- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
++++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+@@ -317,7 +317,7 @@ void CreateAndAddChromeThrottlesForNavigation(
+     // (crescent/peek.h). It can cancel, so it comes after the metrics
+     // throttle.
+     crescent::MaybeAddPeekThrottle(registry);
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+     // While a plan that ended covers the browser, a menu does not take a page behind the panel elsewhere (crescent/plan_end_gate.h).
+     crescent::plan_end::AddBlockThrottle(registry);
+ #endif
 diff --git a/chrome/browser/default_browser/default_browser_manager.cc b/chrome/browser/default_browser/default_browser_manager.cc
 index 78fc5f8122..a3ae3f3200 100644
 --- a/chrome/browser/default_browser/default_browser_manager.cc
@@ -452,7 +465,7 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index e22927ed6c..992b14be2d 100644
+index e22927ed6c..38ccbec18c 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -729,7 +729,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
@@ -471,6 +484,15 @@ index e22927ed6c..992b14be2d 100644
    return crescent::IsCrescentWindowCommand(command_id) ||
           IsReservedCommand(command_id);
  }
+@@ -836,7 +843,7 @@ bool BrowserCommandController::SupportsCommand(int id) const {
+ }
+ 
+ bool BrowserCommandController::IsCommandEnabled(int id) const {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // A Crescent Cloud plan that ended covers the browser: what would reach its pages is greyed out and does not run (crescent/plan_end_gate.h).
+   if (crescent::plan_end::CommandBlocked(id)) return false;
+ #endif
 @@ -1458,7 +1465,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
  
    if (!IsShowingMainUI()) {
@@ -755,8 +777,40 @@ index 515e31ba90..863e61291e 100644
      toolbar_bottom_margin = browser_view_->toolbar()->height() -
                              browser_view_->GetLocationBar()->Bounds().bottom();
    }
+diff --git a/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc b/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
+index 2692110fe1..869c484676 100644
+--- a/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
++++ b/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
+ 
++#include "build/build_config.h"
+ #include "chrome/browser/extensions/commands/command_service.h"
+ #include "chrome/browser/extensions/extension_commands_global_registry.h"
+ #include "chrome/browser/extensions/extension_keybinding_registry.h"
+@@ -11,6 +12,7 @@
+ #include "chrome/browser/tab_list/tab_list_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/extensions/accelerator_priority.h"
++#include "crescent/plan_end_gate.h"
+ #include "extensions/common/extension.h"
+ #include "ui/base/accelerators/command.h"
+ #include "ui/views/focus/focus_manager.h"
+@@ -95,6 +97,11 @@ bool ExtensionKeybindingRegistryViews::AcceleratorPressed(
+ }
+ 
+ bool ExtensionKeybindingRegistryViews::CanHandleAccelerators() const {
++#if BUILDFLAG(IS_WIN)
++  // Crescent: while a plan that ended covers the browser, an extension's
++  // shortcut does nothing (crescent/plan_end_gate.h).
++  if (crescent::plan_end::Blocked()) return false;
++#endif
+   return true;
+ }
+ 
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index c2e4657823..76846ce4cd 100644
+index c2e4657823..5fab3092b4 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
@@ -779,8 +833,9 @@ index c2e4657823..76846ce4cd 100644
 -    frameworks += [ "CoreLocation.framework", "CoreWLAN.framework" ]
 +  if (is_mac || is_win) {
 +    # Crescent: a computer that joins a Hub, or Crescent Cloud.
-+    sources += [ "//crescent/desktop_sync_join.cc", "//crescent/change_origin.cc", "//crescent/hub_routes.cc", "//crescent/mac_sync.cc", "//crescent/hub_rediscovery.cc", "//crescent/hub_move_files.cc", "//crescent/hosted_move.cc", "//crescent/hosted_follow.cc" ]
++    sources += [ "//crescent/desktop_sync_join.cc", "//crescent/change_origin.cc", "//crescent/hub_routes.cc", "//crescent/mac_sync.cc", "//crescent/hub_rediscovery.cc", "//crescent/hub_move_files.cc", "//crescent/hosted_move.cc", "//crescent/hosted_follow.cc", "//crescent/hub_move.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc" ]
      deps += [
++      "//crescent:plan_end_engine",
        "//crescent:hosted_follow_core",
        "//crescent:hosted_move_worker",
 -      "//crescent:plan_end_engine",
@@ -789,14 +844,13 @@ index c2e4657823..76846ce4cd 100644
 +    ]
 +  }
 +  if (is_win) {
-+    sources += [ "//crescent/wifi_info_win.cc", "//crescent/cloud_social_auth_win.cc" ]
++    sources += [ "//crescent/wifi_info_win.cc", "//crescent/cloud_social_auth_win.cc", "//crescent/plan_end_cover_win.cc" ]
 +  }
 +  if (is_mac) {
-+    sources += [ "//crescent/hub_move.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc", "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
++    sources += [ "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
 +    # Core WLAN reads the network name and Core Location only its authorization status (wifi_info_mac.mm).
 +    frameworks += [ "CoreLocation.framework", "CoreWLAN.framework" ]
 +    deps += [
-+      "//crescent:plan_end_engine",
        ":immersive_mode_overlay_views_mac",
        "//chrome/browser:app_controller_mac",
        "//chrome/browser/ui/cocoa",
@@ -1190,7 +1244,7 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 895136c59e..36bc8d56e7 100644
+index 895136c59e..3594afdfad 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1259,6 +1313,15 @@ index 895136c59e..36bc8d56e7 100644
    views::CloseRequestResult result = views::CloseRequestResult::kCanClose;
    if (!browser_->GetTabStripModel()->empty()) {
      // Tab strip isn't empty.  Hide the frame (so it appears to have closed
+@@ -4916,7 +4944,7 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+ }
+ 
+ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // While a plan that ended covers the window, only the panel's buttons take a click and the rest of it drags the window (crescent/plan_end_gate.h).
+   if (const int covered = crescent::plan_end::CoverHitTest(this, point); covered != HTNOWHERE) return covered;
+ #endif
 diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
 index 77b14e7145..7f76f40d08 100644
 --- a/chrome/browser/ui/views/frame/browser_widget.cc
