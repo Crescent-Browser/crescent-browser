@@ -7,8 +7,8 @@
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
-import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
-import {cp} from 'node:fs/promises';
+import {existsSync} from 'node:fs';
+import {cp, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile} from 'node:fs/promises';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -62,6 +62,16 @@ const record = (what, ok, more = '') => { results.push(!!ok); console.log(`${ok 
 const waited = async (check, ms, step = 500) => { const t0 = Date.now(); for (;;) { if (await Promise.resolve().then(check).catch(() => false)) return Math.round((Date.now() - t0) / 100) / 10; if (Date.now() - t0 > ms) return null; await pause(step); } };
 const json = async f => JSON.parse(await readFile(f, 'utf8').catch(() => '{}'));
 const prefsFile = folder => join(profile, folder, 'Preferences');
+const recordFile = async () => join(await syncDir(), 'published.json');
+// A command of the browser's own, pressed on the page `url`: on Ctrl+Shift and a function key (chromium-crash-fixture.mjs has the same table: the command, the Windows key code, the macOS key code).
+const KEYS = {pin: [35013, 'F11', 122, 103]};
+const bindKeys = async () => { const f = join(profile, 'Local State'), state = await json(f); state.crescent ??= {}; state.crescent.shortcut_overrides = {version: 2, bindings: Object.fromEntries(Object.values(KEYS).map(([id, , key]) => [String(id), {key, modifiers: 2 | 4, priority: 'browser'}]))}; await writeFile(f, JSON.stringify(state)); };
+const press = async (command, url) => {
+  const target = await until(async () => (await targets()).find(t => t.url === url), 'the page ' + url), {sessionId} = await cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
+  const [, key, windowsVirtualKeyCode, nativeVirtualKeyCode] = KEYS[command];
+  for (const type of ['rawKeyDown', 'keyUp']) cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode, key, code: key}, sessionId).catch(() => {});
+  await pause(700);
+};
 const readPrefs = async folder => (await json(prefsFile(folder))).crescent ?? {};
 const editPrefs = async (folder, change) => { const p = await json(prefsFile(folder)); p.crescent ??= {}; change(p.crescent); await writeFile(prefsFile(folder), JSON.stringify(p)); };
 const syncDir = async () => { for (const d of await readdir(profile, {withFileTypes: true})) if (d.isDirectory() && (await readdir(join(profile, d.name))).includes('published.json')) return join(profile, d.name); return null; };
@@ -163,13 +173,70 @@ try {
   record('Settings does not say Synced while a change waits to be sent', said[0] === 'Syncing' && said.at(-1) === 'Synced', said.join(', '));
   await stop();
 
-  // ---- 6. the second Profile is signed in to another account, something is added in it, and that account signs out ----
+  // ---- 6. the files of the second Profile, or the Hub's record of it, are yesterday's, or everything of sync's own is lost ----
+  {
+    await bindKeys();
+    const names = async () => (await live('space')).map(n => JSON.parse(n.m ?? '{}').name).sort().join(), here = async () => (await readPrefs(SECOND)).workspace_registry.spaces.map(one => one.name).join(), page = origin + '/pinned-today';
+    const everything = async () => (await told()).filter(n => !n.x && n.t !== 'profile').map(n => [n.id, n.t, n.p, n.t === 'pin' ? JSON.parse(n.c ?? '{}').url : n.m].join(' ')).sort();
+    const files = async () => ({prefs: await readFile(prefsFile(SECOND), 'utf8'), record: await readFile(await recordFile(), 'utf8')});
+    await startOn(SECOND, [SECOND]); await pause(20000); await stop();
+    const yesterday = await files();
+    await editPrefs(SECOND, c => { c.workspace_registry.spaces[0].name = 'Second of today'; });
+    await startOn(SECOND, [SECOND], [page]);
+    await until(async () => (await targets()).some(t => t.url === page), 'the page');
+    await pause(4000);
+    await press('pin', page);
+    const day = await waited(async () => (await names()).includes('Second of today') && (await live('pin')).some(n => String(n.c).includes('/pinned-today')), 90000);
+    await pause(15000); await stop();
+    const today = await files(), was = await everything();
+    record('a day passed: a Space renamed and a page pinned with the key', day !== null && (await readPrefs(SECOND)).kept_pins.some(one => one.url === page), day === null ? await names() : day + ' s');
+    for (const [what, back] of [['the Preferences of yesterday', () => writeFile(prefsFile(SECOND), yesterday.prefs)], ['the record of yesterday', async () => writeFile(await recordFile(), yesterday.record)],
+      ['ids, record and list of Profiles lost', async () => { for (const name of await readdir(await syncDir())) if (/^(ids|published|profiles)[^/]*\.json/.test(name)) await rm(join(await syncDir(), name)); }]]) {
+      await writeFile(prefsFile(SECOND), today.prefs); await writeFile(await recordFile(), today.record);
+      const folder = await syncDir();
+      await back();
+      await startOn('Default', ['Default']); await pause(45000); await stop();
+      const closed = existsSync(join(folder, 'published.json')) ? await names() : '';
+      await startOn(SECOND, [SECOND]);
+      const settled = await waited(async () => (await everything()).join('\n') === was.join('\n'), 90000);
+      await pause(15000); await stop();
+      const now = await everything();
+      record(`${what}: nothing of the day is undone or made twice, and the Profile is as the day left it`, settled !== null && now.join('\n') === was.join('\n') && (await here()).includes('Second of today') && (await readPrefs(SECOND)).kept_pins.filter(one => one.url === page).length === 1,
+        `${now.length} of ${was.length} things; ${closed} ; ${await here()} ${now.filter(one => !was.includes(one)).slice(0, 3).join(' | ')}`);
+    }
+  }
+
+  // ---- 7. who may sign out on the Hub's computer: a saved session of a Profile that was not opened in this run does not count ----
+  {
+    const own = join(profile, 'Default', 'Crescent Cloud', 'session'), copy = join(profile, SECOND, 'Crescent Cloud', 'session');
+    await mkdir(join(profile, SECOND, 'Crescent Cloud'), {recursive: true}); await cp(own, copy);
+    const f = join(profile, 'Local State'), state = await json(f);
+    state.crescent.profile_accounts = {...state.crescent.profile_accounts, [SECOND]: account.id};
+    await writeFile(f, JSON.stringify(state));
+    const may = async () => (await trace()).filter(e => e.event === 'profiles').at(-1)?.maySignOut;
+    await startOn('Default', ['Default']); await pause(25000);
+    const closed = await may(); await stop();
+    await startOn('Default', ['Default', SECOND]);
+    const open = await waited(async () => await may() === true, 40000); await stop();
+    record('beside a saved session that nobody has checked in this run the Hub\'s computer stays signed in; beside a confirmed one a Profile may sign out', closed === false && open !== null, `${closed}, ${open}`);
+    await rm(join(profile, SECOND, 'Crescent Cloud'), {recursive: true});
+    const after = await json(f); delete after.crescent.profile_accounts[SECOND]; await writeFile(f, JSON.stringify(after));
+  }
+
+  // ---- 8. the second Profile is signed in to another account, something is added in it, and that account signs out ----
   const theirs = await startFakeAccounts({account: {email: 'other-host-qa@example.invalid', password: 'synthetic-other-password', token: 'sessionTokenOtherHostQa1234567', id: 'acct-other-host-qa', name: 'Other host QA'}});
   const saved = await savedSession(binary, await mkdtemp(join(dir, 'other-')), theirs), session = join(profile, SECOND, 'Crescent Cloud', 'session');
   await theirs.close();
   await mkdir(join(profile, SECOND, 'Crescent Cloud'), {recursive: true}); await cp(saved, session);
+  const rows = async () => ((await json(await recordFile())).tb ?? []).filter(row => String(row.c).includes('/open-in-second')).length;
+  await rename(session, session + '-later');
+  await startOn(SECOND, ['Default', SECOND], [origin + '/open-in-second']);
+  const listed = await waited(async () => await rows() === 1, 60000); await stop();
+  await rename(session + '-later', session);
   await startOn(SECOND, ['Default', SECOND]);
-  await pause(15000); await stop();
+  const taken = await waited(async () => await rows() === 0, 60000);
+  record('the open tabs of a Profile that is signed in to another account are taken off the Hub, or the other devices would list them for good', listed !== null && taken !== null, `listed ${listed}, taken off ${taken}`);
+  await pause(5000); await stop();
   const theirPin = randomUUID(), mine = randomUUID();
   await editPrefs(SECOND, c => { c.kept_pins = [...c.kept_pins, {id: theirPin, url: origin + '/theirs', title: 'Theirs', space: other}]; });
   await rm(session, {force: true});

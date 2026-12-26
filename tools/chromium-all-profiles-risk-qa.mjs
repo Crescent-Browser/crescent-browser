@@ -2,7 +2,7 @@
 // What a Profile with no window must never do (docs/plans/all-profiles-sync.md, section 9): send over newer data, speak for another account, use a read that is out of date, write the Profile's lists,
 // or duplicate things whose ids were lost; and that sync goes on, or stops, with the right account. Starts as chromium-account-launch-qa.mjs does: a signed-in computer joined to its account's Hub, two Profiles.
 // macOS only, throwaway data. With --look <program> the browser has real windows, and at each state of Settings > Account worth a picture the program is run with that state's name and the browser's process id.
-// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--look <program>] [--only readonly,ids,ids-old,deleted-place,own-form,imported,marker,crash,crash-tabs,stale-record,takes-over,cache,pack,account,left-account,delete-account-profile]
+// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--look <program>] [--only readonly,ids,gone-elsewhere,pin-and-close,files-of-yesterday,ids-old,deleted-place,own-form,imported,marker,crash,crash-tabs,stale-record,takes-over,cache,pack,account,left-account,dead-session,delete-account-profile]
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, generateKeyPairSync, randomUUID, sign} from 'node:crypto';
 import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
@@ -248,19 +248,132 @@ try {
       diff = changes(was, await shape());
       record(`[ids] and nor does the window that opens after`, diff.length === 0, diff.slice(0, 4).join(' | '));
     }
-    // published.json lost, and the Hub has moved on: an old name does not come back, nor a Space that was trashed elsewhere with no mark (v0.1.5, a phone).
+    // published.json lost, and the Hub has moved on: an old name does not come back, nor a Space that was trashed elsewhere with no mark (v0.1.5, a phone). With no window, read with its pins and only listed; and
+    // then with a window: this computer does not know what was changed here, so the Hub's names stand there too.
     command([{op: 'node.setMeta', id: lib[1].space, meta: {name: 'Newer elsewhere'}}, {op: 'node.trash', id: phone.spare}]);
     await until(async () => (await hubTree()).get(phone.spare)?.parent === 'trash', 'the Hub has the newer name');
     const was = await shape();
-    await writePrefs(second, c => { delete c.kept_pins; });
-    await lose(/(^|\/)published[^/]*\.json/);
-    await runUntilSent('Default');
-    const diff = changes(was, await shape()).filter(d => !d.includes('Page 0-'));
-    record('[ids] with published.json lost, a Profile that is only listed writes over nothing newer and brings nothing out of the Trash', diff.length === 0, diff.slice(0, 4).join(' | '));
+    const diffNow = async () => changes(was, await shape()).filter(d => !d.includes('Page 0-') && !d.includes('Page 1-'));  // (a page that a window shows gets its own title)
+    for (const listed of [false, true]) {
+      if (listed) await writePrefs(second, c => { delete c.kept_pins; });
+      await lose(/(^|\/)published[^/]*\.json/);
+      await runUntilSent('Default');
+      const diff = await diffNow();
+      record(`[ids] with published.json lost, a Profile ${listed ? 'that is only listed' : 'read with no window'} writes over nothing newer and brings nothing out of the Trash`, diff.length === 0, diff.slice(0, 4).join(' | '));
+    }
     await writeFile(paths.prefs(second), kept);
-    command([{op: 'node.setMeta', id: lib[1].space, meta: {name: 'Home space'}}]);  // (as the browser has it: with a window and no record this computer's own text is set over the Hub's, which is not what is looked at here)
-    await until(async () => (await hubTree()).get(lib[1].space)?.meta?.name === 'Home space', 'the name is back');
-    await runUntilSent(second, 30);
+    await lose(/(^|\/)published[^/]*\.json/);
+    await runUntilSent(second, 35);
+    const diff = await diffNow(), registry = (await prefs(second)).crescent.workspace_registry.spaces.map(one => one.name);
+    record('[ids] and with a window the Hub\'s names stand, here too', diff.length === 0 && registry.includes('Newer elsewhere') && !registry.includes('Home space'), [...diff.slice(0, 3), registry.join(', ')].join(' | '));
+    command([{op: 'node.setMeta', id: lib[1].space, meta: {name: 'Home space'}}]);
+    await runUntil(second, async () => (await prefs(second)).crescent.workspace_registry.spaces.some(one => one.name === 'Home space'));
+  }
+
+  // A pin of the second Profile, by its address: on this computer's disk, and live on the Hub under any id.
+  const onDisk = async url => ((await prefs(second)).crescent.kept_pins ?? []).some(one => one.url === url);
+  const elsewhere = async (what, id, url) => {  // `id` goes away on the Hub in one of the ways a page goes
+    const mark = 'rmark' + Buffer.from('elsewhere' + what).toString('hex') + createHash('sha256').update(H[1]).digest('hex').slice(0, 16) + 'z';
+    command([what === 'marked' ? {op: 'node.trash', id, pos: mark} : {op: 'node.trash', id}]);
+    if (what === 'purged') command([{op: 'node.purge', id}]);
+    await until(async () => { const node = (await hubTree()).get(id); return what === 'purged' ? !node : node?.parent === 'trash'; }, `${url} is ${what} on the Hub`);
+  };
+
+  if (wants('gone-elsewhere')) {
+    // Pages go elsewhere (deleted with a mark, with none, purged) while the Profile has no window here, with what this computer knows of it whole, and lost. They do not come back, under their own id or another.
+    for (const lost of [false, true]) {
+      const made = ['marked', 'unmarked', 'purged'].map(what => ({what, id: `${H[1]}_${randomUUID()}`, url: `https://example.com/gone/${what}${lost ? '-lost' : ''}`}));
+      command(made.map((one, i) => create(one.id, 'pin', lib[1].space, `w${'abc'[i]}${lost ? 'x' : 'a'}`, {url: one.url, title: one.what})));
+      await runUntil(second, async () => { for (const one of made) if (!await onDisk(one.url)) return false; return true; });
+      record(`[gone-elsewhere] three pages are here${lost ? ' (published.json is lost next)' : ''}`, (await Promise.all(made.map(one => onDisk(one.url)))).every(Boolean));
+      for (const one of made) await elsewhere(one.what, one.id, one.url);
+      if (lost) await lose(/(^|\/)published[^/]*\.json/);
+      await runUntilSent('Default', 30);
+      record('[gone-elsewhere] none of them is sent again with no window', !(await hubUrls()).some(url => made.some(one => one.url === url)), (await hubUrls()).filter(url => url.includes('/gone/')).join(' '));
+      await runUntilSent(second, 35);
+      record('[gone-elsewhere] nor with one, and they are gone here', !(await hubUrls()).some(url => made.some(one => one.url === url)) && !(await Promise.all(made.map(one => onDisk(one.url)))).some(Boolean),
+        [...(await hubUrls()).filter(url => url.includes('/gone/')), ...made.filter(async one => await onDisk(one.url)).map(one => one.what)].join(' ').slice(0, 200));
+    }
+  }
+
+  // The keys: the browser's own commands, each on Ctrl+Shift and a function key (chromium-crash-fixture.mjs has the same table: the command, the Windows key code, the macOS key code).
+  const KEYS = {pin: [35013, 'F11', 122, 103], closeWindow: [34012, 'F4', 115, 118]};
+  const bindKeys = async () => {
+    const state = await local();
+    state.crescent.shortcut_overrides = {version: 2, bindings: Object.fromEntries(Object.values(KEYS).map(([id, , key]) => [String(id), {key, modifiers: 2 | 4, priority: 'browser'}]))};
+    await writeFile(paths.local, JSON.stringify(state));
+  };
+  const press = async (command, url) => {
+    const page = await until(async () => (await targets()).find(t => t.url === url), 'the page ' + url, 30000);
+    const cdp = await connectCDP(page.webSocketDebuggerUrl);
+    const [, key, windowsVirtualKeyCode, nativeVirtualKeyCode] = KEYS[command];
+    for (const type of ['rawKeyDown', 'keyUp']) cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode, key, code: key}).catch(() => {});
+    await pause(700);
+    cdp.close();
+  };
+
+  if (wants('pin-and-close')) {
+    // What a person does every day: a page is open, and shown on their other computers; they pin it with the key (Cmd+D's command) and close the window. The pin is on the Hub with no window, and stays there.
+    await bindKeys();
+    for (const how of ['the window', 'the browser']) {
+      const url = todayOrigin + (how === 'the window' ? 'pinned-then-window' : 'pinned-then-quit');
+      await rm(files.trace, {force: true});
+      await start(second, [url]);
+      const row = async () => [...(await hubTree()).values()].find(n => n.content?.url === url && n.parent !== 'trash');
+      const shared = await waited(async () => (await row())?.type === 'tab', 90000);
+      if (how === 'the window') { await edit([{op: 'open-window', profile: 'Default'}]); await pause(3000); }
+      await press('pin', url);
+      let seconds;
+      if (how === 'the window') {
+        await press('closeWindow', url).catch(() => {});
+        seconds = await waited(async () => (await row())?.type === 'pin', 45000);
+        record('[pin-and-close] a page that was shared as an open tab, pinned with the key, and its window closed at once: a pin on the Hub with no window of its Profile', shared !== null && seconds !== null, `shared ${took(shared)}, a pin ${took(seconds)}`);
+        await pause(20000);
+        await quit();
+      } else {
+        await quit();
+        seconds = await runUntil('Default', async () => (await row())?.type === 'pin');
+        record('[pin-and-close] and one whose browser was quit at once is a pin after the next start, with a window of another Profile', shared !== null && seconds !== null, `shared ${took(shared)}, a pin ${took(seconds)}`);
+      }
+      const now = await row();
+      record('[pin-and-close] it is there once, in its Space, and on this computer\'s disk', now?.type === 'pin' && !String(now.parent).startsWith('today:') && (await hubUrls()).filter(one => one === url).length === 1 && await onDisk(url), JSON.stringify([now?.type, now?.parent]));
+    }
+  }
+
+  if (wants('files-of-yesterday')) {
+    // The second Profile's Preferences, or published.json, are put back from yesterday: with no window nothing of a day is undone, and with one the Profile is as the day left it.
+    await bindKeys();
+    const spaceName = async () => (await prefs(second)).crescent.workspace_registry.spaces.map(one => one.name).join();
+    const local = todayOrigin + 'made-today', far = `https://example.com/made-elsewhere-today`, moved = lib[1].pins[5];
+    await runUntilSent(second, 20);
+    const yesterday = {prefs: await readFile(paths.prefs(second), 'utf8'), record: await Promise.all((await syncFiles(/(^|\/)published[^/]*\.json/)).map(async file => [file, await readFile(file, 'utf8')]))};
+    // The day: a page pinned here, and a rename, a move and a page elsewhere, all of it told to everybody.
+    await rm(files.trace, {force: true});
+    await start(second, [local]);
+    await until(async () => (await targets()).some(t => t.url === local), 'the page');
+    await pause(5000);
+    await press('pin', local);
+    command([{op: 'node.setMeta', id: lib[1].space, meta: {name: 'Home of today'}}, {op: 'node.move', id: moved, parent: phone.space, pos: 'q'}, create(`${H[1]}_${randomUUID()}`, 'pin', lib[1].space, 'x', {url: far, title: 'Made elsewhere'})]);
+    const day = await waited(async () => (await hubUrls()).includes(local) && (await spaceName()).includes('Home of today') && await onDisk(far), 90000);
+    await pause(15000);
+    await quit();
+    const today = {prefs: await readFile(paths.prefs(second), 'utf8'), record: await Promise.all((await syncFiles(/(^|\/)published[^/]*\.json/)).map(async file => [file, await readFile(file, 'utf8')]))};
+    const was = await shape(), here = async () => (await spaceName()).includes('Home of today') && await onDisk(far) && await onDisk(local);
+    record('[files-of-yesterday] a day passed: a page pinned here, a rename, a move and a page elsewhere', day !== null && await here(), took(day));
+    const diffNow = async () => changes(was, await shape()).filter(d => !d.includes('Page 1-') && !d.includes('Page 0-'));
+    for (const [what, back] of [['the Preferences', async () => writeFile(paths.prefs(second), yesterday.prefs)], ['published.json', async () => { for (const [file, text] of yesterday.record) await writeFile(file, text); }]]) {
+      await writeFile(paths.prefs(second), today.prefs);
+      for (const [file, text] of today.record) await writeFile(file, text);
+      await back();
+      await runUntilSent('Default', 30);
+      let diff = await diffNow();
+      record(`[files-of-yesterday] with ${what} of yesterday nothing of the day is undone, with no window`, diff.length === 0, diff.slice(0, 4).join(' | '));
+      await runUntilSent(second, 40);
+      diff = await diffNow();
+      record(`[files-of-yesterday] nor with one, and here it is as the day left it`, diff.length === 0 && await here(), [...diff.slice(0, 4), await spaceName(), String(await onDisk(far)), String(await onDisk(local))].join(' | '));
+      today.prefs = await readFile(paths.prefs(second), 'utf8');
+      today.record = await Promise.all((await syncFiles(/(^|\/)published[^/]*\.json/)).map(async file => [file, await readFile(file, 'utf8')]));
+    }
   }
 
   if (wants('ids-old')) {
@@ -580,6 +693,11 @@ try {
     // Another start does not bring the link back by itself.
     await runUntilSent('Default', 30);
     record('[left-account] nor is it sent by a later start', !await hubHasUrl(url));
+    // Pages of it go elsewhere while the link is ended: they do not come back with Add.
+    const went = [['marked', lib[1].pins[1]], ['unmarked', lib[1].pins[2]], ['purged', lib[1].pins[3]]].map(([what, id], i) => ({what, id, url: `https://example.com/1/${i + 1}`}));
+    for (const one of went) await elsewhere(one.what, one.id, one.url);
+    const notices = (await Promise.all((await syncFiles(/(^|\/)notices[^/]*\.json/)).map(file => readFile(file, 'utf8')))).join(' ');
+    record('[left-account] the person is told that the Profile stopped syncing, and how to go on', /was signed in to a different account, so it no longer syncs/.test(notices) && /choose Add in Settings/.test(notices), notices.slice(0, 300));
     // Add: the person says so. The Profile's things and the library's come together, and nothing is lost on either side.
     await start('Default');
     await until(async () => (await settingsSays(second)).add === true, 'Add is offered', 60000);
@@ -589,13 +707,35 @@ try {
     const joined = await waited(() => hubHasUrl(url), 90000);
     record('[left-account] after Add the Profile syncs again, with what was added meanwhile', joined !== null, took(joined));
     await pause(20000);
-    const lost = [...was].filter(([id, text]) => { const now = text; return !/"trash"/.test(now) && id.length; }).map(([id]) => id);
+    record('[left-account] what went elsewhere meanwhile does not come back, and goes here too', !(await hubUrls()).some(one => went.some(w => w.url === one)) && !(await Promise.all(went.map(w => onDisk(w.url)))).some(Boolean),
+      [...(await hubUrls()).filter(one => went.some(w => w.url === one)), ...(await prefs(second)).crescent.kept_pins.map(p => p.url).filter(one => went.some(w => w.url === one))].join(' '));
+    const lost = [...was].filter(([id, text]) => { const now = text; return !/"trash"/.test(now) && id.length && !went.some(w => w.id === id); }).map(([id]) => id);
     const after = await shape();
     record('[left-account] and nothing the library had is gone', lost.every(id => after.has(id) && !after.get(id).includes('"trash"')), lost.filter(id => !after.has(id) || after.get(id).includes('"trash"')).slice(0, 4).join(' '));
     record('[left-account] Settings shows it as synced again', (await waited(async () => /Synced|Syncing|Updates when you open it/.test((await settingsSays(second)).summary ?? ''), 30000)) !== null, JSON.stringify(await settingsSays(second)));
     await look('synced');
     await quit();
     await theirs.close();
+  }
+  if (wants('dead-session')) {
+    // Local State says that a third Profile is signed in to another account, and its saved session cannot be opened any more (the Keychain was reset): it counts for nothing, and which account it was stays known.
+    const dead = 'Profile 8';
+    await start(dead); await pause(8000); await quit();
+    await writePrefs(dead, c => { c.onboarding = {...c.onboarding, completed: true}; });
+    await mkdir(join(profileDir, dead, 'Crescent Cloud'), {recursive: true, mode: 0o700});
+    await writeFile(join(profileDir, dead, 'Crescent Cloud', 'session'), Buffer.from('v10' + 'not a session of this key'.repeat(8)), {mode: 0o600});
+    const state = await local();
+    state.crescent.profile_accounts = {...state.crescent.profile_accounts, [dead]: 'acct-somebody-else'};
+    await writeFile(paths.local, JSON.stringify(state));
+    const url = 'https://example.com/with-a-dead-session';
+    await writePrefs(second, c => { c.kept_pins.push(pinOnDisk(url, {space: c.workspace_registry.spaces[0].id})); });
+    await rm(files.trace, {force: true});
+    await start(second);
+    const goes = await waited(() => hubHasUrl(url), 90000);
+    record('[dead-session] sync goes on beside a saved session that cannot be opened', goes !== null, `${took(goes)} ${(await settingsSays(second)).differ}`);
+    await quit();
+    const after = (await local()).crescent;
+    record('[dead-session] its record is dropped, and the account it was is remembered', !after.profile_accounts[dead] && (after.profile_accounts_since_link?.[dead] ?? []).includes('acct-somebody-else'), JSON.stringify([after.profile_accounts, after.profile_accounts_since_link]));
   }
   if (wants('delete-account-profile')) {
     // (Last: it deletes the account's Profile.) That Profile was loaded at the start with no window, and is held for sync: deleting it lets go of it at once, and its folder goes while the browser runs.

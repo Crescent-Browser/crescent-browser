@@ -1620,6 +1620,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
   std::set<std::string> last_spaces;   // the Spaces a person deleted as all of a Profile's Spaces (a Profile keeps one: another computer may keep the first, and the Hub gets it back)
   std::set<std::string> purged_ids;    // what a phone purged (an empty thing in the Trash)
   std::set<std::string> late_added;    // a container a person had deleted, that another computer still had and put something in
+  std::set<std::string> told;          // what the Hub has ever had
   const auto remember = [&] {
     for (Mac* m : {&a, &b, &c}) {
       m->RememberProfiles();
@@ -1636,6 +1637,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       }
     }
     const std::map<std::string, HubNode> hub_now = w.HubTree();
+    for (const auto& [id, n] : hub_now) told.insert(id);
     for (const auto& [id, n] : hub_now) {
       std::set<std::string>& chain = born_under[id];  // (and every container the Hub has had it in)
       for (std::string at = Strip(n.parent); hub_now.count(at) && !chain.count(at); at = Strip(hub_now.at(at).parent)) chain.insert(at);
@@ -1663,7 +1665,15 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
     const std::map<std::string, std::string> own_move = m->own_move;
     round();
     const std::string by = m->tag + (m->NoWindowAtAll() ? ", which has no window" : "");
-    for (const auto& [id, n] : w.HubTree()) {
+    const std::map<std::string, HubNode> now = w.HubTree();
+    const auto deleted = [&](std::string at) {  // (what was in a thing that is deleted by now goes to the live place above it, wherever it has been before)
+      for (size_t step = 0; step <= now.size() && now.count(at); ++step) {
+        if (now.at(at).parent == "trash") return true;
+        at = Strip(now.at(at).parent);
+      }
+      return at != "root";
+    };
+    for (const auto& [id, n] : now) {
       const auto before = was.find(id);
       if (before == was.end() || n.type == "split") continue;
       const std::string now_named = hub_name(n), was_named = hub_name(before->second), was_under = before->second.parent;
@@ -1678,7 +1688,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       } else if (n.parent != "trash") {
         // (Its own person's move of this thing; or of something into it, while somebody else moved it into that: one of the two has to give way, and this computer's own stands.)
         const bool own = (own_move.count(id) && own_move.at(id) == n.parent) || std::any_of(own_move.begin(), own_move.end(), [&id = id](const auto& move) { return move.second == id; });
-        Check(own || g_rescued.count(id) || !earlier_places[id].count(n.parent), id + " was moved back from " + was_under + " to " + n.parent + " by " + by);
+        Check(own || g_rescued.count(id) || deleted(Strip(was_under)) || !earlier_places[id].count(n.parent), id + " was moved back from " + was_under + " to " + n.parent + " by " + by);
         earlier_places[id].insert(was_under);
       }
     }
@@ -1895,6 +1905,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer, bool two = fal
       deletions_of(m->OpenMarkers());
       // What was only here, and never sent, is lost with the preferences.
       const std::map<std::string, HubNode> hub_now = w.HubTree();
+      for (const PublishNode& n : m->snap.nodes) if (!told.count(n.id)) forgotten.insert(n.id);  // (made and deleted here since, and nobody was ever told of it)
       for (const PublishNode& n : now.nodes) {
         const bool elsewhere = Find(&a.snap, n.id) || Find(&b.snap, n.id) || Find(&c.snap, n.id);
         if (!elsewhere && !hub_now.count(n.id)) ever.erase(n.id);

@@ -1268,9 +1268,14 @@ std::optional<base::DictValue> MacSync::QaProfileLines(bool host) {
     lines.Append(base::DictValue().Set("folder", one.folder).Set("name", host ? std::string() : one.name).Set("summary", one.line.summary).Set("detail", one.line.detail).Set("add", one.may_add));
     text += "|" + one.folder + "|" + one.name + "|" + one.line.summary + "|" + one.line.detail + (one.may_add ? "|add" : "");
   }
+  // (Whether the Profile the account is signed in on may sign out: on the Hub's computer only beside another one.)
+  Profile* signed_in = SignedInProfile();
+  auto* account = signed_in ? cloud::CloudAccount::ForProfile(signed_in) : nullptr;
+  const bool may_sign_out = account && account->SignOutBlockedText().empty();
+  text += may_sign_out ? "|out" : "";
   if (text == qa_lines_) return std::nullopt;
   qa_lines_ = text;
-  return base::DictValue().Set("event", "profiles").Set("differ", AccountsDiffer()).Set("lines", std::move(lines));
+  return base::DictValue().Set("event", "profiles").Set("differ", AccountsDiffer()).Set("maySignOut", may_sign_out).Set("lines", std::move(lines));
 }
 
 void MacSync::AddProfileBack(const std::string& folder, bool host, base::WeakPtr<BrowserWindowInterface> window) {

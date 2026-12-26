@@ -3,7 +3,8 @@
 // same account (native/core/sync/tools/hosted_replica.cc) that founded the library, lets the browser in, makes changes and reads what arrived. The accounts service is played by this file. Everything is on loopback.
 //   1. The browser signs in on Welcome, joins and gets both Profiles of the library; a Profile that was here before stays only on this computer.
 //   2. A start with a window of the second Profile only: changes go both ways, also one that the account's Profile made just before it was closed, and nothing else in the library changes.
-//   3. "Sync this Profile" puts the Profile that was here before in the library, with its Spaces, folders and pins, also when it is itself the Profile the account is signed in on.
+//   3. "Sync this Profile" puts the Profile that was here before in the library, with its Spaces, folders and pins, also when it is signed in to the account itself, as the account's first Profile still is.
+//   4. The other computer removes this one: it is signed out in every Profile, open or not, and nothing but a sign-in by a person brings it back: no start, no crash, no session that was saved before.
 // macOS only, throwaway data. The Worker's own packages have to be there (npm ci in packages/cloud/worker).
 // Usage: node tools/chromium-all-profiles-cloud-qa.mjs <browser binary> --replica <crescent_hosted_replica binary>
 import {execFileSync, spawn} from 'node:child_process';
@@ -143,6 +144,18 @@ const writePrefs = async (folder, change) => { const p = await prefs(folder); p.
 const kept = async folder => ((await prefs(folder)).crescent?.kept_pins ?? []).map(p => p.url);
 const pinIn = async (folder, url) => writePrefs(folder, c => { c.kept_pins = [...(c.kept_pins ?? []), {id: randomUUID(), url, title: 'Made here', space: c.workspace_registry.spaces[0].id}]; });
 
+async function signIn() {
+  await withBrowser(cdp => cdp.send('Target.createTarget', {url: 'chrome://crescent-welcome/'}));
+  await until(() => inWelcome(`!!document.getElementById('setup-email-address')`), 'Welcome');
+  await inWelcome(`document.getElementById('setup-open-email')?.click()`); await pause(800);
+  await inWelcome(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(user.email)}; document.getElementById('setup-password').value = 'synthetic-password'; document.getElementById('setup-email').requestSubmit(); })()`);
+}
+const sessionFile = folder => join(profileDir, folder, 'Crescent Cloud', 'session');
+const signedIn = async () => { const out = []; for (const name of await readdir(profileDir)) if (await readFile(sessionFile(name)).then(() => true, () => false)) out.push(name); return out; };
+const localState = async () => JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8'));
+// The computers of the library, without the other one of this test.
+const members = async () => { must(await other({do: 'pull'}), 'the other computer reads'); const status = await other({do: 'call', action: 'status', args: '{}'}); return (status.members ?? []).filter(m => m.device !== status.device && ['member', 'founder'].includes(m.role)).map(m => m.device); };
+
 try {
   await mkdir(profileDir, {recursive: true, mode: 0o700}); await mkdir(join(dir, 'sources'));
   const rpc = await startWorker();
@@ -191,10 +204,7 @@ try {
   for (const i of [0, 1, 2]) await pinIn(SIDE, `https://example.com/side/${i}`);
   await start('Default');
   await debuggerAt(); await pause(3000);
-  await withBrowser(cdp => cdp.send('Target.createTarget', {url: 'chrome://crescent-welcome/'}));
-  await until(() => inWelcome(`!!document.getElementById('setup-email-address')`), 'Welcome');
-  await inWelcome(`document.getElementById('setup-open-email')?.click()`); await pause(800);
-  await inWelcome(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(user.email)}; document.getElementById('setup-password').value = 'synthetic-password'; document.getElementById('setup-email').requestSubmit(); })()`);
+  await signIn();
   const folderOf = async id => { for (const name of await readdir(profileDir)) if ((name === 'Default' || /^Profile \d+$/.test(name)) && (await prefs(name)).crescent?.profile_id === id) return name; return null; };
   const joined = await waited(async () => { const s = (await events()).filter(e => e.event === 'state').at(-1); return s && lib.every(l => s.nodes.some(n => n.id === l.pins.at(-1))); }, 180000);
   record('signed in on Welcome, let in by the other computer, and the library is here', joined !== null, joined === null ? `welcome: ${await inWelcome(`document.body.dataset.step + ' ' + document.body.innerText.slice(0, 300)`).catch(() => '?')} asked: ${JSON.stringify([...asked])}` : took(joined));
@@ -229,19 +239,19 @@ try {
     record('nothing else in the library changed', made.length === 3 && expected.every(u => made.some(c => c.includes('nothing -> ') && c.includes(u))), made.join(' ; ').slice(0, 600) || 'nothing');
   }
 
-  // ---- 3. Sync this Profile, for a Profile that was here before and is now the one the account is signed in on ----
+  // ---- 3. Sync this Profile, for a Profile that was here before and is signed in to the account too ----
   {
     const path = join(profileDir, 'Local State'), local = JSON.parse(await readFile(path, 'utf8'));
     await mkdir(join(profileDir, SIDE, 'Crescent Cloud'), {recursive: true, mode: 0o700});
     await writeFile(join(profileDir, SIDE, 'Crescent Cloud', 'session'), await readFile(join(profileDir, work, 'Crescent Cloud', 'session')), {mode: 0o600});
-    await rm(join(profileDir, work, 'Crescent Cloud'), {recursive: true, force: true});
-    local.crescent.profile_accounts = {[SIDE]: local.crescent.profile_accounts[work]};
+    local.crescent.profile_accounts = {...local.crescent.profile_accounts, [SIDE]: local.crescent.profile_accounts[work]};
     await writeFile(path, JSON.stringify(local));
     const was = await shape();
     await start(SIDE);
+    await edit([{op: 'open-window', profile: work}]).catch(() => {});  // (both Profiles that are signed in to the account are loaded)
     const said = await waited(async () => await settingsSays(SIDE), 90000);
-    await waited(async () => (await listed()).filter(l => l.folder !== SIDE).every(l => l.summary === 'Updates when you open it'), 60000);
-    record('Settings lists it as only on this computer, and the two others as synced and waiting for a window', said !== null && (await settingsSays(SIDE)).summary === 'Only on this computer' && (await listed()).filter(l => l.folder !== SIDE).every(l => l.summary === 'Updates when you open it'), JSON.stringify((await listed()).map(l => [l.folder, l.summary])));
+    await waited(async () => (await listed()).filter(l => l.folder !== SIDE).every(l => ['Synced', 'Updates when you open it'].includes(l.summary)), 60000);
+    record('Settings lists it as only on this computer, and the two others as synced or updated when they are opened', said !== null && (await settingsSays(SIDE)).summary === 'Only on this computer' && (await listed()).filter(l => l.folder !== SIDE).every(l => ['Synced', 'Updates when you open it'].includes(l.summary)), JSON.stringify((await listed()).map(l => [l.folder, l.summary])));
     await pause(30000);
     record('nothing of it is sent before the person asks', changes(was, await shape()).length === 0, changes(was, await shape()).join(' ; ').slice(0, 300));
     const answer = await edit([{op: 'sync-this-profile', profile: SIDE}], 'sync-this-profile');
@@ -251,8 +261,52 @@ try {
     await pause(20000);
     const now = await shape();
     record('what was in the library is as it was', [...was].every(([id, one]) => now.get(id) === one), changes(was, now).filter(c => !c.includes(': nothing ->')).join(' ; ').slice(0, 400));
+    const signed = await signedIn();
     record('and Settings says it is synced', ['Synced', 'Syncing'].includes((await settingsSays(SIDE))?.summary), JSON.stringify((await listed()).map(l => [l.folder, l.summary])));
+    record('both Profiles are still signed in', [work, SIDE].every(f => signed.includes(f)), signed.join(', '));
     record('nothing the other Profiles have is lost here', (await kept(work)).length >= 10 && (await kept(home)).length >= 9, `${(await kept(work)).length} and ${(await kept(home)).length} pins`);
+    await quit();
+  }
+
+  // ---- 4. the other computer removes this one ----
+  {
+    await start(work);
+    await waited(async () => (await settingsSays(work))?.summary === 'Synced', 90000);
+    const here = await members(), asked = () => enrollments.size, saved = await readFile(sessionFile(SIDE)), before = asked();
+    record('this computer is one of the library\'s', here.length === 1 && (await signedIn()).length === 2, `${here.length} besides the other one`);
+    const pins = [await kept(work), await kept(home), await kept(SIDE)].map(list => list.length).join();
+    await other({do: 'revoke', device: here[0]});
+    const out = await waited(async () => (await signedIn()).length === 0, 120000);
+    record('removed: it is signed out in both Profiles that were signed in, the closed one too', out !== null, out === null ? 'still signed in: ' + (await signedIn()).join(', ') : out + ' s');
+    record('and it is written down that it was removed', (await localState()).crescent?.removed_by_hub === user.id, String((await localState()).crescent?.removed_by_hub));
+    await pause(45000);  // (another Profile of the account would have been loaded by now)
+    record('it does not ask to be let in again', asked() === before && (await members()).length === 0, `${asked() - before} requests`);
+    // A crash, and a session from before the removal that is found again: neither is a sign-in.
+    await browser.stop(); await browser.exited; browser = null; await pause(2000);
+    await mkdir(join(profileDir, SIDE, 'Crescent Cloud'), {recursive: true, mode: 0o700});
+    await writeFile(sessionFile(SIDE), saved, {mode: 0o600});
+    { const local = await localState(); local.crescent.profile_accounts = {...local.crescent.profile_accounts, [SIDE]: user.id}; await writeFile(join(profileDir, 'Local State'), JSON.stringify(local)); }
+    await start(work);
+    await pause(45000);
+    record('nor after a crash, with a session from before in a Profile that is closed', asked() === before && (await members()).length === 0, `${asked() - before} requests`);
+    await edit([{op: 'open-window', profile: SIDE}]).catch(() => {});
+    const ended = await waited(async () => (await signedIn()).length === 0, 60000);
+    record('that session ends when its Profile is opened', ended !== null && asked() === before && (await members()).length === 0, `${took(ended)}, ${asked() - before} requests`);
+    record('nothing in the Profiles was touched', [await kept(work), await kept(home), await kept(SIDE)].map(list => list.length).join() === pins, pins);
+    await quit();
+    // A person signs in.
+    await start(work); await debuggerAt(); await pause(3000);
+    await signIn();
+    const back = await waited(async () => asked() > before && (await members()).length === 1, 120000);
+    record('a sign-in by a person brings it back', back !== null, took(back));
+    await command([{op: 'node.create', id: `${H[0]}_${randomUUID()}`, type: 'pin', parent: lib[0].space, pos: 'r', content: {url: 'https://example.com/after-return', title: 'After the return'}}]);
+    const synced = await waited(async () => (await kept(work)).includes('https://example.com/after-return'), 180000);
+    record('and it syncs again', synced !== null, took(synced));
+    await pause(15000);
+    await quit();
+    await start(work);
+    await pause(20000);
+    record('and stays signed in at the next start', (await signedIn()).includes(work), (await signedIn()).join(', '));
     await quit();
   }
 } catch (error) {
