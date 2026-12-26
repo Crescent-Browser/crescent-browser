@@ -8,6 +8,8 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
+#include "build/build_config.h"
+#include "crescent/held_file.h"
 
 namespace crescent {
 
@@ -56,6 +58,9 @@ base::FilePath BackUpLastSession(const base::FilePath& profile_dir,
   for (const base::FilePath& name : source_dir_names) {
     base::FileEnumerator files(profile_dir.Append(name), false, base::FileEnumerator::FILES);
     for (base::FilePath file = files.Next(); !file.empty(); file = files.Next()) {
+#if BUILDFLAG(IS_WIN)
+      WaitWhileHeld(file);  // (the last session, by the browser that crashed)
+#endif
       const base::FilePath to = copy.Append(name).Append(file.BaseName());
       if (base::CreateDirectory(to.DirName()) && base::CopyFile(file, to)) copied = true;
     }
