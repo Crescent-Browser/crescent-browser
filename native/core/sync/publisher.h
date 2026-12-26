@@ -535,6 +535,9 @@ struct LinkResult {
 // entry has none, and the first apply round takes the Hub's name whatever the browser's is.
 LinkResult LinkBaseline(const std::string& record_text, const std::string& profile, const PublishSnapshot& snapshot, const std::map<std::string, HubNode>& hub,
                         const std::string* own_name = nullptr, const RemovalEvidence* evidence = nullptr);
+// A Profile that this computer has just made in the library (DesktopReplica::HostedAddProfile) and linked for the first time: the Hub has nothing of it but its name, so all that is in it is new. Its own entry is
+// made, with the mark its lists had then, and it is sent for like any Profile that is known, also when it has no window. Nothing is seeded (and `record` is the text given) when the Hub does not show it.
+LinkResult NoteNewProfile(const std::string& record_text, const std::string& profile, const std::string& mark, const std::map<std::string, HubNode>& hub);
 // What a joined Mac keeps of a Profile's text. Sets the emoji and theme of each node of `snapshot` that is a Profile of `linked` to what the Hub has for it (the joined Mac never writes
 // them). The name too, unless `record` says the Profile's name is this Mac's own to send (its entry is `name_synced`): that node keeps the browser's name. (With no `record` every Profile
 // takes the Hub's name: what linking does.) For a `name_synced` Profile the emoji and theme are the record's, not the Hub's current, so that no later send carries them.

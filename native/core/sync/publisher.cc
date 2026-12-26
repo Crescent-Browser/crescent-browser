@@ -3308,6 +3308,18 @@ LinkResult LinkBaseline(const std::string& record_text, const std::string& profi
   return result;
 }
 
+LinkResult NoteNewProfile(const std::string& record_text, const std::string& profile, const std::string& mark, const std::map<std::string, HubNode>& hub) {
+  PublishSnapshot itself;
+  PublishNode node;
+  node.id = profile;
+  node.type = "profile";
+  node.parent = "root";
+  if (const auto there = hub.find(profile); there != hub.end()) node.name = StringOf(ObjectOf(there->second.meta), "name");
+  itself.nodes = {node};
+  itself.stamps[profile].since = {mark};
+  return LinkBaseline(record_text, profile, itself, hub, &node.name);
+}
+
 void MatchProfileText(PublishSnapshot* snapshot, const std::map<std::string, HubNode>& hub, const std::set<std::string>& linked, const Published* record) {
   try {
     for (PublishNode& n : snapshot->nodes) {

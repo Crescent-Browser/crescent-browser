@@ -2428,9 +2428,12 @@ void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {
     }, weak_.GetWeakPtr(), profile->GetWeakPtr(), std::move(done)));
     return;
   }
+  // The mark of the Profile's lists as they are written now: with it a Profile that is new in the library is sent for at once, also with no window (native/core/sync/publisher.h: NoteNewProfile).
+  const std::string mark = phone_sync::StampFromPref(profile->GetPrefs()->GetDict(kSyncMarksPref)).Now();
+  phone_sync::MarkMayBeRecorded(profile->GetPrefs());
   profile->GetPrefs()->CommitPendingWrite(base::BindOnce(
       [](base::WeakPtr<CloudAccount> self, base::WeakPtr<Profile> profile,
-         std::string remote, SetupReply done) {
+         std::string remote, std::string mark, SetupReply done) {
         if (!self || !profile || !self->MayAddHostedProfile(profile.get()) ||
             phone_sync::ProfileSyncIdOf(profile->GetPrefs()) != remote) {
           std::move(done).Run("profileUnavailable");
@@ -2443,6 +2446,7 @@ void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {
         auto* manager = g_browser_process->profile_manager();
         const auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath());
         args.Set("name", base::UTF16ToUTF8(entry->GetLocalProfileName()));
+        args.Set("mark", mark);
         DesktopSyncJoin::Get()->HostedAction("addProfile", base::WriteJson(args).value_or("{}"),
             base::BindOnce([](SetupReply done, std::string body) {
               const auto result = ParseObject(body);
@@ -2454,7 +2458,7 @@ void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {
                 std::move(done).Run(ErrorCode(body) == "ALREADY_LINKED" ? "profileConflict" : "profileUnavailable");
               }
             }, std::move(done)));
-      }, weak_.GetWeakPtr(), profile->GetWeakPtr(), remote, std::move(done)));
+      }, weak_.GetWeakPtr(), profile->GetWeakPtr(), remote, mark, std::move(done)));
 }
 #endif  // BUILDFLAG(IS_MAC)
 

@@ -127,7 +127,8 @@ class SyncReplicaService {
   std::string CallText(const std::string& action, const std::string& args_json);
   std::string LinkProfile(const std::string& local_folder, const std::string& remote_profile);
   std::string UnlinkProfile(const std::string& local_folder);
-  // {ok, present, profile, name}: what the Hub Mac recorded about itself (hub.mac); {ok, links:[{local, remote}]}.
+  std::string LinkNoted(const std::string& remote_profile);  // (DesktopReplica::LinkNoted)
+  // {ok, present, profile, name}: what the Hub Mac recorded about itself (hub.mac); {ok, links:[{local, remote, mark?}]}.
   std::string HubMac() const;
   std::string Links() const;
   const base::FilePath& directory() const { return directory_; }

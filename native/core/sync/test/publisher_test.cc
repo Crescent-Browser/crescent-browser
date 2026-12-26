@@ -7006,6 +7006,45 @@ void WindowlessProfileSpeaksForPinsNotTabs() {
 
 // A Profile with no window is read from what is on disk, which may be behind the Hub: it sends only what can be shown to be a change made here (a thing the Hub never had, a removal with its
 // note, a field that differs from a record whose own word the Hub still has). Anything else waits for a window, where the apply side settles it first.
+// A closed Profile is put in the library as a new one (Crescent Cloud: every Profile of the computer that founds it). It has nothing there yet but its name, and what it holds goes at once, with no window.
+void ANewProfileIsSentWithNoWindow() {
+  g_scenario = "a new Profile is sent with no window";
+  Host host;
+  const HubCall call = CallOn(&host);
+  PublishSnapshot first = Basic();
+  first.covered = {"prof1"};
+  first.pins_kept = first.removals_noted = true;
+  const PublishResult founded = PublishNow(first, "", "", call);
+  Json create = Json::MakeObject();
+  Json meta = Json::MakeObject();
+  meta.Set("name", "Home");
+  create.Set("op", "node.create"); create.Set("id", "prof2"); create.Set("type", "profile"); create.Set("parent", "root"); create.Set("pos", "x"); create.Set("meta", std::move(meta));
+  Json ops = Json::MakeArray();
+  ops.Push(std::move(create));
+  Check(founded.error.empty() && Ok(host.Command(PhoneCommand(std::move(ops)))), "the library is there, and the second Profile is made in it");
+  PublishSnapshot both = first;
+  both.nodes.push_back(Group("prof2", "profile", "root", "Home"));
+  both.nodes.push_back(Group("space3", "space", "prof2", "Third"));
+  both.nodes.push_back(Pin("pin7", "space3", "https://example.com/seven"));
+  both.covered = {"prof1", "prof2"};
+  both.windowless = {"prof2"};
+  both.stamps["prof2"].Change("a");
+  both.stamps["prof2"].Change("");
+  auto hub = [&] { return HubNodes(host.hub->Call("tree", Json::MakeObject())); };
+  const PublishResult waits = PublishNow(both, founded.record, "", call);
+  Check(waits.waiting.count("prof2") && !hub().count("pin7"), "a Profile the record has nothing of waits for a window");
+  const LinkResult noted = NoteNewProfile(founded.record, "prof2", "a.2", hub());
+  Check(noted.error.empty() && noted.seeded == 1 && Published::Parse(noted.record).entries.at("prof2").made_with == "a.2", "it is noted as new, with its mark");
+  Check(NoteNewProfile(noted.record, "prof2", "b.1", hub()).record == noted.record && NoteNewProfile(founded.record, "prof9", "a.1", hub()).record == founded.record, "once, and only when the Hub has it");
+  const PublishResult sent = PublishNow(both, noted.record, "", call);
+  Check(sent.error.empty() && sent.waiting.empty() && hub().count("pin7") && hub().at("pin7").parent == "space3" && hub().at("space3").parent == "prof2", "and what it holds is on the Hub at once");
+  // One that changed since the mark, on a disk that was put back to before it, waits all the same.
+  PublishSnapshot older = both;
+  older.stamps["prof2"] = ProfileStamp();
+  older.stamps["prof2"].Change("a");
+  Check(UnsettledProfiles(older, Published::Parse(noted.record), hub()).count("prof2") == 1, "preferences from before the mark are known to be old");
+}
+
 // A pin is moved out of a Space, the Space goes to another Profile, and the Profile the pin is in is left out of the send (not on the disk yet, or not settled): the record still has the pin in the Space, which is a
 // covered Profile's now, and the pin is in no list. Nobody deleted it.
 void AProfileLeftOutKeepsWhatWasInAMovedSpace() {
@@ -10327,6 +10366,7 @@ int main() {
   OpenTabsProfileWithNoWindow();
   WindowlessProfileSpeaksForPinsNotTabs();
   AListedProfileNotesItsMark();
+  ANewProfileIsSentWithNoWindow();
   AProfileLeftOutKeepsWhatWasInAMovedSpace();
   WindowlessProfileWaitsWhenUnsure();
   PreferencesKnowTheirRecord();

@@ -467,7 +467,17 @@ MacSync::ReadResult ReadTask(bool pull, SyncReplicaService* service, base::FileP
   if (const auto links = ParseDict(service->Links()); AnswerOk(links)) {
     if (const base::ListValue* list = links->FindList("links")) {
       for (const base::Value& value : *list) {
-        if (const base::DictValue* one = value.GetIfDict()) read.links.push_back({StringOf(*one, "local"), StringOf(*one, "remote")});
+        const base::DictValue* one = value.GetIfDict();
+        if (!one) continue;
+        read.links.push_back({StringOf(*one, "local"), StringOf(*one, "remote")});
+        // A Profile that was put in the library here as a new one (CloudAccount::AddHostedProfile): its own entry goes in the record, so that it is sent for with no window too. Here, where no other write of
+        // the record is under way; the link keeps the mark until it is written.
+        const std::string mark = StringOf(*one, "mark");
+        if (mark.empty() || !read.record) continue;
+        const sync::LinkResult noted = sync::NoteNewProfile(*read.record, read.links.back().second, mark, sync::HubNodesOfAnswer(read.tree));
+        if (!noted.error.empty() || (noted.changed && !WriteWhole(dir.AppendASCII(kPublishedFile), noted.record))) continue;
+        read.record = noted.record;
+        if (sync::Published::Parse(noted.record).entries.contains(read.links.back().second)) service->LinkNoted(read.links.back().second);
       }
     }
   }
