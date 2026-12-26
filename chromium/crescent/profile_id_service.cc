@@ -31,6 +31,8 @@
 #include "chrome/browser/profiles/profile_observer.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "crescent/browser_import.h"
+#include "crescent/folder_registry.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/profile_id_file.h"
 #include "crescent/replica_slots.h"
@@ -40,6 +42,19 @@ namespace crescent::phone_sync {
 namespace {
 
 bool IsId(const std::string& id) { return base::Uuid::ParseLowercase(id).is_valid(); }
+
+// The preferences whose last mark was begun in this run and can be in no record yet: their changes count on in it.
+std::set<const PrefService*>& OpenStretches() {
+  static base::NoDestructor<std::set<const PrefService*>> open;
+  return *open;
+}
+
+void CountLibraryChange(PrefService* prefs) {
+  crescent::sync::ProfileStamp stamp = StampFromPref(prefs->GetDict(kSyncMarksPref));
+  const bool begins = OpenStretches().insert(prefs).second || stamp.since.empty();
+  stamp.Change(begins ? base::Uuid::GenerateRandomV4().AsLowercaseString().substr(0, 8) : std::string());
+  prefs->SetDict(kSyncMarksPref, StampToPref(stamp));
+}
 
 // What is on disk about a Profile that has no id. Read off the UI thread.
 struct Seen {
@@ -313,10 +328,14 @@ class ProfileIds::Watcher : public base::SupportsUserData::Data, public ProfileO
     profile_observation_.Observe(profile);
     registrar_.Init(profile->GetPrefs());
     registrar_.Add(kProfileSyncIdPref, base::BindRepeating(&Watcher::Changed, base::Unretained(this)));
+    // Every change of what sync reads of the Profile is counted in the same write (kSyncMarksPref); the first count is made now, so that these preferences are known from an older copy of them from the start.
+    for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kImportedLibraryPref}) registrar_.Add(key, base::BindRepeating(&CountLibraryChange, base::Unretained(profile->GetPrefs())));
+    if (StampFromPref(profile->GetPrefs()->GetDict(kSyncMarksPref)).Now().empty()) CountLibraryChange(profile->GetPrefs());
   }
   // ProfileObserver:
   void OnProfileWillBeDestroyed(Profile* profile) override {
     registrar_.RemoveAll();  // (the preferences go before this does)
+    MarkMayBeRecorded(profile->GetPrefs());  // (nothing is kept of it: another Profile's preferences may get this address)
     profile_observation_.Reset();
     ProfileIds::Get().Gone(profile);
     profile_ = nullptr;
@@ -350,5 +369,19 @@ void StartProfileIdService() { ProfileIds::Get().Start(); }
 void WhenProfileHasId(Profile* profile, base::OnceCallback<void(bool)> then) { ProfileIds::Get().WhenHasId(profile, std::move(then)); }
 
 void NoteHubLinks(std::optional<std::map<std::string, std::string>> links) { ProfileIds::Get().NoteLinks(std::move(links)); }
+
+void MarkMayBeRecorded(PrefService* prefs) { OpenStretches().erase(prefs); }
+
+void NoteRecordWritten(const std::map<std::string, std::string>& made_with) {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return;
+  for (Profile* profile : manager->GetLoadedProfiles()) {
+    if (!profile->IsRegularProfile()) continue;
+    const auto mark = made_with.find(profile->GetPrefs()->GetString(kProfileSyncIdPref));
+    if (mark == made_with.end()) continue;
+    crescent::sync::ProfileStamp stamp = StampFromPref(profile->GetPrefs()->GetDict(kSyncMarksPref));
+    if (stamp.Written(mark->second)) profile->GetPrefs()->SetDict(kSyncMarksPref, StampToPref(stamp));
+  }
+}
 
 }  // namespace crescent::phone_sync

@@ -50,13 +50,7 @@ inline void Answer(Answers* answers, const Held& shown, bool remove) {
   }
 }
 
-// The Profiles a snapshot speaks for: those it covers, or (none named) every one it lists.
-inline std::set<std::string> SpokenFor(const sync::PublishSnapshot& snapshot) {
-  if (!snapshot.covered.empty()) return snapshot.covered;
-  std::set<std::string> listed;
-  for (const sync::PublishNode& node : snapshot.nodes) if (node.type == "profile") listed.insert(node.id);
-  return listed;
-}
+using sync::SpokenFor;
 // An apply round's answers used up: those of the Profiles it reached. `answers` is what the person has said by now, `reached` is ApplyPlan::reached.
 inline void UseApplyAnswers(Answers* answers, const std::set<std::string>& reached) {
   for (const std::string& profile : reached) {
@@ -167,32 +161,9 @@ inline SpacesGone::~SpacesGone() {
   if (at_end && !names.empty()) at_end(*this);
 }
 
-// Takes every deletion of `profiles` out of `snapshot`: what the person deleted from them is not told. This is the one place that lists what a snapshot holds of a Profile's deletions (the markers, the
-// pin and Space notes, the emptied and tab-less Profiles, their open tabs): whoever adds another such field adds it here, and mac_sync_smoke's LeaveOut check sets each one.
-// A marker is honoured by the planner for a Profile that is not covered too, so leaving the Profile out of `covered` alone would still send its markers.
-inline void DropDeletionsOf(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
-  for (const std::string& id : profiles) {
-    snapshot->emptied.erase(id);  // (a deleted last Space is told whether the Profile is covered or not)
-    snapshot->no_open_tabs.erase(id);
-    snapshot->removed_pins.erase(id);
-  }
-  // Its open tabs go too, as those of a Profile that is not read: a pin that became one is unpinned by it, and what the Hub shows of its tabs stays as it is.
-  std::set<std::string> spaces;
-  for (const sync::PublishNode& node : snapshot->nodes) if (node.type == "space" && profiles.count(node.parent)) spaces.insert("today:" + node.id);
-  std::erase_if(snapshot->nodes, [&](const sync::PublishNode& node) { return node.type == "tab" && spaces.count(node.parent) > 0; });
-  std::erase_if(snapshot->removed_spaces, [&](const auto& removed) { return profiles.count(removed.second) > 0; });
-  std::erase_if(snapshot->removals, [&](const auto& removal) { return profiles.count(removal.second.profile) > 0; });
-}
-
-// Leaves `profiles` out of what `snapshot` speaks for: nothing of theirs is taken for removed. They stay listed, so that a Space moved into one of them is seen to have moved. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
-inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
-  if (profiles.empty()) return true;
-  std::set<std::string> covered = SpokenFor(*snapshot);
-  for (const std::string& id : profiles) covered.erase(id);
-  DropDeletionsOf(snapshot, profiles);
-  snapshot->covered = std::move(covered);
-  return !snapshot->covered.empty();
-}
+// (The core's: publisher.h.)
+using sync::DropDeletionsOf;
+using sync::LeaveOut;
 
 // An action of a plan as the next round knows it again: its kind, type and id.
 inline std::string ActionKey(const sync::ApplyAction& action) { return std::to_string(static_cast<int>(action.kind)) + action.type + ":" + action.id + "@" + action.parent; }  // (a reordering of a list names the list, not an id)

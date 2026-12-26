@@ -314,6 +314,11 @@ std::string Serialize(const removals::File& file) {
   base::ListValue finished;
   for (const std::string& id : file.finished) finished.Append(id);
   dict.Set("finished", std::move(finished));
+  if (!file.bound.empty()) {
+    base::DictValue bound;
+    for (const auto& [marker, hub] : file.bound) bound.Set(marker, hub);
+    dict.Set("bound", std::move(bound));
+  }
   std::string text;
   base::JSONWriter::Write(dict, &text);
   return text;
@@ -327,6 +332,10 @@ std::optional<removals::File> Parse(const std::string& text) {
   if (const base::ListValue* finished = dict->FindList("finished")) {
     for (const base::Value& value : *finished)
       if (value.is_string() && removals::ValidMarkerId(value.GetString())) file.finished.push_back(value.GetString());
+  }
+  if (const base::DictValue* bound = dict->FindDict("bound")) {
+    for (const auto [marker, hub] : *bound)
+      if (removals::ValidMarkerId(marker) && hub.is_string() && !hub.GetString().empty()) file.bound[marker] = hub.GetString();
   }
   return file;
 }
@@ -373,6 +382,7 @@ void RemovalLedger::Bind(const base::FilePath& file, const std::string& vault) {
   ++generation_;
   path_ = file;
   ready_ = false;
+  binding_.clear();
   ending_.clear();
   writing_.clear();
   reading_vault_ = vault;
@@ -434,13 +444,42 @@ void RemovalLedger::Ended(const std::set<std::string>& ids) {
   writing_.insert(fresh.begin(), fresh.end());
   // The file as it will be: what is on disk, what is being written and these (a write started before this one may not have come back, and this one must not leave its ids out).
   removals::File next = file_;
+  next.bound.insert(binding_.begin(), binding_.end());
   removals::Finish(&next, writing_);
   Write(next, base::BindOnce(&RemovalLedger::OnWritten, weak_factory_.GetWeakPtr(), generation_, next, fresh));
+}
+
+void RemovalLedger::KeepBindings(const std::map<std::string, std::string>& bindings) {
+  if (!ready_) return;  // (asked again by the next send)
+  bool fresh = false;
+  for (const auto& [marker, hub] : bindings) {
+    if (file_.bound.count(marker) || file_.IsFinished(marker) || writing_.count(marker)) continue;
+    fresh = binding_.emplace(marker, hub).second || fresh;
+  }
+  if (!fresh) return;
+  removals::File next = file_;
+  next.bound.insert(binding_.begin(), binding_.end());
+  removals::Finish(&next, writing_);
+  Write(next, base::BindOnce(&RemovalLedger::OnBound, weak_factory_.GetWeakPtr(), generation_, next));
+}
+
+void RemovalLedger::OnBound(uint64_t generation, removals::File written, bool ok) {
+  if (generation != generation_) return;
+  write_failed_ = !ok;
+  if (!ok) {
+    LOG(WARNING) << "removals: removals.json could not be kept; the markers of a Profile that is not loaded wait";
+    binding_.clear();  // (the next send asks again)
+    return;
+  }
+  for (const auto& [marker, hub] : written.bound) binding_.erase(marker);
+  bound_ = true;
+  file_ = std::move(written);
 }
 
 void RemovalLedger::OnWritten(uint64_t generation, removals::File written, std::set<std::string> ids, bool ok) {
   if (generation != generation_) return;
   for (const std::string& id : ids) writing_.erase(id);
+  write_failed_ = !ok;
   if (!ok) {
     LOG(WARNING) << "removals: removals.json could not be kept; the markers stay";  // they stay in the preferences and in `ending_`
     // Tried again by itself, after a wait that grows (2 s, 4 s ... 5 minutes): nothing else would ask once the gate has taken the snapshot for sent.

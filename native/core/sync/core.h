@@ -118,7 +118,8 @@ class DeviceCore {
   Json ViewJson() const;
   Json ConfirmedViewJson() const;
   // What the CONFIRMED state shows of removals (removals.h: RemovalEvidence): {"hidden":[ids in the Trash or under something that is],"purged":[tombstones],"closed":[ids that tab.close or tab.forget
-  // of another device removed while this device applied the journal: the newest 4096, kept here in the store and not in the replicated state]}. For a tree answer to carry (desktop.cc).
+  // removed while this device applied the journal: the newest 4096, kept here in the store and not in the replicated state],"closedBy":[beside each: the device that closed its own open tab, "" for a
+  // tab.forget],"device":this one,"others":[the other devices that are in the vault now]}. For a tree answer to carry (desktop.cc).
   Json RemovalEvidenceJson() const;
   Json NodeJson(const std::string& id) const;
   // Who last placed each node (made it, moved it, put it in the Trash): {"ok":true,"by":{"<node id>":"<device id>"}}. A node this device does not have, or whose placement this device did not see
@@ -239,6 +240,7 @@ class DeviceCore {
   std::set<int64_t> saved_pending_;
   std::set<std::string> saved_ids_;
   std::vector<std::string> removed_noted_;  // ids a tab.close or tab.forget removed from the confirmed tree as the journal was applied, oldest first (at most kRemovedNoted)
+  std::map<std::string, std::string> closed_by_;  // of those, the ones a tab.close removed: the device whose open tab it was
   std::map<std::string, std::string> trashed_in_;  // a Space, folder or split in the Trash -> the Profile it was live in when it went there, where its mark does not say it (none, or another's)
   bool removed_dirty_ = false;               // removed_noted_ or trashed_in_ changed since it was stored
   std::set<int64_t> dirty_pending_;          // pending rows to rewrite on the next save

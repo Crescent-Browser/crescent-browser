@@ -10,6 +10,7 @@
 #include "base/rand_util.h"
 #include "base/uuid.h"
 #include "components/prefs/pref_service.h"
+#include "crescent/blocking_pack.h"
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hosted_follow.h"
 #include "crescent/keychain_retry.h"
@@ -34,6 +35,7 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "crescent/phone_sync.h"
 #include "components/os_crypt/async/common/encryptor.h"
@@ -210,6 +212,11 @@ class CloudAccount::DeletedProfiles : public ProfileManagerObserver {
     for (CloudAccount* account : LiveAccounts()) {
       if (account->profile_ == profile) account->sync_hold_.reset();
     }
+    // (What is recorded of the folder goes with it.)
+    ForgetFolder(kProfileAccountsPref, profile->GetPath().BaseName().AsUTF8Unsafe());
+    ForgetFolder(kProfileAccountsSincePref, profile->GetPath().BaseName().AsUTF8Unsafe());
+    ForgetFolder(kSignedInElsewhereSeenPref, profile->GetPath().BaseName().AsUTF8Unsafe());
+    RetryLaunchLoad(base::Seconds(1));  // (it may have been the account's Profile: another one of the account takes over)
   }
   void OnProfileManagerDestroying() override { observation_.Reset(); }
 
@@ -226,15 +233,14 @@ void CloudAccount::HoldProfileForSync() {
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!manager || !g_browser_process->local_state()) return;
   const auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile_->GetPath());
-  const bool other = std::ranges::any_of(LiveAccounts(), [this](const CloudAccount* account) {
-    return account != this && account->session_ && account->phase_ == Phase::kSignedIn;
-  });
+  const base::FilePath account_path = AccountProfilePath();
+  const bool not_account_profile = account_path.empty() || account_path != profile_->GetPath();
   const bool keep = KeepsProfileForSync({.signed_in = session_ && (phase_ == Phase::kSignedIn || phase_ == Phase::kSigningOut),
                                          .hosts_hub = HostsHubHere(),
                                          .joined = ReplicaJoined(),
                                          .being_deleted = IsProfileDirectoryMarkedForDeletion(profile_->GetPath()),
                                          .ephemeral = entry && entry->IsEphemeral(),
-                                         .other_signed_in = other});
+                                         .not_account_profile = not_account_profile});
   if (!keep) {
     sync_hold_.reset();  // (with no window open the Profile is unloaded soon after, not in this call)
     return;
@@ -242,6 +248,243 @@ void CloudAccount::HoldProfileForSync() {
   if (sync_hold_ || browser_shutdown::HasShutdownStarted()) return;
   DeletedProfiles::Watch();
   sync_hold_ = ScopedProfileKeepAlive::TryAcquire(profile_, ProfileKeepAliveOrigin::kBackgroundSync);
+  // (Chromium keeps a Profile that was loaded with no window until it gets its first one. This hold has it now: when it is let go of, the Profile unloads like any other.)
+  if (sync_hold_ && loaded_at_launch_) manager->ClearFirstBrowserWindowKeepAlive(profile_);
+}
+
+namespace {
+bool ProfileFolderUsable(const std::string& folder) {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || folder.empty()) return false;
+  const base::FilePath path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder));
+  const ProfileAttributesEntry* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
+  return entry && !entry->IsOmitted() && !entry->IsEphemeral() && !IsProfileDirectoryMarkedForDeletion(path);
+}
+bool ManagedFolder(const std::string& folder) {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  const ProfileAttributesEntry* entry =
+      manager ? manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder))) : nullptr;
+  return entry && (entry->GetIsManaged() == signin::Tribool::kTrue || entry->UserAcceptedAccountManagement());
+}
+}  // namespace
+
+// static
+std::vector<AccountCandidate> CloudAccount::Candidates() {
+  std::vector<AccountCandidate> loaded;
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (!account->session_ || (account->phase_ != Phase::kSignedIn && account->phase_ != Phase::kSigningOut)) continue;
+    const std::string folder = account->profile_->GetPath().BaseName().AsUTF8Unsafe();
+    loaded.push_back({.folder = folder, .account_id = account->session_->account_id, .hosts_hub = account->HostsHubHere(), .held = account->sync_hold_ != nullptr, .loaded = true, .managed = ManagedFolder(folder)});
+  }
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  std::vector<AccountCandidate> recorded = local ? RecordedCandidates(local->GetDict(kProfileAccountsPref)) : std::vector<AccountCandidate>();
+  if (local) {
+    std::erase_if(recorded, [&](const AccountCandidate& one) { return !SavedSessionCounts(one.account_id, one.folder, local->GetString(kRemovedByHubPref), local->GetDict(kSignedInAfterRemovalPref), local->GetString(kHubOwnerPref)); });
+  }
+  // A Profile that is loaded and has read that it is signed out says so: an old record of it counts for nothing.
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (account->phase_ != Phase::kSignedOut) continue;
+    const std::string folder = account->profile_->GetPath().BaseName().AsUTF8Unsafe();
+    std::erase_if(recorded, [&](const AccountCandidate& one) { return one.folder == folder; });
+  }
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  for (AccountCandidate& one : recorded) {  // (loaded, and its session still being read: it is not loaded a second time, nor another one in its place)
+    one.loaded = manager && manager->GetProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(one.folder)));
+    one.managed = ManagedFolder(one.folder);
+  }
+  return SessionCandidates(recorded, loaded, &ProfileFolderUsable);
+}
+
+// static
+base::FilePath CloudAccount::AccountProfilePath() {
+  const std::string folder = AccountProfileFolder(Candidates());
+  if (folder.empty()) return base::FilePath();
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (account->session_ && (account->phase_ == Phase::kSignedIn || account->phase_ == Phase::kSigningOut) && account->profile_->GetPath().BaseName().AsUTF8Unsafe() == folder) {
+      return account->profile_->GetPath();
+    }
+  }
+  return base::FilePath();  // (the account's Profile is not loaded yet: nothing syncs through another one meanwhile)
+}
+
+// static
+std::set<std::string> CloudAccount::FoldersNeverSynced(bool host) {
+  std::set<std::string> out;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!manager || !local) return out;
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    if (entry->GetIsManaged() == signin::Tribool::kTrue || entry->UserAcceptedAccountManagement()) out.insert(entry->GetPath().BaseName().AsUTF8Unsafe());
+  }
+  const std::vector<AccountCandidate> candidates = Candidates();
+  const std::string active = ActiveAccount(host, candidates);
+  if (active.empty() && !AccountProfileFolder(candidates).empty()) return out;  // (one older session with no account id: the only Profile there is)
+  out.merge(FoldersOfOtherAccounts(active, candidates));
+  out.merge(cloud::FoldersSignedInElsewhere(local->GetDict(kProfileAccountsSincePref), active));
+  return out;
+}
+
+// static
+std::string CloudAccount::ActiveAccount(bool host, const std::vector<AccountCandidate>& candidates) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (host && local && !local->GetString(kHubOwnerPref).empty()) return local->GetString(kHubOwnerPref);
+  const std::string folder = AccountProfileFolder(candidates);
+  for (const AccountCandidate& one : candidates) {
+    if (one.folder == folder) return one.account_id;
+  }
+  return std::string();
+}
+
+// static
+std::set<std::string> CloudAccount::FoldersSignedInElsewhere(bool host) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  return local ? cloud::FoldersSignedInElsewhere(local->GetDict(kProfileAccountsSincePref), ActiveAccount(host, Candidates())) : std::set<std::string>();
+}
+
+// static
+bool CloudAccount::ForgetFolder(const char* pref, const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local || !local->GetDict(pref).Find(folder)) return false;
+  base::DictValue dict = local->GetDict(pref).Clone();
+  dict.Remove(folder);
+  local->SetDict(pref, std::move(dict));
+  return true;
+}
+
+// static
+void CloudAccount::TakenIntoLibrary(const std::string& folder) {
+  ForgetFolder(kProfileAccountsSincePref, folder);
+  ForgetFolder(kSignedInElsewhereSeenPref, folder);
+  for (const CloudAccount* account : LiveAccounts()) {
+    if (account->profile_->GetPath().BaseName().AsUTF8Unsafe() == folder) account->RecordAccount();
+  }
+}
+
+namespace {
+base::OneShotTimer& LaunchRetryTimer() {
+  static base::NoDestructor<base::OneShotTimer> timer;
+  return *timer;
+}
+}  // namespace
+
+// static
+void CloudAccount::RetryLaunchLoad(base::TimeDelta delay) {
+  if (!browser_shutdown::HasShutdownStarted()) LaunchRetryTimer().Start(FROM_HERE, delay, base::BindOnce(&CloudAccount::LoadAccountProfileAtLaunch));
+}
+
+namespace {
+int g_launch_load_failures = 0;
+base::TimeTicks g_launch_load_rests_until;
+bool g_launch_load_running = false;
+}  // namespace
+
+// static
+void CloudAccount::StartAtLaunch() {
+  static bool records_checked = false;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (records_checked || !manager || !local) {
+    LoadAccountProfileAtLaunch();
+    return;
+  }
+  records_checked = true;
+  // A record of a Profile whose saved session is gone (the browser quit while it was signing out), or cannot be opened any more (the Keychain has another key now), counts for nothing: left there, it would name an
+  // account's Profile that is signed out, or stop sync for good as a second account. Looked at once, off this thread, before anything is chosen by it. A Keychain that only refuses the key says nothing of a session.
+  std::vector<std::pair<std::string, base::FilePath>> files;
+  for (const auto [folder, id] : local->GetDict(kProfileAccountsPref)) files.emplace_back(folder, SessionFilePath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder))));
+  if (files.empty()) {
+    LoadAccountProfileAtLaunch();
+    return;
+  }
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly, base::BindOnce([](std::vector<std::pair<std::string, base::FilePath>> files, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(
+            [](std::vector<std::pair<std::string, base::FilePath>> files, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+              std::vector<std::string> gone;
+              for (const auto& [folder, file] : files) {
+                if (!base::PathExists(file)) {
+                  gone.push_back(folder);
+                } else if (keychain_retry::CanSeal(encryptor.get())) {
+                  const std::optional<std::vector<uint8_t>> sealed = ReadSessionFile(file);
+                  if (sealed && !OpenSession(*encryptor, *sealed)) gone.push_back(folder);
+                }
+              }
+              return gone;
+            },
+            std::move(files), std::move(encryptor)),
+        base::BindOnce([](std::vector<std::string> gone) {
+          for (const std::string& folder : gone) {
+            // (one that is signed in now has just been signed in: its file is on its way)
+            if (std::ranges::none_of(LiveAccounts(), [&](const CloudAccount* account) { return account->session_ && account->profile_->GetPath().BaseName().AsUTF8Unsafe() == folder; })) DropRecord(folder);
+          }
+          RefreshSyncHolds();
+          LoadAccountProfileAtLaunch();
+        }));
+  }, std::move(files)));
+}
+
+// static
+bool CloudAccount::DropRecord(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string* id = local ? local->GetDict(kProfileAccountsPref).FindString(folder) : nullptr;
+  if (!id) return false;
+  // (Which account the Profile was signed in to stays known: signed in to another one next, it is not taken for one that never had any.)
+  if (const base::ListValue* had = local->GetDict(kProfileAccountsSincePref).FindList(folder); !had || !had->contains(*id)) {
+    base::DictValue since = local->GetDict(kProfileAccountsSincePref).Clone();
+    since.EnsureList(folder)->Append(*id);
+    local->SetDict(kProfileAccountsSincePref, std::move(since));
+  }
+  return ForgetFolder(kProfileAccountsPref, folder);
+}
+
+// static
+void CloudAccount::LoadAccountProfileAtLaunch() {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!manager || !local || g_launch_load_running || browser_shutdown::HasShutdownStarted()) return;
+  // Unusable Profiles are left out before one is picked, so that the next one of the account is.
+  const std::vector<AccountCandidate> candidates = Candidates();
+  const std::string folder = AccountProfileFolder(candidates);
+  const auto chosen = std::ranges::find(candidates, folder, &AccountCandidate::folder);
+  if (chosen == candidates.end()) return;
+  // Nothing to do for a person who does not sync: no pairing of this account and no Hub of it on this computer. (A pairing an earlier build saved may not say whose it is: it may be this one's.)
+  const ReplicaOwner saved = OwnerOfSlot(FindAccountSlot(local->GetDict(kAccountReplicasPref), ReadLegacy(local), chosen->account_id, {}).kind);
+  const bool sync_set_up = !chosen->account_id.empty() && (local->GetString(kHubOwnerPref) == chosen->account_id || saved == ReplicaOwner::kThisAccount || saved == ReplicaOwner::kUnknown);
+  if (!sync_set_up) return;
+  const base::FilePath path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder));
+  LaunchLoadFacts facts;
+  facts.sync_set_up = true;
+  facts.welcome_open = ProfilePicker::IsFirstRunOpen();
+  // (Loaded, and its saved session read or being read. One that something else loaded with no window, and whose session nobody has asked for, is started here as well.)
+  facts.loaded = std::ranges::any_of(LiveAccounts(), [&](const CloudAccount* account) { return account->phase_ != Phase::kNotLoaded && account->profile_->GetPath() == path; });
+  facts.resting = base::TimeTicks::Now() < g_launch_load_rests_until;
+  facts.unusable = !ProfileFolderUsable(folder);
+  if (!LoadsAccountProfileAtLaunch(folder, facts)) return;
+  g_launch_load_running = true;
+#if BUILDFLAG(IS_MAC)
+  HoldBlockingPackFor(path);  // (no window: released when it gets one, settings_services.cc)
+#endif
+  manager->LoadProfileByPath(path, /*incognito=*/false, base::BindOnce(&CloudAccount::OnAccountProfileLoaded, folder));
+}
+
+// static
+void CloudAccount::OnAccountProfileLoaded(std::string folder, Profile* profile) {
+  g_launch_load_running = false;
+  if (!profile || browser_shutdown::HasShutdownStarted()) {
+    const base::TimeDelta rest = LaunchLoadRest(++g_launch_load_failures);
+    g_launch_load_rests_until = base::TimeTicks::Now() + rest;
+    RetryLaunchLoad(rest + base::Seconds(1));  // (tried again by itself: a window may never open)
+    return;
+  }
+  g_launch_load_failures = 0;
+  phone_sync::TraceHomeEvent(base::DictValue().Set("event", "account-launch").Set("folder", folder));  // (the QA traces only)
+  CloudAccount* account = ForProfile(profile);
+  if (!account) return;
+  DeletedProfiles::Watch();
+  account->loaded_at_launch_ = true;  // (Chromium keeps it loaded until it has a window, or until HoldProfileForSync has it: OnSessionFileRead lets go of one that turns out to be signed out)
+  account->StartLinking();
+  account->Refresh();
 }
 
 // static
@@ -322,6 +565,11 @@ std::vector<base::FilePath> CloudAccount::SameAccountPaths() const {
 
 bool CloudAccount::AnotherProfileUsesThisAccount() const {
   if (!session_ || session_->account_id.empty()) return false;
+  // (Also one that is not loaded and is recorded as signed in to it: its pairing is the same.)
+  const std::string own = profile_->GetPath().BaseName().AsUTF8Unsafe();
+  for (const AccountCandidate& one : Candidates()) {
+    if (one.folder != own && one.account_id == session_->account_id) return true;
+  }
   for (const CloudAccount* account : LiveAccounts()) {
     // (A Profile whose sign-out failed still holds the account's session and pairing, so it counts here.)
     if (account != this && account->phase_ == Phase::kSignedIn && account->session_ && account->session_->account_id == session_->account_id) return true;
@@ -341,6 +589,16 @@ void CloudAccount::RecordAccount() const {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   if (!local || !session_ || session_->account_id.empty()) return;
   const std::string folder = profile_->GetPath().BaseName().AsUTF8Unsafe();
+  {
+    const base::ListValue* had = local->GetDict(kProfileAccountsSincePref).FindList(folder);
+    if (!had || !had->contains(session_->account_id)) {
+      const bool another = had && !had->empty();
+      base::DictValue since = local->GetDict(kProfileAccountsSincePref).Clone();
+      since.EnsureList(folder)->Append(session_->account_id);
+      local->SetDict(kProfileAccountsSincePref, std::move(since));
+      if (another) local->CommitPendingWrite();  // (another account than before: known from now on, also after a kill)
+    }
+  }
   const std::string* known = local->GetDict(kProfileAccountsPref).FindString(folder);
   if (known && *known == session_->account_id) return;
   base::DictValue dict = local->GetDict(kProfileAccountsPref).Clone();
@@ -349,17 +607,30 @@ void CloudAccount::RecordAccount() const {
 }
 
 void CloudAccount::ForgetRecordedAccount() const {
-  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  if (!local) return;
-  const std::string folder = profile_->GetPath().BaseName().AsUTF8Unsafe();
-  if (!local->GetDict(kProfileAccountsPref).FindString(folder)) return;
-  base::DictValue dict = local->GetDict(kProfileAccountsPref).Clone();
-  dict.Remove(folder);
-  local->SetDict(kProfileAccountsPref, std::move(dict));
+  // (It may have been the account's Profile: another one of the account takes over, and is loaded when it is not.)
+  if (ForgetFolder(kProfileAccountsPref, profile_->GetPath().BaseName().AsUTF8Unsafe())) RetryLaunchLoad(base::Seconds(1));
+}
+
+// static
+std::set<std::string>& CloudAccount::ConfirmedSessions() {
+  static base::NoDestructor<std::set<std::string>> confirmed;
+  return *confirmed;
 }
 
 int CloudAccount::ProfilesSignedInToThisAccount() const {
-  return static_cast<int>(SameAccountPaths().size());
+  // This one, and the others whose session the account service has confirmed in this run. A record of a Profile that is not loaded, or a session that was only read from the disk, may have ended long ago: a computer that
+  // is the Hub would sign out for it, and then nobody is signed in there.
+  int count = 0;
+  const std::string own = profile_->GetPath().BaseName().AsUTF8Unsafe();
+  for (const base::FilePath& path : SameAccountPaths()) {
+    if (path == profile_->GetPath() || ConfirmedSessions().contains(path.BaseName().AsUTF8Unsafe())) ++count;
+  }
+  if (!session_ || session_->account_id.empty()) return count;
+  for (const AccountCandidate& one : Candidates()) {
+    const bool loaded = std::ranges::any_of(LiveAccounts(), [&](const CloudAccount* account) { return account->phase_ != Phase::kNotLoaded && account->profile_->GetPath().BaseName().AsUTF8Unsafe() == one.folder; });
+    if (one.folder != own && !loaded && one.account_id == session_->account_id && ConfirmedSessions().contains(one.folder)) ++count;
+  }
+  return count;
 }
 
 bool CloudAccount::LinksPhonesHere() const {
@@ -479,28 +750,52 @@ void CloudAccount::Refresh() {
 
 void CloudAccount::OnSessionFileRead(std::optional<std::vector<uint8_t>> sealed) {
   if (!sealed) {
-    OnLoaded(std::nullopt);
+    OnLoaded(std::nullopt);  // (there is no saved session: a record of one is from before, e.g. the browser quit while the account service was being told of a sign-out)
     return;
   }
   // Reading what an earlier run saved: at a launch, nobody is waiting for a prompt.
   WithEncryptor(keychain_retry::Ask::kQuietly, base::BindOnce(
       [](base::WeakPtr<CloudAccount> account, std::vector<uint8_t> bytes,
          const os_crypt_async::Encryptor& encryptor) {
-        if (account) account->OnLoaded(OpenSession(encryptor, bytes));
+        if (account) account->OnLoaded(OpenSession(encryptor, bytes), /*key_refused=*/!keychain_retry::CanSeal(&encryptor));
       }, weak_.GetWeakPtr(), std::move(*sealed)));
 }
 
-void CloudAccount::OnLoaded(std::optional<StoredSession> saved) {
+void CloudAccount::OnLoaded(std::optional<StoredSession> saved, bool key_refused) {
   if (phase_ != Phase::kLoading) return;
   // A token goes only to the service that issued it. Another's (this Profile was run against another accounts service) is left where it is, unread from here on.
   if (saved && !SessionBelongsTo(*saved, origin_)) saved.reset();
   session_ = std::move(saved);
   if (session_) session_->origin = origin_.spec();
   phase_ = session_ ? Phase::kSignedIn : Phase::kSignedOut;
+  const std::string folder = profile_->GetPath().BaseName().AsUTF8Unsafe();
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (session_ && local && !SavedSessionCounts(session_->account_id, folder, local->GetString(kRemovedByHubPref), local->GetDict(kSignedInAfterRemovalPref), local->GetString(kHubOwnerPref))) {
+    // This computer was removed from the account's library, and this session is from before that: it is no sign-in (mac_sync_policy.h: StepForRemovedMac). It ends here, and the Profile says why.
+    profile_->GetPrefs()->SetBoolean(kSignedOutByHubPref, true);
+    message_ = base::UTF8ToUTF16(std::string(crescent::mac_sync::kSignedOutByHubText));
+    session_.reset();
+    phase_ = Phase::kSignedOut;
+    file_runner_->PostTask(FROM_HERE, base::BindOnce(base::IgnoreResult(&EndSessionFile), file_));
+  }
+  if (!session_) {
+    if (key_refused) {
+      g_launch_load_rests_until = base::TimeTicks::Now() + LaunchLoadRest(100);  // (a Keychain that refuses the key says nothing of the session, so the record stays; the Profile is not loaded again and again for it)
+    } else if (DropRecord(folder)) {  // (a record of a session that is not there, or cannot be opened, is from before)
+      RetryLaunchLoad(base::Seconds(1));  // (it may have been the account's Profile: another one of the account takes over)
+    }
+    if (loaded_at_launch_) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<Profile> profile) {
+        auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+        if (profile && manager) manager->ClearFirstBrowserWindowKeepAlive(profile.get());  // (it was loaded for sync, with no window, and is not signed in: it may unload)
+      }, profile_->GetWeakPtr()));
+    }
+  }
   if (session_) {
     RecordAccount();
     ResumeFromLegacyStop();
     WatchJoinForRemoval();
+    RefreshSyncHolds();  // (it may be the account's Profile: loaded at the start with no window, it is held from here)
   }
   Notify();
   if (session_) CheckSession();
@@ -543,6 +838,7 @@ void CloudAccount::OnSession(int status, std::string body) {
         Store();  // not saved yet: tried again at each check, and the words come back if it still cannot be
       }
       RecordAccount();
+      if (ConfirmedSessions().insert(profile_->GetPath().BaseName().AsUTF8Unsafe()).second) NotifyOtherProfiles();  // (another one may be able to sign out now)
       break;
     case SessionCheck::kSignedOut:
       // The token expired or was revoked elsewhere.
@@ -805,10 +1101,12 @@ void CloudAccount::SetSignedIn(StoredSession session) {
   phase_ = Phase::kSignedIn;
   message_.clear();
   profile_->GetPrefs()->ClearPref(kSignedOutByHubPref);  // signed in again: the notice has done its work here
-  // Another account signing in ends the notice of the account the Hub Mac signed out; the same account signing in again is the rejoin (RemovedByHubTold).
-  if (auto* local = g_browser_process->local_state(); local && !session_->account_id.empty()) {
-    const std::string told = local->GetString(kRemovedByHubPref);
-    if (!told.empty() && told != session_->account_id) local->ClearPref(kRemovedByHubPref);
+  // A person signed in to the account whose library this computer was removed from: that is what may put it back (SignedInSinceRemoval).
+  if (auto* local = g_browser_process->local_state(); local && !session_->account_id.empty() && session_->account_id == local->GetString(kRemovedByHubPref)) {
+    base::DictValue since = local->GetDict(kSignedInAfterRemovalPref).Clone();
+    since.Set(profile_->GetPath().BaseName().AsUTF8Unsafe(), true);
+    local->SetDict(kSignedInAfterRemovalPref, std::move(since));
+    local->CommitPendingWrite();
   }
   RecordAccount();
   WatchJoinForRemoval();
@@ -861,6 +1159,7 @@ void CloudAccount::SignOut() {
 
 void CloudAccount::OnSessionRemoved(bool removed) {
   if (phase_ != Phase::kSigningOut) return;
+  if (removed) ForgetFolder(kProfileAccountsPref, profile_->GetPath().BaseName().AsUTF8Unsafe());  // (what says this Profile is signed in goes with the saved session, so that both hold if the browser quits now)
   // This computer leaves the account's list of computers while the session can still say so, unless another Profile here stays signed in to the account.
   auto* local = g_browser_process->local_state();
   if (AnotherProfileUsesThisAccount() || !local || local->GetString(kHubInstallationPref).empty()) {
@@ -898,11 +1197,7 @@ void CloudAccount::OnSignedOut(bool removed, int status, std::string body) {
   if (SignOutDone(revoked, removed)) {
     Forget();
     if (removed_by_hub && !account_id.empty()) {
-      // Signed out because the Hub Mac removed this Mac: only now is it recorded (a sign-out that failed records nothing, so a later start never takes it for a rejoin). Signing in again to
-      // this account joins the Hub again; this Profile says why it was signed out until then.
-      auto* local = g_browser_process->local_state();
-      local->SetString(kRemovedByHubPref, account_id);
-      local->CommitPendingWrite();
+      // Signed out because the Hub Mac removed this Mac (NoteRemovedByHub): this Profile says why until it signs in again.
       profile_->GetPrefs()->SetBoolean(kSignedOutByHubPref, true);
       message_ = base::UTF8ToUTF16(std::string(crescent::mac_sync::kSignedOutByHubText));
       Notify();
@@ -986,6 +1281,8 @@ void CloudAccount::Forget() {
   }
 #endif
   ForgetRecordedAccount();
+  ConfirmedSessions().erase(profile_->GetPath().BaseName().AsUTF8Unsafe());
+  ForgetFolder(kSignedInAfterRemovalPref, profile_->GetPath().BaseName().AsUTF8Unsafe());  // (signed out again: the next session is another sign-in)
   host_relationship_.clear();
   releasable_relationship_.clear();
   registered_relationship_.clear();
@@ -1001,6 +1298,7 @@ void CloudAccount::Forget() {
   phase_ = Phase::kSignedOut;
   file_runner_->PostTask(FROM_HERE,
                          base::BindOnce(base::IgnoreResult(&EndSessionFile), file_));
+  RetryLaunchLoad(base::Seconds(1));  // (another Profile of the account carries it from here on, and is loaded when it is not)
 }
 
 void CloudAccount::Send(const char* method,
@@ -1219,13 +1517,40 @@ bool CloudAccount::MayImportHere() const {
          (phase_ == Phase::kSignedIn && setup_unclaimed_ && setup_local_ && !sign_out_failed_);  // an account with no Hub yet may be used on its own
 }
 
-bool CloudAccount::RemovedByHubTold() const {
-  const std::string told = g_browser_process->local_state()->GetString(kRemovedByHubPref);
-  return !told.empty() && !AccountId().empty() && told == AccountId();
+bool CloudAccount::SignedInSinceRemoval() const {
+  auto* local = g_browser_process->local_state();
+  return !AccountId().empty() && local->GetString(kRemovedByHubPref) == AccountId() && local->GetDict(kSignedInAfterRemovalPref).Find(profile_->GetPath().BaseName().AsUTF8Unsafe());
 }
 
 void CloudAccount::ClearRemovedByHub() {
   g_browser_process->local_state()->ClearPref(kRemovedByHubPref);
+  g_browser_process->local_state()->ClearPref(kSignedInAfterRemovalPref);
+}
+
+// The removal is written down before anything else is done about it, so that a quit or a crash at any point leaves a computer that knows it. Every session of the account that is saved here ends with it: the loaded
+// Profiles sign out, and what the others have on disk is deleted (one that is missed is found when its Profile is loaded: OnLoaded).
+void CloudAccount::NoteRemovedByHub() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  auto* local = g_browser_process->local_state();
+  const std::string account_id = AccountId();
+  if (account_id.empty()) return;
+  local->SetString(kRemovedByHubPref, account_id);
+  local->ClearPref(kSignedInAfterRemovalPref);
+  std::vector<base::FilePath> files;
+  auto* manager = g_browser_process->profile_manager();
+  for (const AccountCandidate& one : RecordedCandidates(local->GetDict(kProfileAccountsPref))) {
+    const base::FilePath path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(one.folder));
+    if (one.account_id != account_id || std::ranges::any_of(LiveAccounts(), [&](const CloudAccount* account) { return account->profile_->GetPath() == path; })) continue;
+    files.push_back(SessionFilePath(path));
+    DropRecord(one.folder);
+  }
+  local->CommitPendingWrite();
+  if (!files.empty()) {
+    base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN}, base::BindOnce([](std::vector<base::FilePath> files) {
+      for (const base::FilePath& file : files) EndSessionFile(file);
+    }, std::move(files)));
+  }
+#endif
 }
 
 // A build before 2026-12-06 could leave this Mac "stopped" (kJoinPausedPref). That choice no longer exists: the mark is cleared and the Mac connects to its Hub like any signed-in Mac. The
@@ -1277,20 +1602,27 @@ void CloudAccount::RetryRemovedByHubCheck() {
 void CloudAccount::CheckRemovedByHub() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (DesktopSyncJoin::QaEnabled() || phase_ != Phase::kSignedIn || !session_ || sign_out_failed_) return;
-  switch (crescent::mac_sync::StepForRemovedMac(/*signed_in=*/true, HasRevokedReplica(), RemovedByHubTold())) {
+  switch (crescent::mac_sync::StepForRemovedMac(/*signed_in=*/true, HasRevokedReplica(), SignedInSinceRemoval())) {
     case crescent::mac_sync::RemovedMacStep::kNothing:
       return;
     case crescent::mac_sync::RemovedMacStep::kSignOutAndTell: {
       // The Hub Mac is the source of truth and removed this Mac: it is signed out of the account, which leaves everything on the Mac as it is, local only. The notice is kept in Local State so
       // that Settings and Welcome say why after the sign-out, and so that signing in again to this account is the rejoin.
       if (HostsHubHere()) return;
+      NoteRemovedByHub();
       if (parking_host_ || setup_loader_) {
         RetryRemovedByHubCheck();  // the join's view may not change again: looked at again shortly
         return;
       }
-      signing_out_removed_ = true;
-      SignOut();
-      if (phase_ != Phase::kSigningOut) signing_out_removed_ = false;  // (SignOut did not start)
+      // Every Profile of this computer that is signed in to the account, not only the one that learned it.
+      const std::string account_id = AccountId();
+      const std::vector<CloudAccount*> accounts(LiveAccounts().begin(), LiveAccounts().end());
+      for (CloudAccount* account : accounts) {
+        if (!LiveAccounts().contains(account) || account->phase_ != Phase::kSignedIn || account->AccountId() != account_id) continue;
+        account->signing_out_removed_ = true;
+        account->SignOut();
+        if (account->phase_ != Phase::kSigningOut) account->signing_out_removed_ = false;  // (SignOut did not start)
+      }
       return;
     }
     case crescent::mac_sync::RemovedMacStep::kRejoin:
@@ -1402,9 +1734,11 @@ std::string CloudAccount::SetupConflictReason() const {
   return std::string(SetupConflictName(ClassifySetupConflict(facts)));
 }
 
+bool CloudAccount::IsAccountProfile() const { return AccountProfileFolderNow() == profile_->GetPath().BaseName().AsUTF8Unsafe(); }
+
 bool CloudAccount::HasRevokedReplica() const {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-  return phase_ == Phase::kSignedIn && session_ && !sign_out_failed_ && SignedInCount() == 1 && !session_->account_id.empty() &&
+  return phase_ == Phase::kSignedIn && session_ && !sign_out_failed_ && SignedInProfilesShareOneAccount() && !session_->account_id.empty() &&
          DesktopSyncJoin::Get()->IsRevokedFor(session_->account_id);
 #else
   return false;
@@ -1414,7 +1748,7 @@ bool CloudAccount::HasRevokedReplica() const {
 bool CloudAccount::HasAccountReplica() const {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   return phase_ == Phase::kSignedIn && session_ && !sign_out_failed_ &&
-         setup_client_ && SignedInCount() == 1 &&
+         setup_client_ && SignedInProfilesShareOneAccount() &&
          MatchesReplicaBinding(confirmed_setup_relationship_,
                                DesktopSyncJoin::Get()->account_relationship(),
                                SavedRelationship());
@@ -1716,7 +2050,7 @@ void CloudAccount::LookupHosted(SetupReply done) {
     return;
   }
   if (view.phase == "revoked") {
-    switch (crescent::mac_sync::StepForRemovedMac(true, HasRevokedReplica(), RemovedByHubTold())) {
+    switch (crescent::mac_sync::StepForRemovedMac(true, HasRevokedReplica(), SignedInSinceRemoval())) {
       case crescent::mac_sync::RemovedMacStep::kRejoin:
         hosted_flow_ = false;
         OnboardingSetup("rejoin", std::move(done));
@@ -1729,6 +2063,10 @@ void CloudAccount::LookupHosted(SetupReply done) {
         std::move(done).Run("conflict");
         return;
     }
+  }
+  if (view.vault.empty() && !IsAccountProfile()) {  // (another Profile of the account joins for this computer)
+    std::move(done).Run("cloudWaiting");
+    return;
   }
   auto* local = g_browser_process->local_state();
   if (local->GetString(kHubInstallationPref).empty())
@@ -1855,6 +2193,8 @@ void CloudAccount::OnHostedBound(base::DictValue identity, bool first_binding, S
     return;
   }
   hosted_problem_.clear();
+  // (The person makes this account's library from this Profile: what it was signed in to before counts no more.)
+  if (founder && first_binding) TakenIntoLibrary(profile_->GetPath().BaseName().AsUTF8Unsafe());
   if (founder) {
     SetupHostedFounder("setup", std::move(done));
     return;
@@ -2117,12 +2457,15 @@ void CloudAccount::AbandonHosted(std::string next, SetupReply done) {
 }
 
 bool CloudAccount::MayAddHostedProfile(Profile* profile) const {
-  if (!profile || profile == profile_ || !UsesHostedSync() ||
+  if (!profile || !UsesHostedSync() ||
       !HasAccountReplica() || !ReplicaJoined() || HasRevokedReplica()) return false;
+  // The account's own Profile is linked by the first link. When another Profile was linked first (it was signed in before this one), it is a Profile like any other.
+  if (profile == profile_ && !crescent::mac_sync::MacSync::Get()->view().linked) return false;
   auto* source_account = ForProfile(profile);
   // A local Profile can be added here only by an explicit action from
   // that Profile. A different signed-in account keeps its own library.
-  if (!source_account || source_account->View().kind != AccountView::Kind::kSignedOut ||
+  if (!source_account ||
+      !MayBeHostedSource(source_account->View().kind == AccountView::Kind::kSignedOut, source_account->View().kind == AccountView::Kind::kSignedIn, source_account->AccountId(), AccountId()) ||
       crescent::mac_sync::MacSync::Get()->IsLinkedProfile(profile)) return false;
   auto* manager = g_browser_process->profile_manager();
   auto* entry = manager ? manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath()) : nullptr;
@@ -2147,20 +2490,25 @@ void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {
     }, weak_.GetWeakPtr(), profile->GetWeakPtr(), std::move(done)));
     return;
   }
+  // The mark of the Profile's lists as they are written now: with it a Profile that is new in the library is sent for at once, also with no window (native/core/sync/publisher.h: NoteNewProfile).
+  const std::string mark = phone_sync::StampFromPref(profile->GetPrefs()->GetDict(kSyncMarksPref)).Now();
+  phone_sync::MarkMayBeRecorded(profile->GetPrefs());
   profile->GetPrefs()->CommitPendingWrite(base::BindOnce(
       [](base::WeakPtr<CloudAccount> self, base::WeakPtr<Profile> profile,
-         std::string remote, SetupReply done) {
+         std::string remote, std::string mark, SetupReply done) {
         if (!self || !profile || !self->MayAddHostedProfile(profile.get()) ||
             phone_sync::ProfileSyncIdOf(profile->GetPrefs()) != remote) {
           std::move(done).Run("profileUnavailable");
           return;
         }
+        TakenIntoLibrary(profile->GetPath().BaseName().AsUTF8Unsafe());
         base::DictValue args;
         args.Set("local", profile->GetPath().BaseName().AsUTF8Unsafe());
         args.Set("profile", remote);
         auto* manager = g_browser_process->profile_manager();
         const auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath());
         args.Set("name", base::UTF16ToUTF8(entry->GetLocalProfileName()));
+        args.Set("mark", mark);
         DesktopSyncJoin::Get()->HostedAction("addProfile", base::WriteJson(args).value_or("{}"),
             base::BindOnce([](SetupReply done, std::string body) {
               const auto result = ParseObject(body);
@@ -2172,7 +2520,7 @@ void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {
                 std::move(done).Run(ErrorCode(body) == "ALREADY_LINKED" ? "profileConflict" : "profileUnavailable");
               }
             }, std::move(done)));
-      }, weak_.GetWeakPtr(), profile->GetWeakPtr(), remote, std::move(done)));
+      }, weak_.GetWeakPtr(), profile->GetWeakPtr(), remote, mark, std::move(done)));
 }
 #endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 
@@ -2259,7 +2607,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
   // so that the Hub lists it as a new device. Right after that pairing the kept links are made again by ID (MacSync); only the Profiles that cannot be get the usual choice (Welcome step 11).
   if (action == "rejoin") {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-    if (!HasRevokedReplica()) { std::move(done).Run("conflict"); return; }
+    if (!HasRevokedReplica() || !SignedInSinceRemoval()) { std::move(done).Run("conflict"); return; }
     setup_timer_.Stop();
     setup_request_.clear();
     last_replica_pull_ = base::TimeTicks();
@@ -2536,7 +2884,7 @@ void CloudAccount::OnSetupResponse(std::string session, std::string action, Setu
     }
     if (status != 0 && status < 500) setup_owner_ = setup_unclaimed_ = setup_local_ = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-    if ((status == 0 || status >= 500) && action == "lookup" && SignedInCount() == 1 &&
+    if ((status == 0 || status >= 500) && action == "lookup" && SignedInProfilesShareOneAccount() &&
         !session_->relationship.empty()) {
       DriveReplica(session_->relationship, false, std::move(done));
       return;
@@ -2636,6 +2984,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
         return;
       }
       local->SetString(kHubOwnerPref, session_->account_id);
+      TakenIntoLibrary(profile_->GetPath().BaseName().AsUTF8Unsafe());  // (its Hub starts here, with this Profile: what it was signed in to before counts no more)
       HoldProfileForSync();
     }
     if (ReplicaIsStale(*role, registered_text, IsMine(ref.kind) ? ref.slot.relationship : std::string(), SignedInCount(), OwnerOfSlot(ref.kind))) {
@@ -2726,7 +3075,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
   }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const auto* relationship = row->FindString("relationship");
-  if (*role == "client" && relationship && SignedInCount() == 1) {
+  if (*role == "client" && relationship && SignedInProfilesShareOneAccount()) {
     if (!setup_ready_ && session_->relationship.empty() && SavedRelationship().empty()) {
       // Waiting for another Mac to confirm its kit creates no client role.
       setup_request_.clear();
@@ -2818,7 +3167,7 @@ void CloudAccount::DriveReplica(const std::string& relationship, bool registry_o
   }
   if (replica.phase == "revoked") {
     // The Hub Mac removed this Mac. A Mac told so and signed in again joins again; one that has just learned it is signed out (CheckRemovedByHub says which, and nothing is asked of the person).
-    switch (crescent::mac_sync::StepForRemovedMac(true, HasRevokedReplica(), RemovedByHubTold())) {
+    switch (crescent::mac_sync::StepForRemovedMac(true, HasRevokedReplica(), SignedInSinceRemoval())) {
       case crescent::mac_sync::RemovedMacStep::kRejoin:
         OnboardingSetup("rejoin", std::move(done));
         return;
@@ -2837,7 +3186,8 @@ void CloudAccount::DriveReplica(const std::string& relationship, bool registry_o
     return;
   }
   confirmed_setup_relationship_ = relationship;
-  if (!registry_online && replica.vault.empty()) { std::move(done).Run("waiting"); return; }
+  // (Two Profiles may be signed in to the account: one of them joins for this computer, and the others use the pairing it made.)
+  if ((!registry_online || !IsAccountProfile()) && replica.vault.empty()) { std::move(done).Run("waiting"); return; }
   if (replica.phase == "pairing") {
     setup_request_.clear();  // its code has been used: the next attempt needs a new one
     if (replica.error == "INVITATION_ENDED") { std::move(done).Run("invitationEnded"); return; }
