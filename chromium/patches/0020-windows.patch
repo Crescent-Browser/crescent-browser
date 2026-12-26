@@ -1186,7 +1186,7 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 895136c59e..c2faa85af4 100644
+index 895136c59e..36bc8d56e7 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1197,7 +1197,24 @@ index 895136c59e..c2faa85af4 100644
  #include "crescent/plan_end_gate.h"
  #include "crescent/quick_window.h"
  #include "base/task/single_thread_task_runner.h"
-@@ -3934,9 +3935,15 @@ bool BrowserView::CanActivate() const {
+@@ -1873,6 +1874,16 @@ void BrowserView::Activate() {
+     }
+   }
+ 
++#if BUILDFLAG(IS_WIN)
++  // Crescent: a window a Space switch has hidden comes back on screen, which
++  // macOS does by itself. Activating it as it is would leave it hidden and take
++  // the keyboard from the window in front.
++  if (crescent::IsHiddenByHandOff(browser())) {
++    crescent::ShowHandedOffWindow(browser());
++    return;
++  }
++#endif
++
+ #if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_CHROMEOS)
+   // Update the list managed by `BrowserList` synchronously the same way
+   // `BrowserView::Show()` does.
+@@ -3934,9 +3945,15 @@ bool BrowserView::CanActivate() const {
  }
  
  std::u16string BrowserView::GetWindowTitle() const {
@@ -1214,7 +1231,7 @@ index 895136c59e..c2faa85af4 100644
    if (crescent::IsQuickWindow(browser_.get())) {
      title.append(u" — Little Crescent");
    }
-@@ -4891,12 +4898,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4891,12 +4908,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
      return views::CloseRequestResult::kCannotClose;
    }
  
