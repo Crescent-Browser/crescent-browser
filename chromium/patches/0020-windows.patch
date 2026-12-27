@@ -810,7 +810,7 @@ index 2692110fe1..869c484676 100644
  }
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index c2e4657823..7822f8d5c4 100644
+index f3b206c180..6026672a56 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
