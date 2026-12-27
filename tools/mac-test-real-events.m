@@ -14,6 +14,8 @@
 
 static int gZooms, gFills, gMinimizes;  // times a window was asked for each, the three things a double click on a title bar can do
 static int gViewPresses, gBarPresses;  // left presses that came to a view, and to what the window takes for its title bar
+static NSUInteger gHeld;           // the mouse buttons held down by posted events, as +[NSEvent pressedMouseButtons] has them
+static NSMutableArray* gLanded;    // where each left press of the last "play" landed in the sidebar's lists (Landed)
 static int gPageTook;              // times a page's view was given the keyboard
 static int gLost;                  // times another app came to the front without "away"
 static NSString* gTitleBarAction;  // stands for AppleActionOnDoubleClick, when set
@@ -31,6 +33,30 @@ static void Count(Class cls, SEL selector, int* times) {
   }));
 }
 
+static void Collect(id element, NSWindow* window, int depth, NSMutableArray* out);
+
+// The tab's row under a point of the window (by its accessible frame), and how tall the list it is in is just now.
+static NSDictionary* Landed(NSWindow* window, NSPoint at) {
+  __block NSDictionary* found = nil;
+  __block void (^look)(id, int);
+  void (^walk)(id, int) = ^(id element, int depth) {
+    if (found || depth > 40 || ![element respondsToSelector:@selector(accessibilityChildren)]) return;
+    for (id child in [element accessibilityChildren]) {
+      if (![child respondsToSelector:@selector(accessibilityRole)] || [[child accessibilityRole] isEqualToString:@"AXWebArea"]) continue;
+      if ([[child accessibilityRole] isEqualToString:NSAccessibilityRadioButtonRole] &&
+          NSPointInRect(at, [window convertRectFromScreen:[child accessibilityFrame]])) {
+        found = @{@"name" : [child accessibilityLabel] ?: [child accessibilityTitle] ?: @"", @"list" : @(NSHeight([element accessibilityFrame]))};
+        return;
+      }
+      look(child, depth + 1);
+    }
+  };
+  look = walk;
+  walk(window.contentView, 0);
+  look = nil;
+  return found ?: @{};
+}
+
 // Where each left press lands, as the window itself asks, and when a page's view gets the keyboard.
 static void WatchWindows(void) {
   Class window = NSClassFromString(@"NativeWidgetMacNSWindow") ?: NSWindow.class;
@@ -38,7 +64,10 @@ static void WatchWindows(void) {
   Method sending = class_getInstanceMethod(window, send), making = class_getInstanceMethod(NSWindow.class, make);
   IMP sent = method_getImplementation(sending), made = method_getImplementation(making);
   method_setImplementation(sending, imp_implementationWithBlock(^(NSWindow* me, NSEvent* event) {
-    if (event.type == NSEventTypeLeftMouseDown) ++*([me.contentView hitTest:event.locationInWindow] ? &gViewPresses : &gBarPresses);
+    if (event.type == NSEventTypeLeftMouseDown) {
+      ++*([me.contentView hitTest:event.locationInWindow] ? &gViewPresses : &gBarPresses);
+      if (gLanded) [gLanded addObject:Landed(me, event.locationInWindow)];
+    }
     ((void (*)(id, SEL, id))sent)(me, send, event);
   }));
   method_setImplementation(making, imp_implementationWithBlock(^BOOL(NSWindow* me, NSResponder* to) {
@@ -122,7 +151,9 @@ static void PostKey(NSDictionary* e, NSEventType type) {
 
 static void PostMouse(NSDictionary* e, NSEventType type) {
   static NSInteger number = 1000;  // (each event its own: nothing may count on a press and its release having one number)
-  const BOOL down = type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown;
+  const BOOL down = type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown || type == NSEventTypeOtherMouseDown;
+  const NSUInteger button = type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseUp ? 1 : type == NSEventTypeOtherMouseDown || type == NSEventTypeOtherMouseUp ? 4 : 2;
+  if (type != NSEventTypeMouseMoved) gHeld = down ? gHeld | button : gHeld & ~button;
   NSWindow* window = Window(e);
   const NSPoint at = NSMakePoint([e[@"x"] doubleValue], NSHeight(window.contentView.frame) - [e[@"y"] doubleValue]);
   [NSApp postEvent:[NSEvent mouseEventWithType:type
@@ -140,7 +171,8 @@ static void PostMouse(NSDictionary* e, NSEventType type) {
 static void Post(NSDictionary* e) {
   NSDictionary* keys = @{@"keydown" : @(NSEventTypeKeyDown), @"keyup" : @(NSEventTypeKeyUp)};
   NSDictionary* mouse = @{@"down" : @(NSEventTypeLeftMouseDown), @"up" : @(NSEventTypeLeftMouseUp), @"rightdown" : @(NSEventTypeRightMouseDown),
-                          @"rightup" : @(NSEventTypeRightMouseUp), @"move" : @(NSEventTypeMouseMoved)};
+                          @"rightup" : @(NSEventTypeRightMouseUp), @"move" : @(NSEventTypeMouseMoved),
+                          @"middledown" : @(NSEventTypeOtherMouseDown), @"middleup" : @(NSEventTypeOtherMouseUp)};
   NSString* type = e[@"type"];
   if (keys[type]) PostKey(e, [keys[type] unsignedIntegerValue]);
   if (mouse[type]) PostMouse(e, [mouse[type] unsignedIntegerValue]);
@@ -166,8 +198,14 @@ static NSDictionary* Do(NSDictionary* command) {
                                     @"width" : @(NSWidth(content.frame)), @"responder" : NSStringFromClass(window.firstResponder.class) ?: @""} mutableCopy];
     // The text in whatever has the keyboard (the command bar has a window of its own).
     id<NSTextInputClient> typing = (id)NSApp.keyWindow.firstResponder;
-    if ([typing isKindOfClass:NSClassFromString(@"BridgedContentView")])
-      state[@"keyText"] = [typing attributedSubstringForProposedRange:NSMakeRange(0, 400) actualRange:nil].string ?: @"";
+    if ([typing isKindOfClass:NSClassFromString(@"BridgedContentView")]) {
+      NSString* text = [typing attributedSubstringForProposedRange:NSMakeRange(0, 400) actualRange:nil].string ?: @"";
+      const NSRange chosen = typing.selectedRange;
+      state[@"keyText"] = text;
+      // (without the end a command bar proposes, which is selected)
+      state[@"keyTyped"] = chosen.location != NSNotFound && chosen.length && NSMaxRange(chosen) == text.length ? [text substringToIndex:chosen.location] : text;
+    }
+    if (gLanded) state[@"landed"] = [gLanded copy];
     if (window.firstResponder == content && [content conformsToProtocol:@protocol(NSTextInputClient)]) {
       id<NSTextInputClient> client = (id)content;
       const NSRange selected = client.selectedRange;
@@ -195,12 +233,15 @@ static NSDictionary* Do(NSDictionary* command) {
   }
   if ([op isEqualToString:@"play"]) {
     double at = 0;
+    gLanded = [command[@"watch"] boolValue] ? [NSMutableArray array] : nil;
     for (NSDictionary* event in command[@"events"]) {
       at += [event[@"after"] doubleValue];
       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(at * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{ Post(event); });
     }
     return @{@"ms" : @(at)};
   }
+  if ([op isEqualToString:@"landed"])
+    return Landed(window, NSMakePoint([command[@"x"] doubleValue], NSHeight(content.frame) - [command[@"y"] doubleValue]));
   // Picks an item of the menu that is open, by its title, or by the titles on the way to it.
   if ([op isEqualToString:@"menu"]) {
     NSMenu* menu = gMenu;
@@ -289,6 +330,10 @@ __attribute__((constructor)) static void Install(void) {
     Count(NSWindow.class, NSSelectorFromString(@"_zoomFill:"), &gFills);
     Count(NSWindow.class, @selector(performMiniaturize:), &gMinimizes);
     WatchWindows();
+    // A button held down by posted events is held, for whoever asks.
+    Method held = class_getClassMethod(NSEvent.class, @selector(pressedMouseButtons));
+    IMP asked = method_getImplementation(held);
+    method_setImplementation(held, imp_implementationWithBlock(^NSUInteger(id me) { return gHeld | ((NSUInteger (*)(id, SEL))asked)(me, @selector(pressedMouseButtons)); }));
     SEL read = @selector(stringForKey:);
     Method reading = class_getInstanceMethod(NSUserDefaults.class, read);
     IMP stored = method_getImplementation(reading);

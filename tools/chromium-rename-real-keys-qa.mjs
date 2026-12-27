@@ -129,7 +129,7 @@ class Browser {
   }
   state(window) { return this.ask({op: 'state', window}); }
   async things(window) { return (await this.ask({op: 'things', window})).things; }
-  async play(events, settle = 350) { await sleep((await this.ask({op: 'play', events: events.flat()})).ms + settle); }
+  async play(events, settle = 350, watch = false) { await sleep((await this.ask({op: 'play', events: events.flat(), watch})).ms + settle); }
   async front() {
     for (let go = 0; go < 6; ++go) {
       const state = await this.state();
@@ -279,10 +279,10 @@ try {
       const got = [];
       for (const letter of ['x', 'e']) {
         await b.openField(spot); await b.play(held(letter, 5), 500); const field = (await b.text())?.text; await b.play([key('Escape'), key('Escape')], 500);
-        await b.play(key('t', CMD), 700); await b.play(held(letter, 5), 500); const bar = (await b.state()).keyText; await b.play([key('Escape'), key('Escape')], 500);
+        await b.play(key('t', CMD), 700); await b.play(held(letter, 5), 500); const bar = (await b.state()).keyTyped; await b.play([key('Escape'), key('Escape')], 500);
         got.push([field, bar]);
       }
-      return got.every(([field, bar]) => field && bar?.startsWith(field) && field.startsWith(bar.slice(0, 1))) || got; });
+      return got.every(([field, bar], i) => field?.startsWith('xe'[i]) && field === bar) || got; });
     await check('type', 'the menu of a right click in the field: Select All, and the field stays', async () => {
       await b.openField(spot); await sleep(700); await b.play(typed('menu text'), 100); const f = await b.field(), x = f.x + 30, y = f.y + f.h / 2;
       await b.play([{type: 'rightdown', x, y, clicks: 1, after: 0}, {type: 'rightup', x, y, clicks: 1, after: 40}], 500);
@@ -313,9 +313,12 @@ try {
     await check('end', 'a click in the header, beside the window buttons', () => end(click(170, 26), '/one'));
     await check('end', 'a click on the Space title', () => end(async () => { const space = (await b.things()).find(t => t.name.startsWith('Space: ')); return click(space.x + 90, space.y + space.h / 2); }, '/one'));
     await check('end', 'a click in the page bar, not on the address', () => end(click(420, 26), '/one'));
-    await check('end', 'a click in the address bar', () => end(click(Math.round((240 + width) / 2), 26)).then(async done => { await b.play([key('Escape'), key('Escape')]); return done; }));
+    await check('end', 'a click in the address bar: it takes what is typed next', async () => {
+      const done = await end(click(Math.round((240 + width) / 2), 26)); await b.play(typed('zq')); const typing = (await b.state()).keyTyped; await b.play([key('Escape'), key('Escape')]);
+      return done !== true ? done : same(typing, 'zq'); });
     await check('end', 'a click on the field itself does not end it', async () => {
-      await b.openField(spot); const f = await b.field(); await b.play(click(f.x + 20, f.y + f.h / 2)); const still = !!(await b.text()); await b.play([key('Escape')]); return still || 'the field is gone'; });
+      await b.openField(spot); await b.play(typed('caret here'), 700); const f = await b.field(); await b.play(click(f.x + 20, f.y + f.h / 2)); const at = (await b.text())?.selected;
+      await b.play(typed('Z')); const now = (await b.text())?.text; await b.play([key('Escape')]); return at?.[1] === 0 && at[0] > 0 && at[0] < 10 && same(now, 'caret here'.slice(0, at[0]) + 'Z' + 'caret here'.slice(at[0])) === true || {at, now}; });
     for (const [where, x, dy] of [["on the row's icon", 28, 0], ['on the row above the title', 120, -15], ["at the row's right edge", 226, 0]])
       await check('end', `a triple click ${where}: the field stays, all of the name selected`, async () => {
         await b.front(); await b.play(click(x, spot[1] + dy, 3), 700); const {selected, text} = (await b.text()) ?? {}; await b.play([key('Escape')], 700);
@@ -360,6 +363,16 @@ try {
       await b.front(); await b.play(click(...spots.grab), 500); await b.play(click(700, 600), 100); const before = await b.page('/grab', 'tries');
       const done = await rename(spots.grab, 'Grab name', '/grab'); const tries = (await b.page('/grab', 'tries')) - before;
       return done !== true ? done : tries > 5 || `the page tried only ${tries} times`; });
+    await check('rows', "the tab menu's Rename Tab…, then at once a click in the middle of the name: the caret is there", async () => {
+      await b.front(); const [x, y] = spots.slow, name = await b.nameAt(spots.slow);
+      await b.play([{type: 'rightdown', x, y, clicks: 1, after: 0}, {type: 'rightup', x, y, clicks: 1, after: 40}], 500);
+      await b.ask({op: 'menu', path: ['Rename Tab…']}); await until('the field', () => b.text(), 2500); const f = await b.field();
+      await b.play([...click(f.x + 25, f.y + f.h / 2), ...key('Z', 0, 40)], 200); const now = (await b.text())?.text; await b.play([key('Escape')], 600);
+      return now?.length === name.length + 1 && now.replace('Z', '') === name && !now.startsWith('Z') || {name, now}; });
+    await check('rows', 'a page given the focus thirty times, for longer than a name takes: nothing ends it, every letter goes in', async () => {
+      await b.openField(spots.auto); const took = (await b.state()).pageTook; let want = '';
+      for (let i = 0; i < 30; ++i) { await b.focusPage('/auto'); await sleep(60); const letter = 'abcdefghij'[i % 10]; want += letter; await b.play([key(letter)], 20); }
+      const now = (await b.text())?.text, times = (await b.state()).pageTook - took; await b.play([key('Escape')], 500); return times > 20 && same(now, want) === true || {now, want, times}; });
     await check('rows', 'a page brought to the front and given the focus from outside, ten times while a name is typed', async () => {
       await b.openField(spots.tick); const took = (await b.state()).pageTook; const typing = b.play(typed('Taken back', 130), 500);
       for (let i = 0; i < 10; ++i) { await b.focusPage('/ticker'); await sleep(110); }
@@ -374,7 +387,7 @@ try {
     await check('rows', "the tab menu's Rename Tab…, of a tab not in front", async () => {
       await b.front(); await b.play(click(...await b.point('Page one'))); const [x, y] = spots.auto;
       await b.play([{type: 'rightdown', x, y, clicks: 1, after: 0}, {type: 'rightup', x, y, clicks: 1, after: 40}], 500);
-      const menu = await b.ask({op: 'menu', path: ['Rename Tab…']}); await sleep(700);
+      const menu = await b.ask({op: 'menu', path: ['Rename Tab…']}); await until('the field', () => b.text());
       if (!(await b.text())) return {menu};
       await b.play([...typed('Menu name'), ...key('Return')]); return !!(await b.row('Menu name')) && await b.pageHasKeys('/one') || 'not saved, or the page in front has no keyboard'; });
     await browser.quit();
@@ -391,6 +404,11 @@ try {
         await b.play(typed('z')); const then = await heard(); if (name === 'Tab') return during === '["",""]' && then === '["z","z"]' || {during, then};
         await b.play([key(name)]); const next = await heard(), as = name === 'Return' ? 'Enter' : 'Escape';
         return during === '["",""]' && then === '["z","z"]' && next === JSON.stringify(['z' + as, 'z' + as]) || {during, then, next}; });
+    await check('keys', 'Return held while another window comes to the front: forgotten, its release in the page later is the page\'s', async () => {
+      const first = (await b.state()).window; await b.newTab(origin + '/other', {newWindow: true, background: false}); await sleep(1500); const other = (await b.state()).windows.find(w => w !== first);
+      await b.ask({op: 'activate', window: first}); await sleep(500); await b.play(click(...spot, 2, {window: first}), 500); await b.play(typed('Forgets'), 60); const [down, up] = key('Return');
+      await b.play([down], 200); await b.ask({op: 'activate', window: other}); await sleep(500); await b.ask({op: 'activate', window: first}); await sleep(500);
+      await b.page('/one', 'keys=ups=""'); await b.play([{...down, repeat: true}, up]); return same(await heard(), '["Enter","Enter"]'); });
     await check('keys', 'a letter pressed before Return is let go reaches the page', async () => {
       await b.openField(spot); await b.play(typed('Rolled'), 60); await b.page('/one', 'keys=ups=""'); const [down, up] = key('Return');
       await b.play([down, ...key('z', 0, 60), up, ...key('q', 0, 60)]); return same(await heard(), '["zq","zq"]'); });
@@ -418,6 +436,21 @@ try {
         await editing('p0009s0', 'Zz three'); const showed = await b.title();
         const f = await b.field(), row = (await b.things()).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.y <= f.y && f.y < t.y + t.h); await b.play(click(row.x + row.w - 16, row.y + row.h / 2), 1500);
         return !(await b.field()) && !!(await b.row('Zz three')) && (await b.title()) !== showed || {name: !!(await b.row('Zz three')), showed}; });
+      if (sorted) {
+        const first = (await b.state()).window; await b.newTab(origin + '/other', {newWindow: true, background: false}); await sleep(2500); const other = (await b.state()).windows.find(w => w !== first);
+        const rowIn = async (window, text) => (await b.things(window)).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.w > 40 && t.name.includes(text)), at = r => [r.x + 90, r.y + r.h / 2];
+        // The button is held down for 1.3 seconds, in the other window's own rows of the folder; `between`: what happens meanwhile.
+        const press = async (name, text, between = []) => {
+          await b.ask({op: 'activate', window: first}); await sleep(600); const pin = await rowIn(first, 'Zz one') ?? await rowIn(first, 'Aa one'); await b.play(click(...at(pin), 1, {window: first}), 900);
+          await b.play(click(...at(pin), 2, {window: first}), 500); await b.play(typed(name), 100); const row = await rowIn(other, text); if (!row) return 'the folder is not in the other window';
+          const [down, up] = click(...at(row), 1, {window: other}); await b.play([down, ...between.map(e => ({x: down.x, y: down.y, window: other, clicks: 1, ...e})), {...up, after: 1300}], 1500);
+          const title = (await b.things(other)).find(t => t.role === 'AXGroup' && t.name.endsWith(' - Crescent'))?.name, saved = !!(await rowIn(first, name)); return {title, saved};
+        };
+        await check('folders', 'the same folder in another window: a long press on another pin there opens it, the name is saved', async () => {
+          const got = await press('Aa one', 'Zz two'); return got.saved && /pin7|Zz two/.test(got.title ?? '') || got; });
+        await check('folders', 'the same with the middle button pressed and let go meanwhile', async () => {
+          const got = await press('Zz one', 'Zz three', [{type: 'middledown', after: 300}, {type: 'middleup', after: 60}]); return got.saved && /pin10|Zz three/.test(got.title ?? '') || got; });
+      }
       await browser.quit();
     }
   }
@@ -515,8 +548,8 @@ try {
       await typing('Page two', 'Hidden name'); await b.play(key('s', CMD), 900); const hidden = !(await b.row('Hidden name')); await b.play(key('s', CMD), 900);
       return hidden && !(await b.field()) && !!(await b.row('Hidden name')) || {hidden}; });
     await check('commands', 'Cmd+T: saved, and the command bar has the keyboard', async () => {
-      await typing('Page five', 'Bar name'); await b.play(key('t', CMD), 700); await b.play(typed('abc')); const in_page = await b.page('/five', 'keys'); await b.play([key('Escape'), key('Escape')], 500);
-      return !(await b.field()) && !!(await b.row('Bar name')) && !String(in_page).includes('abc') || {in_page}; });
+      await typing('Page five', 'Bar name'); await b.play(key('t', CMD), 700); await b.play(typed('abc')); const in_page = await b.page('/five', 'keys'), bar = (await b.state()).keyTyped; await b.play([key('Escape'), key('Escape')], 500);
+      return !(await b.field()) && !!(await b.row('Bar name')) && in_page === '' && bar === 'abc' || {in_page, bar}; });
     await check('commands', 'Cmd+W, then the tab reopened: the name is there', async () => {
       await typing('Page three', 'Closed name'); await b.play(key('w', CMD), 900); const gone = !(await b.row('Closed name')); await b.play(key('T', CMD), 1500);
       return gone && !!(await b.row('Closed name')) || {gone}; });
@@ -536,9 +569,9 @@ try {
     browser = await new Browser().start({addresses: ['one', 'two', 'three'].map(p => `${origin}/${p}`)});
     const b = browser;
     // What the window did with its title bar's double click, and where the presses landed: on views, or on what it takes for its title bar.
-    const acts = async (events, settle = 500) => {
-      await b.front(); const was = await b.state(); await b.play(events, settle); const is = await b.state();
-      return Object.fromEntries(['zooms', 'fills', 'minimizes', 'viewPresses', 'barPresses'].map(k => [k, is[k] - was[k]]));
+    const acts = async (events, settle = 500, watch = false) => {
+      await b.front(); const was = await b.state(); await b.play(events, settle, watch); const is = await b.state();
+      return {...Object.fromEntries(['zooms', 'fills', 'minimizes', 'viewPresses', 'barPresses'].map(k => [k, is[k] - was[k]])), ...(watch ? {landed: is.landed} : {})};
     };
     const zooms = async (events, settle) => (await acts(events, settle)).zooms;
     // `landed`: what shows that the click did reach the row; every press has to be one on a view.
@@ -590,13 +623,15 @@ try {
     await never("another computer's row", async () => { const row = await until('its row', other); return [row.x + 60, row.y + row.h / 2]; });
     if (await other()) await b.play(click(...await b.point('On your other computers', 'AXButton')), 600);
     await check('zoom', 'never: three tabs, each double clicked while its row is new', async () => {
-      let n = 0;
+      let n = 0; const seen = [];
       for (let i = 0; i < 3; ++i) {
         const last = (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0);
-        await b.newTab(`${origin}/new${i}`); n += await zooms(click(90, last + 19, 2, {}, 25, 15), 300);
+        await b.newTab(`${origin}/new${i}`); const at = [90, last + 19], did = await acts(click(...at, 2, {}, 25, 15), 700, true), then = (await b.ask({op: 'landed', x: at[0], y: at[1]})).list; n += did.zooms;
+        seen.push({on: did.landed.map(l => !!l.name), list: did.landed.map(l => l.list), then, bar: did.barPresses});
         if (await b.field()) await b.play([key('Escape')]);
       }
-      return n === 0 || `zoomed ${n} times`; });
+      // (at least one of them has to come while the list is still shorter than it ends up)
+      return n === 0 && seen.every(s => s.on.length === 2 && s.on.every(Boolean) && s.bar === 0) && seen.some(s => s.list[0] < s.then) || {n, seen}; });
     await browser.quit();
   }
 } finally {
