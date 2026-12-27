@@ -22,7 +22,7 @@ test('the policy limits agree with SetPinName', () => {
 });
 
 test('the field saves with Return, drops with Escape, and keeps every key', () => {
-assert.match(rename, /const bool save = event\.key_code\(\) == ui::VKEY_RETURN \|\| event\.key_code\(\) == ui::VKEY_TAB;\n\s*if \(!save && event\.key_code\(\) != ui::VKEY_ESCAPE\) return false;\n\s*EndKey\(\) = event\.key_code\(\);\n\s*Finish\(save, \/\*focus_page=\*\/true\);/, 'Return and Tab save, Escape does not');
+assert.match(rename, /const bool save = event\.key_code\(\) == ui::VKEY_RETURN \|\| event\.key_code\(\) == ui::VKEY_TAB;\n\s*if \(!save && event\.key_code\(\) != ui::VKEY_ESCAPE\) return false;\n\s*EndKey::Get\(\)\.Remember\(event\.key_code\(\), sender->GetWidget\(\)\);\n\s*Finish\(save, \/\*focus_page=\*\/true\);/, 'Return and Tab save, Escape does not');
   assert.match(rename, /event\.key_code\(\) == ui::VKEY_TAB \|\|/, 'Tab moves no focus');
 const host = rename.slice(rename.indexOf('class RenameHost : public views::View'), rename.indexOf('BEGIN_METADATA(RenameHost)'));
   // An OnKeyPressed that returns true (as here until 2026-12-27) uses up the letter before it is put into the field: nothing could be typed.
@@ -49,10 +49,12 @@ test('a press anywhere but on the field saves, whatever takes the focus; the win
   assert.match(rename, /if \(!field->GetWidget\(\)->IsActive\(\) \|\| field->HasFocus\(\)\) return;/);
   assert.match(rename, /CreateWindowMonitor\([\s\S]*CreateApplicationMonitor\(/);
   const press = rename.slice(rename.indexOf('void PressedHere('), rename.indexOf('void DropPressWatch()'));
-  assert.match(press, /GetEventHandlerForPoint\(where\);\n\s*if \(host->Contains\(pressed\)\) return;/, 'what the press goes to, not whose bounds it is in');
-  assert.match(press, /if \(click > 1 && row_ && row_->RenameView\(\)->Contains\(pressed\)\) return;/, 'a triple click on the row does not close it');
-  assert.ok(press.indexOf('RowsHeldForClick::Begin') < press.indexOf('Finish(/*save=*/true, /*focus_page=*/true)'), 'the rows are held before the name is saved');
-  assert.match(rename, /IsViewClass<views::WebView>\(focused\)\) && \+\+taken_back_ <= kMostTakenBack/, 'a page that has loaded does not end it');
+  assert.match(press, /GetEventHandlerForPoint\(press\.where\);\n[^\n]*\n\s*if \(host->Contains\(pressed\)\) return;/, 'what the press goes to, not whose bounds it is in');
+  assert.match(press, /if \(opening_clicks_ && row_ && row_->RenameView\(\)->Contains\(pressed\)\) return;/, 'a triple click on the row does not close it');
+  assert.equal((press.match(/RowsHeldForClick::Begin\([^\n]*\n\s*Finish\(/g) || []).length, 2, 'the rows are held before the name is saved, for a press here and in another window');
+  assert.match(rename, /ForEachCurrentBrowserWindowInterfaceOrderedByActivation\([\s\S]{0,120}HoldFolderRows\(browser\)/);
+  const blurred = rename.slice(rename.indexOf('void CheckBlurred() {'), rename.indexOf('// Saves `typed` as the tab'));
+  assert.match(blurred, /IsViewClass<views::WebView>\(focused\)\) \{[\s\S]*PostDelayedTask\([\s\S]*CheckBlurred[\s\S]*kTakeBackPause\);\n\s*return;[\s\S]*field->RequestFocus\(\);\n\s*return;\n\s*\}\n\s*Finish/, 'a page that takes the focus ends nothing, however often');
 });
 
 test('the keyboard goes to the page without bringing its window to the front, and not the rest of the key that ended the rename', () => {
