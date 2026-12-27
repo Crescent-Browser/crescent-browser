@@ -141,11 +141,22 @@ void ShowLibrary(BrowserWindowInterface* browser, bool downloads = false);
 enum class LibraryPage { kMedia, kDownloads, kSpaces, kBoosts, kArchive, kSnoozed };
 void ShowLibraryPage(BrowserWindowInterface* browser, LibraryPage page);
 void RefreshLibrarySpaces(BrowserWindowInterface* browser);
+// One page of a split view's row: the row is its pages side by side.
+struct SpaceRowPane {
+  base::WeakPtr<tabs::TabInterface> tab;
+  std::u16string title;
+};
 // One row of a Space's pinned section as the sidebar draws it, for the cards of the Library's Spaces page (SpaceOutline).
 struct SpaceOutlineRow {
+  SpaceOutlineRow();
+  SpaceOutlineRow(const SpaceOutlineRow&);
+  SpaceOutlineRow(SpaceOutlineRow&&);
+  SpaceOutlineRow& operator=(const SpaceOutlineRow&);
+  SpaceOutlineRow& operator=(SpaceOutlineRow&&);
+  ~SpaceOutlineRow();
   // kToday: a Space's Today tab (a split view is one row); kDivider: the line between the pinned rows and Today, with "↓ Clear" at its end (SpaceTodayOutline); kSnoozeHeader: the line over the Space's
-  // snoozed pins, with its fold and "Wake All" at its end, and kSnoozed: one of those pins, asleep (SpaceSnoozedOutline).
-  enum class Kind { kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed };
+  // snoozed pins, with its fold and "Wake All" at its end, and kSnoozed: one of those pins, asleep (SpaceSnoozedOutline); kNewTab: Today's first row; kFavorite: a tile of the grid (SpaceFavorites).
+  enum class Kind { kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed, kNewTab, kFavorite };
   Kind kind = Kind::kPin;
   std::string id;       // a folder's id; a pin's identity (a split view's first page's); a pending imported pin's id; a Today row's first page's handle ("h<n>")
   std::string list;     // the folder it is in ("" at the top level of the Space)
@@ -153,17 +164,33 @@ struct SpaceOutlineRow {
   std::u16string title;  // a folder's name, a pin's row text, a split view's panes ("A | B")
   bool split = false;   // a pinned split view: one row
   bool ruled = false;   // a folder a sort rule orders (no new place by hand inside it)
+  bool collapsed = false;    // a folder that is shut in the sidebar
+  bool holds_split = false;  // a folder with a split view in it, at any depth
+  bool kept = false;    // in view under its shut folder: the tab in use, or one still loaded (collapsed_folder_policy.h), or a folder on the way to one
+  int due_count = 0;    // a folder's: how many tabs in it are due (snooze_policy.h)
+  std::vector<SpaceRowPane> panes;  // a split view's pages, left to right
   base::WeakPtr<tabs::TabInterface> tab;  // a pin's (first) page
   // What the row's page says now, read by the Spaces page (sidebar_row_list.h ReadOutlineFacts), not by SpaceOutline.
   bool active = false;      // the page is in front of its window
+  bool selected = false;    // it is one of the window's selected tabs
+  uint8_t alpha = 255;      // TabOpacity
+  bool attention = false;   // it shows the attention dot
+  int alert = -1;           // tabs::TabAlert, -1 for none
   std::string address;      // the page's address
   bool has_icon = false;    // the page has an icon of its own
   int64_t handle = 0;       // the tab's handle (0: none)
   int today_count = 0;      // the divider's: how many Today rows come after it
   int snoozed_count = 0;    // the Snoozed header's: how many snoozed rows come after it
   int64_t snooze_until_ms = 0;  // a snoozed row's wake time (milliseconds since the Unix epoch)
-  std::u16string chip;      // a snoozed row's time left now ("15h"), as the sidebar's Snoozed section says it
+  std::u16string chip;      // a snoozed row's time left now ("15h"), as the sidebar's Snoozed section says it; "Due" on a pin in a folder whose snooze is over
 };
+// The Favorites of `profile`, as `window` (one of its windows) holds them, in the grid's order: they are the Profile's, so every Space's card shows the same ones. With no window, the ones the
+// Profile keeps for its next (no tab: they cannot be moved then).
+std::vector<SpaceOutlineRow> SpaceFavorites(Profile* profile, BrowserWindowInterface* window);
+// The pages of the row `first` is the first page of: itself, or its split view's.
+std::vector<SpaceRowPane> SpaceRowPanes(tabs::TabInterface* first);
+// A click on a folder's name in the sidebar or on a card: it opens or shuts. False when it is not a folder of that Space.
+bool ToggleSpaceFolder(Profile* profile, const std::string& space_id, const std::string& folder);
 // A pin's row text now: its page's label, or its pages' joined ("A | B") for a split view. Empty for no tab.
 std::u16string SpaceOutlinePinTitle(tabs::TabInterface* first);
 // A Space's pinned section of `window`'s Profile, top to bottom as the sidebar draws it (any Space of the Profile, not only the shown one): loose pins and folders
@@ -280,6 +307,8 @@ bool IsDownloadListOpen(const views::View* button);
 // Whether the Library's Downloads page is on screen in `view` and lists `item`.
 bool LibraryListsDownload(BrowserView* view, download::DownloadItem* item);
 void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source);
+// The menu a right-click on the tab's own row or tile in the sidebar opens, at `point` (screen): for a tab of any Space of its window (a Favorite's tile on a card of the Spaces page).
+void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source);
 std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* browser);
 // "On your other computers": the collapsed section under Today with the open tabs of the other computers and phones (crescent/other_computers.h). It shows nothing until the window's
 // Space is known; RefreshOtherComputers looks again (the Space changed, or what the Hub said did).

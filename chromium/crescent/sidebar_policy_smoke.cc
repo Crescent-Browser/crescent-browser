@@ -1735,14 +1735,14 @@ void SpaceRowOrder() {
 // The Spaces page: as wide as its cards, cards shrink before the board scrolls.
 void SpacesPageWidth() {
   using crescent::SpacesPageFit;
-  // Four cards at full size need 1146: rail 112, gap 8, insets 24, 4 x 224, 4 x 18 and the + 34.
+  // Four cards at full size need 1210: rail 112, gap 8, insets 24, 4 x 240, 4 x 18 and the + 34.
   const auto natural = SpacesPageFit(4, 0);
-  CHECK_EQ(natural.panel, 1146);
-  CHECK_EQ(natural.card, 224);
+  CHECK_EQ(natural.panel, 1210);
+  CHECK_EQ(natural.card, 240);
   CHECK(!natural.scrolls);
-  CHECK_EQ(SpacesPageFit(4, 5000).panel, 1146);
-  CHECK_EQ(SpacesPageFit(4, 1146).card, 224);
-  CHECK_EQ(SpacesPageFit(1, 0).panel, 420);
+  CHECK_EQ(SpacesPageFit(4, 5000).panel, 1210);
+  CHECK_EQ(SpacesPageFit(4, 1210).card, 240);
+  CHECK_EQ(SpacesPageFit(1, 0).panel, 436);
   CHECK_EQ(SpacesPageFit(0, 0).panel, 196);
   CHECK_EQ(SpacesPageFit(0, 100).panel, 196);
   // A 1440 wide window gives the page 1120 (the web page keeps 320): cards of about 217, no scrolling.

@@ -3382,12 +3382,13 @@ class SpaceTitleRow : public views::View, public views::ContextMenuController {
     SetNotifyEnterExitOnChild(true);
     SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(8, 8, 6, 4), 6));
+        views::BoxLayout::Orientation::kHorizontal,
+        gfx::Insets::TLBR(kSpaceTitleTop, kSpaceTitleStart, kSpaceTitleBottom, kSpaceTitleEnd), kSpaceTitleGap));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     icon_ = AddChildView(std::make_unique<views::Label>());
-    icon_->SetFontList(icon_->font_list().DeriveWithSizeDelta(4));
+    icon_->SetFontList(icon_->font_list().DeriveWithSizeDelta(kSpaceTitleIconDelta));
     name_ = AddChildView(std::make_unique<views::Label>());
-    name_->SetFontList(name_->font_list().DeriveWithSizeDelta(2).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+    name_->SetFontList(name_->font_list().DeriveWithSizeDelta(kSpaceTitleNameDelta).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
     name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     name_->SetElideBehavior(gfx::ELIDE_TAIL);
     layout->SetFlexForView(name_, 1);
@@ -3401,7 +3402,7 @@ class SpaceTitleRow : public views::View, public views::ContextMenuController {
         base::BindRepeating(&SpaceTitleRow::ButtonFocusChanged, base::Unretained(this)),
         base::BindRepeating(&SpaceTitleRow::PointerOnButton, base::Unretained(this))));
     options_->SetTextSubpixelRenderingEnabled(false);
-    options_->SetPreferredSize(gfx::Size(28, 26));
+    options_->SetPreferredSize(gfx::Size(kSpaceTitleOptionsWidth, kSpaceTitleOptionsHeight));
     options_->SetGlyphShown(false);  // idle until the row is active (the label starts visible)
     options_->SetTooltipText(u"Space options");
     options_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
@@ -3484,7 +3485,7 @@ class SpaceTitleRow : public views::View, public views::ContextMenuController {
     flags.setColor(SkColorSetA(name_->GetEnabledColor(), SplitRowHoverAlpha(contrast)));
     // The content sits below the top padding's middle: the highlight is centred on it.
     gfx::RectF row(GetLocalBounds());
-    row.Inset(gfx::InsetsF::TLBR(4, 0, 2, 0));
+    row.Inset(gfx::InsetsF::TLBR(kSpaceTitleHighlightTop, 0, kSpaceTitleHighlightBottom, 0));
     canvas->DrawRoundRect(row, kSpaceTitleRowRadius, flags);
   }
   // Shift+F10. (The context-menu key is handled before a view sees it, and on a Mac the right Command key reaches a view

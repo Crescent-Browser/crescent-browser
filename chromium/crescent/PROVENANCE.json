@@ -242,6 +242,12 @@
     "bulk_tabs.h": {
       "provenance": "crescent"
     },
+    "card_favorites.cc": {
+      "provenance": "crescent"
+    },
+    "card_favorites.h": {
+      "provenance": "crescent"
+    },
     "change_origin.cc": {
       "provenance": "crescent"
     },
@@ -587,6 +593,12 @@
       "provenance": "crescent"
     },
     "favicon_import_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "favorite_tile.cc": {
+      "provenance": "crescent"
+    },
+    "favorite_tile.h": {
       "provenance": "crescent"
     },
     "feature_defaults.h": {
@@ -1779,6 +1791,9 @@
       "provenance": "crescent"
     },
     "sidebar_row_list_policy.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_row_metrics.h": {
       "provenance": "crescent"
     },
     "sidebar_shortcut_smoke.mm": {

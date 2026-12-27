@@ -12,6 +12,7 @@
 #include "sidebar_outline_model.h"
 #include "sidebar_refresh_policy.h"
 #include "sidebar_row_list_policy.h"
+#include "sidebar_row_metrics.h"
 
 namespace {
 int failures = 0;
@@ -411,11 +412,37 @@ void TodayRows() {
   Check(both_keys[0] != both_keys[1], "a pin's key and a Today tab's differ");
 }
 
+// A shut folder keeps the tab in use in view, and the folders on the way to it.
+void KeptUnderShutFolders() {
+  using Shown = std::vector<size_t>;
+  std::vector<OutlineEntry> rows = {Folder("work", "", 0, u"Work"), Pin("a", "work", 1, u"A"), Folder("docs", "work", 1, u"Docs"), Pin("b", "docs", 2, u"B"), Pin("c", "docs", 2, u"C"), Pin("d", "", 0, u"D")};
+  rows[2].kept = rows[3].kept = true;
+  Check((crescent::FlattenOutline(rows, {}) == Shown{0, 2, 3, 5}), "the kept pin and its folder show under the shut one, nothing else of it");
+  Check((crescent::FlattenOutline(rows, {"work"}) == Shown{0, 1, 2, 3, 5}), "the inner folder shut keeps its own");
+  rows[2].kept = false;
+  Check((crescent::FlattenOutline(rows, {}) == Shown{0, 5}), "a row whose folder does not show does not either");
+  std::vector<OutlineEntry> before = rows;
+  rows[1].kept = true;
+  Check(crescent::DiffOutline(before, rows).structural(), "a row that is kept now changes which rows show");
+}
+
+// The places of a row's parts are the sidebar's (folder_views.cc reads the same numbers).
+void RowShapes() {
+  using crescent::SidebarRowShapeFor;
+  Check(SidebarRowShapeFor(false, 0).loose && SidebarRowShapeFor(false, 0).start == 0 && SidebarRowShapeFor(false, 0).icon == 8 && SidebarRowShapeFor(false, 0).end_inset == 0, "a loose pin: the whole row");
+  Check(SidebarRowShapeFor(true, 0).start == 0 && SidebarRowShapeFor(true, 0).icon == 8 && SidebarRowShapeFor(true, 0).end_inset == 8, "a folder's icon is under the pins' icons");
+  Check(SidebarRowShapeFor(false, 1).start == 20 && SidebarRowShapeFor(false, 1).icon == 32 && SidebarRowShapeFor(false, 1).end_inset == 12, "a pin in a folder");
+  Check(SidebarRowShapeFor(true, 1).icon == 20 && SidebarRowShapeFor(false, 2).icon == 44, "a folder in a folder, and its pin");
+  Check(SidebarRowShapeFor(false, 20).icon == SidebarRowShapeFor(false, 8).icon, "no deeper than eight levels");
+}
+
 int main() {
   Keys();
   SnoozedRows();
   TodayRows();
   Flatten();
+  KeptUnderShutFolders();
+  RowShapes();
   Diff();
   Geometry();
   Refresh();

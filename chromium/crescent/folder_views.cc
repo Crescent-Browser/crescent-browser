@@ -17,6 +17,7 @@
 #include "crescent/window_pins.h"
 #include "crescent/window_pins_policy.h"
 #include "crescent/space_menu.h"
+#include "crescent/space_title_row_policy.h"
 #include "crescent/import_materializer.h"
 #include "crescent/collapsed_folder_policy.h"
 #include "crescent/hover_intent_policy.h"
@@ -137,7 +138,10 @@
 #include "crescent/row_rename.h"
 #include "crescent/row_rename_policy.h"
 #include "crescent/sidebar_row_drop.h"
+#include "crescent/favorite_tile.h"
 #include "crescent/sidebar_header_policy.h"
+#include "crescent/sidebar_row_metrics.h"
+#include "crescent/kept_pins.h"
 #include "crescent/drag_source_policy.h"
 #include "crescent/split_close.h"
 #include "crescent/clear_today.h"
@@ -227,7 +231,7 @@ int RowHeight() {
 // Indent each list through the same eight levels as the original folder
 // headers. Reserve the trailing gutter once so deep rows keep their width.
 gfx::Insets FolderChildRowInsets(size_t depth) {
-  return gfx::Insets::TLBR(0, depth <= 8 ? 12 : 0, 0, depth == 1 ? 4 : 0);
+  return gfx::Insets::TLBR(0, depth <= kFolderIndentLevels ? kFolderIndent : 0, 0, depth == 1 ? kFolderRowsEndInset : 0);
 }
 
 class SidebarFolderGroup : public views::View {
@@ -350,8 +354,8 @@ class SidebarFolderSection : public views::View {
   METADATA_HEADER(SidebarFolderSection, views::View)
 
  public:
-  static constexpr int kLead = 8;
-  static constexpr int kRadius = 6;
+  static constexpr int kLead = kSidebarListInset;
+  static constexpr int kRadius = kFolderRowRadius;
 
   void OnPaintBackground(gfx::Canvas* canvas) override {
     const auto* colors = GetColorProvider();
@@ -1404,7 +1408,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     return event.IsOnlyMiddleMouseButton() && tab_ && tab_->IsSplit() && window_ &&
            tab_->GetBrowserWindowInterface() == window_.get();
   }
-  static constexpr int kRowRadius = 6;
+  static constexpr int kRowRadius = kFolderRowRadius;
   static constexpr int kRowButtonSize = 24;
   base::WeakPtr<BrowserWindowInterface> window_;
   base::WeakPtr<tabs::TabInterface> tab_;
@@ -1965,109 +1969,28 @@ class SidebarFooter : public views::View {
 BEGIN_METADATA(SidebarFooter)
 END_METADATA
 
-// Arc's empty Favorites area: a dashed card with a star, "Drag to add
-// Favorites" and a line of help, and a close button. Laid out by the pinned
-// container over its empty Favorites band (which is also the drop target that
-// starts the grid); closing it leaves a small band (see EmptyFavoritesHeight).
-class FavoritesHint : public views::View {
-  METADATA_HEADER(FavoritesHint, views::View)
+// The sidebar's empty Favorites area (favorite_tile.h). Laid out by the pinned container over its empty Favorites band (which is also the drop target
+// that starts the grid); closing it leaves a small band (see EmptyFavoritesHeight).
+class FavoritesHint : public FavoritesHintCard {
+  METADATA_HEADER(FavoritesHint, FavoritesHintCard)
  public:
-  explicit FavoritesHint(BrowserWindowInterface* browser) : window_(browser->GetWeakPtr()) {
-    GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
-    GetViewAccessibility().SetName(u"Drag to add Favorites");
-    title_ = AddChildView(std::make_unique<views::Label>(u"Drag to add Favorites"));
-    title_->SetFontList(title_->font_list().DeriveWithSizeDelta(1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
-    subtitle_ = AddChildView(std::make_unique<views::Label>(u"Favorites keep your most used sites and apps close"));
-    subtitle_->SetMultiLine(true);
-    subtitle_->SetMaxLines(2);
-    for (views::Label* label : {title_.get(), subtitle_.get()}) {
-      label->SetHorizontalAlignment(gfx::ALIGN_CENTER);
-      label->SetSubpixelRenderingEnabled(false);
-      label->SetAutoColorReadabilityEnabled(false);
-    }
-    close_ = AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(&FavoritesHint::Dismiss, base::Unretained(this)), u"✕"));
-    close_->SetTextSubpixelRenderingEnabled(false);
-    close_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
-    close_->SetBorder(nullptr);
-    close_->GetViewAccessibility().SetName(u"Close the Favorites tip");
-    close_->SetTooltipText(u"Close");
+  explicit FavoritesHint(BrowserWindowInterface* browser)
+      : FavoritesHintCard(base::BindRepeating(
+            [](base::WeakPtr<BrowserWindowInterface> window) {
+              if (window) window->GetProfile()->GetPrefs()->SetBoolean(kFavoritesHintDismissedPref, true);
+            },
+            browser ? browser->GetWeakPtr() : base::WeakPtr<BrowserWindowInterface>())) {
+    set_end_padding(GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding));
     if (browser) {
       registrar_.Init(browser->GetProfile()->GetPrefs());
-      registrar_.Add(kFavoritesHintDismissedPref, base::BindRepeating(&FavoritesHint::Relayout,
-                                                                       base::Unretained(this)));
+      registrar_.Add(kFavoritesHintDismissedPref, base::BindRepeating(&FavoritesHint::Relayout, base::Unretained(this)));
     }
-  }
-  void OnThemeChanged() override {
-    views::View::OnThemeChanged();
-    const SkColor ink = Ink();
-    title_->SetEnabledColor(ink);
-    subtitle_->SetEnabledColor(SkColorSetA(ink, 190));
-    close_->SetEnabledTextColors(SkColorSetA(ink, 200));
-    SchedulePaint();
-  }
-  void Layout(PassKey) override {
-    const gfx::Rect card = Card();
-    close_->SetBounds(card.right() - 26, card.y() + 4, 22, 22);
-    // The text keeps clear of the dashed border: 16 at the sides, at least 12 below the second line.
-    title_->SetBounds(card.x() + 28, card.y() + 38, card.width() - 56, 20);
-    const int text_width = std::max(0, card.width() - 2 * kHintTextInset);
-    subtitle_->SetBounds(card.x() + kHintTextInset, card.y() + 60, text_width,
-                         std::min(subtitle_->GetHeightForWidth(text_width), card.height() - 60 - 12));
-  }
-  void OnPaint(gfx::Canvas* canvas) override {
-    const gfx::Rect card = Card();
-    const SkColor ink = Ink();
-    cc::PaintFlags border;
-    border.setAntiAlias(true);
-    border.setStyle(cc::PaintFlags::kStroke_Style);
-    border.setStrokeWidth(1.5f);
-    border.setColor(SkColorSetA(ink, 110));
-    const SkScalar dashes[] = {5, 4};
-    border.setPathEffect(cc::PathEffect::MakeDash(dashes, 2, 0));
-    canvas->DrawRoundRect(gfx::RectF(card), 12, border);
-    // A star in a filled circle, as in Arc.
-    const gfx::PointF center(card.CenterPoint().x(), card.y() + 22);
-    cc::PaintFlags disc;
-    disc.setAntiAlias(true);
-    disc.setColor(ink);
-    canvas->DrawCircle(center, 11, disc);
-    SkPathBuilder star;
-    for (int i = 0; i < 10; ++i) {
-      const float radius = i % 2 ? 2.9f : 7.0f;
-      const float angle = -1.5707963f + i * 0.62831853f;
-      const SkPoint point = SkPoint::Make(center.x() + radius * std::cos(angle),
-                                          center.y() + radius * std::sin(angle));
-      if (i == 0) star.moveTo(point); else star.lineTo(point);
-    }
-    star.close();
-    cc::PaintFlags fill;
-    fill.setAntiAlias(true);
-    fill.setColor(color_utils::IsDark(ink) ? SK_ColorWHITE : SkColorSetRGB(36, 36, 40));
-    canvas->DrawPath(star.detach(), fill);
   }
  private:
-  // The grid's width (the container keeps a right-hand padding).
-  gfx::Rect Card() const {
-    const int padding = GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
-    return gfx::Rect(1, 4, std::max(0, width() - padding - 2), kEmptyFavoritesRowHeight - 12);
-  }
-  SkColor Ink() const {
-    return GetColorProvider() ? GetColorProvider()->GetColor(kColorToolbarButtonIcon) : SK_ColorWHITE;
-  }
-  void Dismiss() {
-    if (!window_) return;
-    window_->GetProfile()->GetPrefs()->SetBoolean(kFavoritesHintDismissedPref, true);
-  }
   void Relayout() {
     // Every window of the Profile: the empty Favorites band shrinks.
     if (parent()) parent()->InvalidateLayout();
   }
-  base::WeakPtr<BrowserWindowInterface> window_;
-  static constexpr int kHintTextInset = 16;
-  raw_ptr<views::Label> title_ = nullptr;
-  raw_ptr<views::Label> subtitle_ = nullptr;
-  raw_ptr<views::LabelButton> close_ = nullptr;
   PrefChangeRegistrar registrar_;
 };
 BEGIN_METADATA(FavoritesHint)
@@ -2190,7 +2113,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   explicit CrescentFolderPanel(BrowserWindowInterface* browser) : window_(browser->GetWeakPtr()) {
     SetID(kFoldersPanelID);
     SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
-        gfx::Insets::VH(2, 8), SidebarRowGap()));
+        gfx::Insets::VH(kSpaceTitleMarginV, kSpaceTitleMarginH), SidebarRowGap()));
     // Arc's Space title row (name, icon, "⋯" Space menu) above the pins.
     title_ = AddChildView(CreateSpaceTitleRow(browser));
     // Imported pins being created (a large library takes a few seconds per
@@ -2400,6 +2323,10 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     queued_ = true;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
         base::BindOnce(&CrescentFolderPanel::Rebuild, weak_.GetWeakPtr()));
+  }
+  // What the shut folders of a Space keep in view, for a card of the Spaces page: the sidebar's own memory of it (also of a Space it is not showing).
+  KeptTabs KeptInView(const SidebarFolderChildren& children, const FolderPins& pins) {
+    return window_ ? UpdateKeptTabs(window_.get(), children, pins) : KeptTabs();
   }
   // The pinned container lays these out among its loose rows.
   std::vector<std::vector<views::View*>> PlaceBlocks(const std::vector<std::string>& rows) {
@@ -3020,14 +2947,8 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       auto* title = header->AddChildView(std::make_unique<FolderPreviewTitle>(browser, id, name,
           name, base::BindRepeating(
           [](base::WeakPtr<BrowserWindowInterface> window, std::string key) {
-            if (!window || !CanUseFolders(window.get())) return;
-            auto* prefs = window->GetProfile()->GetPrefs();
-            auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
-            if (!IsFolderInSpace(draft, prefs->GetDict(kWorkspaceRegistryPref), key, ActiveSpace(window.get()))) return;
-            const bool next = !IsSidebarFolderCollapsed(*FindSidebarFolder(draft, key));
-            if (!SetSidebarFolderCollapsed(draft, prefs->GetDict(kWorkspaceRegistryPref), key, next)) return;
-            // The pref observer of the panel builds the rows again: shutting or opening a folder moves no tab.
-            prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+            // (the pref observer of the panel builds the rows again: shutting or opening a folder moves no tab)
+            if (window && CanUseFolders(window.get())) ToggleSpaceFolder(window->GetProfile(), ActiveSpace(window.get()), key);
           }, browser->GetWeakPtr(), id),
           base::BindRepeating(&CrescentFolderPanel::MenuOpened, weak_.GetWeakPtr()),
           base::BindRepeating(&CrescentFolderPanel::MenuClosed, weak_.GetWeakPtr())));
@@ -3146,7 +3067,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
           TRACE_EVENT0("views", "Crescent.PinRow.Make.Add");
           button = group->AddChildView(std::move(made)); }
         button->SetProperty(views::kMarginsKey, row_insets);
-        button->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, 12, 0, 0)));
+        button->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, kFolderPinLead, 0, 0)));
         if (IsTabDue(row.front())) button->SetSnoozeIndicator(u"Due", /*sleeping=*/false);
         continue;
       }
@@ -4198,26 +4119,12 @@ class SidebarFavoriteTile : public views::View {
   void OnPaint(gfx::Canvas* canvas) override {
     const auto* colors = GetColorProvider();
     if (!colors) return;
-    gfx::RectF bounds(GetLocalBounds());
-    bounds.Inset(1);
-    cc::PaintFlags flags;
-    flags.setAntiAlias(true);
-    flags.setColor(colors->GetColor(kColorTabBackgroundActiveFrameActive));
-    canvas->DrawRoundRect(bounds, 10, flags);
-    flags.setStyle(cc::PaintFlags::kStroke_Style);
-    flags.setStrokeWidth(1);
-    flags.setColor(SkColorSetA(colors->GetColor(kColorTabForegroundActiveFrameActive), 40));
-    canvas->DrawRoundRect(bounds, 10, flags);
-    if (icon_.IsEmpty()) return;
-    const gfx::ImageSkia icon = icon_.Rasterize(colors);
-    if (!icon.isNull())
-      canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), (width() - kIconSize) / 2, (height() - kIconSize) / 2, kIconSize,
-                           kIconSize, /*filter=*/true);
+    PaintFavoriteDragTile(canvas, gfx::RectF(GetLocalBounds()), colors->GetColor(kColorTabBackgroundActiveFrameActive),
+                          colors->GetColor(kColorTabForegroundActiveFrameActive), icon_.IsEmpty() ? gfx::ImageSkia() : icon_.Rasterize(colors));
   }
 
  private:
   static constexpr float kShownOpacity = 0.94f;
-  static constexpr int kIconSize = 16;
   int key_ = 0;
   ui::ImageModel icon_;
 };
@@ -6315,6 +6222,20 @@ void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> weak_tabs, std
 // ---- The Spaces page's cards: a Space's pinned section as rows, and a row moved within it.
 
 namespace {
+// What a Today tab's row says: its page's title, else its address's site, else "New Tab".
+std::u16string TodayLabel(tabs::TabInterface* tab) {
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!contents) return u"New Tab";
+  std::u16string label = contents->GetTitle();
+  if (label.empty()) {
+    const GURL url = contents->GetVisibleURL();
+    label = base::UTF8ToUTF16(url.host().empty() ? url.spec() : url.host());
+  }
+  return label.empty() ? std::u16string(u"New Tab") : label;
+}
+}  // namespace
+
+namespace {
 // What one Space's outline is read from: the window's strip, the folders, and the pins that wait to be made.
 struct OutlineSource {
   std::string space;
@@ -6322,12 +6243,23 @@ struct OutlineSource {
   SidebarFolderChildren children;
   SortPins pins;  // by list ("" the top level), in the strip's order
   std::map<std::string, std::vector<PendingSpaceRow>> pending;  // by list
+  KeptTabs kept;  // by folder: what it keeps in view while it is shut
   bool folders_valid = false;
 };
 
-// (`list` by value: it is the id of a row of `out`, which grows below.)
-void AppendOutlineList(const OutlineSource& source, const std::string list, size_t depth, std::vector<SpaceOutlineRow>& out) {
+// The pins in `folder` and in every folder inside it.
+void CollectFolderPins(const OutlineSource& source, const std::string& folder, size_t depth, std::vector<tabs::TabInterface*>& out) {
   if (depth > kMaxSidebarFolderDepth) return;
+  if (const auto it = source.pins.find(folder); it != source.pins.end()) out.insert(out.end(), it->second.begin(), it->second.end());
+  if (const auto it = source.children.find(folder); it != source.children.end())
+    for (const auto* child : it->second) CollectFolderPins(source, *child->FindString("id"), depth + 1, out);
+}
+
+// (`list` by value: it is the id of a row of `out`, which grows below.) `kept`: the list is in a shut folder, which keeps these tabs in view.
+void AppendOutlineList(const OutlineSource& source, const std::string list, size_t depth, std::vector<SpaceOutlineRow>& out,
+                       const std::set<int32_t>* kept = nullptr) {
+  if (depth > kMaxSidebarFolderDepth) return;
+  const auto keeps = [&](tabs::TabInterface* tab) { return kept && kept->contains(tab->GetHandle().raw_value()); };
   std::vector<tabs::TabInterface*> list_pins;
   if (const auto it = source.pins.find(list); it != source.pins.end()) list_pins = it->second;
   // A split view is one row; its first pane stands for it in the order (as the folder panel's rows).
@@ -6368,9 +6300,16 @@ void AppendOutlineList(const OutlineSource& source, const std::string list, size
       row.depth = depth;
       row.title = base::UTF8ToUTF16(*record.FindString("name"));
       row.ruled = ReadFolderSort(record) != FolderSort::kManual;
+      row.collapsed = IsSidebarFolderCollapsed(record);
+      std::vector<tabs::TabInterface*> inside;
+      CollectFolderPins(source, row_id, depth, inside);
+      row.holds_split = std::ranges::any_of(inside, [](tabs::TabInterface* tab) { return tab->IsSplit(); });
+      row.due_count = static_cast<int>(std::ranges::count_if(inside, [](tabs::TabInterface* tab) { return IsTabDue(tab); }));
+      row.kept = std::ranges::any_of(inside, keeps);
+      const std::set<int32_t>* in_view = kept;
+      if (const auto own = source.kept.find(row_id); !in_view && row.collapsed && own != source.kept.end()) in_view = &own->second;
       out.push_back(std::move(row));
-      const std::string folder_id = row_id;
-      AppendOutlineList(source, folder_id, depth + 1, out);
+      AppendOutlineList(source, row_id, depth + 1, out, in_view);
       continue;
     }
     const auto& pages = rows[item.index];
@@ -6381,7 +6320,10 @@ void AppendOutlineList(const OutlineSource& source, const std::string list, size
     row.depth = depth;
     row.split = pages.size() > 1 || pages.front()->IsSplit();
     row.tab = pages.front()->GetWeakPtr();
+    row.kept = std::ranges::any_of(pages, keeps);
     for (auto* tab : pages) row.title += (row.title.empty() ? u"" : u" | ") + PinLabel(tab);
+    if (row.split) row.panes = SpaceRowPanes(pages.front());
+    if (!list.empty() && !row.split && IsTabDue(pages.front())) row.chip = u"Due";
     out.push_back(std::move(row));
   }
   // Imported pins not made yet wait at the end of the folder they are in (their order among the others is the import's, which the sidebar's own list does not show).
@@ -6398,6 +6340,56 @@ void AppendOutlineList(const OutlineSource& source, const std::string list, size
     }
 }
 }  // namespace
+
+SpaceOutlineRow::SpaceOutlineRow() = default;
+SpaceOutlineRow::SpaceOutlineRow(const SpaceOutlineRow&) = default;
+SpaceOutlineRow::SpaceOutlineRow(SpaceOutlineRow&&) = default;
+SpaceOutlineRow& SpaceOutlineRow::operator=(const SpaceOutlineRow&) = default;
+SpaceOutlineRow& SpaceOutlineRow::operator=(SpaceOutlineRow&&) = default;
+SpaceOutlineRow::~SpaceOutlineRow() = default;
+
+bool ToggleSpaceFolder(Profile* profile, const std::string& space_id, const std::string& folder) {
+  if (!profile || !HasWritableSidebarFolders(profile->GetPrefs())) return false;
+  auto* prefs = profile->GetPrefs();
+  const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
+  auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
+  if (!IsFolderInSpace(draft, spaces, folder, space_id)) return false;
+  if (!SetSidebarFolderCollapsed(draft, spaces, folder, !IsSidebarFolderCollapsed(*FindSidebarFolder(draft, folder)))) return false;
+  prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+  return true;
+}
+
+std::vector<SpaceRowPane> SpaceRowPanes(tabs::TabInterface* first) {
+  std::vector<SpaceRowPane> out;
+  if (!first) return out;
+  std::vector<tabs::TabInterface*> pages{first};
+  auto* window = first->GetBrowserWindowInterface();
+  if (const auto split = first->GetSplit(); split && window && window->GetTabStripModel()->ContainsSplit(*split))
+    pages = window->GetTabStripModel()->GetSplitData(*split)->ListTabs();
+  for (tabs::TabInterface* page : pages) out.push_back({page->GetWeakPtr(), page->IsPinned() ? PinLabel(page) : TodayLabel(page)});
+  return out;
+}
+
+std::vector<SpaceOutlineRow> SpaceFavorites(Profile* profile, BrowserWindowInterface* window) {
+  std::vector<SpaceOutlineRow> out;
+  if (!profile || profile->IsOffTheRecord() || (window && window->GetProfile() != profile)) return out;
+  const auto add = [&out](std::string id, std::u16string title) -> SpaceOutlineRow& {
+    SpaceOutlineRow row;
+    row.kind = SpaceOutlineRow::Kind::kFavorite;
+    row.id = std::move(id);
+    row.title = std::move(title);
+    out.push_back(std::move(row));
+    return out.back();
+  };
+  if (window) {
+    for (tabs::TabInterface* tab : *window->GetTabStripModel())
+      if (tab->IsPinned() && !tab->IsSplit() && IsFavorite(tab->GetContents())) add(TabArchiveIdentity(tab->GetContents()), PinLabel(tab)).tab = tab->GetWeakPtr();
+    return out;
+  }
+  for (const RetainedPin& pin : DecodeKeptPins(profile->GetPrefs()->GetList(kKeptPinsPref)))
+    if (pin.favorite) add(pin.identity, pin.name.empty() ? base::UTF8ToUTF16(pin.title.empty() ? pin.url : pin.title) : pin.name).address = pin.url;
+  return out;
+}
 
 std::u16string SpaceOutlinePinTitle(tabs::TabInterface* first) {
   if (!first) return std::u16string();
@@ -6439,6 +6431,9 @@ std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterfa
   }
   for (const PendingSpaceRow& row : PendingRowsOfSpace(profile, space_id))
     source.pending[source.folders_valid && known.contains(row.folder_id) ? row.folder_id : std::string()].push_back(row);
+  // What a shut folder keeps in view is the sidebar's to say, for any Space of the window.
+  BrowserView* view = window ? BrowserView::GetBrowserViewForBrowser(window) : nullptr;
+  if (auto* panel = view ? views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID)) : nullptr) source.kept = panel->KeptInView(source.children, source.pins);
   AppendOutlineList(source, "", 0, out);
   return out;
 }
@@ -6518,20 +6513,6 @@ std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterfa
 }
 
 // ---- A Space's Today on its card of the Spaces page: the divider and the Today rows, Clear, and the moves of a row to and from Today.
-
-namespace {
-// What a Today tab's row says: its page's title, else its address's site, else "New Tab".
-std::u16string TodayLabel(tabs::TabInterface* tab) {
-  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
-  if (!contents) return u"New Tab";
-  std::u16string label = contents->GetTitle();
-  if (label.empty()) {
-    const GURL url = contents->GetVisibleURL();
-    label = base::UTF8ToUTF16(url.host().empty() ? url.spec() : url.host());
-  }
-  return label.empty() ? std::u16string(u"New Tab") : label;
-}
-}  // namespace
 
 std::u16string SpaceTodayRowTitle(tabs::TabInterface* first) {
   if (!first) return std::u16string();
@@ -6624,6 +6605,11 @@ std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowIn
   divider.kind = SpaceOutlineRow::Kind::kDivider;
   divider.id = "today";
   out.push_back(std::move(divider));
+  SpaceOutlineRow new_tab;
+  new_tab.kind = SpaceOutlineRow::Kind::kNewTab;
+  new_tab.id = "new";
+  new_tab.title = u"New Tab";
+  out.push_back(std::move(new_tab));
   int rows = 0;
   std::optional<split_tabs::SplitTabId> last_split;
   for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
@@ -6645,6 +6631,7 @@ std::vector<SpaceOutlineRow> SpaceTodayOutline(Profile* profile, BrowserWindowIn
     row.split = tab->IsSplit();
     row.tab = tab->GetWeakPtr();
     row.title = SpaceTodayRowTitle(tab);
+    if (row.split) row.panes = SpaceRowPanes(tab);
     out.push_back(std::move(row));
     ++rows;
   }

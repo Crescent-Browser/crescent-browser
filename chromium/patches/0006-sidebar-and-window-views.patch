@@ -286,7 +286,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/archive_elsewhere.cc", "//crescent/tab_use.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/profile_id_service.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/row_glide.cc", "//crescent/row_rename.cc" ]
++  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/archive_elsewhere.cc", "//crescent/tab_use.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/profile_id_service.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/favorite_tile.cc", "//crescent/card_favorites.cc", "//crescent/row_glide.cc", "//crescent/row_rename.cc" ]
 +  if (is_mac) {
 +    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
 +    frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
@@ -1113,7 +1113,7 @@ index eaab09bd42..5cc667d284 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6581,735 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6581,738 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1564,7 +1564,10 @@ index eaab09bd42..5cc667d284 100644
 +}  // namespace
 +
 +void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source) {
-+  if (!tab || !tab->GetBrowserWindowInterface() || !CanMoveTabToSpace(tab)) return;
++  if (CanMoveTabToSpace(tab)) ShowSidebarTabMenu(tab, point, source);
++}
++void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source) {
++  if (!tab || !tab->GetBrowserWindowInterface()) return;
 +  auto* state = WindowSpaces(tab->GetBrowserWindowInterface());
 +  if (!state || !state->root) return;
 +  if (auto* node = state->root->GetNodeForHandle(tab->GetHandle()))
@@ -4998,7 +5001,7 @@ diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/
 index 30da598bc5..c97556cd5c 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
-@@ -2,9 +2,35 @@
+@@ -2,9 +2,34 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -5010,14 +5013,13 @@ index 30da598bc5..c97556cd5c 100644
 +#include "ui/compositor/layer.h"
 +#include "ui/gfx/geometry/transform.h"
 +#include "crescent/workspace_commands.h"
++#include "crescent/favorite_tile.h"
 +#include "crescent/sidebar_header_policy.h"
 +#include "crescent/tab_appearance.h"
 +#include "chrome/browser/ui/color/chrome_color_id.h"
 +#include "ui/views/accessibility/view_accessibility.h"
 +#include "ui/color/color_provider.h"
 +#include "ui/gfx/canvas.h"
-+#include "cc/paint/paint_flags.h"
-+#include "cc/paint/path_effect.h"
 +#include "base/no_destructor.h"
 +#include "chrome/browser/ui/layout_constants.h"
 +#include "ui/views/view_tracker.h"
@@ -5034,7 +5036,7 @@ index 30da598bc5..c97556cd5c 100644
  #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
  #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view_horizontal_layout.h"
  #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h"
-@@ -13,7 +39,9 @@
+@@ -13,7 +38,9 @@
  #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
  #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
  #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
@@ -5044,7 +5046,7 @@ index 30da598bc5..c97556cd5c 100644
  #include "content/public/browser/navigation_controller.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
  #include "ui/gfx/geometry/rect.h"
-@@ -34,6 +62,60 @@ CreatePinnedTabContainerViewLayout(TabStripOrientation orientation) {
+@@ -34,6 +61,60 @@ CreatePinnedTabContainerViewLayout(TabStripOrientation orientation) {
    return std::make_unique<PinnedTabContainerViewHorizontalLayout>();
  }
  
@@ -5105,7 +5107,7 @@ index 30da598bc5..c97556cd5c 100644
  }  // namespace
  
  PinnedTabContainerView::PinnedTabContainerView(
-@@ -44,7 +126,7 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -44,7 +125,7 @@ PinnedTabContainerView::PinnedTabContainerView(
            collection_node && collection_node->orientation() ==
                                   TabStripOrientation::kHorizontal
                ? DragAxes::kHorizontalOnly
@@ -5114,7 +5116,7 @@ index 30da598bc5..c97556cd5c 100644
            collection_node && collection_node->orientation() ==
                                   TabStripOrientation::kHorizontal
                ? DragLayout::kHorizontal
-@@ -61,6 +143,11 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -61,6 +142,11 @@ PinnedTabContainerView::PinnedTabContainerView(
                : TabCollectionAnimatingLayoutManager::AnimationAxis::
                      kHorizontalWrappingVertically,
            /*animate_host_size=*/true))) {
@@ -5126,7 +5128,7 @@ index 30da598bc5..c97556cd5c 100644
    collection_node->set_remove_child_from_node(base::BindRepeating(
        &TabCollectionAnimatingLayoutManager::AnimateAndDestroyChildView,
        base::Unretained(base::to_address(layout_manager_))));
-@@ -73,6 +160,12 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -73,6 +159,12 @@ PinnedTabContainerView::PinnedTabContainerView(
                       base::Unretained(this)));
  
    if (orientation_ == TabStripOrientation::kVertical) {
@@ -5139,7 +5141,7 @@ index 30da598bc5..c97556cd5c 100644
      auto* state_controller =
          collection_node_->GetController()->GetStateController();
      CHECK(state_controller);
-@@ -95,6 +188,282 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
+@@ -95,6 +187,272 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
    return static_cast<const class PinnedTabContainerView&>(*host_view());
  }
  
@@ -5195,7 +5197,6 @@ index 30da598bc5..c97556cd5c 100644
 +    return;
 +  }
 +  const SkColor ink = GetColorProvider()->GetColor(kColorToolbarButtonIcon);
-+  const SkScalar dashes[] = {5, 4};
 +  const int first = collapsed ? 0 : drag->gap >= 0
 +                                   ? drag->gap
 +                                   : drag->FirstNewSlot(CrescentFavoriteCount());
@@ -5210,16 +5211,7 @@ index 30da598bc5..c97556cd5c 100644
 +      bounds = gfx::RectF(GetMirroredRect(
 +          gfx::Rect(tile.x, tile.y, tile.width, tile.height)));
 +    }
-+    bounds.Inset(1);
-+    cc::PaintFlags flags;
-+    flags.setAntiAlias(true);
-+    flags.setColor(SkColorSetA(ink, 30));
-+    canvas->DrawRoundRect(bounds, 10, flags);
-+    flags.setStyle(cc::PaintFlags::kStroke_Style);
-+    flags.setStrokeWidth(1.5f);
-+    flags.setColor(SkColorSetA(ink, 110));
-+    flags.setPathEffect(cc::PathEffect::MakeDash(dashes, 2, 0));
-+    canvas->DrawRoundRect(bounds, 10, flags);
++    crescent::PaintFavoriteSlot(canvas, bounds, ink);
 +  }
 +}
 +
@@ -5422,7 +5414,7 @@ index 30da598bc5..c97556cd5c 100644
  bool PinnedTabContainerView::IsDragging() const {
    if (!collection_node_ || !collection_node_->GetController()) {
      return false;
-@@ -124,6 +493,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
+@@ -124,6 +482,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
    return views::IsViewClass<SplitTabView>(&child_view);
  }
  
@@ -5447,7 +5439,7 @@ index 30da598bc5..c97556cd5c 100644
  bool PinnedTabContainerView::ShouldAnimateLayout() {
    if (!collection_node_) {
      return false;
-@@ -258,7 +645,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
+@@ -258,7 +634,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
  std::optional<BrowserRootView::DropIndex>
  PinnedTabContainerView::GetLinkDropIndexForExpanded(
      const gfx::Point& loc_in_container) {
@@ -5457,7 +5449,7 @@ index 30da598bc5..c97556cd5c 100644
  }
  
  void PinnedTabContainerView::ResetCollectionNode() {
-@@ -270,16 +658,361 @@ void PinnedTabContainerView::OnCollapseStateChanged(
+@@ -270,16 +647,361 @@ void PinnedTabContainerView::OnCollapseStateChanged(
      tabs::VerticalTabStripCollapseState state) {
    // Collapsed state only exists for the vertical orientation.
    CHECK_EQ(orientation_, TabStripOrientation::kVertical);
@@ -8888,13 +8880,14 @@ diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui
 index f1cb02e..61b0399 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -4,10 +4,27 @@
+@@ -4,10 +4,28 @@
  
  #include "chrome/browser/ui/views/tabs/common/tab_view.h"
  
 +#include "chrome/browser/profiles/profile.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
 +#include "crescent/attention_dot.h"
++#include "crescent/favorite_tile.h"
 +#include "crescent/prism_views.h"
 +#include "crescent/shortcut_tooltip.h"
 +#include "crescent/sidebar_hover_cards.h"
@@ -8916,7 +8909,7 @@ index f1cb02e..61b0399 100644
  #include "base/functional/callback_helpers.h"
  #include "base/memory/raw_ref.h"
  #include "base/metrics/histogram_functions.h"
-@@ -62,6 +79,7 @@
+@@ -62,6 +80,7 @@
  #include "chrome/grit/theme_resources.h"
  #include "components/contextual_tasks/public/features.h"
  #include "components/tab_groups/tab_group_id.h"
@@ -8924,7 +8917,7 @@ index f1cb02e..61b0399 100644
  #include "components/tabs/public/tab_alert.h"
  #include "components/tabs/public/tab_collection_types.h"
  #include "components/tabs/public/tab_interface.h"
-@@ -75,16 +93,25 @@
+@@ -75,16 +94,25 @@
  #include "ui/base/models/list_selection_model.h"
  #include "ui/base/theme_provider.h"
  #include "ui/base/ui_base_features.h"
@@ -8950,7 +8943,7 @@ index f1cb02e..61b0399 100644
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/background.h"
  #include "ui/views/border.h"
-@@ -144,6 +171,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
+@@ -144,6 +172,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
    }
    return std::make_unique<TabViewHorizontalLayout>();
  }
@@ -8964,7 +8957,7 @@ index f1cb02e..61b0399 100644
  }  // namespace
  
  class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
-@@ -208,7 +242,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -208,7 +243,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8974,7 +8967,7 @@ index f1cb02e..61b0399 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -225,7 +260,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -225,7 +261,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8984,7 +8977,7 @@ index f1cb02e..61b0399 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -279,7 +315,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -279,7 +316,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
    bool IsPinned() const override { return tab_view_->pinned_; }
  
    bool ShouldPaintTabBackgroundColor() const override {
@@ -8998,7 +8991,7 @@ index f1cb02e..61b0399 100644
    }
  
    int GetStrokeThickness() const override {
-@@ -291,6 +332,33 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -291,6 +333,33 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
    const raw_ref<const TabStripCollectionController> controller_;
  };
  
@@ -9032,7 +9025,7 @@ index f1cb02e..61b0399 100644
  TabView::TabView(TabCollectionNode* collection_node)
      : HoverCardAnchorTarget(this),
        collection_node_(collection_node),
-@@ -358,6 +426,8 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -358,6 +427,8 @@ TabView::TabView(TabCollectionNode* collection_node)
    set_context_menu_controller(this);
  
    // Add accessibility and focus ring
@@ -9041,7 +9034,7 @@ index f1cb02e..61b0399 100644
    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(this);
    auto* focus_ring = views::FocusRing::Get(this);
-@@ -397,6 +467,24 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -397,6 +468,24 @@ TabView::TabView(TabCollectionNode* collection_node)
              &TabView::OnCollapseStateChanged, base::Unretained(this)));
    }
    close_button_observation_.Observe(close_button_);
@@ -9066,7 +9059,7 @@ index f1cb02e..61b0399 100644
  }
  
  TabView::~TabView() = default;
-@@ -542,7 +630,7 @@ bool TabView::IsHoverAnimationActive() const {
+@@ -542,7 +631,7 @@ bool TabView::IsHoverAnimationActive() const {
  
  std::optional<SkColor> TabView::GetBackgroundColor() {
    if (active_ || IsHoverAnimationActive() ||
@@ -9075,7 +9068,7 @@ index f1cb02e..61b0399 100644
      return tab_styling()->CalculateTargetColors().background_color;
    }
    return std::nullopt;
-@@ -577,9 +665,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -577,9 +666,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
        orientation_ == TabStripOrientation::kVertical
            ? views::LayoutOrientation::kVertical
            : views::LayoutOrientation::kHorizontal;
@@ -9090,7 +9083,7 @@ index f1cb02e..61b0399 100644
      switch (*direction) {
        case event_utils::ExtendSelectionDirection::kPrevious:
          collection_node_->GetController()->ExtendSelectionPrevious(
-@@ -593,7 +685,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -593,7 +686,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
      return true;
    }
  
@@ -9102,7 +9095,7 @@ index f1cb02e..61b0399 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -631,7 +726,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -631,7 +727,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
  bool TabView::OnKeyReleased(const ui::KeyEvent& event) {
    CHECK(collection_node_);
  
@@ -9111,7 +9104,7 @@ index f1cb02e..61b0399 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -644,6 +739,17 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
+@@ -644,6 +740,17 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
  
    auto* controller = collection_node_->GetController();
    shift_pressed_on_mouse_down_ = event.IsShiftDown();
@@ -9129,7 +9122,7 @@ index f1cb02e..61b0399 100644
    RecordMousePressedInTab();
    UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
  
-@@ -696,7 +802,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -696,7 +803,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
    auto* controller = collection_node_->GetController();
    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
    if (event.IsOnlyMiddleMouseButton()) {
@@ -9147,7 +9140,7 @@ index f1cb02e..61b0399 100644
        controller->CloseTab(GetTabInterface(), CloseTabSource::kFromMouse);
      }
    } else if (event.IsOnlyLeftMouseButton() &&
-@@ -712,9 +827,17 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -712,9 +828,17 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
      return;
    }
    shift_pressed_on_mouse_down_ = false;
@@ -9165,7 +9158,7 @@ index f1cb02e..61b0399 100644
    // Hover state is handled by the parent if it is split.
    if (split_) {
      return;
-@@ -731,7 +854,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -731,7 +855,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
  
  void TabView::OnMouseEntered(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -9176,7 +9169,7 @@ index f1cb02e..61b0399 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -748,6 +874,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
+@@ -748,6 +875,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
  
  void TabView::OnMouseExited(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -9194,7 +9187,7 @@ index f1cb02e..61b0399 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -766,9 +903,18 @@ bool TabView::OnMouseDragged(const ui::MouseEvent& event) {
+@@ -766,9 +904,18 @@ bool TabView::OnMouseDragged(const ui::MouseEvent& event) {
  
    auto* controller = collection_node_->GetController();
    CHECK(controller);
@@ -9213,7 +9206,7 @@ index f1cb02e..61b0399 100644
  void TabView::OnGestureEvent(ui::GestureEvent* event) {
    CHECK(collection_node_);
    UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
-@@ -859,13 +1005,63 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
+@@ -859,13 +1006,56 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
  void TabView::OnPaint(gfx::Canvas* canvas) {
    // Split pinned tabs have a merged background that is rendered in
    // `SplitTabView`.
@@ -9249,14 +9242,7 @@ index f1cb02e..61b0399 100644
 +  if (icon_->CrescentTileAttention() &&
 +      crescent::ShowsAttentionDot(true, icon_->GetShowingLoadingAnimation(), icon_->CrescentIconIsCrashed())) {
 +    const crescent::AttentionDot dot = crescent::FavoriteTileDot(width(), height(), base::i18n::IsRTL());
-+    cc::PaintFlags ring_flags;
-+    ring_flags.setAntiAlias(true);
-+    ring_flags.setColor(CrescentAttentionRing());
-+    canvas->DrawCircle(gfx::PointF(dot.x, dot.y), dot.Outer(), ring_flags);
-+    cc::PaintFlags dot_flags;
-+    dot_flags.setAntiAlias(true);
-+    dot_flags.setColor(crescent_attention_dot_);
-+    canvas->DrawCircle(gfx::PointF(dot.x, dot.y), dot.radius, dot_flags);
++    crescent::PaintAttentionDot(canvas, dot, crescent_attention_dot_, CrescentAttentionRing());
 +  }
 +  if (crescent_alpha_ != 255) {
 +    canvas->Restore();
@@ -9278,7 +9264,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::AddedToWidget() {
-@@ -913,6 +1109,7 @@ void TabView::OnFocus() {
+@@ -913,6 +1103,7 @@ void TabView::OnFocus() {
    }
    UpdateHoverCard(this, HoverCardUpdateType::kFocus);
    InvalidateLayout();
@@ -9286,7 +9272,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::OnBlur() {
-@@ -930,6 +1127,7 @@ void TabView::OnBlur() {
+@@ -930,6 +1121,7 @@ void TabView::OnBlur() {
      }
    }
    InvalidateLayout();
@@ -9294,7 +9280,7 @@ index f1cb02e..61b0399 100644
  }
  
  gfx::Size TabView::GetMinimumSize() const {
-@@ -938,6 +1136,11 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -938,6 +1130,11 @@ gfx::Size TabView::GetMinimumSize() const {
        return gfx::Size(tab_styling()->tab_style()->GetPinnedWidth(split_),
                         tab_styling()->tab_style()->GetStandardHeight());
      }
@@ -9306,7 +9292,7 @@ index f1cb02e..61b0399 100644
      const int min_width =
          active_ ? tab_styling()->tab_style()->GetMinimumActiveWidth(split_)
                  : tab_styling()->tab_style()->GetMinimumInactiveWidth();
-@@ -950,6 +1153,13 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -950,6 +1147,13 @@ gfx::Size TabView::GetMinimumSize() const {
  void TabView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
    if (orientation_ == TabStripOrientation::kVertical) {
      SetClipPath(GetPath());
@@ -9320,7 +9306,7 @@ index f1cb02e..61b0399 100644
    }
  }
  
-@@ -963,12 +1173,14 @@ void TabView::UpdateParentLayer() {
+@@ -963,12 +1167,14 @@ void TabView::UpdateParentLayer() {
  void TabView::OnViewFocused(views::View* observed_view) {
    if (observed_view == close_button_) {
      InvalidateLayout();
@@ -9335,7 +9321,7 @@ index f1cb02e..61b0399 100644
    }
  }
  
-@@ -1066,7 +1278,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
+@@ -1066,7 +1272,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
    if (orientation_ == TabStripOrientation::kHorizontal) {
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
@@ -9346,7 +9332,7 @@ index f1cb02e..61b0399 100644
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
    return views::BubbleBorder::Arrow::LEFT_TOP;
-@@ -1173,6 +1387,17 @@ void TabView::OnTabStateChanged() {
+@@ -1173,6 +1381,17 @@ void TabView::OnTabStateChanged() {
    alert_indicator_->UpdateEnabledForMuteToggle();
    UpdateZOrder();
    InvalidateLayout();
@@ -9364,7 +9350,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::UpdateZOrder() {
-@@ -1214,6 +1439,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
+@@ -1214,6 +1433,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
      layout_manager()->OnShouldDisplayFaviconChanged();
    }
    UpdateTabData(data);
@@ -9380,7 +9366,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::SetSelection(bool selected) {
-@@ -1244,8 +1478,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+@@ -1244,8 +1472,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
                        !tab->IsActivated() && tab->IsBlocked());
    icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
                        tab_data_.needs_attention);
@@ -9397,7 +9383,7 @@ index f1cb02e..61b0399 100644
    SetHoverCardDataFrom(tab_data_);
  }
  
-@@ -1262,7 +1503,8 @@ void TabView::UpdateTitle(std::u16string title,
+@@ -1262,7 +1497,8 @@ void TabView::UpdateTitle(std::u16string title,
    } else {
      title = WindowMetadataController::FormatTitleForDisplay(title);
    }
@@ -9407,7 +9393,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::UpdateBorder() {
-@@ -1271,7 +1513,14 @@ void TabView::UpdateBorder() {
+@@ -1271,7 +1507,14 @@ void TabView::UpdateBorder() {
      return;
    }
  
@@ -9423,7 +9409,7 @@ index f1cb02e..61b0399 100644
      if (split_) {
        // Insets for border handled by the `SplitTabView`.
        SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
-@@ -1295,14 +1544,49 @@ void TabView::UpdateColors() {
+@@ -1295,14 +1538,49 @@ void TabView::UpdateColors() {
          ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
@@ -9474,7 +9460,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::UpdateContrastRatioValues() {
-@@ -1314,8 +1598,138 @@ void TabView::UpdateContrastRatioValues() {
+@@ -1314,8 +1592,138 @@ void TabView::UpdateContrastRatioValues() {
    radial_highlight_opacity_ = radial_highlight_opacity;
  }
  
@@ -9613,7 +9599,7 @@ index f1cb02e..61b0399 100644
  
    if (active_) {
      base::RecordAction(base::UserMetricsAction("CloseTab_Active"));
-@@ -1430,6 +1844,79 @@ bool TabView::IsInExpandOnHover(int width) const {
+@@ -1430,6 +1838,79 @@ bool TabView::IsInExpandOnHover(int width) const {
    return collapsed_ && width > CollapsedWidth();
  }
  
@@ -9693,7 +9679,7 @@ index f1cb02e..61b0399 100644
  const tabs::TabInterface* TabView::GetTabInterface() const {
    if (!collection_node_) {
      return nullptr;
-@@ -1444,6 +1931,19 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+@@ -1444,6 +1925,19 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
      return;
    }
  
@@ -10378,7 +10364,15 @@ diff --git a/chrome/browser/ui/views/tabs/tab/tab_icon.cc b/chrome/browser/ui/vi
 index 63c5e6a47e..db8d8a56c7 100644
 --- a/chrome/browser/ui/views/tabs/tab/tab_icon.cc
 +++ b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
-@@ -82,6 +82,10 @@ class TabIcon::CrashAnimation : public gfx::LinearAnimation,
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
+ 
++#include "crescent/attention_dot.h"
+ #include "base/check.h"
+ #include "base/i18n/rtl.h"
+ #include "base/memory/raw_ptr.h"
+@@ -82,6 +83,10 @@ class TabIcon::CrashAnimation : public gfx::LinearAnimation,
        target_->hiding_fraction_ = 1.0 - (state - 0.5) * 2.0;
      }
      target_->SchedulePaint();
@@ -10389,7 +10383,7 @@ index 63c5e6a47e..db8d8a56c7 100644
    }
  
   private:
-@@ -232,6 +236,9 @@ void TabIcon::OnPaint(gfx::Canvas* canvas) {
+@@ -232,6 +237,9 @@ void TabIcon::OnPaint(gfx::Canvas* canvas) {
      return;
    }
  
@@ -10399,7 +10393,7 @@ index 63c5e6a47e..db8d8a56c7 100644
    gfx::Rect icon_bounds(
        GetMirroredXWithWidthInView(contents_bounds.x(), gfx::kFaviconSize),
        contents_bounds.y() +
-@@ -252,6 +259,9 @@ void TabIcon::OnPaint(gfx::Canvas* canvas) {
+@@ -252,6 +260,9 @@ void TabIcon::OnPaint(gfx::Canvas* canvas) {
    if (GetShowingLoadingAnimation()) {
      PaintLoadingAnimation(canvas, icon_bounds);
    }
@@ -10409,7 +10403,7 @@ index 63c5e6a47e..db8d8a56c7 100644
  }
  
  void TabIcon::OnBoundsChanged(const gfx::Rect& previous_bounds) {
-@@ -282,6 +292,29 @@ void TabIcon::PaintAttentionIndicatorAndIcon(gfx::Canvas* canvas,
+@@ -282,6 +293,26 @@ void TabIcon::PaintAttentionIndicatorAndIcon(gfx::Canvas* canvas,
                                               const gfx::Rect& bounds) {
    TRACE_EVENT0("views", "TabIcon::PaintAttentionIndicatorAndIcon");
  
@@ -10419,19 +10413,16 @@ index 63c5e6a47e..db8d8a56c7 100644
 +  if (crescent_attention_style_ != CrescentAttentionStyle::kStock) {
 +    MaybePaintFavicon(canvas, icon, bounds);
 +    if (crescent_attention_style_ == CrescentAttentionStyle::kDot) {
-+      constexpr float kDotRadius = 3.5f;
-+      constexpr float kRingWidth = 1.0f;
-+      constexpr float kCornerInset = 1.5f;
-+      const gfx::PointF center(base::i18n::IsRTL() ? bounds.x() + kCornerInset : bounds.x() + gfx::kFaviconSize - kCornerInset,
-+                               bounds.y() + gfx::kFaviconSize - kCornerInset);
++      const crescent::AttentionDot dot = crescent::RowIconDot(bounds.x(), bounds.y(), base::i18n::IsRTL());
++      const gfx::PointF center(dot.x, dot.y);
 +      cc::PaintFlags ring_flags;
 +      ring_flags.setAntiAlias(true);
 +      ring_flags.setColor(crescent_attention_ring_ ? crescent_attention_ring_.Run() : SK_ColorTRANSPARENT);
-+      canvas->DrawCircle(center, kDotRadius + kRingWidth, ring_flags);
++      canvas->DrawCircle(center, dot.Outer(), ring_flags);
 +      cc::PaintFlags dot_flags;
 +      dot_flags.setAntiAlias(true);
 +      dot_flags.setColor(crescent_attention_dot_);
-+      canvas->DrawCircle(center, kDotRadius, dot_flags);
++      canvas->DrawCircle(center, dot.radius, dot_flags);
 +    }
 +    return;
 +  }

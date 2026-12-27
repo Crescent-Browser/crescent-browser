@@ -47,9 +47,9 @@ inline TodaySlot TodaySlotAt(const std::vector<gfx::Rect>& rows, int y) {
 }
 
 // The line shown for a slot (a 3 px bar, as the pinned rows' lines are): the sidebar's insertion line for the slot among the rows, or, in a Today with no
-// other row, just under the divider.
-inline gfx::Rect TodayInsertionLine(const std::vector<gfx::Rect>& sorted, size_t slot, const gfx::Rect& divider) {
-  if (sorted.empty()) return gfx::Rect(divider.x() + 8, divider.bottom() - 1, std::max(0, divider.width() - 16), 3);
+// other row, just under what is above its rows (`above`: "New Tab").
+inline gfx::Rect TodayInsertionLine(const std::vector<gfx::Rect>& sorted, size_t slot, const gfx::Rect& above) {
+  if (sorted.empty()) return gfx::Rect(above.x() + 8, above.bottom() - 1, std::max(0, above.width() - 16), 3);
   const gfx::Rect box = InsertionLineFor(sorted, slot);
   return gfx::Rect(box.x(), box.CenterPoint().y() - 1, box.width(), 3);
 }

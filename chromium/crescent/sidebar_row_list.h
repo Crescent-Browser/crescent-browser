@@ -38,7 +38,9 @@
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
 
+class GURL;
 class Profile;
+namespace favicon_base { struct FaviconImageResult; }
 namespace ui { class MouseEvent; }
 
 namespace crescent {
@@ -67,13 +69,37 @@ struct SidebarRowListHooks {
   base::RepeatingClosure wake_all;
 };
 
-// The facts of a pin's row that change while it shows: whether its page is in front, its address, whether it has an icon of its own yet, its tab's
-// handle. Read from `row.tab`; nothing for a row with none.
+// The facts of a page's row (or tile) that change while it shows: whether it is in front or selected, how strong it is drawn, whether it wants attention, its alert, its
+// address, whether it has an icon of its own yet, its tab's handle. Read from `row.tab`; nothing for a row with none.
 void ReadOutlineFacts(SpaceOutlineRow& row);
 // A pin's row brought up to date: its text (a split view's pages joined) and its facts. True when something changed.
 bool RefreshOutlinePin(SpaceOutlineRow& row);
 // The outline model's entry for a row.
 OutlineEntry EntryOf(const SpaceOutlineRow& row);
+
+// A page's own icon, wherever a card shows the page: its favicon as the tab shows it, else the one stored for its address, else none (a globe is drawn). `found` runs when one that had to be
+// looked up in the favicon database is there.
+class PageIconFinder {
+ public:
+  explicit PageIconFinder(base::RepeatingClosure found);
+  ~PageIconFinder();
+  void Look(Profile* profile, tabs::TabInterface* tab);
+  // A page with no tab yet, by its address.
+  void LookAddress(Profile* profile, const GURL& url);
+  void Reset();
+  const std::optional<gfx::ImageSkia>& image() const { return image_; }
+  // The page's icon, or the globe in `ink`.
+  ui::ImageModel Model(SkColor ink) const;
+  void Paint(gfx::Canvas* canvas, const gfx::Rect& at, SkColor ink) const;
+
+ private:
+  void OnImage(const std::string& key, const favicon_base::FaviconImageResult& result);
+  const base::RepeatingClosure found_;
+  std::optional<gfx::ImageSkia> image_;
+  std::string key_;  // the lookup under way, or done, for image_
+  base::CancelableTaskTracker tasks_;
+  base::WeakPtrFactory<PageIconFinder> weak_{this};
+};
 
 // One row of the list, painted.
 class SidebarRowView : public views::View {
@@ -128,7 +154,12 @@ class SidebarRowView : public views::View {
   void Layout(PassKey) override;
 
  private:
-  void LoadPinIcon();
+  void LoadIcons();
+  // Where the row's highlight is, in the row (the sidebar's: a folder's rows are narrower).
+  gfx::Rect Highlight() const;
+  void PaintNewTab(gfx::Canvas* canvas);
+  // One page of the row: its icon (with its dot) and its title, from `x` to `end`, in the row's own order.
+  void PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end, SkColor ink);
   void PaintDivider(gfx::Canvas* canvas);
   void PaintSnoozeHeader(gfx::Canvas* canvas);
   void PaintSnoozeIndicator(gfx::Canvas* canvas, int* text_end);
@@ -136,7 +167,6 @@ class SidebarRowView : public views::View {
   // What the end button is, besides a pin's "-" and "x" (button_): a snoozed row's wake button, the Snoozed header's "Wake All".
   enum class EndButton { kNone, kWake, kWakeAll };
   bool HasEndButton() const { return button_ != PinRowButton::kNone || end_ != EndButton::kNone; }
-  void OnIcon(const std::string& icon_key, const gfx::ImageSkia& image);
   void Activate();
 
   raw_ptr<SidebarRowList> list_;
@@ -148,14 +178,14 @@ class SidebarRowView : public views::View {
   bool focus_visible_ = false;
   std::optional<gfx::Point> press_;
   raw_ptr<SidebarRowButton> button_view_ = nullptr;
-  std::optional<gfx::ImageSkia> favicon_;  // the page's own icon, once found; else the globe
-  std::string icon_key_;                   // the lookup under way, or done, for favicon_
+  std::vector<std::unique_ptr<PageIconFinder>> icons_;  // one for each page of the row (a split view has more than one)
   PinRowButton button_ = PinRowButton::kNone;
   EndButton end_ = EndButton::kNone;
-  std::u16string elided_;
-  int elided_width_ = -1;
-  base::CancelableTaskTracker icon_tasks_;
-  base::WeakPtrFactory<SidebarRowView> weak_{this};
+  struct Elided {
+    std::u16string text;
+    int width = -1;
+  };
+  std::vector<Elided> elided_;  // the titles as they fit, by page
 };
 
 class SidebarRowList : public views::View, public views::ViewObserver {
@@ -235,6 +265,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   SidebarRowView* Acquire(bool folder);
   std::vector<size_t> HeldPositions() const;
   gfx::Rect RowBounds(size_t position) const;
+  int HeightOf(const SpaceOutlineRow& row, bool no_loose_pins) const;
   void UpdateEmptyLabel();
   void OnScrolled() { Realize(); }
   // The accessibility tree: one virtual child for every row that shows, in the rows' order, with a child for a pin's button. The row views are not in it (they come and go
