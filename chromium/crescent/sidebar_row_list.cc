@@ -1469,7 +1469,9 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
   if (node.last_position != static_cast<int>(position) + 1) node.SetPosInSet(node.last_position = static_cast<int>(position) + 1);
   if (node.last_size != set_size) node.SetSetSize(node.last_size = set_size);
   if (node.last_level != level) node.SetHierarchicalLevel(node.last_level = level);
-  const gfx::RectF bounds(RowBounds(position));
+  gfx::Rect body = RowBounds(position);
+  if (!row.where.empty()) body.set_height(row_height_);  // (not the line under it)
+  const gfx::RectF bounds(body);
   if (node.last_bounds != bounds) {
     node.last_bounds = bounds;
     node.SetBounds(bounds);
