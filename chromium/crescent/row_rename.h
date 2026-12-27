@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Renaming a tab where it is listed: a double click on a row of the sidebar (a Today tab, a pin at the top level, a pin in a folder) turns its
-// title into a text field in place, as Arc does, with the present name selected. Return or a click elsewhere saves it as the tab's own name
+// title into a text field in place, as Arc does, with the present name selected. Return, Tab or a click elsewhere saves it as the tab's own name
 // (the one Rename Tab… sets, which syncs), Escape cancels, an empty field gives the page's own title back. The rules are in
 // row_rename_policy.h. Definitions are compiled into //chrome/browser/ui/views/frame:browser_view, as the other sidebar code.
 //
@@ -11,8 +11,10 @@
 #include <optional>
 #include <string>
 
+#include "base/functional/callback_helpers.h"
 #include "ui/gfx/geometry/rect.h"
 
+class BrowserWindowInterface;
 namespace tabs {
 class TabInterface;
 }
@@ -60,6 +62,13 @@ bool BeginRowRenameFor(tabs::TabInterface* tab);
 // run in the field itself). Escape pressed before still cancels.
 void CommitRowRename();
 void CommitRowRenameForCommand(int command);
+
+// Whether this key of a page (its code, pressed or let go, a repeat of one held down) belongs to the press that ended a rename: the page got the keyboard
+// while the key was still down, and is not told of it (a Return held a little long would send a form). BrowserView::PreHandleKeyboardEvent asks.
+bool EndedRename(int key_code, bool pressed, bool repeat);
+
+// Keeps the rows of `browser`'s folders as they are until the returned closure runs or goes (folder_views.cc).
+base::ScopedClosureRunner HoldFolderRows(BrowserWindowInterface* browser);
 
 // Whether `tab` is being renamed in a row now.
 bool IsRenamingTab(const tabs::TabInterface* tab);

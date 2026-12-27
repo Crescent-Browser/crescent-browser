@@ -21,14 +21,13 @@ test('the policy limits agree with SetPinName', () => {
   assert.match(crescent('pin_state.h'), /if \(value\.size\(\) > 256\) return false;/);
 });
 
-test('the field saves with Return, drops with Escape, and keeps the keys its row acts on', () => {
-  assert.match(rename, /VKEY_RETURN\) \{\n\s*Finish\(\/\*save=\*\/true/);
-  assert.match(rename, /VKEY_ESCAPE\) \{\n\s*Finish\(\/\*save=\*\/false/);
+test('the field saves with Return, drops with Escape, and keeps every key', () => {
+assert.match(rename, /const bool save = event\.key_code\(\) == ui::VKEY_RETURN \|\| event\.key_code\(\) == ui::VKEY_TAB;\n\s*if \(!save && event\.key_code\(\) != ui::VKEY_ESCAPE\) return false;\n\s*EndKey\(\) = event\.key_code\(\);\n\s*Finish\(save, \/\*focus_page=\*\/true\);/, 'Return and Tab save, Escape does not');
   assert.match(rename, /event\.key_code\(\) == ui::VKEY_TAB \|\|/, 'Tab moves no focus');
-  assert.match(rename, /class RenameHost : public views::View[\s\S]*bool OnKeyPressed\(const ui::KeyEvent& event\) override \{\n#if BUILDFLAG\(IS_MAC\)\n\s*return true;/, 'a key the field does not use stops at its parent');
-  assert.match(rename, /case ui::VKEY_SPACE:\n\s*field_->InsertChar\(event\);[^\n]*\n\s*return true;/, 'elsewhere Space is typed and stops there');
-  for (const key of ['RETURN', 'HOME', 'LEFT', 'RIGHT', 'UP', 'DOWN', 'APPS'])
-    assert.match(rename, new RegExp(`\\n\\s*case ui::VKEY_${key}:`), 'so do the keys that type nothing');
+const host = rename.slice(rename.indexOf('class RenameHost : public views::View'), rename.indexOf('BEGIN_METADATA(RenameHost)'));
+  // An OnKeyPressed that returns true (as here until 2026-12-27) uses up the letter before it is put into the field: nothing could be typed.
+  assert.match(host, /void OnKeyEvent\(ui::KeyEvent\* event\) override \{\n#if BUILDFLAG\(IS_MAC\)\n\s*if \(event->is_char\(\)\) field_->InsertChar\(\*event\);\n#endif\n\s*event->SetHandled\(\);/, 'a key the field does not use stops at its parent, a letter goes in');
+  assert.doesNotMatch(host, /OnKeyPressed\(const|StopPropagation\(\);/);
   assert.match(rename, /field->GetViewAccessibility\(\)\.SetName\(u"Tab name"\)/);
 });
 
@@ -46,8 +45,37 @@ test('a row that is made again takes the field back, and a lost row saves the te
   assert.match(rename, /for \(RenameRow\* row : Rows\(\)\) \{\n\s*if \(row->RenameTab\(\) == tab && IsUsable\(row\) && Attach\(row\)\) return;/);
 });
 
-test('a click elsewhere saves; the window going to the background does not end the field', () => {
+test('a press anywhere but on the field saves, whatever takes the focus; the window going to the background does not end the field', () => {
   assert.match(rename, /if \(!field->GetWidget\(\)->IsActive\(\) \|\| field->HasFocus\(\)\) return;/);
+  assert.match(rename, /CreateWindowMonitor\([\s\S]*CreateApplicationMonitor\(/);
+  const press = rename.slice(rename.indexOf('void PressedHere('), rename.indexOf('void DropPressWatch()'));
+  assert.match(press, /GetEventHandlerForPoint\(where\);\n\s*if \(host->Contains\(pressed\)\) return;/, 'what the press goes to, not whose bounds it is in');
+  assert.match(press, /if \(click > 1 && row_ && row_->RenameView\(\)->Contains\(pressed\)\) return;/, 'a triple click on the row does not close it');
+  assert.ok(press.indexOf('RowsHeldForClick::Begin') < press.indexOf('Finish(/*save=*/true, /*focus_page=*/true)'), 'the rows are held before the name is saved');
+  assert.match(rename, /IsViewClass<views::WebView>\(focused\)\) && \+\+taken_back_ <= kMostTakenBack/, 'a page that has loaded does not end it');
+});
+
+test('the keyboard goes to the page without bringing its window to the front, and not the rest of the key that ended the rename', () => {
+  const give = rename.slice(rename.indexOf('void GiveKeyboardToPage('), rename.indexOf('ui::KeyboardCode& EndKey()'));
+  assert.match(give, /if \(view->GetWidget\(\)->IsActive\(\)\) \{[\s\S]*page->Focus\(\);\n\s*\} else \{\n\s*view->GetFocusManager\(\)->SetStoredFocusView\(view->GetActiveContentsWebView\(\)\);/);
+  assert.equal((rename.match(/->Focus\(\);/g) || []).length, 1, 'no other way to a page');
+  assert.match(rename, /void OnWidgetActivationChanged\(views::Widget\*, bool active\) override \{[\s\S]{0,200}if \(active\) Blurred\(\);/);
+  assert.match(tabs6, /\+  if \(crescent::EndedRename\(\n\+\s*event\.windows_key_code,[\s\S]{0,300}\+    return content::KeyboardEventProcessingResult::HANDLED;/);
+});
+
+test('a double click zooms the window only when both presses were on its title bar', () => {
+  const patch7 = read('chromium/patches/0007-macos-shell-integration.patch');
+  assert.match(patch7, /hitTest:event\.locationInWindow\] != nil \|\|\n\+\s*\(goesOn &&\n\+\s*\(g_crescent_press_taken \|\| g_crescent_press_window != self\)\);\n\+\s*g_crescent_press_window = self;/);
+  assert.match(patch7, /\+    if \(hitCustomDraggableArea && !crescentTaken\) \{/);
+  assert.doesNotMatch(patch7, /\+.*eventNumber/, 'a press and its release need not have one number');
+  assert.match(tabs6, /StillToGrow\(\n\+\s*tab_strip_view\(\)->GetUnpinnedTabsContainer\(\)\)\);\n\+\s*if \(rows\.Contains\(point\)\) \{\n\+\s*return false;/);
+});
+
+test('the test with real key presses and clicks is kept', () => {
+  const events = read('tools/mac-test-real-events.m'), qa = read('tools/chromium-rename-real-keys-qa.mjs');
+  assert.match(events, /\[NSApp postEvent:\[NSEvent keyEventWithType:/);
+  assert.match(events, /clickCount:\[e\[@"clicks"\] integerValue\]/);
+  for (const group of ['type', 'end', 'rows', 'keys', 'folders', 'windows', 'pointer', 'look', 'commands', 'zoom']) assert.ok(qa.includes(`groups.has('${group}')`), group);
 });
 
 test('a pin row of a folder renames on the second click, not in a split view, not while dragging', () => {
