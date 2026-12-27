@@ -92,7 +92,8 @@ class PageIconFinder {
   const std::optional<gfx::ImageSkia>& image() const { return image_; }
   // The page's icon, or the globe in `ink`.
   ui::ImageModel Model(SkColor ink) const;
-  void Paint(gfx::Canvas* canvas, const gfx::Rect& at, SkColor ink) const;
+  // The page's icon; for one with none, the globe the tab strip shows on a dark or a light row (`on_dark`), or a glyph in `glyph` (a plain button's: the folders' pins).
+  void Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, std::optional<SkColor> glyph = std::nullopt) const;
 
  private:
   void OnImage(const std::string& key, const favicon_base::FaviconImageResult& result);
@@ -208,6 +209,9 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   // The card's look changed: every row paints with it.
   void SetTokens(const ThemeTokens& tokens);
   const ThemeTokens& tokens() const { return tokens_; }
+  // The colours of the text of a folder's pins and of the snoozed ones, which are plain buttons in the sidebar (prism_views.h SpaceLabelColorsOf): in front, and in a window behind others.
+  void SetLabelColors(SkColor front, SkColor behind);
+  SkColor LabelColor() const;
   // The scroll view this list is the contents of: the list builds rows for what it shows.
   void SetScrollView(views::ScrollView* scroll);
 
@@ -251,6 +255,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   int RowHeight() const { return row_height_; }
 
   // views::View:
+  void AddedToWidget() override;
+  void RemovedFromWidget() override;
   gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override;
   void Layout(PassKey) override;
   // views::ViewObserver:
@@ -277,6 +283,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   void FillAXRow(SidebarRowAX& node, size_t index, size_t position);
 
   ThemeTokens tokens_;
+  SkColor label_front_ = SK_ColorBLACK, label_behind_ = SK_ColorBLACK;
+  base::CallbackListSubscription painted_as_active_;
   base::WeakPtr<Profile> profile_;
   SidebarRowListHooks hooks_;
   raw_ptr<views::ScrollView> scroll_ = nullptr;

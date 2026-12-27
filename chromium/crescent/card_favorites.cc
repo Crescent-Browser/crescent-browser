@@ -26,6 +26,7 @@
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/gfx/scoped_canvas.h"
 #include "ui/views/accessibility/view_accessibility.h"
@@ -270,7 +271,7 @@ void CardFavoriteTile::OnPaint(gfx::Canvas* canvas) {
     gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kIcon,
                          alert == tabs::TabAlert::kAudioPlaying || !colors ? look.ink : colors->GetColor(tabs::GetAlertIndicatorColor(alert, data.active, /*is_frame_active=*/true)));
   } else {
-    icon_.Paint(canvas, at, look.ink);
+    icon_.Paint(canvas, at, data.active || data.selected ? color_utils::IsDark(look.fill) : tokens.dark);
   }
   if (data.attention) PaintAttentionDot(canvas, FavoriteTileDot(width(), height(), base::i18n::IsRTL()), AttentionRedFor(tokens.dark), look.fill);
   if (alpha != 255) canvas->Restore();

@@ -38,6 +38,10 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "crescent/theme_mixer.h"
 #include "crescent/themes.h"
+#include "build/build_config.h"
+#include "ui/color/color_id.h"
+#include "ui/color/color_provider.h"
+#include "ui/color/color_provider_key.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/native_theme/native_theme.h"
 #include "ui/native_theme/os_settings_provider.h"
@@ -350,6 +354,25 @@ ThemeTokens SpaceThemeTokens(Profile* profile, const std::string& space_id) {
   profile = profile->GetOriginalProfile();
   auto* themes = ThemeServiceFactory::GetForProfile(profile);
   return ResolveThemeForDisplay(SpaceThemeSettings(profile, space_id), themes ? themes->BrowserUsesDarkColors() : true);
+}
+
+SpaceLabelColors SpaceLabelColorsOf(Profile* profile, const std::string& space_id) {
+  if (!profile) return {};
+  // The key a window has while it shows this Space (ApplyShownLook gives ThemeService the same).
+  const ThemeSettings settings = SpaceThemeSettings(profile->GetOriginalProfile(), space_id);
+  ui::ColorProviderKey key = ui::NativeTheme::GetInstanceForNativeUi()->GetColorProviderKey(nullptr);
+  key.user_color = SkColor(RegisterThemeSeed(settings));
+  key.user_color_source = ui::ColorProviderKey::UserColorSource::kAccent;
+  key.color_mode = SpaceThemeTokens(profile, space_id).dark ? ui::ColorProviderKey::ColorMode::kDark : ui::ColorProviderKey::ColorMode::kLight;
+  key.scheme_variant = ResolveTheme(settings, false).seed_variant == SeedVariant::kNeutral ? ui::ColorProviderKey::SchemeVariant::kNeutral
+                                                                                          : ui::ColorProviderKey::SchemeVariant::kTonalSpot;
+  const ui::ColorProvider* colors = ui::ColorProviderManager::Get().GetColorProviderFor(key);
+  SpaceLabelColors out;
+  if (colors) out = {colors->GetColor(ui::kColorLabelForeground), colors->GetColor(ui::kColorLabelForegroundDisabled)};
+#if !BUILDFLAG(IS_MAC)
+  out.behind = out.front;  // (only macOS draws the buttons of a window behind as disabled)
+#endif
+  return out;
 }
 
 ThemeTokens CurrentThemeTokens(Profile* profile) {

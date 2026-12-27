@@ -15,6 +15,7 @@
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
+#include "chrome/browser/favicon/favicon_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -50,6 +51,8 @@
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/color_utils.h"
+#include "ui/gfx/image/image.h"
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/paint_vector_icon.h"
@@ -61,6 +64,7 @@
 #include "ui/views/style/typography.h"
 #include "ui/views/style/typography_provider.h"
 #include "ui/views/view_utils.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
 namespace crescent {
@@ -247,14 +251,15 @@ ui::ImageModel PageIconFinder::Model(SkColor ink) const {
   return image_ ? ui::ImageModel::FromImageSkia(*image_) : ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, ink, kIconSize);
 }
 
-void PageIconFinder::Paint(gfx::Canvas* canvas, const gfx::Rect& at, SkColor ink) const {
-  if (image_) {
-    canvas->DrawImageInt(*image_, 0, 0, image_->width(), image_->height(), at.x(), at.y(), at.width(), at.height(), /*filter=*/true);
+void PageIconFinder::Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, std::optional<SkColor> glyph) const {
+  if (image_ || !glyph) {
+    const gfx::ImageSkia image = image_ ? *image_ : favicon::GetDefaultFaviconForColorScheme(on_dark).AsImageSkia();
+    canvas->DrawImageInt(image, 0, 0, image.width(), image.height(), at.x(), at.y(), at.width(), at.height(), /*filter=*/true);
     return;
   }
   gfx::ScopedCanvas scoped(canvas);
   canvas->Translate(at.OffsetFromOrigin());
-  gfx::PaintVectorIcon(canvas, vector_icons::kGlobeIcon, at.width(), ink);
+  gfx::PaintVectorIcon(canvas, vector_icons::kGlobeIcon, at.width(), *glyph);
 }
 
 // ---- One row ----
@@ -581,7 +586,8 @@ gfx::Rect SidebarRowView::Highlight() const {
 }
 
 gfx::Rect SidebarRowView::ButtonRect() const {
-  const int end = std::max(0, Highlight().right() - kTail);
+  const bool loose = row().list.empty() && (row().kind == SpaceOutlineRow::Kind::kPin || row().kind == SpaceOutlineRow::Kind::kToday);
+  const int end = std::max(0, Highlight().right() - (loose ? kLooseRowButtonEnd : kFolderRowButtonEnd));
   // (the child's own bounds are in the row's own order: the view mirrors them in a right-to-left window)
   if (end_ == EndButton::kWakeAll) {
     const int w = WakeAllWidth(width());
@@ -717,7 +723,9 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     flags.setColor(SkColor(tokens.tab_selected));
     canvas->DrawRoundRect(gfx::RectF(highlight), radius, flags);
   }
-  const SkColor ink = SkColor(data.active || data.selected ? tokens.tab_selected_text : tokens.tab_text);
+  // (a pin in a folder, or asleep, is a plain button in the sidebar, with a button's text)
+  const bool label = !folder_ && (!shape.loose || data.kind == SpaceOutlineRow::Kind::kSnoozed);
+  const SkColor ink = data.active || data.selected ? SkColor(tokens.tab_selected_text) : label ? list_->LabelColor() : SkColor(tokens.tab_text);
   const bool button = ButtonDrawn();
   int text_end = button ? ButtonRect().x() - 2 : Highlight().right() - kTail;
   if (!button && !data.chip.empty()) PaintSnoozeIndicator(canvas, &text_end);
@@ -781,16 +789,18 @@ void SidebarRowView::PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end,
   const ThemeTokens& tokens = list_->tokens();
   if (!folder_) {
     const gfx::Rect at = GetMirroredRect(gfx::Rect(x, (height() - kIconSize) / 2, kIconSize, kIconSize));
-    if (pane < icons_.size()) {
-      icons_[pane]->Paint(canvas, at, ink);
-    } else {
-      PageIconFinder(base::DoNothing()).Paint(canvas, at, ink);
-    }
+    const bool marked = data.active || data.selected;
+    const bool label = !marked && (!data.list.empty() || data.kind == SpaceOutlineRow::Kind::kSnoozed);
+    const bool on_dark = marked ? color_utils::IsDark(SkColor(tokens.tab_selected)) : tokens.dark;
+    const std::optional<SkColor> glyph = label ? std::optional<SkColor>(SkColor(tokens.icon)) : std::nullopt;
+    if (pane < icons_.size()) icons_[pane]->Paint(canvas, at, on_dark, glyph);
+    else PageIconFinder(base::DoNothing()).Paint(canvas, at, on_dark, glyph);
     if (data.attention && pane == 0)
       PaintAttentionDot(canvas, RowIconDot(at.x(), at.y(), base::i18n::IsRTL()), AttentionRedFor(tokens.dark),
                         data.active || data.selected ? SkColor(tokens.tab_selected) : SkColor(tokens.frame));
   }
-  const gfx::Rect text_at = GetMirroredRect(gfx::Rect(x + kIconSize + kIconGap, 0, std::max(0, end - x - kIconSize - kIconGap), height()));
+  const int gap = folder_ ? kFolderTitleGap : kIconGap;
+  const gfx::Rect text_at = GetMirroredRect(gfx::Rect(x + kIconSize + gap, 0, std::max(0, end - x - kIconSize - gap), height()));
   if (text_at.IsEmpty()) return;
   const gfx::FontList& font = RowFont(folder_);
   if (elided_.size() <= pane) elided_.resize(pane + 1);
@@ -1038,6 +1048,28 @@ SidebarRowList::SidebarRowList(const ThemeTokens& tokens, base::WeakPtr<Profile>
 }
 
 SidebarRowList::~SidebarRowList() = default;
+
+void SidebarRowList::SetLabelColors(SkColor front, SkColor behind) {
+  label_front_ = front;
+  label_behind_ = behind;
+  for (const auto& [index, view] : built_) view->SchedulePaint();
+}
+
+SkColor SidebarRowList::LabelColor() const {
+  return !GetWidget() || GetWidget()->ShouldPaintAsActive() ? label_front_ : label_behind_;
+}
+
+void SidebarRowList::AddedToWidget() {
+  painted_as_active_ = GetWidget()->RegisterPaintAsActiveChangedCallback(base::BindRepeating(
+      [](SidebarRowList* list) {
+        for (const auto& [index, view] : list->built_) view->SchedulePaint();
+      },
+      base::Unretained(this)));
+}
+
+void SidebarRowList::RemovedFromWidget() {
+  painted_as_active_ = {};
+}
 
 void SidebarRowList::SetScrollView(views::ScrollView* scroll) {
   scrolled_ = base::CallbackListSubscription();
@@ -1423,8 +1455,9 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
     const bool wake_all = row.kind == SpaceOutlineRow::Kind::kSnoozeHeader;
     const int button_w = wake_all ? WakeAllWidth(width()) : kButtonSize;
     const int button_h = wake_all ? geometry_.heights[position] : kButtonSize;
+    const int button_end = row.list.empty() && (row.kind == SpaceOutlineRow::Kind::kPin || row.kind == SpaceOutlineRow::Kind::kToday) ? kLooseRowButtonEnd : kFolderRowButtonEnd;
     const int end_inset = row.kind == SpaceOutlineRow::Kind::kPin ? SidebarRowShapeFor(/*folder=*/false, row.depth).end_inset : 0;
-    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, width() - end_inset - kTail - button_w), geometry_.tops[position] + (geometry_.heights[position] - button_h) / 2, button_w, button_h));
+    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, width() - end_inset - button_end - button_w), geometry_.tops[position] + (geometry_.heights[position] - button_h) / 2, button_w, button_h));
     const gfx::RectF button_bounds(at);
     if (node.button_node->last_bounds != button_bounds) {
       node.button_node->last_bounds = button_bounds;

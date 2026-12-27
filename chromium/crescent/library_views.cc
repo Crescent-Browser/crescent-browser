@@ -4038,6 +4038,12 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   items->SetContents(std::move(list));card_layout->SetFlexForView(card->AddChildView(std::move(items)),1);
   card->SetList(items_view,row_list);
   row_list->SetScrollView(items_view);
+  // Now, and whenever the card's look changes.
+  const auto label_colors=base::BindRepeating([](SidebarRowList* list,std::string id,const ThemeTokens&) {
+   const auto colors=SpaceLabelColorsOf(list->profile().get(),id);
+   list->SetLabelColors(colors.front,colors.behind);
+  },base::Unretained(row_list),id);
+  label_colors.Run(tokens);card->OnRestyle(label_colors);
   card->SetRows(std::move(outline),page->folded());
   page->TrackScroll(key,items_view);
   // The footer: its own row under the list, a thin line above it. The drag handle and the Space's Profile are at its start, the theme and "⋯", which opens the Space's menu, at its end.

@@ -11,6 +11,9 @@ namespace crescent {
 inline constexpr int kSidebarListInset = 8;        // the folders' side margin in the list; a loose row's icon starts here too
 inline constexpr int kSidebarIconSize = 16;
 inline constexpr int kSidebarIconGap = 8;          // the icon to the title
+inline constexpr int kFolderTitleGap = 7;          // a folder's icon to its name, which then starts where the titles around it seem to
+inline constexpr int kLooseRowButtonEnd = 4;       // from the end of a tab's own row to its button, and
+inline constexpr int kFolderRowButtonEnd = 6;      // of a pin's row in a folder
 inline constexpr int kFolderIndent = 12;           // one level of folders
 inline constexpr int kFolderPinLead = 12;          // a pin's icon from the start of its row, in a folder
 inline constexpr int kFolderRowsEndInset = 4;      // the first level's rows end this much earlier

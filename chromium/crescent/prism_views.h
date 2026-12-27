@@ -8,6 +8,7 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "crescent/preview_look_policy.h"
+#include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/geometry/point.h"
 class BrowserView;
 class BrowserWindowInterface;
@@ -80,6 +81,13 @@ PreviewOwner NewPreviewOwner();
 ThemeTokens CurrentThemeTokens(Profile* profile);
 // The tokens `space_id` of `profile` paints with, shown or not.
 ThemeTokens SpaceThemeTokens(Profile* profile, const std::string& space_id);
+// The colours a window that shows `space_id` gives a plain button's text (Chromium's own, from the look's seed): in front, and behind other windows, where macOS greys it. The rows of the
+// sidebar's folders are such buttons.
+struct SpaceLabelColors {
+  SkColor front = SK_ColorBLACK;
+  SkColor behind = SK_ColorBLACK;
+};
+SpaceLabelColors SpaceLabelColorsOf(Profile* profile, const std::string& space_id);
 // The theme as painted, adjusted for Reduce Transparency and Increase Contrast.
 ThemeTokens ResolveThemeForDisplay(const ThemeSettings& settings, bool system_dark);
 // Layout hooks for the browser view (windows with page bars; `browser_view` is
