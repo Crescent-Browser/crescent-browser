@@ -80,10 +80,10 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
   assert.doesNotMatch(signature, /outline|SpaceOutlineRow|\.title/, 'the card\'s signature is its header, not its rows');
   const refresh = views.slice(views.indexOf('bool SpacesPage::RefreshCards()'), views.indexOf('void SpacesPage::ReplaceCard('));
   assert.match(refresh, /ReplaceCard\(index,/, 'a changed header makes the card again');
-  assert.match(refresh, /cards_\[index\]\.card->SetRows\(std::move\(outline\),open_\)/, 'the others take their rows through the list');
+  assert.match(refresh, /cards_\[index\]\.card->SetRows\(std::move\(outline\),folded_\)/, 'the others take their rows through the list');
   assert.match(refresh, /CardRows\(now\[index\]\.profile,now\[index\]\.target,now\[index\]\.slot\.space\)/, 'the rows are the pinned ones and the Space\'s Today');
   assert.match(views, /ReadOutlineFacts\(row\)/);
-  assert.match(refresh, /if\(inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);\n   continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
+  assert.match(refresh, /if\(!favorites_moved && inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);\n   continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
   assert.match(views, /void PrefsChanged\(\) \{ Dirty\(DirtyKind::kStructure\); \}/, 'a preference does not count as a change of the tabs');
   assert.match(views, /void Queue\(\) \{ \+\+tabs_epoch_;Dirty\(DirtyKind::kStructure\); \}/, 'a refresh asked for from outside does');
   assert.match(views, /SpacesTabFeed>\(base::BindRepeating\(&SpacesPage::TabsChanged/);

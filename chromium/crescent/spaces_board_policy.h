@@ -2,8 +2,8 @@
 // What a Space's card on the Library's Spaces page does with its rows, as plain rules (no views): which rows show while folders are shut, the short Profile name
 // on the card's chip, and (in the drag and drop part of this header) what a row dropped on a card may do and what it says when it may not.
 //
-// A card lists its Space's pinned section as the sidebar draws it (SpaceOutline): folders and pins in one order, a folder's contents after it and one level deeper. Every folder
-// starts shut; a click opens it in the card (the sidebar's own open and shut state is not touched). Pure; unit-tested in sidebar_policy_smoke.
+// A card lists its Space's pinned section as the sidebar draws it (SpaceOutline): folders and pins in one order, a folder's contents after it and one level deeper, each folder open or shut
+// as in the sidebar. Pure; unit-tested in sidebar_policy_smoke.
 #pragma once
 #include <algorithm>
 #include <cstddef>
@@ -194,12 +194,16 @@ struct BoardDropFacts {
   bool into_itself = false;   // a folder placed in itself or in a folder inside it
   bool too_deep = false;      // the folder, with what is inside it, would nest deeper than folders may
   bool target_unwritable = false;  // the target Profile's Spaces or folders cannot be changed
+  bool to_favorites = false;  // it would land in the Favorites at the top of a card
 };
 
 // Why a row cannot be dropped there: one short line the dragged copy shows (the sidebar's own words where it has them); empty when it can.
 inline std::u16string BoardDropRefusal(const BoardDropFacts& facts) {
   // A pin sleeps through its menu or the Snooze command, which ask for a time; a drop has none to give.
   if (facts.to_snoozed) return u"Can't snooze by dragging";
+  // The grid holds single pages (the words of the sidebar's own drag).
+  if (facts.to_favorites && facts.folder) return u"Folders can't be Favorites";
+  if (facts.to_favorites && facts.split) return u"Split views can't be Favorites";
   if (facts.to_today && facts.folder) return u"A folder can't go to Today";
   // A tab in a group keeps its group where it is (the sidebar's own line takes no tab of a group either).
   if (facts.grouped) return u"A tab in a tab group can't be moved here yet";

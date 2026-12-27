@@ -172,6 +172,16 @@ namespace internal {
 // answers false elsewhere). Chromium's own menus, a pin row's among them, are seen this way.
 bool IsTrackingEvents();
 }  // namespace internal
+
+// The key that adds a row to a selection: ⌘ on macOS, Ctrl elsewhere, as Chromium's own tab rows.
+bool IsSelectionModifierDown(const ui::Event& event) {
+#if BUILDFLAG(IS_MAC)
+  return event.IsCommandDown();
+#else
+  return event.IsControlDown();
+#endif
+}
+
 namespace {
 // Nonzero while Crescent's own code hands the window to another tab (snoozing a pin, moving tabs): that
 // activation is not the person opening a pin, so it never wakes or clears a snooze.
@@ -805,14 +815,6 @@ std::u16string PinLabel(tabs::TabInterface* tab) {
   const auto emoji = PinEmoji(tab->GetContents());
   if (!emoji.empty()) label = emoji + u" " + label;
   return label;
-}
-// The key that adds a row to a selection: ⌘ on macOS, Ctrl elsewhere, as Chromium's own tab rows.
-bool IsSelectionModifierDown(const ui::Event& event) {
-#if BUILDFLAG(IS_MAC)
-  return event.IsCommandDown();
-#else
-  return event.IsControlDown();
-#endif
 }
 // A split view's pages side by side in a folder, with the row's own button
 // (crescent/split_close.h) after them. One item, as the sidebar's other split
@@ -6486,16 +6488,17 @@ std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterfa
   auto* model = window->GetTabStripModel();
   auto* prefs = window->GetProfile()->GetPrefs();
   const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
-  if (!tab || tab->GetBrowserWindowInterface() != window || !tab->IsPinned() || tab->IsSplit() || IsFavorite(tab->GetContents()) ||
-      model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
+  if (!tab || tab->GetBrowserWindowInterface() != window || !tab->IsPinned() || tab->IsSplit() || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
     return u"That tab is not there any more.";
-  const std::string from_space = SpaceForTab(window, tab);
-  if (from_space == to_space || !HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
+  // A Favorite is in no Space's pins, whichever Space it was made in.
+  const bool favorite = IsFavorite(tab->GetContents());
+  if ((!favorite && SpaceForTab(window, tab) == to_space) || !HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
   if (!list.empty() && !IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), spaces, list, to_space))
     return u"That folder is not there any more.";
   const std::string identity = TabArchiveIdentity(tab->GetContents());
   // As Move to Space does it (MoveTabsTo): the pin's Space and folder are set (the person's own change, so that sync records a move, not a close and an open).
   PauseSpaceRefresh(true);
+  if (favorite) ToggleFavorite(window, tab);  // out of the grid, to the head of the pins
   SetTabSpace(tab->GetContents(), to_space);  // leaves its folder
   SetTabFolder(tab->GetContents(), list);
   PauseSpaceRefresh(false);
@@ -6700,12 +6703,25 @@ bool PlaceTodayTab(BrowserWindowInterface* window, tabs::TabInterface* tab, tabs
   return true;
 }
 
+std::u16string MoveTabToFavoritesAt(BrowserWindowInterface* window, tabs::TabInterface* tab, int slot) {
+  if (!window || !CanUseFolders(window)) return u"This Profile's Spaces can't be changed right now.";
+  if (!tab || tab->GetBrowserWindowInterface() != window || window->GetTabStripModel()->GetIndexOfTab(tab) == TabStripModel::kNoTab)
+    return u"That tab is not there any more.";
+  if (tab->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
+  if (tab->IsSplit()) return u"Split views can't be Favorites.";
+  if (!IsFavorite(tab->GetContents())) {
+    ToggleFavorite(window, tab, slot);
+  } else if (PlaceFavorite(window, tab, slot)) {
+    RefreshSpaces(window, /*follow_active=*/false);
+  }
+  return std::u16string();
+}
+
 std::u16string MoveTabToTodayAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, tabs::TabInterface* before, tabs::TabInterface* after) {
   if (!window || !CanUseFolders(window)) return u"This Profile's Spaces can't be changed right now.";
   auto* model = window->GetTabStripModel();
   const auto& spaces = window->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref);
-  if (!tab || tab->GetBrowserWindowInterface() != window || IsFavorite(tab->GetContents()) || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
-    return u"That tab is not there any more.";
+  if (!tab || tab->GetBrowserWindowInterface() != window || model->GetIndexOfTab(tab) == TabStripModel::kNoTab) return u"That tab is not there any more.";
   if (tab->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
   if (!HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
   const std::string from_space = SpaceForTab(window, tab);
@@ -6716,6 +6732,7 @@ std::u16string MoveTabToTodayAt(BrowserWindowInterface* window, tabs::TabInterfa
   const std::string identity = TabArchiveIdentity(tab->GetContents());
   PauseSpaceRefresh(true);
   // As the sidebar's drop on Today does it for a pin (it leaves its folder and the pins), and as Move to Space does for another Space (the tab's own record of its Space).
+  if (IsFavorite(tab->GetContents())) ToggleFavorite(window, tab);
   if (was_pinned) SetTabFolder(tab->GetContents(), "");
   if (cross) SetTabSpace(tab->GetContents(), to_space);
   if (was_pinned) model->SetTabPinned(model->GetIndexOfTab(tab), false);

@@ -21,6 +21,7 @@
 #include "ui/base/cursor/cursor.h"
 #include "ui/base/cursor/mojom/cursor_type.mojom.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/color/color_provider.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -112,7 +113,7 @@ bool CardFavorites::FollowDrag(const gfx::Point& point, int brings, const std::s
     SchedulePaint();
     for (CardFavoriteTile* tile : tiles_) tile->SchedulePaint();
   }
-  return drag_->entered;
+  return changed;
 }
 
 void CardFavorites::EndDrag() {
@@ -307,7 +308,12 @@ void CardFavoriteTile::OnMouseReleased(const ui::MouseEvent& event) {
   pressed_ = false;
   SchedulePaint();
   if (had_press && grid_->hooks().released && grid_->hooks().released.Run(this, event)) return;
-  if (event.IsLeftMouseButton() && HitTestPoint(event.location())) Activate();
+  if (!event.IsLeftMouseButton() || !HitTestPoint(event.location())) return;
+  if ((event.IsShiftDown() || IsSelectionModifierDown(event)) && favorite().tab && grid_->hooks().select) {
+    grid_->hooks().select.Run(SpaceOutlineRow(favorite()), event.IsShiftDown());
+    return;
+  }
+  Activate();
 }
 
 void CardFavoriteTile::OnMouseCaptureLost() {

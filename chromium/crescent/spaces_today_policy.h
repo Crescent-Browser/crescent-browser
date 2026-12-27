@@ -77,13 +77,16 @@ enum class CardMove {
   kTodayToToday,       // a Today tab, within a Space's Today or to another Space's of its Profile
   kToToday,            // a pin to a Today (this Space's, another Space's)
   kTodayToPinned,      // a Today tab to the pinned rows of a Space of its Profile
-  kAcrossProfiles,     // a pin, a folder or a Today tab to another Profile (Today or pinned there)
+  kToFavorites,        // a pin, a Today tab or a Favorite to a place in the grid. The Favorites are the Profile's: the grid of any of its cards is the same one
+  kAcrossProfiles,     // a pin, a folder, a Today tab or a Favorite to another Profile (its Favorites, Today or pins)
 };
-inline CardMove CardMoveFor(bool from_today, bool to_today, bool same_profile, bool same_space) {
+// `favorite`: the dragged page is a Favorite, which is in no Space's pins: taken to any of them it changes place as a pin of another Space does.
+inline CardMove CardMoveFor(bool from_today, bool to_today, bool same_profile, bool same_space, bool favorite = false, bool to_favorites = false) {
   if (!same_profile) return CardMove::kAcrossProfiles;
+  if (to_favorites) return CardMove::kToFavorites;
   if (to_today) return from_today ? CardMove::kTodayToToday : CardMove::kToToday;
   if (from_today) return CardMove::kTodayToPinned;
-  return same_space ? CardMove::kPinnedPlace : CardMove::kPinnedToSpace;
+  return same_space && !favorite ? CardMove::kPinnedPlace : CardMove::kPinnedToSpace;
 }
 
 }  // namespace crescent

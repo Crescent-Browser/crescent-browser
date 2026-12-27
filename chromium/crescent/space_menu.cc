@@ -3,6 +3,8 @@
 #include "crescent/space_menu.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/space_card_footer_policy.h"
+#include "crescent/keyboard_parity.h"
+#include "crescent/sidebar_row_drop.h"
 #include "crescent/space_title_row_policy.h"
 #include "crescent/split_row.h"
 #include "cc/paint/paint_flags.h"
@@ -3940,8 +3942,11 @@ struct RowMoveToProfile {
   base::FilePath source, target;
   bool is_folder = false;
   bool first = false;
+  bool placed = false;      // the pages have a place among the others there (a drop), not just the end of their list
   bool from_today = false;  // the page was a Today tab here (nothing of a pin is kept of it)
   bool to_today = false;    // and it is made in the other Profile's Today, before `today_before` or after `today_after` (tabs of its window)
+  bool to_favorites = false;  // or among its Favorites, from `slot` on
+  int slot = 0;
   base::WeakPtr<tabs::TabInterface> today_before, today_after;
   std::string folder, to_space, list, before, new_root;
   std::vector<SpaceTabSpec> specs;                            // what the other Profile was given
@@ -3964,15 +3969,17 @@ struct RowMoveToProfile {
 };
 
 // A page of the old Profile as a move looks at it: its identity and its state (RowPageState). Nothing for a page that cannot be carried now, or that may not move: the rules of the start
-// (a Favorite, a split view, a Today tab in a tab group) hold at the end too.
+// (a split view, a Today tab in a tab group) hold at the end too.
 std::optional<std::pair<std::string, std::string>> RowPageOf(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   const bool pinned = tab->IsPinned();
   content::WebContents* contents = tab->GetContents();
-  if (IsFavorite(contents) || tab->IsSplit() || (!pinned && tab->GetGroup())) return std::nullopt;
+  if (tab->IsSplit() || (!pinned && tab->GetGroup())) return std::nullopt;
+  const bool favorite = pinned && IsFavorite(contents);
   const auto spec = pinned ? CarriedPin(tab) : CarriedToday(tab);
   if (!spec) return std::nullopt;
-  return std::pair(spec->identity, RowPageState(spec->url, pinned, SpaceForTab(browser, tab), pinned ? TabFolder(contents) : std::string(), base::UTF16ToUTF8(spec->name),
-                                                base::UTF16ToUTF8(spec->emoji), pinned ? SnoozeUntil(contents) : 0));
+  // (a Favorite is the Profile's: which Space it was made in says nothing of it)
+  return std::pair(spec->identity, RowPageState(spec->url, pinned, favorite ? std::string() : SpaceForTab(browser, tab), pinned ? TabFolder(contents) : std::string(), base::UTF16ToUTF8(spec->name),
+                                                base::UTF16ToUTF8(spec->emoji), pinned ? SnoozeUntil(contents) : 0, favorite));
 }
 
 // The row as the old Profile holds it right now, collected afresh (every open copy of a pin in every window, a window opened meanwhile and a tab whose page was replaced included; a Today tab by
@@ -4122,7 +4129,7 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
     // Every page must be a pin of that Space and folder (or a tab of its Today) before anything leaves here.
     std::map<std::string, std::pair<std::string, std::string>> arrived;
     for (auto* page : *to->GetTabStripModel())
-      if (page->IsPinned() != move->to_today) arrived[TabArchiveIdentity(page->GetContents())] = {SpaceForTab(to, page), TabFolder(page->GetContents())};
+      if (page->IsPinned() != move->to_today && IsFavorite(page->GetContents()) == move->to_favorites) arrived[TabArchiveIdentity(page->GetContents())] = {SpaceForTab(to, page), TabFolder(page->GetContents())};
     for (const SpaceTabSpec& spec : move->specs) {
       const auto it = arrived.find(spec.identity);
       if (it == arrived.end() || it->second.first != move->to_space || it->second.second != spec.folder) {
@@ -4166,15 +4173,27 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
     }
   }
   // The place of the row among the other Profile's: the pin beside its new neighbours, the tab among its Today's, or the folder in its list.
-  if (!move->is_folder && move->specs.size() == 1) {
-    tabs::TabInterface* made = nullptr;
-    for (auto* page : *to->GetTabStripModel())
-      if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs.front().identity) made = page;
-    if (made && move->to_today) PlaceTodayTab(to, made, move->today_before.get(), move->today_after.get());
-    else if (made) PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
+  if (!move->is_folder && move->placed) {
+    // One after another: each before the same neighbour, or after the one before it.
+    int slot = move->slot;
+    base::WeakPtr<tabs::TabInterface> after = move->today_after;
+    for (const size_t i : PlacementOrder(move->specs.size(), move->first && !move->to_today && !move->to_favorites)) {
+      tabs::TabInterface* made = nullptr;
+      for (auto* page : *to->GetTabStripModel())
+        if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs[i].identity) made = page;
+      if (!made) continue;
+      if (move->to_favorites) {
+        PlaceFavorite(to, made, slot++);
+      } else if (move->to_today) {
+        PlaceTodayTab(to, made, move->today_before.get(), after.get());
+        after = made->GetWeakPtr();
+      } else {
+        PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
+      }
+    }
   } else if (move->is_folder) {
     PlaceSpaceRow(to, move->to_space, nullptr, move->new_root, move->list, move->list, move->before, move->first);
-  }  // (several tabs arrive in their order at the end of their list)
+  }  // (the tabs of a Move To arrive in their order at the end of their list)
   // A window that has one of the pins in front shows another tab of its Space (or a new one when they were its only tabs) before they go.
   for (auto* browser : ProfileWindows(source)) {
     std::vector<tabs::TabInterface*> leaving;
@@ -4219,6 +4238,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
                                    base::WeakPtr<BrowserWindowInterface> notes, TodayPlace into_today, bool move_to, int64_t snooze_until_ms, base::OnceCallback<void(bool, std::vector<std::string>)> done) {
   if (!from || !to || from->GetProfile() == to->GetProfile()) return u"There is no window of that Profile to move it with.";
   if (is_folder && into_today.today) return u"A folder can't go to Today.";
+  if (is_folder && into_today.favorites) return u"Folders can't be Favorites.";
   Profile* source = from->GetProfile();
   Profile* target = to->GetProfile();
   if (!CanEditSpaces(source) || !CanEditSpaces(target) || !CanUseSpaces(to)) return u"The Spaces of one of the Profiles can't be changed right now.";
@@ -4242,7 +4262,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
     if (tabs.empty()) return u"That tab is not there any more.";
     for (const auto& weak : tabs) {
       tabs::TabInterface* page = weak.get();
-      if (!page || page->GetBrowserWindowInterface() != from || page->IsSplit() || IsFavorite(page->GetContents()) ||
+      if (!page || page->GetBrowserWindowInterface() != from || page->IsSplit() || (move_to && IsFavorite(page->GetContents())) ||
           from->GetTabStripModel()->GetIndexOfTab(page) == TabStripModel::kNoTab)
         return u"That tab is not there any more.";
       // (a pin, or a Today tab: the page is made again in the other Profile, as a pin or in its Today)
@@ -4276,7 +4296,10 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
       // Two selected tabs of one page record (a duplicate that kept its identity) would be one page in the other Profile and both would close here: refused before anything is made.
       if (!carried.insert(spec->identity).second) return u"Two of the tabs are the same page, so nothing was moved. Move them one at a time.";
       spec->pinned = !into_today.today;
-      if (into_today.today) {
+      if (into_today.favorites) {
+        spec->favorite = true;
+        spec->folder.clear();
+      } else if (into_today.today) {
         // In Today it is a tab: no folder (what a pin keeps when it is unpinned in its own Profile: its name and emoji stay with the page, SetPinned).
         spec->folder.clear();
         spec->added_ms = 0;
@@ -4355,6 +4378,9 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   move->target = target->GetPath();
   move->is_folder = is_folder;
   move->to_today = into_today.today;
+  move->to_favorites = into_today.favorites;
+  move->slot = into_today.slot;
+  move->placed = !move_to;
   move->today_before = into_today.before;
   move->today_after = into_today.after;
   move->folder = folder;
@@ -4407,10 +4433,10 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   return std::u16string();
 }
 
-std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
+std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs,
                                      BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
                                      base::WeakPtr<BrowserWindowInterface> notes, TodayPlace into_today) {
-  return StartRowMove(from, is_folder, folder, {std::move(tab)}, to, to_space, list, before, first, std::move(notes), into_today, /*move_to=*/false, 0, {});
+  return StartRowMove(from, is_folder, folder, tabs, to, to_space, list, before, first, std::move(notes), into_today, /*move_to=*/false, 0, {});
 }
 
 std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs, BrowserWindowInterface* to,

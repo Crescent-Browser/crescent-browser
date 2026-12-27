@@ -54,6 +54,8 @@ class SidebarRowView;
 struct SidebarRowListHooks {
   // A pin, a Today tab, an imported pin not made yet or a folder was clicked, or Return was pressed on it; or the divider's "↓ Clear" (Clear Today).
   base::RepeatingCallback<void(const SpaceOutlineRow&)> activate;
+  // A ⌘-click or (`range`) a ⇧-click on the row of an open page.
+  base::RepeatingCallback<void(const SpaceOutlineRow&, bool range)> select;
   // The left button went down on a row: `draggable` (a pending imported pin is not).
   base::RepeatingCallback<void(bool draggable)> pressed;
   // The press is over (capture lost, or a press that was no drag began elsewhere).

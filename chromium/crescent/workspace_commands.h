@@ -24,7 +24,7 @@ namespace base { class Uuid; }
 namespace sessions::tab_restore { struct Tab; }
 namespace tab_groups { class SavedTabGroup; class TabGroupId; }
 namespace gfx { class Point; }
-namespace ui { class SimpleMenuModel; }
+namespace ui { class Event; class SimpleMenuModel; }
 namespace ui::mojom { enum class MenuSourceType; }
 class BrowserView;
 class Profile;
@@ -214,7 +214,9 @@ void CloseTodayRow(tabs::TabInterface* first);
 // Clear on a card's divider: the Space's Today tabs close into the Archive as the sidebar's Clear Today does (kClearTodayCommand), for any Space of `window`'s Profile. The window's own Space runs
 // that command; another Space's tabs are closed the same way, without the blank tab the window keeps for the Space it shows. False when nothing was closed.
 bool ClearSpaceToday(BrowserWindowInterface* window, const std::string& space_id);
-// A Today row or a pin of `window` goes to Space `to_space` of its Profile and lands in Today there: before `before` or after `after` (tabs of that Space in the window that are not pinned; neither
+// A pin, a Today tab or a Favorite of `window` takes the place `slot` among the Profile's Favorites (0 first), as a drop in the sidebar's grid does. What to tell the person when it was not moved.
+std::u16string MoveTabToFavoritesAt(BrowserWindowInterface* window, tabs::TabInterface* tab, int slot);
+// A Today row, a pin or a Favorite of `window` goes to Space `to_space` of its Profile and lands in Today there: before `before` or after `after` (tabs of that Space in the window that are not pinned; neither
 // at the end of a Today with no other row). A pin is unpinned and leaves its folder; the window that had it in front shows another tab of the Space it left. What to tell the person when it was
 // not moved; empty when it was.
 std::u16string MoveTabToTodayAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, tabs::TabInterface* before, tabs::TabInterface* after);
@@ -462,6 +464,8 @@ bool MovePinsToFolder(const std::vector<tabs::TabInterface*>& tabs, std::string_
 std::vector<tabs::TabInterface*> VisibleSidebarTabs(BrowserWindowInterface* browser);
 bool ExtendSelectionInSidebar(BrowserWindowInterface* browser, tabs::TabInterface* target, bool add);
 bool ToggleFolderSelection(BrowserWindowInterface* browser, const std::string& folder);
+// The key that adds a tab to the selection or takes it out (⌘; Control on Windows).
+bool IsSelectionModifierDown(const ui::Event& event);
 // ⇧ / ⌘ / ⇧⌘-click on a pin's row.
 void SelectPinRow(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool range, bool toggle);
 std::vector<std::pair<std::string, std::u16string>> BulkSpaceMoveChoices(const std::vector<tabs::TabInterface*>& tabs);

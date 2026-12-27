@@ -872,6 +872,10 @@ void SidebarRowView::OnMouseReleased(const ui::MouseEvent& event) {
   if (had_press && list_->hooks().released && list_->hooks().released.Run(this, event)) return;
   if (!event.IsLeftMouseButton() || !HitTestPoint(event.location())) return;
   if (row().kind == SpaceOutlineRow::Kind::kDivider && !ClearRect().Contains(event.location())) return;
+  if ((event.IsShiftDown() || IsSelectionModifierDown(event)) && (row().kind == SpaceOutlineRow::Kind::kPin || row().kind == SpaceOutlineRow::Kind::kToday) && row().tab && list_->hooks().select) {
+    list_->hooks().select.Run(SpaceOutlineRow(row()), event.IsShiftDown());
+    return;
+  }
   Activate();
 }
 

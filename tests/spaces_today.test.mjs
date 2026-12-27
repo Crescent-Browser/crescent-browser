@@ -31,14 +31,14 @@ test('a card\'s rows are the pinned rows, then the divider and the Space\'s Toda
   assert.match(today, /last_split == split\) continue;/, 'a split view is one row');
   assert.match(today, /row\.id = "h" \+ base::NumberToString\(tab->GetHandle\(\)\.raw_value\(\)\)/, 'a row is named by its tab\'s handle');
   assert.match(today, /out\.front\(\)\.today_count = rows;/, 'the divider knows whether there is anything to clear');
-  assert.match(commands, /enum class Kind \{ kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed \}/);
-  assert.match(read('sidebar_outline_model.h'), /enum class OutlineKind \{ kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed \}/);
+  assert.match(commands, /enum class Kind \{ kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed, kNewTab, kFavorite \}/);
+  assert.match(read('sidebar_outline_model.h'), /enum class OutlineKind \{ kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed, kNewTab \}/);
 });
 
 test('the divider is the sidebar\'s: a line, "↓ Clear" at its end while the pointer is on it, only with Today tabs; Clear archives as the sidebar\'s Clear Today does', () => {
   assert.match(rowList, /constexpr char16_t kClearLabel\[\] = u"\\u2193 Clear";/);
   assert.match(rowList, /row\(\)\.today_count > 0 && \(hot_ \|\| HasFocus\(\)\)/, 'shown while the pointer or the keyboard is on the line, and only with something to clear');
-  assert.match(rowList, /const int end = clear \? std::max\(kLead, width\(\) - kTail - label\.width\(\) - kClearPad\) : width\(\) - kLead;/, 'the line stops short of the button');
+  assert.match(rowList, /const int end = clear \? std::max\(0, width\(\) - kTail - label\.width\(\) - kClearPad\) : width\(\);/, 'the line stops short of the button');
   assert.match(rowList, /return ClearShown\(\) && ClearRect\(\)\.Contains\(event\.location\(\)\);/, 'only the button takes the press: the divider is no row to lift');
   assert.match(rowList, /row\(\)\.kind != SpaceOutlineRow::Kind::kPending && row\(\)\.kind != SpaceOutlineRow::Kind::kDivider/, 'the divider is not draggable');
   assert.match(rowList, /copy\.kind == SpaceOutlineRow::Kind::kDivider && copy\.today_count == 0\) return;/, 'nothing in Today: nothing to clear');
@@ -75,17 +75,17 @@ test('the card scrolls pinned rows and Today together: one list, rows of their o
 
 test('a drag over a card: the pinned rows by the sidebar\'s rule, the divider\'s halves, Today by the sidebar\'s slot and line over the rows that stay, sorted by where they show', () => {
   const target = views.slice(views.indexOf('SpacesPage::BoardTarget SpacesPage::ResolveRowTarget('), views.indexOf('void SpacesPage::ShowRowTarget()'));
-  assert.match(target, /CardZoneAt\(snoozed,divider,point\.y\(\)\)/);
+  assert.match(target, /CardZoneAt\(snoozed,divider,at_row\.y\(\)\)/);
   assert.match(target, /zone==CardZone::kPinned/);
-  assert.match(target, /drop=ResolveRowDrop\(rows,point,area\)/, 'the pinned rows: the sidebar\'s own rule');
-  assert.match(target, /const TodaySlot at=TodaySlotAt\(today_rects,point\.y\(\)\)/, 'Today: the slot among the rows that stay');
-  assert.match(target, /TodayInsertionLine\(at\.sorted,at\.slot,\*divider\)/, 'and its line');
-  assert.match(target, /listed\.id==dragged\.id\) \{own_place=today_rects\.size\(\);continue;\}/, 'the dragged row is not one of the rows it is placed among');
+  assert.match(target, /drop=ResolveRowDrop\(rows,at_row,area\)/, 'the pinned rows: the sidebar\'s own rule');
+  assert.match(target, /const TodaySlot at=TodaySlotAt\(today_rects,at_row\.y\(\)\)/, 'Today: the slot among the rows that stay');
+  assert.match(target, /TodayInsertionLine\(at\.sorted,at\.slot,new_tab\.value_or\(\*divider\)\)/, 'and its line');
+  assert.match(target, /if\(is_dragged\(listed\)\) \{if\(dragged_rows\.size\(\)==1\) own_place=today_rects\.size\(\);continue;\}/, 'the dragged row is not one of the rows it is placed among');
   assert.match(target, /TodaySlotIsOwnPlace\(at\.slot,\*own_place\)/, 'put back where it is: nothing');
   assert.match(target, /out\.today_before=today_tabs\[\*neighbours\.before\]/);
   assert.match(target, /facts\.to_today=out\.today;/);
-  assert.match(target, /facts\.grouped=facts\.from_today && dragged\.tab && dragged\.tab->GetGroup\(\)\.has_value\(\)/);
-  assert.match(target, /if\(facts\.folder && !out\.today\)/, 'a folder is refused Today (BoardDropRefusal), not measured for it');
+  assert.match(target, /facts\.grouped=facts\.from_today && each\.tab && each\.tab->GetGroup\(\)\.has_value\(\)/);
+  assert.match(target, /if\(facts\.folder && !out\.today && !out\.favorites\)/, 'a folder is refused Today (BoardDropRefusal), not measured for it');
   // The policy header builds on the sidebar's own helpers, which sort rows by where they show.
   assert.match(policy, /RowOrderByTop\(rows\)/);
   assert.match(policy, /InsertionSlotAt\(out\.sorted, y\)/);
@@ -96,13 +96,13 @@ test('a drag over a card: the pinned rows by the sidebar\'s rule, the divider\'s
 });
 
 test('the moves: within a Profile Today and the pins are the sidebar\'s own operations; across Profiles the page is made again and the old one goes only when it arrived', () => {
-  const done = views.slice(views.indexOf('const bool from_today=move.row.kind'), views.indexOf('if(self && !move.open_key.empty()'));
-  assert.match(done, /CardMoveFor\(from_today,move\.to_today,\/\*same_profile=\*\/true,move\.from_space==move\.to_space\)/);
-  assert.match(done, /MoveTabToTodayAt\(move\.from_window\.get\(\),move\.row\.tab\.get\(\),move\.to_space,move\.today_before\.get\(\),move\.today_after\.get\(\)\)/);
-  assert.match(done, /PinTodayTabAt\(move\.from_window\.get\(\),move\.row\.tab\.get\(\),move\.to_space,move\.list,move\.before,move\.first\)/);
+  const done = views.slice(views.indexOf('void SpacesPage::FinishRow('), views.indexOf('std::string SpaceCardSignature('));
+  assert.match(done, /CardMoveFor\(!tab->IsPinned\(\),move\.to_today,\/\*same_profile=\*\/true,SpaceForTab\(move\.from_window\.get\(\),tab\)==move\.to_space,favorite,move\.to_favorites\)/);
+  assert.match(done, /MoveTabToTodayAt\(move\.from_window\.get\(\),tab,move\.to_space,move\.today_before\.get\(\),after\.get\(\)\)/);
+  assert.match(done, /PinTodayTabAt\(move\.from_window\.get\(\),tab,move\.to_space,move\.list,move\.before,move\.first\)/);
   assert.match(done, /PlaceSpaceRow\(/);
   assert.match(done, /MovePinToSpaceAt\(/);
-  assert.match(done, /MoveRowToOtherProfile\(.*shown,into_today\)/, 'another Profile: the row move that already existed, told where in Today');
+  assert.match(done, /MoveRowToOtherProfile\(.*shown,into\)/, 'another Profile: the row move that already existed, told where in Today');
   const toToday = folders.slice(folders.indexOf('std::u16string MoveTabToTodayAt('), folders.indexOf('std::u16string PinTodayTabAt('));
   assert.match(toToday, /if \(was_pinned\) SetTabFolder\(tab->GetContents\(\), ""\);/, 'a pin leaves its folder and the pins, as the sidebar\'s drop on Today does it');
   assert.match(toToday, /if \(cross\) SetTabSpace\(tab->GetContents\(\), to_space\);/, 'another Space: the tab\'s own record, as Move to Space sets it');
@@ -125,8 +125,8 @@ test('the moves: within a Profile Today and the pins are the sidebar\'s own oper
   assert.match(across, /A folder can't go to Today/);
   assert.doesNotMatch(across, /CLOSE_CREATE_HISTORICAL_TAB|CloseTabsIntoArchive/, 'a moved page is not archived as if closed');
   const after = menu.slice(menu.indexOf('void AfterRowSessionWrittenNow('), menu.indexOf('static std::u16string StartRowMove('));
-  assert.match(after, /page->IsPinned\(\) != move->to_today\) arrived\[/, 'a Today page must have arrived as a tab of its Today before anything leaves');
-  assert.match(after, /PlaceTodayTab\(to, made, move->today_before\.get\(\), move->today_after\.get\(\)\)/);
+  assert.match(after, /page->IsPinned\(\) != move->to_today && .*\) arrived\[/, 'a Today page must have arrived as a tab of its Today before anything leaves');
+  assert.match(after, /PlaceTodayTab\(to, made, move->today_before\.get\(\), after\.get\(\)\)/);
   assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'), 'nothing leaves before everything arrived');
   assert.match(after, /else if \(!move->from_today\) \{\n    ForgetRetainedPin\(source, move->old_identities\.front\(\), removals::Why::kPersonDeleted\);/, 'a Today tab had no pin to forget');
   assert.match(menu, /auto copies = PinCopies\(target, identities\);\n  for \(auto& today : TodayCopies\(target, identities\)\) copies\.push_back\(std::move\(today\)\);\n  CloseTabs\(copies, removals::Why::kMoveTakenBack\);/, 'a take-back closes what it made, a tab or a pin, whichever it is by then');

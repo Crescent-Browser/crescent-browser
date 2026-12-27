@@ -30,6 +30,8 @@ class CardFavoriteTile;
 // What a card asks of the page for its tiles, as SidebarRowListHooks for its rows.
 struct CardFavoritesHooks {
   base::RepeatingCallback<void(const SpaceOutlineRow&)> activate;
+  // A ⌘-click or (`range`) a ⇧-click.
+  base::RepeatingCallback<void(const SpaceOutlineRow&, bool range)> select;
   base::RepeatingClosure pressed;
   base::RepeatingClosure press_ended;
   base::RepeatingCallback<bool(views::View* tile, const SpaceOutlineRow&, const gfx::Point& press, const ui::MouseEvent&)> dragged;
@@ -53,9 +55,11 @@ class CardFavorites : public views::View {
   const CardFavoritesHooks& hooks() const { return hooks_; }
 
   // A drag over the area. `brings`: how many tiles it would add to or move in the grid; `dragged`: the identities among them that are Favorites here already (their tiles leave the grid while
-  // the area has the drag, and the slot opens for them). True while the pointer (`point`, screen) is in the area.
+  // the area has the drag, and the slot opens for them). True when what the area shows changed (the card is then laid out again); DropSlot says whether the pointer (`point`, screen) is in it.
   bool FollowDrag(const gfx::Point& point, int brings, const std::set<std::string>& dragged);
   void EndDrag();
+  // Whether a drag has been over the area since it began.
+  bool following() const { return drag_.has_value(); }
   // Whether this Favorite's tile is out of the grid while the area has the drag.
   bool Dragged(const SpaceOutlineRow& favorite) const;
   // Where the drop would go among the Favorites that are not dragged (0 first), and its tile on screen; nullopt while the area does not have the drag.

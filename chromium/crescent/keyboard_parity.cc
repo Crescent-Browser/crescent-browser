@@ -312,6 +312,26 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command) {
   }
 }
 
+bool PlaceFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot) {
+  TabStripModel* model = browser->GetTabStripModel();
+  const int from = model->GetIndexOfTab(tab);
+  if (from == TabStripModel::kNoTab) return false;
+  // The other Favorites, in their order: they are first, so the tab's place among them is its slot.
+  std::vector<tabs::TabInterface*> others;
+  for (tabs::TabInterface* other : *model)
+    if (other != tab && other->IsPinned() && IsFavorite(other->GetContents())) others.push_back(other);
+  const int count = static_cast<int>(others.size());
+  const int target = slot && *slot >= 0 ? std::min(count, *slot) : count;
+  const auto put = [model](tabs::TabInterface* moved, int to) {
+    if (const int at = model->GetIndexOfTab(moved); at != to) model->MoveWebContentsAt(at, to, /*select_after_move=*/false);
+  };
+  put(tab, target);
+  // (they are first already, but for a strip an older build left otherwise)
+  for (int i = 0; i < count; ++i) put(others[i], i < target ? i : i + 1);
+  put(tab, target);
+  return from != target;
+}
+
 bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot) {
   if (!browser || !tab || tab->IsSplit()) return false;
   TabStripModel* model = browser->GetTabStripModel();
@@ -324,19 +344,9 @@ bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, st
   if (favorite) SetTabFolder(contents, "");
   SetFavorite(contents, favorite);
   // Favorites stay first among pinned tabs, in their existing order; a new
-  // Favorite joins the end of the grid, a removed one heads the pinned rows.
-  int target = 0;
-  for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
-    auto* contents_at = model->GetWebContentsAt(i);
-    if (contents_at == contents || !IsFavorite(contents_at)) continue;
-    if (i != target) model->MoveWebContentsAt(i, target, /*select_after_move=*/false);
-    ++target;
-  }
-  const int from = model->GetIndexOfWebContents(contents);
-  // A new Favorite dropped into the grid takes the place that was opened for it: the others are first, in order, so its place among them is its slot.
-  if (favorite && slot && *slot >= 0) target = std::min(target, *slot);
-  if (from != TabStripModel::kNoTab && from != target)
-    model->MoveWebContentsAt(from, target, /*select_after_move=*/false);
+  // Favorite joins the end of the grid (or takes the slot opened for it), a
+  // removed one heads the pinned rows.
+  PlaceFavorite(browser, tab, favorite ? slot : std::nullopt);
   // Let the sidebar re-lay out (Favorites show in every Space).
   RefreshSpaces(browser, /*follow_active=*/false);
   contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
