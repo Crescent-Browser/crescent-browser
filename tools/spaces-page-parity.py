@@ -78,7 +78,8 @@ def picture(name):
     # button at the window's corner says how it is in the picture.)
     path = '%s/%s.png' % (out, name)
     for _ in range(12):
-        if not o.behind: call('bring_to_front', pid=pid, window_id=wid)
+        if o.behind: subprocess.run(['open', '-a', 'Finder'])  # (a menu that was used has brought it forward)
+        else: call('bring_to_front', pid=pid, window_id=wid)
         time.sleep(.6)
         call('get_window_state', pid=pid, window_id=wid, include_accessibility_tree=False, screenshot_out_file=path); im = Image.open(path).convert('RGB')
         k = im.size[0] / next(w['bounds']['width'] for w in call('list_windows', pid=pid)['windows'] if w['window_id'] == wid)
@@ -95,7 +96,7 @@ box = lambda f: (f['x'], f['y'], f['w'], f['h'])
 
 # What each element is called in the sidebar and on the card, by one name for both. (A tab's name goes on with its state: "Radio - Audio playing", "Soups, due".)
 def named(all, card):
-    got = {}
+    got, buttons = {}, []
     for role, name, f in all:
         if not f: continue
         m = re.match(r'(?:Open Favorite|Open pin|Open tab|Open snoozed tab|Collapse folder|Expand folder): (.*)$', name)
@@ -104,7 +105,11 @@ def named(all, card):
         elif name in ('New Tab', 'Space options: Home'): key = name
         elif name == ('Archive This Tab' if card else 'Close'): key = 'its button'
         else: key = name.split(' - ')[0] if role == 'AXRadioButton' and not card else None
-        if key: got.setdefault(key, box(f))
+        if key == 'its button' and card: buttons.append(box(f))
+        elif key: got.setdefault(key, box(f))
+    # (every row of the card has its button, drawn or not)
+    front = got.get(o.front)
+    if front and buttons: got['its button'] = min(buttons, key=lambda b: abs(b[1] - front[1]))
     return got
 
 INSIDE = (TITLES['bread'], 'Soups', 'Tart', CAKES, 'Recipes', 'Trips', 'Snoozed', TITLES['stews'], 'Later')
@@ -116,7 +121,7 @@ try:
     wid = until(lambda: next((w['window_id'] for w in call('list_windows', pid=pid).get('windows', []) if w['bounds']['width'] > 500), None), 'its window opened')
     call('set_window_frame', pid=pid, window_id=wid, x=8, y=32, width=1300, height=1040)
     title = lambda site: TITLES.get(site, site.capitalize())
-    rows = ['News', 'Garden', 'Recipes', 'Bread', 'Soups', CAKES, 'Tart', 'Trips', 'Library', 'Snoozed', 'Stews', 'Later', 'New Tab', 'Shop', 'Museum', 'Radio', 'Chat']
+    rows = ['News', 'Garden', 'Recipes', 'Bread', 'Soups', CAKES, 'Tart', 'Trips', 'Library', 'Snoozed', 'Stews', 'Later', 'New Tab', 'Shop', 'Museum', 'Radio', 'Chat'][:-1 if o.favorites > 8 else None]  # (with more Favorites the last one is under the card's footer)
     want = {title(r.lower()) if r.lower() in TITLES else r for r in rows} | {title(f) for f in FAVORITES} | {'Space options: Home', 'its button'}
     # A split view: the page in front and a new one, and another page is in front again.
     until(lambda: want - {'its button'} <= set(named(elements(), False)), lambda: 'the sidebar shows the Space, but for %s; it has %s' % (sorted(want - {'its button'} - set(named(elements(), False))), sorted(set(named(elements(), False)))))
@@ -146,7 +151,7 @@ try:
         else: same = abs(a[1] - b[1]) <= 1 and abs(a[3] - b[3]) <= 1 and (k in INSIDE or (abs(a[0] - b[0]) <= 1 and abs(a[2] - b[2]) <= 1))
         check('%s has the same place and size' % k, same, '' if same else 'sidebar %s, card %s' % (a, b))
     # The pixels: from the grid's top (or the empty card's) to the last row, the column's whole width and what a folder's row goes further.
-    top = min([side[title(f)][1] for f in FAVORITES] or [-(116 + 44)]); bottom = side[TITLES['chat']][1] + side[TITLES['chat']][3]; width = int(side['Shop'][2]) + 4
+    top = min([side[title(f)][1] for f in FAVORITES] or [-(116 + 44)]); bottom = max(side[k][1] + side[k][3] for k in want); width = int(side['Shop'][2]) + 4
     scale = side_picture.size[0] / window['width']
     def column(im, zero):
         x, y = zero[0] - window['x'], zero[1] - window['y']
