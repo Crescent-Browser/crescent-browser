@@ -15,9 +15,13 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/font_list.h"
+#include "ui/gfx/text_utils.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/style/typography.h"
+#include "ui/views/style/typography_provider.h"
 #include "ui/views/border.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/label.h"
@@ -25,6 +29,14 @@
 namespace crescent {
 namespace {
 constexpr int kHintTextInset = 16;
+constexpr int kHintTitleInset = 28;
+constexpr int kHintNarrowInset = 7;
+// The hint's title and text; `narrow`: in a column where they would be cut.
+gfx::FontList HintFont(bool title, bool narrow) {
+  const gfx::FontList base = views::TypographyProvider::Get().GetFont(views::style::CONTEXT_LABEL, views::style::STYLE_PRIMARY);
+  if (title) return base.DeriveWithSizeDelta(narrow ? 0 : 1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD);
+  return narrow ? base.DeriveWithSizeDelta(-1) : base;
+}
 constexpr float kSlotRadius = 10;
 constexpr int kTileIcon = 16;
 constexpr SkScalar kDashes[] = {5, 4};
@@ -97,7 +109,7 @@ FavoritesHintCard::FavoritesHintCard(base::RepeatingClosure close) {
   GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
   GetViewAccessibility().SetName(u"Drag to add Favorites");
   title_ = AddChildView(std::make_unique<views::Label>(u"Drag to add Favorites"));
-  title_->SetFontList(title_->font_list().DeriveWithSizeDelta(1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+  title_->SetFontList(HintFont(/*title=*/true, narrow_));
   subtitle_ = AddChildView(std::make_unique<views::Label>(u"Favorites keep your most used sites and apps close"));
   subtitle_->SetMultiLine(true);
   subtitle_->SetMaxLines(2);
@@ -133,13 +145,25 @@ void FavoritesHintCard::UpdateInk() {
   SchedulePaint();
 }
 
+void FavoritesHintCard::OnBoundsChanged(const gfx::Rect&) {
+  // (a line breaks at a word: two lines hold a little less than twice their width)
+  const int width = Card().width();
+  const bool narrow = gfx::GetStringWidth(title_->GetText(), HintFont(true, false)) > width - 2 * kHintTitleInset ||
+                      gfx::GetStringWidth(subtitle_->GetText(), HintFont(false, false)) > 2 * (width - 2 * kHintTextInset) * 9 / 10;
+  if (narrow == narrow_) return;
+  narrow_ = narrow;
+  title_->SetFontList(HintFont(true, narrow_));
+  subtitle_->SetFontList(HintFont(false, narrow_));
+}
+
 void FavoritesHintCard::Layout(PassKey) {
   const gfx::Rect card = Card();
   if (close_) close_->SetBounds(card.right() - 26, card.y() + 4, 22, 22);
   // The text keeps clear of the dashed border: 16 at the sides, at least 12 below the second line.
-  title_->SetBounds(card.x() + 28, card.y() + 38, card.width() - 56, 20);
-  const int text_width = std::max(0, card.width() - 2 * kHintTextInset);
-  subtitle_->SetBounds(card.x() + kHintTextInset, card.y() + 60, text_width,
+  const int title_inset = narrow_ ? kHintNarrowInset : kHintTitleInset, text_inset = narrow_ ? kHintNarrowInset : kHintTextInset;
+  title_->SetBounds(card.x() + title_inset, card.y() + 38, std::max(0, card.width() - 2 * title_inset), 20);
+  const int text_width = std::max(0, card.width() - 2 * text_inset);
+  subtitle_->SetBounds(card.x() + text_inset, card.y() + 60, text_width,
                        std::min(subtitle_->GetHeightForWidth(text_width), card.height() - 60 - 12));
 }
 

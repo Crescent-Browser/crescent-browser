@@ -126,7 +126,7 @@ test('the moves: within a Profile Today and the pins are the sidebar\'s own oper
   assert.match(across, /A tab in a tab group can't be moved here yet/);
   assert.match(across, /A folder can't go to Today/);
   assert.doesNotMatch(across, /CLOSE_CREATE_HISTORICAL_TAB|CloseTabsIntoArchive/, 'a moved page is not archived as if closed');
-  const after = menu.slice(menu.indexOf('void AfterRowSessionWrittenNow('), menu.indexOf('static std::u16string StartRowMove('));
+  const after = menu.slice(menu.indexOf('void PlaceRowCopies('), menu.indexOf('static std::u16string StartRowMove('));
   assert.match(after, /page->IsPinned\(\) != move->to_today && .*\) arrived\[/, 'a Today page must have arrived as a tab of its Today before anything leaves');
   assert.match(after, /PlaceTodayTab\(to, made, move->today_before\.get\(\), after\.get\(\)\)/);
   assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'), 'nothing leaves before everything arrived');

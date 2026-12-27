@@ -53,6 +53,7 @@ class FavoritesHintCard : public views::View {
 
   // views::View:
   void OnThemeChanged() override;
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
   void Layout(PassKey) override;
   void OnPaint(gfx::Canvas* canvas) override;
 
@@ -61,6 +62,7 @@ class FavoritesHintCard : public views::View {
   SkColor Ink() const;
   void UpdateInk();
   std::optional<SkColor> ink_;
+  bool narrow_ = false;  // the words do not fit at their full size: smaller, and nearer the border
   int end_padding_ = 0;
   raw_ptr<views::Label> title_ = nullptr;
   raw_ptr<views::Label> subtitle_ = nullptr;
