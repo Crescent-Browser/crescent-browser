@@ -45,6 +45,7 @@ struct Row {
   std::string id;
   std::string url;
   std::string title;  // as the device has it; "" when it has none (the row then shows the page's site)
+  std::string vault_url;  // the address as the vault has it: what a request to archive the tab names (SPEC 6.14)
   bool operator==(const Row&) const = default;
 };
 
@@ -272,7 +273,7 @@ inline Sections Build(const std::vector<crescent::sync::OtherSpaceTabs>& other, 
     std::vector<Row> rows;
     for (const crescent::sync::OtherTab& tab : device.tabs) {
       std::string url = CanonicalUrl(tab.url);
-      if (!url.empty() && IsOpenable(url)) rows.push_back({tab.id, std::move(url), tab.title});
+      if (!url.empty() && IsOpenable(url)) rows.push_back({tab.id, std::move(url), tab.title, tab.url});
     }
     return rows;
   };

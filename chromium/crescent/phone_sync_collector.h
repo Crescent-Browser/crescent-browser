@@ -111,6 +111,8 @@ void RefreshWindowlessProfiles(base::OnceClosure done);
 // this computer's open tabs is sent or taken away from the Hub on the strength of it (phone_sync_collect.h: OwnTabsWithoutCoverage). UI thread only.
 bool BrowserIsQuitting();
 bool AnyProfileRestoring();
+// Whether a Profile's saved tabs are still to come back by themselves after a crash: a window it has meanwhile does not show its open tabs.
+bool SavedTabsStillToCome(Profile* profile);
 
 }  // namespace crescent::phone_sync
 
