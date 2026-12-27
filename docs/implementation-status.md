@@ -5752,7 +5752,9 @@ A user's report of v0.1.3 (macOS 26.5.2): `EXC_BAD_ACCESS` at 0x350 on the main 
 
 **Checked:** `tests/crash_guards.test.mjs` (source guards). The hunk is made from the pinned upstream file.
 
-**Not checked:** a Chromium build (no checkout on the computer this was written on), and the crash was not reproduced. To try in a build: press the shield, click in the page so that the bubble closes, then change System Settings > Appearance between Light and Dark, also with the browser in the background. Without the change this may crash (it follows from the code and has not been tried); with it the browser should stay and take the new look. Then press the shield again: its bubble opens as before.
+**Built and reproduced on Windows (2026-12-28, `windows/sync`):** `BrowserKeysTest.AThemeChangeAfterABubbleHasClosed` closes a bubble, keeps its delegate and changes the theme. Without the check in patch 0006 the browser ends with an access violation; with it the test passes. It uses a bubble of its own, not the shield's.
+
+**Not checked:** a build on macOS, and the shield's bubble by hand. To try in a build: press the shield, click in the page so that the bubble closes, then change System Settings > Appearance between Light and Dark, also with the browser in the background. Without the change this may crash (it follows from the code and has not been tried); with it the browser should stay and take the new look. Then press the shield again: its bubble opens as before.
 
 
 ## Two crashes of v0.1.5: a tutorial tip without its key, and a ping answered twice (2026-12-26, branch `fix/tutorial-ping-copy-crashes`)
