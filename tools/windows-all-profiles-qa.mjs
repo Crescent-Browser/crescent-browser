@@ -5,7 +5,8 @@
 // The data folders are under a folder with spaces and letters outside ASCII (CRESCENT_QA_PLAIN_PATH=1: a plain one, to tell a fault of the path from another).
 // A build that is not official: the switches this drives are compiled into no other. Each data folder is first started empty, so that the browser marks it as a test run's (sync_qa_folder.h): only then does
 // its Hub listen on 127.0.0.1 alone, and Windows Firewall has nothing to ask. The browsers are headless (CRESCENT_QA_HEADED=1 shows their windows). TEMP is where the run's folder is made.
-// Usage: node tools/windows-all-profiles-qa.mjs <chrome.exe> [case,case]     CRESCENT_QA_KEEP=1 is not needed: the run's folder is always left.
+// A headless browser does not end with its last window, so that one check is made only with the windows shown (CRESCENT_QA_CLOSE=pages: the joined computer's window is closed through its pages).
+// Usage: node tools/windows-all-profiles-qa.mjs <chrome.exe> [case,case]     The run's folder is left, to look at.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
@@ -131,7 +132,14 @@ const notQuit = [];
 async function ended(c, how, ms = 30000) {
   c.mayEnd = true;
   const gone = await Promise.race([c.exited.then(() => true), pause(ms).then(() => false)]);
-  if (!gone) notQuit.push(`${c.name}: still running ${ms / 1000} s after ${how}`);
+  if (!gone) {
+    notQuit.push(`${c.name}: still running ${ms / 1000} s after ${how}`);
+    // What is still there, and whether it ends later.
+    const left = await c.cdp.send('Target.getTargets', {filter: [{}]}).then(r => r.targetInfos.map(t => `${t.type} ${t.url.slice(0, 80)}`), error => [String(error)]);
+    say(`     ${c.name} still has: ${left.join('; ') || 'no target'}`);
+    const since = Date.now(), later = await Promise.race([c.exited.then(() => true), pause(150000).then(() => false)]);
+    say(`     ${c.name} ${later ? `ended by itself ${Math.round((ms + Date.now() - since) / 1000)} s after ${how}` : `is still running ${(ms + 150000) / 1000} s after ${how}`}`);
+  }
   c.cdp?.close();
   if (gone) {
     const left = await leftOver(c.data);
@@ -207,7 +215,8 @@ async function closeWindows(c, folder) {
 async function closeLast(c, folder, how) {
   assert.ok((await windowsOf(c)).includes(folder), `${c.name} has no window of ${folder}`);
   c.mayEnd = true;
-  if (c.role === 'joined') await ask(c, [{op: 'close-windows', profile: folder}]);
+  // (CRESCENT_QA_CLOSE=pages closes the joined computer's window through its pages too, not through its sync's test switch)
+  if (c.role === 'joined' && process.env.CRESCENT_QA_CLOSE !== 'pages') await ask(c, [{op: 'close-windows', profile: folder}]);
   else {
     const context = c.contexts.get(folder);
     for (let i = 0; i < 20 && running(c); i++) {
@@ -659,19 +668,10 @@ async function oneAccount() {
 }
 // What a page's address is nowhere in B's saved pins.
 const notHere = async url => { for (const folderName of b.all) if (JSON.stringify((await prefsOf(b, folderName)).kept_pins ?? []).includes(url)) return false; return true; };
-// The browser's own pin command, on Ctrl+Shift+F11 (chromium-all-profiles-cloud-qa.mjs), pressed on a page of one Profile of `c`. The page is one of the fixture's own.
-const PIN = {command: 35013, key: 'F11', code: 122};
-async function pinByKey(c, folderName, url) {
-  const target = (await pages(c)).find(t => t.browserContextId === c.contexts.get(folderName));
-  const {sessionId} = await c.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
-  await c.cdp.send('Page.navigate', {url}, sessionId);
-  await pause(2000);
-  await c.cdp.send('Target.activateTarget', {targetId: target.targetId});  // (Windows gives a command key only to the window that is active)
-  await pause(300);
-  for (const type of ['rawKeyDown', 'keyUp']) await c.cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode: PIN.code, nativeVirtualKeyCode: PIN.code, key: PIN.key, code: PIN.key}, sessionId).catch(() => {});
-  await until(async () => JSON.stringify((await prefsOf(c, folderName)).kept_pins ?? []).includes(url), `${c.name} did not pin the page in ${folderName}`, 30000);
-  await c.cdp.send('Target.detachFromTarget', {sessionId}).catch(() => {});
-}
+// A pin written into a closed Profile's saved list, as chromium-all-profiles-risk-qa.mjs does it: the browser makes it a pin when it starts.
+const pinOnDisk = (c, folderName, url) => change(prefsFile(c, folderName), prefs => {
+  prefs.crescent.kept_pins = [...(prefs.crescent.kept_pins ?? []), {id: randomUUID(), url, title: 'Made here', space: prefs.crescent.workspace_registry.spaces[0].id}];
+});
 // B's second Profile is signed in to another account: a joined computer then syncs nothing until one signs out, and that Profile's link has ended (section 10).
 // A joined computer's Welcome shows no sign-in form in a second Profile, so the session is made by a throwaway browser and put there while B is closed, as
 // chromium-all-profiles-risk-qa.mjs does (the throwaway has B's Local State key, which seals a session on Windows).
@@ -683,45 +683,46 @@ async function twoAccounts() {
   const saved = await savedSession(binary, otherData, {origin, account: stranger}, [ONLY_LOCAL_HOSTS, '--no-proxy-server', '--crescent-safe-browsing-proxy=off']);
   await mkdir(join(b.data, b.second, 'Crescent Cloud'), {recursive: true});
   await cp(saved, join(b.data, b.second, 'Crescent Cloud', basename(saved)));
-  await change(localStateFile(b), state => {
-    state.crescent.profile_accounts = {...state.crescent.profile_accounts, [b.second]: stranger.id};
-    state.crescent.shortcut_overrides = {version: 2, bindings: {[PIN.command]: {key: PIN.code, modifiers: 2 | 4, priority: 'browser'}}};
-  });
+  await change(localStateFile(b), state => { state.crescent.profile_accounts = {...state.crescent.profile_accounts, [b.second]: stranger.id}; });
   await start(b, {open: b.all});
   await hasWindows(b, b.all);
   await pause(20000);
   const fromA = pin(second, secondHome, mark('two-accounts-from-a'), 'While B is on two accounts');
-  await make(a, [fromA]);
+  const fromAFirst = pin(first, home, mark('two-accounts-from-a-first'), 'While B is on two accounts, first Profile');
+  await make(a, [fromA, fromAFirst]);
   const mine = origin + '/page/' + mark('b-first-on-two-accounts'), theirs = origin + '/page/' + mark('b-second-on-two-accounts');
-  await pinByKey(b, DEFAULT, mine);
-  await pinByKey(b, b.second, theirs);
   const onA = async url => (await nodesOf(a)).some(n => n.url === url);
-  const nothingMoves = async () => await notHere(fromA.url) && !await onA(mine) && !await onA(theirs);
-  await pause(60000);
-  record('two different accounts on B: nothing arrives, and nothing of B is sent', await nothingMoves());
+  await pause(45000);
+  record('two different accounts on B: nothing arrives', await notHere(fromA.url) && await notHere(fromAFirst.url));
   await stop(b);
+  await pinOnDisk(b, DEFAULT, mine);
+  await pinOnDisk(b, b.second, theirs);
+  const nothingMoves = async () => await notHere(fromA.url) && await notHere(fromAFirst.url) && !await onA(mine) && !await onA(theirs);
   await start(b, {open: b.all});
   await hasWindows(b, b.all);
   await pause(60000);
-  record('... nor after B started again with both signed in', await nothingMoves());
+  record('... nor after B started again with both signed in, and nothing B pinned meanwhile is sent', await nothingMoves());
   await stop(b);
   await rm(join(b.data, b.second, 'Crescent Cloud'), {recursive: true, force: true});
   await change(localStateFile(b), state => { delete state.crescent.profile_accounts?.[b.second]; });
   await start(b, {open: b.all});
   await hasWindows(b, b.all);
-  await until(async () => await onA(mine) && !await notHere(fromA.url), 'B did not go on after the other account signed out', 240000);
+  await until(async () => await onA(mine) && !await notHere(fromAFirst.url), 'B did not go on after the other account signed out', 240000);
   record('... signed out again, what waited in the first Profile arrives, both ways', true);
-  const line = await until(async () => { const now = await lineOfSecond(); return now && !['Not synced', 'Syncing'].includes(now.summary) && now; }, 'B never said how the second Profile stands', 90000);
+  // (Add is offered once the Hub's list of Profiles has come: the line is read until it is there, and judged as it stands if it never is)
+  await until(async () => (await lineOfSecond())?.add, 'no Add', 90000).catch(() => {});
   await pause(60000);
+  const line = await lineOfSecond();
   record('... and what the second Profile made under the other account is not sent after it signed out', !await onA(theirs), JSON.stringify(line));
-  record('... Settings shows the second Profile as only on this computer, with Add', line.summary === 'Only on this computer' && line.add === true, JSON.stringify(line));
-  if (line.add) await ask(b, [{op: 'add-profile-back', profile: b.second}]);
+  record('... Settings shows the second Profile as only on this computer, with Add', line?.summary === 'Only on this computer' && line.add === true, JSON.stringify(line));
+  if (line?.add) await ask(b, [{op: 'add-profile-back', profile: b.second}]);
   await pause(60000);
   // Whatever was made on either computer is on both, once: the two are compared with each other.
   expected = new Map((await nodesOf(a)).filter(n => n.type !== 'profile').map(n => [n.id, n]));
   await agree('after the second account signed out', {stay: 20000, ms: 240000});
   const all = [...expected.values()];
-  record('... and both computers are in step, with nothing removed or made twice', [fromA.url, mine, ...(line.add || await onA(theirs) ? [theirs] : [])].every(url => all.filter(n => n.url === url).length === 1));
+  record('... and what each Profile pinned meanwhile is still on B', JSON.stringify((await prefsOf(b, DEFAULT)).kept_pins).includes(mine) && JSON.stringify((await prefsOf(b, b.second)).kept_pins).includes(theirs));
+  record('... and both computers are in step, with nothing removed or made twice', [fromA.url, fromAFirst.url, mine, ...(line?.add || await onA(theirs) ? [theirs] : [])].every(url => all.filter(n => n.url === url).length === 1));
 }
 
 // A third Profile, deleted on the Hub's computer while B has no window of it: the other two keep everything.
@@ -797,6 +798,10 @@ try {
       for (const c of both) await start(c, {open: c.all});
       for (const c of both) await hasWindows(c, c.all);
       await pause(30000);
+      if ((await lineOfSecond())?.add) {  // (a case that ended its link)
+        await ask(b, [{op: 'add-profile-back', profile: b.second}]);
+        await pause(60000);
+      }
       expected = new Map((await nodesOf(a)).filter(n => n.type !== 'profile').map(n => [n.id, n]));
       await agree('the two computers no longer come into step', {ms: 240000});
     }
