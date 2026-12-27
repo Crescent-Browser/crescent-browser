@@ -1329,7 +1329,7 @@ index 2f31b7b4b6..ea2669597e 100644
      return base::DoNothing();
    }
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 895136c59e..3594afdfad 100644
+index e4701c23c3..dc4509d5f4 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1357,7 +1357,7 @@ index 895136c59e..3594afdfad 100644
  #if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_CHROMEOS)
    // Update the list managed by `BrowserList` synchronously the same way
    // `BrowserView::Show()` does.
-@@ -3934,9 +3945,15 @@ bool BrowserView::CanActivate() const {
+@@ -3943,9 +3954,15 @@ bool BrowserView::CanActivate() const {
  }
  
  std::u16string BrowserView::GetWindowTitle() const {
@@ -1374,7 +1374,7 @@ index 895136c59e..3594afdfad 100644
    if (crescent::IsQuickWindow(browser_.get())) {
      title.append(u" — Little Crescent");
    }
-@@ -4891,12 +4908,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4900,12 +4917,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
      return views::CloseRequestResult::kCannotClose;
    }
  
@@ -1398,7 +1398,7 @@ index 895136c59e..3594afdfad 100644
    views::CloseRequestResult result = views::CloseRequestResult::kCanClose;
    if (!browser_->GetTabStripModel()->empty()) {
      // Tab strip isn't empty.  Hide the frame (so it appears to have closed
-@@ -4916,7 +4944,7 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4925,7 +4953,7 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
  }
  
  int BrowserView::NonClientHitTest(const gfx::Point& point) {
@@ -1690,10 +1690,10 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index aac22765fd..b2e7773fe5 100644
+index 86e8a52ab6..826fb9960c 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -361,6 +361,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -362,6 +362,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      return false;
    }
  
@@ -1705,7 +1705,7 @@ index aac22765fd..b2e7773fe5 100644
    // Crescent: the Create a Space panel covers the sidebar under its header and
    // all of it takes clicks. In an empty Space the bottom container below the
    // tab list is the whole rest of the sidebar's height, and counts as window
-@@ -521,10 +526,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -542,10 +547,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
            std::max({button_size.width() + 2 * horizontal_padding,
                      tab_strip_size.width(), organizer_panel_size.width()})),
        size_bounds.height().value_or(
@@ -1718,7 +1718,7 @@ index aac22765fd..b2e7773fe5 100644
  
    // There's a bit of padding at the bottom of the tabstrip.
    available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
-@@ -534,7 +540,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -555,7 +561,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
        {.child_view = top_button_container_.get(),
         .visible = !crescent_library_,
         .bounds = gfx::Rect(
@@ -1727,7 +1727,7 @@ index aac22765fd..b2e7773fe5 100644
             blending_with_organizer_tray
                 ? button_size.width()
                 : std::max(0, available.width() - 2 * horizontal_padding),
-@@ -578,11 +584,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -599,11 +605,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
    // Manually position the resize area as it overlaps views handled by the flex
    // layout.
    // Crescent: on the sidebar's inner edge, which is its left edge when the
@@ -1743,7 +1743,7 @@ index aac22765fd..b2e7773fe5 100644
    resize_area_->SetVisible(ShouldShowResizeArea());
    shadow_frame_->SetBoundsRect(GetLocalBounds());
  
-@@ -928,6 +935,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+@@ -949,6 +956,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
    InvalidateLayout(/*avoid_propagate_during_layout=*/true);
  }
  
@@ -1758,7 +1758,7 @@ index aac22765fd..b2e7773fe5 100644
  void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
    auto* const bg = background()->AsA<CustomCornersBackground>();
    if (auto* wash = GetViewByID(crescent::kSidebarFacetWashViewId);
-@@ -986,6 +1001,14 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -1007,6 +1022,14 @@ void VerticalTabStripRegionView::AddTabStripView(
      list->SetBackgroundColor(std::nullopt);
      list->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
      list->SetOverflowGradientMask(views::ScrollView::GradientDirection::kVertical);

@@ -630,7 +630,7 @@ index 3841cb7d49..0df1ac06f0 100644
        ExpandOnHoverLockType lock_type) override;
  
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index eaab09bd42..5cc667d284 100644
+index eaab09bd42..1a3cf7dee3 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -2,7 +2,35 @@
@@ -752,7 +752,7 @@ index eaab09bd42..5cc667d284 100644
    // Different command IDs are used for the task manager for telemetry
    // purpose. Map thees commands to the Task Manager shortcut ID.
    if (cmd_id == IDC_TASK_MANAGER || cmd_id == IDC_TASK_MANAGER_APP_MENU ||
-@@ -1786,6 +1839,8 @@ bool BrowserView::GetRegularOrGuestSession() const {
+@@ -1768,6 +1821,8 @@ void BrowserView::SetBounds(const gfx::Rect& bounds) {
  }
  
  void BrowserView::Close() {
@@ -796,7 +796,23 @@ index eaab09bd42..5cc667d284 100644
    // It's possible to reach here before we've been notified of being added to a
    // widget, so |toolbar_| is still null.  Return false in this case so callers
    // don't assume they can access the toolbar yet.
-@@ -3380,12 +3447,30 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3325,6 +3392,15 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+     return content::KeyboardEventProcessingResult::NOT_HANDLED;
+   }
+ 
++  // Crescent: the rest of the key press that ended a rename in the sidebar: its
++  // repeats and its release are not the page's (crescent/row_rename.h).
++  if (crescent::EndedRename(
++          event.windows_key_code,
++          event.GetType() == blink::WebInputEvent::Type::kRawKeyDown,
++          event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat)) {
++    return content::KeyboardEventProcessingResult::HANDLED;
++  }
++
+   views::FocusManager* focus_manager = GetFocusManager();
+   CHECK(focus_manager, base::NotFatalUntil::M162);
+ 
+@@ -3380,12 +3456,30 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
      return content::KeyboardEventProcessingResult::NOT_HANDLED;
    }
  
@@ -827,7 +843,7 @@ index eaab09bd42..5cc667d284 100644
      UpdateAcceleratorMetrics(accelerator, id);
      return focus_manager->ProcessAccelerator(accelerator)
                 ? content::KeyboardEventProcessingResult::HANDLED
-@@ -3431,7 +3516,20 @@ void BrowserView::HandleDragEnded() {
+@@ -3431,7 +3525,20 @@ void BrowserView::HandleDragEnded() {
    }
  }
  
@@ -848,7 +864,7 @@ index eaab09bd42..5cc667d284 100644
    if (browser_widget_->HandleKeyboardEvent(event)) {
      return true;
    }
-@@ -3628,7 +3726,16 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
+@@ -3628,7 +3735,16 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
            browser_->GetTabStripModel()->GetActiveTab();
  
        if (active_tab->GetSplit() == change.split_id) {
@@ -866,7 +882,7 @@ index eaab09bd42..5cc667d284 100644
        }
        break;
      }
-@@ -3655,6 +3762,15 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
+@@ -3655,6 +3771,15 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
    }
  }
  
@@ -882,7 +898,7 @@ index eaab09bd42..5cc667d284 100644
  void BrowserView::OnTabBlockedStateChanged(tabs::TabInterface* tab) {
    if (auto* container = multi_contents_view_->GetContentsContainerViewFor(
            tab->GetContents())) {
-@@ -3741,7 +3857,16 @@ void BrowserView::CloseAllTabsStopped(TabStripModel* tab_strip_model,
+@@ -3741,7 +3866,16 @@ void BrowserView::CloseAllTabsStopped(TabStripModel* tab_strip_model,
  bool BrowserView::GetAcceleratorForCommandId(
      int command_id,
      ui::Accelerator* accelerator) const {
@@ -900,7 +916,7 @@ index eaab09bd42..5cc667d284 100644
    return toolbar_->GetAcceleratorForCommandId(command_id, accelerator);
  }
  
-@@ -3785,6 +3910,9 @@ std::u16string BrowserView::GetWindowTitle() const {
+@@ -3785,6 +3919,9 @@ std::u16string BrowserView::GetWindowTitle() const {
    std::u16string title =
        WindowMetadataController::From(browser_.get())
            ->GetWindowTitleForCurrentTab(true /* include_app_name */);
@@ -910,7 +926,7 @@ index eaab09bd42..5cc667d284 100644
  #if BUILDFLAG(IS_MAC)
    bool any_tab_playing_audio = false;
    bool any_tab_playing_muted_audio = false;
-@@ -3832,8 +3960,10 @@ std::u16string BrowserView::GetAccessibleWindowTitleForChannelAndProfile(
+@@ -3832,8 +3969,10 @@ std::u16string BrowserView::GetAccessibleWindowTitleForChannelAndProfile(
    }
  
    // Add the name of the browser, unless this is an app window.
@@ -923,7 +939,7 @@ index eaab09bd42..5cc667d284 100644
      int message_id;
      switch (channel) {
        case version_info::Channel::CANARY:
-@@ -4316,6 +4446,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4316,6 +4455,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -933,7 +949,7 @@ index eaab09bd42..5cc667d284 100644
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4465,6 +4598,10 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
+@@ -4465,6 +4607,10 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
    for (size_t i = 0; tabs::TabInterface* tab : split_tabs) {
      multi_contents_view_->SetWebContentsAtIndex(tab->GetContents(), i++);
    }
@@ -944,7 +960,7 @@ index eaab09bd42..5cc667d284 100644
    const int first_split_tab_index =
        browser_->GetTabStripModel()->GetIndexOfTab(split_tabs[0]);
    const int relative_active_position = active_index - first_split_tab_index;
-@@ -4511,18 +4648,19 @@ void BrowserView::UpdateActiveTabInSplitView() {
+@@ -4511,18 +4657,19 @@ void BrowserView::UpdateActiveTabInSplitView() {
    // However, there are cases where inactive tab can be activated without a
    // focus change e.g. using tab shortcuts and in these cases update focus.
    if (GetWidget()->IsActive() &&
@@ -967,7 +983,7 @@ index eaab09bd42..5cc667d284 100644
  }
  
  void BrowserView::UpdateTabModalDialogHost() {
-@@ -4570,11 +4708,14 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
+@@ -4570,11 +4717,14 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
  std::vector<ContentsWebView*> BrowserView::GetAllVisibleContentsWebViews() {
    std::vector<ContentsWebView*> contents_views;
    contents_views.push_back(multi_contents_view_->GetActiveContentsView());
@@ -987,7 +1003,7 @@ index eaab09bd42..5cc667d284 100644
    return contents_views;
  }
  
-@@ -4704,6 +4845,8 @@ int BrowserView::GetOverlayContentsCornerRadius() const {
+@@ -4715,6 +4865,8 @@ bool BrowserView::RotatePaneFocusFromView(views::View* focused_view,
  // BrowserView, views::ClientView overrides:
  
  views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
@@ -996,7 +1012,7 @@ index eaab09bd42..5cc667d284 100644
    // You cannot close a frame for which there is an active originating drag
    // session.
    if (tab_strip_view() && !tab_strip_view()->IsTabStripCloseable()) {
-@@ -4746,6 +4889,10 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4746,6 +4898,10 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
  }
  
  int BrowserView::NonClientHitTest(const gfx::Point& point) {
@@ -1007,7 +1023,7 @@ index eaab09bd42..5cc667d284 100644
  #if BUILDFLAG(IS_MAC)
    // The top container while in immersive fullscreen on macOS lives in another
    // Widget (OverlayWidgetMac). This means that BrowserView does not need to
-@@ -4907,6 +5054,49 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4907,6 +5063,49 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
      }
    }
  
@@ -1057,7 +1073,7 @@ index eaab09bd42..5cc667d284 100644
    // For apps with window-controls-overlay or unframed display mode, see if
    // we're in an app defined draggable region so we can return `HTCAPTION`.
    web_app::AppBrowserController* controller =
-@@ -5028,6 +5218,9 @@ void BrowserView::Layout(PassKey) {
+@@ -5028,6 +5227,9 @@ void BrowserView::Layout(PassKey) {
  
    LayoutSuperclass<views::View>(this);
  
@@ -1067,7 +1083,7 @@ index eaab09bd42..5cc667d284 100644
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
    GetFrameView()->UpdateMinimumSize();
-@@ -5417,6 +5610,12 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
+@@ -5417,6 +5619,12 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
    if (!FindCommandIdForAccelerator(accelerator, &command_id)) {
      return false;
    }
@@ -1080,7 +1096,7 @@ index eaab09bd42..5cc667d284 100644
  
    UpdateAcceleratorMetrics(accelerator, command_id);
  
-@@ -5868,7 +6067,12 @@ void BrowserView::LoadAccelerators() {
+@@ -5868,7 +6076,12 @@ void BrowserView::LoadAccelerators() {
  #endif
  
      ui::Accelerator accelerator(entry.keycode, entry.modifiers);
@@ -1093,7 +1109,7 @@ index eaab09bd42..5cc667d284 100644
  
      // Also register with the focus manager.
      focus_manager->RegisterAccelerator(
-@@ -6154,11 +6358,14 @@ bool BrowserView::FindCommandIdForAccelerator(
+@@ -6154,11 +6367,14 @@ bool BrowserView::FindCommandIdForAccelerator(
      const ui::Accelerator& accelerator,
      int* command_id) const {
    auto iter = accelerator_table_.find(accelerator);
@@ -1113,7 +1129,7 @@ index eaab09bd42..5cc667d284 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6581,735 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6590,735 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -3619,7 +3635,7 @@ index 7ad0e2b5aa..dd361fbbfe 100644
      // For the bottom tab of a stacked split, have the dialog overlap half of
      // the resize handle.
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 6aab264..6c809c9 100644
+index 6aab2644ff..0f7dea6ed5 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -3,6 +3,15 @@
@@ -3638,7 +3654,15 @@ index 6aab264..6c809c9 100644
  
  #include <algorithm>
  #include <optional>
-@@ -56,6 +65,8 @@
+@@ -45,6 +54,7 @@
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
++#include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+@@ -56,6 +66,8 @@
  #include "chrome/browser/ui/views/tabs/vertical/top_container_button.h"
  #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h"
  #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
@@ -3647,7 +3671,7 @@ index 6aab264..6c809c9 100644
  #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
  #include "chrome/grit/generated_resources.h"
-@@ -74,6 +85,7 @@
+@@ -74,6 +86,7 @@
  #include "ui/views/controls/resize_area.h"
  #include "ui/views/focus/focus_manager.h"
  #include "ui/views/interaction/element_tracker_views.h"
@@ -3655,7 +3679,7 @@ index 6aab264..6c809c9 100644
  #include "ui/views/layout/delegating_layout_manager.h"
  #include "ui/views/layout/flex_layout.h"
  #include "ui/views/layout/flex_layout_types.h"
-@@ -163,6 +175,11 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -163,6 +176,11 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    const int region_horizontal_padding =
        GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
  
@@ -3667,7 +3691,7 @@ index 6aab264..6c809c9 100644
    auto* const top_button_separator =
        content_area_view_->AddChildView(std::make_unique<FrameSeparator>());
    // The TopContainer handles the padding distance to the separator so that we
-@@ -172,6 +189,9 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -172,6 +190,9 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    top_button_separator->SetColorId(kColorTabDividerFrameActive);
    top_button_separator->SetInactiveColorId(kColorTabDividerFrameInactive);
    top_button_separator_ = top_button_separator;
@@ -3677,7 +3701,7 @@ index 6aab264..6c809c9 100644
  
    bottom_button_container_ = content_area_view_->AddChildView(
        std::make_unique<VerticalTabStripBottomContainer>(
-@@ -193,6 +213,17 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -193,6 +214,17 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    gemini_button_ =
        content_area_view_->AddChildView(std::make_unique<views::View>());
  
@@ -3695,7 +3719,7 @@ index 6aab264..6c809c9 100644
    // Views that go into the content area above
    // --------------
  
-@@ -229,9 +260,19 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -229,9 +261,19 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    }
  
    SetNotifyEnterExitOnChild(true);
@@ -3715,7 +3739,7 @@ index 6aab264..6c809c9 100644
    for (const auto& lock : hover_locks_) {
      lock->ClearRegionViewOnDestruction();
    }
-@@ -314,15 +355,30 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -314,15 +356,50 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      return false;
    }
  
@@ -3745,11 +3769,31 @@ index 6aab264..6c809c9 100644
  
 -  if (content_area_view_->GetVisible() &&
 -      IsHitInView(bottom_button_container_, point)) {
++  // Crescent: while the list grows for a tab that was just added, the new row
++  // shows before the list is tall enough to reach it, and the empty space below
++  // the list lies over it: a double click there zoomed the window. The list
++  // counts as tall as it is going to be.
++  if (tab_strip_view() && tab_strip_view()->IsDrawn()) {
++    if (const views::ScrollView* const list =
++            crescent::SidebarListScrollOf(tab_strip_view())) {
++      gfx::Rect rows = views::View::ConvertRectToTarget(
++          list, this, list->GetLocalBounds());
++      rows.set_height(rows.height() +
++                      TabCollectionAnimatingLayoutManager::StillToGrow(
++                          tab_strip_view()->GetPinnedTabsContainer()) +
++                      TabCollectionAnimatingLayoutManager::StillToGrow(
++                          tab_strip_view()->GetUnpinnedTabsContainer()));
++      if (rows.Contains(point)) {
++        return false;
++      }
++    }
++  }
++
 +  if (bottom_button_container_->IsDrawn() && IsHitInView(bottom_button_container_, point)) {
      gfx::Point point_in_child = point;
      views::View::ConvertPointToTarget(this, bottom_button_container_,
                                        &point_in_child);
-@@ -347,6 +403,8 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -347,6 +424,8 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      if (!child->GetVisible()) {
        continue;
      }
@@ -3758,7 +3802,7 @@ index 6aab264..6c809c9 100644
      if (child == content_area_view_) {
        for (views::View* grandchild : child->children()) {
          if (grandchild->GetVisible() && IsHitInView(grandchild, point)) {
-@@ -468,14 +526,14 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -468,14 +547,14 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
    // Lay out the top button container.
    layout.child_layouts.push_back(
        {.child_view = top_button_container_.get(),
@@ -3775,7 +3819,7 @@ index 6aab264..6c809c9 100644
  
    // Just so that there's never a zero-size tabstrip.
    available.set_height(std::max(1, available.height()));
-@@ -487,8 +545,12 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -487,8 +566,12 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
    }
    layout.child_layouts.push_back(
        {.child_view = content_area_view_.get(),
@@ -3789,7 +3833,7 @@ index 6aab264..6c809c9 100644
    if (organizer_panel_view_) {
      gfx::Rect organizer_bounds = available;
      constexpr int kOrganizerPanelSlideDistance = 24;
-@@ -509,7 +571,10 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -509,7 +592,10 @@ void VerticalTabStripRegionView::Layout(PassKey) {
  
    // Manually position the resize area as it overlaps views handled by the flex
    // layout.
@@ -3801,7 +3845,7 @@ index 6aab264..6c809c9 100644
                                          0, resize_area_width_,
                                          bounds().height()));
    resize_area_->SetVisible(ShouldShowResizeArea());
-@@ -524,6 +589,11 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -524,6 +610,11 @@ void VerticalTabStripRegionView::Layout(PassKey) {
  
  gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
    auto min_size = BaseTabStripRegionView::GetMinimumSize();
@@ -3813,7 +3857,7 @@ index 6aab264..6c809c9 100644
    min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
                           ? tabs::kVerticalTabStripCollapsedWidth
                           : tabs::kVerticalTabStripUncollapsedMinWidth);
-@@ -533,6 +603,7 @@ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
+@@ -533,6 +624,7 @@ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
  gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
      const views::SizeBounds& available_size) const {
    auto size = BaseTabStripRegionView::CalculatePreferredSize(available_size);
@@ -3821,7 +3865,7 @@ index 6aab264..6c809c9 100644
    const auto* controller =
        BrowserAnimationController::From(browser_view()->browser());
    const auto motion =
-@@ -602,6 +673,17 @@ void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
+@@ -602,6 +694,17 @@ void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
    HandleMouseExited();
  }
  
@@ -3839,7 +3883,7 @@ index 6aab264..6c809c9 100644
  void VerticalTabStripRegionView::SetOrganizerPanelView(
      std::unique_ptr<views::View> panel_view) {
    CHECK(!organizer_panel_view_);
-@@ -740,6 +822,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
+@@ -740,6 +843,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
      state_controller_->SetIsResizing(true);
    }
    bool previously_collapsed = target_collapse_state_.collapsed;
@@ -3849,7 +3893,7 @@ index 6aab264..6c809c9 100644
    const int proposed_width = starting_width_on_resize_.value() + resize_amount;
    if (done_resizing) {
      starting_width_on_resize_ = std::nullopt;
-@@ -838,8 +923,12 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+@@ -838,8 +944,12 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
  }
  
  void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
@@ -3863,7 +3907,7 @@ index 6aab264..6c809c9 100644
      bg->ClipViewToBackground(organizer_panel_view_);
      organizer_panel_view_->layer()->SetOpacity(organizer_panel_show_percent_);
    }
-@@ -857,27 +946,108 @@ void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
+@@ -857,27 +967,108 @@ void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
        (focused_now && region_view_->Contains(focused_now))) {
      region_view_->UpdateExpandOnHoverState();
    }
@@ -3984,7 +4028,7 @@ index 6aab264..6c809c9 100644
  
    // Pre-set the animation values to the appropriate state.
    auto* const animation_controller =
-@@ -903,6 +1073,7 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -903,6 +1094,7 @@ void VerticalTabStripRegionView::AddTabStripView(
  
  std::unique_ptr<views::View> VerticalTabStripRegionView::RemoveTabStripView(
      views::View* view) {
@@ -3992,7 +4036,7 @@ index 6aab264..6c809c9 100644
    on_animation_update_subscription_.reset();
    expand_on_hover_enabled_changed_subscription_.reset();
    omnibox_tab_helper_observation_.Reset();
-@@ -959,13 +1130,28 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
+@@ -959,13 +1151,28 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
    // Tabs should be draggable from the top of the tab strip to the bottom of the
    // tab strip's max size, saving space for the bottom button container and
    // padding.
@@ -4022,7 +4066,7 @@ index 6aab264..6c809c9 100644
    return tab_strip_draggable_bounds;
  }
  
-@@ -1003,6 +1189,20 @@ void VerticalTabStripRegionView::HandlePaintAsActiveChanged() {
+@@ -1003,6 +1210,20 @@ void VerticalTabStripRegionView::HandlePaintAsActiveChanged() {
  
  void VerticalTabStripRegionView::UpdateExpandOnHoverState(
      std::optional<bool> hovered) {
@@ -4043,7 +4087,7 @@ index 6aab264..6c809c9 100644
    // If not collapsed, then we shouldn't be in or entering the expand on hover
    // state.
    if (!state_controller_->ShouldDisplayVerticalTabs() ||
-@@ -1234,6 +1434,16 @@ void VerticalTabStripRegionView::UnregisterExpandOnHoverLock(
+@@ -1234,6 +1455,16 @@ void VerticalTabStripRegionView::UnregisterExpandOnHoverLock(
    }
  }
  
@@ -7949,7 +7993,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
    const raw_ref<TabStripRegionView> tab_strip_region_view_;
    const base::RepeatingCallback<gfx::Rect()> get_draggable_bounds_callback_;
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
-index c7d985b..106803c 100644
+index c7d985b2ca..0d7756ae26 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.cc
 @@ -11,6 +11,7 @@
@@ -8017,7 +8061,24 @@ index c7d985b..106803c 100644
    animation_coordinator_->UnregisterManager(this);
  }
  
-@@ -433,6 +468,12 @@ void TabCollectionAnimatingLayoutManager::OnLayoutChanged() {
+@@ -405,6 +440,16 @@ bool TabCollectionAnimatingLayoutManager::IsViewAnimating(views::View* view) {
+              ->is_animating();
+ }
+ 
++// static
++int TabCollectionAnimatingLayoutManager::StillToGrow(const views::View* view) {
++  if (!view || !view->GetProperty(kHasAnimatingLayoutManagerKey)) {
++    return 0;
++  }
++  const auto* manager = static_cast<const TabCollectionAnimatingLayoutManager*>(
++      view->GetLayoutManager());
++  return std::max(0, manager->target_layout_.host_size.height() - view->height());
++}
++
+ // static
+ void TabCollectionAnimatingLayoutManager::HoldLayerWhileParentAnimates(
+     views::View* view) {
+@@ -433,6 +478,12 @@ void TabCollectionAnimatingLayoutManager::OnLayoutChanged() {
      // `PropagateRecalculateTarget()` pass once ancestor caches are cleared.
      return;
    }
@@ -8030,7 +8091,7 @@ index c7d985b..106803c 100644
    // If a new layout target was computed ensure we recalculate and update the
    // current layout to ensure layout metadata is available for preferred size
    // calculations. Running this once to compute metadata is more efficient than
-@@ -484,6 +525,13 @@ TabCollectionAnimatingLayoutManager::CalculateProposedLayout(
+@@ -484,6 +535,13 @@ TabCollectionAnimatingLayoutManager::CalculateProposedLayout(
  }
  
  void TabCollectionAnimatingLayoutManager::LayoutImpl() {
@@ -8044,7 +8105,7 @@ index c7d985b..106803c 100644
    // Recalculate the target layout if the available size bounds changed (e.g.
    // when the host or parent container is resized without invalidating layout).
    if (GetAvailableHostSize() != last_target_size_bounds_) {
-@@ -911,6 +959,17 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
+@@ -911,6 +969,17 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
                    host_view(), *previous_container_bounds);
            interpolated_child.bounds = host_offsets.InterpolateChildBounds(
                value, initial_bounds, target_it->second.bounds);
@@ -8062,7 +8123,7 @@ index c7d985b..106803c 100644
          } else {
            gfx::Rect initial_bounds = target_it->second.bounds;
            if (animation_axis_ == AnimationAxis::kVertical) {
-@@ -935,7 +994,8 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
+@@ -935,7 +1004,8 @@ views::ProposedLayout TabCollectionAnimatingLayoutManager::InterpolateLayout(
          // (e.g. drag-and-drop or split-tabs which explicitly requires no
          // animated transition).
        }
@@ -8072,7 +8133,7 @@ index c7d985b..106803c 100644
          current_layout_content_size_ =
              std::max(current_layout_content_size_,
                       get_animation_axis_end(interpolated_child.bounds));
-@@ -1205,6 +1265,7 @@ void TabCollectionAnimatingLayoutManager::ClearViewAnimationMetadataForView(
+@@ -1205,6 +1275,7 @@ void TabCollectionAnimatingLayoutManager::ClearViewAnimationMetadataForView(
    ReleaseLayoutAnimationLayer(view);
    view->ClearProperty(kPreviousCollectionBounds);
    view->ClearProperty(kSourceLayoutInfo);
@@ -8081,7 +8142,7 @@ index c7d985b..106803c 100644
  
  bool TabCollectionAnimatingLayoutManager::IsVerticalOrWrappingVertically()
 diff --git a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
-index d10f067..f1bbccd 100644
+index d10f067a57..1a414297ba 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h
 @@ -155,6 +155,17 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
@@ -8102,6 +8163,17 @@ index d10f067..f1bbccd 100644
    const views::ProposedLayout& target_layout() const { return target_layout_; }
  
    // Returns the target preferred size that `host_view()` will occupy once
+@@ -165,6 +176,10 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
+   // TabCollectionAnimatingLayoutManager.
+   static bool IsViewAnimating(views::View* view);
+ 
++  // Crescent: how much taller `view` (one with a manager of this kind) is on
++  // its way to be; 0 when it is there, gets smaller or is null.
++  static int StillToGrow(const views::View* view);
++
+   // If `view`'s parent is animating, takes a layer reference on `view` on
+   // behalf of that animation, released when it ends. Lets another holder (e.g.
+   // tab dragging) release its own reference without the layer disappearing
 diff --git a/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc
 index acf5639d0b..9ad9584628 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_group_line_view.cc
