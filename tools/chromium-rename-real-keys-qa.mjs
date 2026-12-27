@@ -129,7 +129,8 @@ class Browser {
   }
   state(window) { return this.ask({op: 'state', window}); }
   async things(window) { return (await this.ask({op: 'things', window})).things; }
-  async play(events, settle = 350, watch = false) { await sleep((await this.ask({op: 'play', events: events.flat(), watch})).ms + settle); }
+  // `watch`: notes where each press lands; `holds`: the button counts as held down meanwhile (a long press).
+  async play(events, settle = 350, {watch = false, holds = false} = {}) { await sleep((await this.ask({op: 'play', events: events.flat(), watch, holds})).ms + settle); }
   async front() {
     for (let go = 0; go < 6; ++go) {
       const state = await this.state();
@@ -187,14 +188,14 @@ async function check(group, name, body) {
   const drop = async () => { try { if (await browser.field()) { await browser.front(); await browser.play([key('Escape')]); } } catch {} };
   for (let go = 0; go < 4 && !pass; ++go) {
     note = '';
-    const lost = (await browser.state().catch(() => ({}))).lost ?? 0;
+    const {lost = 0, foreign = []} = await browser.state().catch(() => ({}));
     try { const got = await body(); pass = got === true; if (!pass) note = typeof got === 'string' ? got : JSON.stringify(got); } catch (error) { note = error.message; }
     // Another go only when another program took the screen in between.
     if (!pass) {
-      const interrupted = (await browser.ask({op: 'state'}).catch(() => ({}))).lost > lost;
+      const now = await browser.ask({op: 'state'}).catch(() => ({})), pressed = (now.foreign ?? []).slice(foreign.length), interrupted = now.lost > lost || (pressed.length > 0 && !group.startsWith('pointer'));
       await browser.shot(`failed-${group}-${results.length}`);
       const rows = (await browser.things().catch(() => [])).filter(t => t.role === 'AXRadioButton' && t.x < 230).map(t => `${Math.round(t.y)} ${t.name.slice(0, 24)}`).join(' | ');
-      notes.push(note + ` [${rows}]` + (interrupted ? ' (another program came to the front)' : ''));
+      notes.push(note + ` [${now.windows?.length} windows; ${rows}]` + (pressed.length ? ` (presses that are not the test's: ${pressed.join(' ')})` : '') + (now.lost > lost ? ' (another program came to the front)' : ''));
       if (!interrupted) break;
       await drop(); await sleep(1500);
     }
@@ -371,7 +372,10 @@ try {
       return now?.length === name.length + 1 && now.replace('Z', '') === name && !now.startsWith('Z') || {name, now}; });
     await check('rows', 'a page given the focus thirty times, for longer than a name takes: nothing ends it, every letter goes in', async () => {
       await b.openField(spots.auto); const took = (await b.state()).pageTook; let want = '';
-      for (let i = 0; i < 30; ++i) { await b.focusPage('/auto'); await sleep(60); const letter = 'abcdefghij'[i % 10]; want += letter; await b.play([key(letter)], 20); }
+      for (let i = 0; i < 30; ++i) {
+        // (a letter pressed in the few milliseconds the page has the keyboard is the page's)
+        await b.focusPage('/auto'); await sleep(60); await until('the field to have the keyboard again', () => b.text());
+        const letter = 'abcdefghij'[i % 10]; want += letter; await b.play([key(letter)], 20); }
       const now = (await b.text())?.text, times = (await b.state()).pageTook - took; await b.play([key('Escape')], 500); return times > 20 && same(now, want) === true || {now, want, times}; });
     await check('rows', 'a page brought to the front and given the focus from outside, ten times while a name is typed', async () => {
       await b.openField(spots.tick); const took = (await b.state()).pageTook; const typing = b.play(typed('Taken back', 130), 500);
@@ -439,18 +443,17 @@ try {
       if (sorted) {
         await b.front(); const first = (await b.state()).window; await b.play(key('n', CMD), 2500); const other = (await b.state()).windows.find(w => w !== first);
         const rowIn = async (window, text) => (await b.things(window)).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.w > 40 && t.name.includes(text)), at = r => [r.x + 90, r.y + r.h / 2];
-        // The button is held down for 1.3 seconds, on `window`'s own row of the folder; `between`: what happens meanwhile.
-        const press = async (name, text, window, between = []) => {
-          await b.ask({op: 'activate', window: first}); await sleep(600); const pin = await rowIn(first, 'Zz one') ?? await rowIn(first, 'Aa one'); await b.play(click(...at(pin), 1, {window: first}), 900);
+        // The button is held down for 1.3 seconds, on `window`'s own row of the folder.
+        const press = async (name, text, window) => {
+          await b.ask({op: 'activate', window: first}); await sleep(600); const pin = await rowIn(first, 'Zz one') ?? await rowIn(first, 'Zz four'); await b.play(click(...at(pin), 1, {window: first}), 900);
           await b.play(click(...at(pin), 2, {window: first}), 500); await b.play(typed(name), 100); const row = await rowIn(window, text); if (!row) return {why: 'the folder does not show there'};
-          const [down, up] = click(...at(row), 1, {window}); await b.play([down, ...between, {...up, after: 1300}], 1500);
+          const [down, up] = click(...at(row), 1, {window}); await b.play([down, {...up, after: 1300}], 1500, {holds: true});
           const title = (await b.things(window)).find(t => t.role === 'AXGroup' && t.name.endsWith(' - Crescent'))?.name, saved = !!(await rowIn(first, name)); return {title, saved};
         };
+        await check('folders', 'a long press on another pin of the folder in the same window opens it, the name is saved', async () => {
+          const got = await press('Zz four', 'Zz three', first); return got.saved && /pin10|Zz three/.test(got.title ?? '') || got; });
         await check('folders', 'the same folder in another window: a long press on another pin there opens it, the name is saved', async () => {
           const got = await press('Aa one', 'Zz two', other); return got.saved && /pin7|Zz two/.test(got.title ?? '') || got; });
-        // (in the same window Chromium itself forgets the first press when any button is let go: RootView::OnMouseReleased)
-        await check('folders', 'a long press on another pin while the middle button is pressed and let go in the other window: the pin opens', async () => {
-          const got = await press('Zz one', 'Zz three', first, [{type: 'middledown', x: 700, y: 500, window: other, clicks: 1, after: 300}, {type: 'middleup', x: 700, y: 500, window: other, clicks: 1, after: 60}]); return got.saved && /pin10|Zz three/.test(got.title ?? '') || got; });
       }
       await browser.quit();
     }
@@ -571,7 +574,7 @@ try {
     const b = browser;
     // What the window did with its title bar's double click, and where the presses landed: on views, or on what it takes for its title bar.
     const acts = async (events, settle = 500, watch = false) => {
-      await b.front(); const was = await b.state(); await b.play(events, settle, watch); const is = await b.state();
+      await b.front(); const was = await b.state(); await b.play(events, settle, {watch}); const is = await b.state();
       return {...Object.fromEntries(['zooms', 'fills', 'minimizes', 'viewPresses', 'barPresses'].map(k => [k, is[k] - was[k]])), ...(watch ? {landed: is.landed} : {})};
     };
     const zooms = async (events, settle) => (await acts(events, settle)).zooms;
