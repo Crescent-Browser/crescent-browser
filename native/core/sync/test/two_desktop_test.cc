@@ -2947,9 +2947,9 @@ void AMoveToAnotherProfile(bool on_hub, Target how) {
 }
 
 // While the old page waits, somebody works on it on the other computer.
-enum class Meanwhile { kRename, kAddress, kMove, kIntoFolder, kFavorite, kReorder, kDelete, kUnpin, kFolderRenamed, kAddedToFolder, kPageTakenOut, kSpaceDeleted, kCount };
+enum class Meanwhile { kRename, kAddress, kMove, kIntoFolder, kFavorite, kReorder, kDelete, kUnpin, kFolderRenamed, kAddedToFolder, kPageTakenOut, kSpaceDeleted, kPurged, kCount };
 void TheOldPageIsChangedElsewhere(bool on_hub, Meanwhile what) {
-  static const char* const kNames[] = {"renamed", "given another address", "moved to another Space", "put in a folder", "made a Favorite", "moved in its list", "deleted", "unpinned", "in a folder that is renamed", "in a folder that a page is added to", "taken out of its folder", "in a Space that is deleted"};
+  static const char* const kNames[] = {"renamed", "given another address", "moved to another Space", "put in a folder", "made a Favorite", "moved in its list", "deleted", "unpinned", "in a folder that is renamed", "in a folder that a page is added to", "taken out of its folder", "in a Space that is deleted", "deleted and purged"};
   const bool of_folder = what == Meanwhile::kFolderRenamed || what == Meanwhile::kAddedToFolder || what == Meanwhile::kPageTakenOut;
   Pair p(std::string("the old page is ") + kNames[static_cast<int>(what)] + " elsewhere while it waits", on_hub, true);
   const auto given = MoveAway(p.here, of_folder ? "pa_f" : what == Meanwhile::kSpaceDeleted ? "pa_w" : "pa_x", "pb_s2");
@@ -2965,6 +2965,15 @@ void TheOldPageIsChangedElsewhere(bool on_hub, Meanwhile what) {
     case Meanwhile::kFavorite: x->parent = "fav:pa"; break;
     case Meanwhile::kReorder: { const PublishNode moved = *x; std::erase_if(p.other->snap.nodes, [](const PublishNode& n) { return n.id == "pa_x"; }); p.other->snap.nodes.insert(p.other->snap.nodes.begin(), moved); break; }
     case Meanwhile::kDelete: RemoveFrom(p.other, {"pa_x"}); break;
+    case Meanwhile::kPurged: {
+      RemoveFrom(p.other, {"pa_x"});
+      p.Round(p.other);
+      Json purge = Json::MakeObject();
+      purge.Set("op", "node.purge");
+      purge.Set("id", "pa_x");
+      Check(p.w().Command(PhoneCommand({purge})), "it is purged");
+      break;
+    }
     case Meanwhile::kUnpin: {
       Json hold = MoveOp("pa_x", "today:pa_s1", "m");
       hold.Set("hold", true);
@@ -3095,6 +3104,20 @@ void ACopyThatNeverComes(bool on_hub, int how) {
   if (how == 5) Find(&p.here->snap, copy)->title = "Named here";
   for (int i = 0; i < 4; ++i) { p.Round(p.here); p.Round(p.other); }
   Check(!LiveOnHub(&p.w(), "pa_x") && !Find(&p.other->snap, "pa_x") && p.here->OpenMarkers().empty(), "the old page goes: nothing is waited for");
+  if (how == 2) {
+    // It is added again: what was put in it meanwhile is told, and the page is there once.
+    Check(Ok(p.w().join->LinkProfile("Profile 1", "pb")), "the Profile is added again");
+    p.here->away.clear();
+    p.here->linked.insert("pb");
+    const std::string tree = p.w().join->CallText("tree", "{}");
+    const std::map<std::string, HubNode> hub = HubNodesOfAnswer(tree);
+    const RemovalEvidence evidence = RemovalEvidenceOfAnswer(tree);
+    Touch(p.here);
+    p.here->record = LinkBaseline(p.here->record, "pb", p.here->View(&hub), hub, nullptr, &evidence).record;
+    Acknowledge(p.here);
+    Settle(p.scene.get(), "the Profile is added again");
+    Check(p.ParentOnHub(copy) == "pb_s2" && LivePages(&p.w(), kX) == 1 && PagesHere(*p.here, kX) == 1 && PagesHere(*p.other, kX) == 1, "and the page is once on the Hub and on both computers");
+  }
   if (how == 5) Check(p.ParentOnHub(copy) == "pb_s2" && p.w().HubTree().at(copy).content.find("Named here") != std::string::npos && Find(&p.other->snap, copy), "and the copy is told as it is now");
   Check(p.w().refused == 0, "nothing was refused");
 }
