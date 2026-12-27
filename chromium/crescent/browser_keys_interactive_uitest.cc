@@ -1222,6 +1222,83 @@ class RowRenameTest : public BrowserKeysTest {
   bool Saved(content::WebContents* contents, std::u16string_view name) {
     return Soon([&] { return !Field() && PinName(contents) == name; });
   }
+  // A key pressed or let go as the computer's own keyboard sends it: pressed again while it is down, it is a repeat.
+  static void SendKey(WORD code, bool up) {
+    INPUT input = {.type = INPUT_KEYBOARD};
+    input.ki.wVk = code;
+    input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(code, MAPVK_VK_TO_VSC));
+    input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+    ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
+  }
+  // A second window of the same Profile, to the left of this one or to its right, overlapping: each wide enough for a field on its rows, and the left
+  // one's sidebar clear of the right one.
+  BrowserWindowInterface* SecondWindow(bool on_the_left) {
+    const gfx::Rect work = display::Screen::Get()->GetPrimaryDisplay().work_area();
+    const int width = std::min(800, work.width() * 6 / 10), height = std::min(700, work.height() - 20);
+    const gfx::Rect left(work.x(), work.y() + 10, width, height), right(work.right() - width, work.y() + 10, width, height);
+    BrowserWindowInterface* const other = CreateBrowser(browser()->GetProfile());
+    other->GetWindow()->SetBounds(on_the_left ? left : right);
+    browser()->GetWindow()->SetBounds(on_the_left ? right : left);
+    EXPECT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+    return other;
+  }
+  // A folder sorted by name with the pins b, c and d, none of them loaded, each with its name as its page's title.
+  void AddSortedFolder() {
+    embedded_test_server()->RegisterRequestHandler(base::BindRepeating([](const net::test_server::HttpRequest& request) -> std::unique_ptr<net::test_server::HttpResponse> {
+      auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+      response->set_content_type("text/html");
+      response->set_content(base::StrCat({"<title>", request.relative_url.substr(1), "</title>"}));
+      return response;
+    }));
+    ASSERT_TRUE(embedded_test_server()->Start());
+    PrefService* const prefs = browser()->GetProfile()->GetPrefs();
+    base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+    const std::optional<std::string> folder = CreateSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), ActiveSpace(browser()), u"Sorted");
+    ASSERT_TRUE(folder);
+    for (auto& value : *folders.FindList("folders"))
+      if (*value.GetDict().FindString("id") == *folder) WriteFolderSort(value.GetDict(), FolderSort::kNameAsc);
+    prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+    std::vector<SpaceTabSpec> pins;
+    for (const char* name : {"b", "c", "d"}) {
+      SpaceTabSpec spec;
+      spec.identity = name;
+      spec.url = embedded_test_server()->GetURL(base::StrCat({"/", name})).spec();
+      spec.title = name;
+      spec.folder = *folder;
+      spec.pinned = true;
+      pins.push_back(std::move(spec));
+    }
+    AddUnloadedSpaceTabs(browser(), pins, ActiveSpace(browser()));
+    ASSERT_TRUE(Soon([&] { return PinRow(u"b") && PinRow(u"c") && PinRow(u"d"); }));
+  }
+  views::View* PinRow(std::u16string_view name, BrowserWindowInterface* window = nullptr) {
+    BrowserView* const view = BrowserView::GetBrowserViewForBrowser(window ? window : browser());
+    views::test::RunScheduledLayout(view);
+    return FindByName(view, u"Open pin: " + std::u16string(name));
+  }
+  content::WebContents* TabTitled(std::u16string_view title) {
+    for (int i = 0; i < model()->count(); ++i)
+      if (model()->GetWebContentsAt(i)->GetTitle() == title) return model()->GetWebContentsAt(i);
+    return nullptr;
+  }
+  // The button held down for longer than the folders' rows are held by their clock.
+  void LongPress(gfx::Point at) {
+    MoveTo(at);
+    Button(ui_controls::DOWN);
+    Pause(base::Milliseconds(1300));
+    Button(ui_controls::UP);
+  }
+  // A click near the start of the name in the open field, and a letter: the letter goes in front of the name, which was not replaced.
+  void ExpectAClickPutsTheCaret(content::WebContents* contents) {
+    const std::u16string name(Field()->GetText());
+    const gfx::Rect field = Field()->GetBoundsInScreen();
+    Click({field.x() + 2, field.CenterPoint().y()});
+    ASSERT_TRUE(Field() && Field()->HasFocus()) << "the click in the name ended the rename";
+    Type("q");
+    EXPECT_EQ(std::u16string(Field()->GetText()), u"q" + name);
+    Press(ui::VKEY_RETURN);
+    EXPECT_TRUE(Saved(contents, u"q" + name)) << PinName(contents);
+  }
 };
 
 IN_PROC_BROWSER_TEST_F(RowRenameTest, TabSavesAndEscapeLeavesTheOldName) {
@@ -1411,17 +1488,10 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, TheKeyThatEndedARenameStaysFromThePage) {
   content::WebContents* const contents = page();
   contents->Focus();
   ASSERT_TRUE(content::ExecJs(contents, "i.focus()"));
-  static const auto send = [](WORD code, bool up) {
-    INPUT input = {.type = INPUT_KEYBOARD};
-    input.ki.wVk = code;
-    input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(code, MAPVK_VK_TO_VSC));
-    input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
-    ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
-  };
   const auto log = [&] { return content::EvalJs(contents, "log.join(', ')").ExtractString(); };
-  send(VK_RETURN, false);
-  send(VK_RETURN, false);
-  send(VK_RETURN, true);
+  SendKey(VK_RETURN, false);
+  SendKey(VK_RETURN, false);
+  SendKey(VK_RETURN, true);
   ASSERT_TRUE(Soon([&] { return content::EvalJs(contents, "sent===2 && log.includes('keydown:Enter repeated')") == true; })) << log();
   for (const WORD code : {VK_RETURN, VK_TAB, VK_ESCAPE}) {
     SCOPED_TRACE(code == VK_RETURN ? "Return" : code == VK_TAB ? "Tab" : "Escape");
@@ -1430,12 +1500,12 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, TheKeyThatEndedARenameStaysFromThePage) {
     ASSERT_TRUE(content::ExecJs(contents, "log=[];sent=0"));
     {
       // (also when the test stops here: no key is left down)
-      const base::ScopedClosureRunner release(base::BindOnce([](WORD held) { send(held, true); }, code));
-      send(code, false);
+      const base::ScopedClosureRunner release(base::BindOnce(&SendKey, code, true));
+      SendKey(code, false);
       ASSERT_TRUE(Soon([&] { return !Field(); }));
       Pause(base::Milliseconds(100));
       for (int repeat = 0; repeat < 5; ++repeat) {
-        send(code, false);
+        SendKey(code, false);
         Pause(base::Milliseconds(40));
       }
     }
@@ -1502,58 +1572,59 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, APageThatTakesTheFocusLeavesTheFieldTheKey
 
 // The name just saved moves its row in a folder sorted by name: the click that ended the rename still opens the pin it was on.
 IN_PROC_BROWSER_TEST_F(RowRenameTest, AClickOnAPinOfASortedFolderOpensThatPin) {
-  embedded_test_server()->RegisterRequestHandler(base::BindRepeating([](const net::test_server::HttpRequest& request) -> std::unique_ptr<net::test_server::HttpResponse> {
-    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
-    response->set_content_type("text/html");
-    response->set_content(base::StrCat({"<title>", request.relative_url.substr(1), "</title>"}));
-    return response;
-  }));
-  ASSERT_TRUE(embedded_test_server()->Start());
-  PrefService* const prefs = browser()->GetProfile()->GetPrefs();
-  base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
-  const std::optional<std::string> folder = CreateSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), ActiveSpace(browser()), u"Sorted");
-  ASSERT_TRUE(folder);
-  for (auto& value : *folders.FindList("folders"))
-    if (*value.GetDict().FindString("id") == *folder) WriteFolderSort(value.GetDict(), FolderSort::kNameAsc);
-  prefs->SetDict(kSidebarFoldersPref, std::move(folders));
-  std::vector<SpaceTabSpec> pins;
-  for (const char* name : {"b", "c", "d"}) {
-    SpaceTabSpec spec;
-    spec.identity = name;
-    spec.url = embedded_test_server()->GetURL(base::StrCat({"/", name})).spec();
-    spec.title = name;
-    spec.folder = *folder;
-    spec.pinned = true;
-    pins.push_back(std::move(spec));
-  }
-  AddUnloadedSpaceTabs(browser(), pins, ActiveSpace(browser()));
-  const auto row = [&](std::u16string_view name) {
-    views::test::RunScheduledLayout(&browser_view());
-    return FindByName(&browser_view(), u"Open pin: " + std::u16string(name));
-  };
-  ASSERT_TRUE(Soon([&] { return row(u"b") && row(u"c") && row(u"d"); }));
-  const auto tab = [&](std::u16string_view title) -> content::WebContents* {
-    for (int i = 0; i < model()->count(); ++i)
-      if (model()->GetWebContentsAt(i)->GetTitle() == title) return model()->GetWebContentsAt(i);
-    return nullptr;
-  };
-  content::WebContents* const b = tab(u"b");
-  content::WebContents* const d = tab(u"d");
+  ASSERT_NO_FATAL_FAILURE(AddSortedFolder());
+  content::WebContents* const b = TabTitled(u"b");
+  content::WebContents* const d = TabTitled(u"d");
   ASSERT_TRUE(b && d);
   LetClicksExpire();
-  Click(TitlePoint(row(u"b")->GetBoundsInScreen()), 2);
+  Click(TitlePoint(PinRow(u"b")->GetBoundsInScreen()), 2);
   ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); }));
   ASSERT_EQ(page(), b);
   Type("z");
   LetClicksExpire();
-  Click(TitlePoint(row(u"d")->GetBoundsInScreen()));
+  Click(TitlePoint(PinRow(u"d")->GetBoundsInScreen()));
   EXPECT_TRUE(Saved(b, u"z")) << PinName(b);
   EXPECT_TRUE(Soon([&] { return page() == d; })) << "the pin clicked did not open: " << page()->GetTitle();
   // The folder took the new order afterwards.
   EXPECT_TRUE(Soon([&] {
-    views::View *c_row = row(u"c"), *d_row = row(u"d"), *z_row = row(u"z");
+    views::View *c_row = PinRow(u"c"), *d_row = PinRow(u"d"), *z_row = PinRow(u"z");
     return c_row && d_row && z_row && c_row->GetBoundsInScreen().y() < d_row->GetBoundsInScreen().y() && d_row->GetBoundsInScreen().y() < z_row->GetBoundsInScreen().y();
   }));
+}
+
+// The same with the button held down for long, in this window and in another one that shows the folder.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, ALongPressOnAPinOfASortedFolderOpensThatPin) {
+  ASSERT_NO_FATAL_FAILURE(AddSortedFolder());
+  content::WebContents* const b = TabTitled(u"b");
+  content::WebContents* const d = TabTitled(u"d");
+  ASSERT_TRUE(b && d);
+  LetClicksExpire();
+  Click(TitlePoint(PinRow(u"b")->GetBoundsInScreen()), 2);
+  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); }));
+  Type("z");
+  LetClicksExpire();
+  LongPress(TitlePoint(PinRow(u"d")->GetBoundsInScreen()));
+  EXPECT_TRUE(Saved(b, u"z")) << PinName(b);
+  EXPECT_TRUE(Soon([&] { return page() == d; })) << "this window: the pin pressed did not open: " << page()->GetTitle();
+
+  // The name of d, saved by a press in the other window, takes it above c, which is what is pressed there.
+  BrowserWindowInterface* const other = SecondWindow(/*on_the_left=*/true);
+  ASSERT_TRUE(Soon([&] { return PinRow(u"c", other) != nullptr; })) << "the folder does not show in the other window";
+  ASSERT_TRUE(Soon([&] { return PinRow(u"d") != nullptr; }));
+  LetClicksExpire();
+  Click(TitlePoint(PinRow(u"d")->GetBoundsInScreen()), 2);
+  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); }));
+  Type("a");
+  LetClicksExpire();
+  const gfx::Point c = TitlePoint(PinRow(u"c", other)->GetBoundsInScreen());
+  ASSERT_FALSE(window_bounds().Contains(c)) << "the other window's row is under this window";
+  LongPress(c);
+  EXPECT_TRUE(Saved(d, u"a")) << PinName(d);
+  content::WebContents* shown = nullptr;
+  EXPECT_TRUE(Soon([&] {
+    shown = other->GetTabStripModel()->GetActiveWebContents();
+    return shown->GetTitle() == u"c";
+  })) << "other window: the pin pressed did not open: " << shown->GetTitle();
 }
 
 // Windows maximizes a window for a double click where it is moved: none on a row is one.
@@ -1701,6 +1772,77 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ACommandSavesTheNameOnItsOwnTab) {
   Press(ui::VKEY_D, kCtrl);
   EXPECT_TRUE(Soon([&] { return model()->IsTabPinned(model()->GetIndexOfWebContents(first)); })) << "Ctrl+D did not pin";
   EXPECT_TRUE(Saved(first, u"pinned")) << "Ctrl+D: " << PinName(first);
+}
+
+// Once the clicks that opened the field are over, or when none did, a click in the name puts the caret there.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, TheNextClickInTheNamePutsTheCaretThere) {
+  OpenPage("name");
+  content::WebContents* const contents = page();
+  {
+    SCOPED_TRACE("a triple click, and later a click");
+    LetClicksExpire();
+    Click(RowPoint(0), 3);
+    ASSERT_TRUE(Soon([&] { return FieldOpen(0); }));
+    LetClicksExpire();
+    ASSERT_NO_FATAL_FAILURE(ExpectAClickPutsTheCaret(contents));
+  }
+  {
+    SCOPED_TRACE("Rename Tab in the row's menu, and at once a click");
+    LetClicksExpire();
+    MoveTo(RowPoint(0));
+    ASSERT_TRUE(ui_controls::SendMouseEvents(ui_controls::RIGHT, ui_controls::DOWN | ui_controls::UP));
+    views::View* item = nullptr;
+    ASSERT_TRUE(Soon([&] { return (item = FindAnywhere(u"Rename Tab\u2026")) != nullptr; })) << "no Rename Tab in the menu";
+    Click(item->GetBoundsInScreen().CenterPoint());
+    ASSERT_TRUE(Soon([&] { return FieldOpen(0); })) << "the menu opened no field";
+    ASSERT_NO_FATAL_FAILURE(ExpectAClickPutsTheCaret(contents));
+  }
+}
+
+// However often the page takes the keyboard, by its script or from outside, the field takes it back and the name goes on.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, APageGivenTheFocusThirtyTimesEndsNothing) {
+  OpenPage();
+  content::WebContents* const contents = page();
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("still");
+  int took = 0;
+  for (int time = 0; time < 30; ++time) {
+    ASSERT_TRUE(Field()) << "the rename ended after " << time;
+    contents->Focus();
+    ASSERT_TRUE(Field()) << "the rename ended at " << time;
+    took += !Field()->HasFocus();
+    ASSERT_TRUE(content::ExecJs(contents, "window.focus();t.blur();t.focus()"));
+    ASSERT_TRUE(Soon([&] { return FieldOpen(0); })) << "the field did not get the keyboard back, time " << time;
+  }
+  EXPECT_EQ(took, 30) << "the page did not get the keyboard each time";
+  Type("here");
+  Press(ui::VKEY_RETURN);
+  EXPECT_TRUE(Saved(contents, u"stillhere")) << PinName(contents);
+  EXPECT_EQ(content::EvalJs(contents, "log.join()"), "");
+}
+
+// Return ends the rename and stays held while another window comes to the front: that window hears no more of it, so it is forgotten, and what
+// comes of it later in this one is the page's.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, AKeyHeldWhileAnotherWindowComesToTheFrontIsForgotten) {
+  OpenPage();
+  content::WebContents* const contents = page();
+  BrowserWindowInterface* const other = SecondWindow(/*on_the_left=*/false);
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("forgets");
+  {
+    // (also when the test stops here: no key is left down)
+    const base::ScopedClosureRunner release(base::BindOnce(&SendKey, static_cast<WORD>(VK_RETURN), true));
+    SendKey(VK_RETURN, false);
+    EXPECT_TRUE(Saved(contents, u"forgets")) << PinName(contents);
+    ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(other));
+    Pause(base::Milliseconds(300));
+    ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+    Pause(base::Milliseconds(300));
+    ASSERT_TRUE(content::ExecJs(contents, "log=[]"));
+    SendKey(VK_RETURN, false);
+  }
+  EXPECT_TRUE(Soon([&] { return content::EvalJs(contents, "log.join()") == "keydown:Enter,keyup:Enter"; }))
+      << "the page was given: " << content::EvalJs(contents, "log.join()").ExtractString();
 }
 #endif
 
