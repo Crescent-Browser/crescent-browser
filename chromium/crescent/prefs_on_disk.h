@@ -39,6 +39,11 @@ inline constexpr base::TimeDelta kCommitPatience = base::Seconds(20);
 void CommitAndCheckOnDisk(const std::vector<StoredPrefs>& stores, const std::vector<std::string>& keys, base::OnceCallback<void(std::set<base::FilePath>)> then,
                           base::TimeDelta patience = kCommitPatience);
 
+// Writes one store now, and has `look` (on another thread) say of the file, read back whole, whether it holds what the caller needs: for one who asks after a few records of its own, whatever else is changed in the same
+// lists meanwhile. The lists and dictionaries of `keys` are marked for writing first. `then` is always run, and once: false when the file cannot be read, `look` says no, or nothing has answered after `patience`.
+void CommitAndLook(PrefService* prefs, const base::FilePath& file, const std::vector<std::string>& keys, base::OnceCallback<bool(const base::DictValue& preferences)> look, base::OnceCallback<void(bool)> then,
+                   base::TimeDelta patience = kCommitPatience);
+
 }  // namespace crescent
 
 #endif  // CRESCENT_PREFS_ON_DISK_H_

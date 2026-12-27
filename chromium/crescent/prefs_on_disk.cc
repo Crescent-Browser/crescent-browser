@@ -2,9 +2,14 @@
 #include "crescent/prefs_on_disk.h"
 
 #include <memory>
+#include <optional>
+#include <string>
 #include <utility>
 
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/values.h"
@@ -103,6 +108,34 @@ void CommitAndCheckOnDisk(const std::vector<StoredPrefs>& stores, const std::vec
         },
         waiting, static_cast<void (*)(std::shared_ptr<Waiting>)>(look), i));
   }
+}
+
+void CommitAndLook(PrefService* prefs, const base::FilePath& file, const std::vector<std::string>& keys, base::OnceCallback<bool(const base::DictValue& preferences)> look, base::OnceCallback<void(bool)> then,
+                   base::TimeDelta patience) {
+  for (const std::string& key : keys) MarkForWriting(prefs, key);
+  auto once = base::SplitOnceCallback(std::move(then));
+  // Whichever is first answers: the look at the file, or the end of the wait.
+  auto answered = std::make_shared<bool>(false);
+  const auto answer = [](std::shared_ptr<bool> answered, base::OnceCallback<void(bool)> then, bool held) {
+    if (*answered) return;
+    *answered = true;
+    std::move(then).Run(held);
+  };
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(answer, answered, std::move(once.first), false), patience);
+  prefs->CommitPendingWrite(base::BindOnce(
+      [](base::FilePath file, base::OnceCallback<bool(const base::DictValue&)> look, base::OnceCallback<void(bool)> then) {
+        base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+                                                     base::BindOnce(
+                                                         [](base::FilePath file, base::OnceCallback<bool(const base::DictValue&)> look) {
+                                                           std::string bytes;
+                                                           if (!base::ReadFileToStringWithMaxSize(file, &bytes, 128 * 1024 * 1024)) return false;
+                                                           const std::optional<base::DictValue> preferences = base::JSONReader::ReadDict(bytes, base::JSON_PARSE_RFC);
+                                                           return preferences && std::move(look).Run(*preferences);
+                                                         },
+                                                         std::move(file), std::move(look)),
+                                                     std::move(then));
+      },
+      file, std::move(look), base::BindOnce(answer, answered, std::move(once.second))));
 }
 
 }  // namespace crescent
