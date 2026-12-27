@@ -3098,6 +3098,26 @@ void ACopyThatNeverComes(bool on_hub, int how) {
   if (how == 5) Check(p.ParentOnHub(copy) == "pb_s2" && p.w().HubTree().at(copy).content.find("Named here") != std::string::npos && Find(&p.other->snap, copy), "and the copy is told as it is now");
   Check(p.w().refused == 0, "nothing was refused");
 }
+// A page is moved out of a folder and waits, and then the folder (or its Space) is deleted here, or moved to another Profile that is open: it waits with the page, and what else was in it goes.
+void TheOldPlaceGoesWhileAPageWaits(bool on_hub, int how) {
+  static const char* const kNames[] = {"the folder is deleted", "the folder is moved to an open Profile", "the Space is deleted"};
+  Pair p(std::string("a page waits, and ") + kNames[how], on_hub, true, true);
+  const std::string copy = MoveAway(p.here, "pa_p1", "pb_s2").at("pa_p1");
+  if (how == 0) RemoveFrom(p.here, {"pa_f"});
+  if (how == 1) MoveAway(p.here, "pa_f", "pc_s1");
+  if (how == 2) RemoveFrom(p.here, {"pa_s1"});
+  Shut(p.here, "pb", Target::kUnreadable);
+  for (int i = 0; i < 4; ++i) {
+    const Counts c = p.Round(p.here);
+    p.Round(p.other);
+    Check(LivePages(&p.w(), kP1) == 1 && PagesHere(*p.other, kP1) == 1 && p.ParentOnHub("pa_p1") == "pa_f", "the page is where it was for the others");
+    Check(!LiveOnHub(&p.w(), "pa_p2") && LivePages(&p.w(), kP2) == (how == 1 ? 1u : 0u), "the other page of the folder is gone from it");
+    if (i == 3) Check(c.ops == 0, "and there is an end to what is sent");
+  }
+  Open(p.here, "pb");
+  Settle(p.scene.get(), "the other Profile opens");
+  Check(!LiveOnHub(&p.w(), "pa_f") && LivePages(&p.w(), kP1) == 1 && p.ParentOnHub(copy) == "pb_s2" && p.here->OpenMarkers().empty() && p.w().refused == 0, "then the page and its old place are gone together");
+}
 void PagesOfAFolderToTwoProfiles(bool on_hub) {
   Pair p("the pages of a folder go to two Profiles", on_hub, true, true);
   const std::string one = MoveAway(p.here, "pa_p1", "pb_s2").at("pa_p1"), two = MoveAway(p.here, "pa_p2", "pc_f").at("pa_p2");
@@ -3109,6 +3129,279 @@ void PagesOfAFolderToTwoProfiles(bool on_hub) {
   Check(p.ParentOnHub(one) == "pb_s2" && p.ParentOnHub(two) == "pc_f" && LiveOnHub(&p.w(), "pa_f") && LivePages(&p.w(), kP1) == 1 && LivePages(&p.w(), kP2) == 1, "both are where they were put, and the folder stays");
 }
 
+// Histories: two computers and three Profiles; pages and folders are moved between the Profiles as ordinary steps, beside the other edits, on both computers; windows close, Profiles cannot be read or are not settled
+// (some never open again until the very end), the network goes, a browser is killed between the two halves of a move, and files are lost or from before. Every page has an address of its own, which it keeps, so a page is
+// followed through all its ids. Asked: never nowhere (on the Hub, after every round, and on both computers at the end), twice only when two people's work met or a file was lost, a name somebody gave is on one of
+// the copies, and nothing that waits when nothing can come any more.
+struct MoveTotals { size_t moves = 0, folders = 0, chained = 0, kills = 0, losses = 0, met = 0, twice = 0, pages = 0, waited = 0, alone = 0; } g_moves;
+void MovesRandom(uint64_t seed) {
+  g_world_seed = seed;
+  Pair p("moves between three Profiles, history " + std::to_string(seed), seed % 2 == 0, true, true);
+  g_scenario = "moves between three Profiles, seed " + std::to_string(seed);
+  struct NoQuestions {
+    bool was = g_apply.hold_mass_removals;
+    NoQuestions() { g_apply.hold_mass_removals = false; }
+    ~NoQuestions() { g_apply.hold_mass_removals = was; }
+  } no_questions;
+  g_rng = seed;
+  World& w = p.w();
+  Mac* const macs[] = {&p.scene->hub_mac, &p.scene->joined};
+  const std::string profiles[] = {"pa", "pb", "pc"};
+  const bool tracing = std::getenv("CRESCENT_TWO_DESKTOP_TRACE") != nullptr;
+  const char* const watched = std::getenv("CRESCENT_TWO_DESKTOP_WATCH");  // (here: a page's address)
+  const auto say = [&](const std::string& line) { if (tracing) std::fprintf(stderr, "%s\n", line.c_str()); };
+
+  std::set<std::string> known, told, deleted, met;                 // addresses. `met`: something happened to it on one computer before the two and the Hub agreed about it
+  std::map<std::string, std::string> named;                        // the last name a person gave a page
+  std::map<std::string, std::set<std::string>> at_risk;            // by computer: what was only there when its preferences were put back to before
+  const auto shut = [](const Mac* m, const std::string& profile) { return m->closed.count(profile) + m->listed.count(profile) > 0; };
+  using Form = std::set<std::string>;
+  const auto form_here = [&](const Mac& m, const std::string& url) {
+    Form out;
+    for (const PublishNode& n : m.snap.nodes) if (n.type == "pin" && n.url == url) out.insert(n.id + " in " + n.parent + " as " + n.title);
+    return out;
+  };
+  const auto form_there = [&](const std::map<std::string, HubNode>& hub, const std::string& url) {
+    Form out;
+    for (const auto& [id, n] : hub) {
+      if (n.type != "pin" || S(ParseJson(n.content), "url") != url) continue;
+      std::string at = id;
+      for (size_t step = 0; step <= hub.size() && hub.count(at); ++step) at = Strip(hub.at(at).parent);
+      if (at == "root") out.insert(id + " in " + n.parent + " as " + S(ParseJson(n.content), "title"));
+    }
+    return out;
+  };
+  // A person does something with this page now. (In a Profile whose files were lost and that no window has settled yet, the Hub's word stands when it is: section 10.)
+  // Every third history is one person's alone, on one computer, with no kill and no file lost: windows and the network still come and go. Then there is no excuse for anything (`met` stays empty).
+  Mac* const alone = seed % 3 == 0 ? macs[Pick(2)] : nullptr;
+  std::set<std::string> unsettled;
+  const auto touch = [&](const std::string& url) {
+    known.insert(url);
+    if (alone) return;
+    if (!unsettled.empty()) met.insert(url);
+    const Form there = form_there(w.HubTree(), url);
+    if (form_here(*macs[0], url) != there || form_here(*macs[1], url) != there) met.insert(url);
+  };
+  const auto pages_below = [&](const Mac* m, const std::string& id) {
+    std::vector<std::string> out;
+    for (const PublishNode& n : m->snap.nodes) if (n.type == "pin" && IsBelow(m->snap, n.id, id)) out.push_back(n.url);
+    return out;
+  };
+  for (const PublishNode& n : macs[0]->snap.nodes) if (n.type == "pin") known.insert(n.url);
+
+  const auto edit = [&](Mac* m) {
+    m->RememberProfiles();
+    std::vector<std::string> open;
+    for (const std::string& profile : profiles) if (!shut(m, profile)) open.push_back(profile);
+    if (open.empty()) return;
+    const std::string home = OneOf(open);
+    unsettled = UnsettledProfiles(m->View(nullptr), Published::Parse(m->record), w.HubTree());
+    std::vector<std::string> pins, folders, holders;
+    for (const PublishNode& n : m->snap.nodes) {
+      if (!IsBelow(m->snap, n.id, home)) continue;
+      if (n.type == "pin") pins.push_back(n.id);
+      if (n.type == "folder") folders.push_back(n.id);
+      if (n.type == "space" || n.type == "folder") holders.push_back(n.id);
+    }
+    if (holders.empty()) return;
+    const std::string n = std::to_string(++m->next);
+    const size_t kind = Pick(12);
+    if (kind < 6 && open.size() > 1) {  // to another Profile
+      const std::string other = [&] { std::string to; do to = OneOf(open); while (to == home); return to; }();
+      std::vector<std::string> there;
+      for (const PublishNode& x : m->snap.nodes) if ((x.type == "space" || x.type == "folder") && IsBelow(m->snap, x.id, other)) there.push_back(x.id);
+      const bool whole = kind == 5;
+      const std::vector<std::string>& of = whole ? folders : pins;
+      if (of.empty() || there.empty()) return;
+      const std::string id = OneOf(of), dest = OneOf(there);
+      for (const std::string& url : pages_below(m, id)) touch(url);
+      ++(whole ? g_moves.folders : g_moves.moves);
+      for (const auto& [old_id, removal] : m->OpenMarkers()) g_moves.chained += removal.to == id;
+      const bool killed = !alone && Pick(12) == 0;
+      const PublishSnapshot before = m->snap;
+      const auto markers = m->removals;
+      const auto given = MoveAway(m, id, dest);
+      say(m->tag + " moves " + id + " to " + dest + " as " + given.at(id) + (killed ? ", killed in between" : ""));
+      if (killed) {  // the copies count, and nothing of the old Profile was written: both stay
+        ++g_moves.kills;
+        for (const PublishNode& x : before.nodes) if (given.count(x.id)) m->snap.nodes.push_back(x);
+        m->removals = markers;
+        for (const std::string& url : pages_below(m, id)) met.insert(url);
+      }
+      return;
+    }
+    switch (kind) {
+      case 6: case 7: {
+        const std::string url = "https://" + m->tag + n + ".example.com/", id = m->NewId("pi");
+        known.insert(url);
+        m->snap.nodes.push_back(Pin(id, OneOf(holders), url, "Page " + m->tag + n));
+        say(m->tag + " adds " + id + " (" + url + ")");
+        break;
+      }
+      case 8: {
+        if (pins.empty()) break;
+        PublishNode* pin = Find(&m->snap, OneOf(pins));
+        touch(pin->url);
+        pin->title = "Named " + m->tag + n;
+        named[pin->url] = pin->title;
+        say(m->tag + " names " + pin->id + " " + pin->title);
+        break;
+      }
+      case 9: {
+        if (pins.empty()) break;
+        PublishNode* pin = Find(&m->snap, OneOf(pins));
+        touch(pin->url);
+        pin->parent = Pick(5) ? OneOf(holders) : "fav:" + home;
+        say(m->tag + " puts " + pin->id + " in " + pin->parent);
+        break;
+      }
+      case 10: {
+        const bool whole = Pick(3) == 0;
+        const std::vector<std::string>& of = whole ? folders : pins;
+        if (of.empty()) break;
+        const std::string id = OneOf(of);
+        for (const std::string& url : pages_below(m, id)) { touch(url); deleted.insert(url); }
+        RemoveFrom(m, {id});
+        say(m->tag + " deletes " + id);
+        break;
+      }
+      default: {
+        const std::string id = m->NewId("fo");
+        m->snap.nodes.push_back(Group(id, "folder", OneOf(holders), "Folder " + m->tag + n));
+        say(m->tag + " adds the folder " + id);
+        break;
+      }
+    }
+  };
+
+  struct Files { PublishSnapshot snap; std::map<std::string, PublishSnapshot::Removal> removals; std::map<std::string, ProfileStamp> stamps; std::map<std::string, std::string> held; };
+  std::map<std::string, std::vector<Files>> kept_files;
+  const auto harm = [&](Mac* m) {
+    if (kept_files[m->tag].empty() || !UnsettledProfiles(m->View(nullptr), Published::Parse(m->record), w.HubTree()).empty()) return;
+    ++g_moves.losses;
+    const std::map<std::string, HubNode> hub = w.HubTree();
+    for (const std::string& url : known) if (form_here(*m, url) != form_there(hub, url)) met.insert(url);
+    const size_t kind = Pick(4);
+    if (kind == 0 || kind == 2) m->record.clear();
+    if (kind == 1 || kind == 2) m->ended.clear();
+    say(m->tag + (kind == 0 ? " loses its record" : kind == 1 ? " loses removals.json" : kind == 2 ? " loses both" : " gets old preferences"));
+    if (kind != 3) return;
+    const std::vector<Files>& all = kept_files[m->tag];
+    const Files& old = all[all.size() - 1 - Pick(std::min<size_t>(all.size(), 6))];
+    const std::string profile = profiles[Pick(3)];
+    say("  of " + profile);
+    const PublishSnapshot now = m->snap;
+    std::erase_if(m->snap.nodes, [&](const PublishNode& n) { return n.type != "profile" && IsBelow(now, n.id, profile); });
+    for (const PublishNode& n : old.snap.nodes) if (n.type != "profile" && IsBelow(old.snap, n.id, profile)) m->snap.nodes.push_back(n);
+    std::erase_if(m->removals, [&](const auto& removal) { return removal.second.profile == profile; });
+    for (const auto& [id, removal] : old.removals) if (removal.profile == profile) m->removals[id] = removal;
+    if (old.stamps.count(profile)) m->stamps[profile] = old.stamps.at(profile);
+    if (old.held.count(profile)) m->held[profile] = old.held.at(profile);
+    m->marks_used.insert(profile);
+    for (const PublishSnapshot* snap : {&now, &old.snap})
+      for (const PublishNode& n : snap->nodes) if (n.type == "pin" && IsBelow(*snap, n.id, profile)) { if (form_here(*m, n.url) != form_there(hub, n.url)) met.insert(n.url); if (!told.count(n.url)) at_risk[m->tag].insert(n.url); }
+  };
+
+  const auto look = [&](const std::string& when) {
+    const std::map<std::string, HubNode> hub = w.HubTree();
+    std::set<std::string> live, orphans;  // (orphans: put in a folder on one computer that another one was taking away: the next rounds bring them out, RescueOrphans)
+    for (const auto& [id, n] : hub) {
+      if (n.type != "pin") continue;
+      std::string at = id;
+      for (size_t step = 0; step <= hub.size() && hub.count(at); ++step) at = Strip(hub.at(at).parent);
+      if (at == "root") live.insert(S(ParseJson(n.content), "url"));
+      else if (n.parent != "trash") orphans.insert(S(ParseJson(n.content), "url"));
+    }
+    for (const std::string& url : told) if (!deleted.count(url) && !orphans.count(url)) Check(live.count(url) > 0, when + ": " + url + " is nowhere on the Hub");
+    told.insert(live.begin(), live.end());
+    for (const std::string& url : orphans) if (!live.count(url) && !deleted.count(url)) { met.insert(url); say("   (" + url + " is inside something that was deleted)"); }
+  };
+  // One Profile of one computer is not opened again before the end, in half of the histories.
+  Mac* const never = Pick(2) ? macs[Pick(2)] : nullptr;
+  const std::string never_profile = profiles[Pick(3)];
+  for (int round = 0; round < 40; ++round) {
+    say("-- round " + std::to_string(round));
+    for (Mac* m : macs) {
+      for (const std::string& profile : profiles) if (shut(m, profile) && Pick(3) == 0 && !(m == never && profile == never_profile && round > 20)) { Open(m, profile); say(m->tag + " opens " + profile); }
+      for (size_t k = Pick(4); k > 0; --k) if (!alone || m == alone) edit(m);
+      m->RememberProfiles();
+      for (const std::string& profile : profiles) {
+        if (shut(m, profile)) continue;
+        const bool stays_shut = m == never && profile == never_profile && round > 20;
+        if (!stays_shut && Pick(4)) continue;
+        const size_t how = Pick(5);
+        (how < 2 ? m->closed : m->listed).insert(profile);
+        say(m->tag + " shuts " + profile + (how < 2 ? "" : " (cannot be read)"));
+      }
+    }
+    w.up = Pick(6) != 0;
+    if (Pick(2)) { HubRound(&w, macs[0], false); JoinedRound(&w, macs[1], false); }
+    else { JoinedRound(&w, macs[1], false); HubRound(&w, macs[0], false); }
+    w.up = true;
+    look("round " + std::to_string(round));
+    if (watched && known.count(watched)) {
+      const auto show = [&](const std::string& where, const Form& forms) { for (const std::string& form : forms) say("   on " + where + ": " + form); };
+      show("the Hub", form_there(w.HubTree(), watched));
+      for (const Mac* m : macs) show(m->tag, form_here(*m, watched));
+      for (const Mac* m : macs) for (const auto& [id, removal] : m->removals) say("   " + m->tag + " marker of " + id + (removal.to.empty() ? "" : " for " + removal.to) + (m->ended.count(removal.marker) ? " (ended)" : ""));
+    }
+    for (Mac* m : macs) {
+      g_moves.waited += static_cast<size_t>(std::count_if(m->removals.begin(), m->removals.end(), [&](const auto& removal) { return !removal.second.to.empty() && !m->ended.count(removal.second.marker); }));
+      if (!alone && Pick(10) == 0) harm(m);
+      Touch(m);
+      kept_files[m->tag].push_back({m->snap, m->removals, m->stamps, m->held});
+    }
+  }
+  const auto rest = [&](const std::string& when) {
+    bool quiet = false;
+    for (int i = 0; i < 40 && !quiet; ++i) {
+      const Counts x = HubRound(&w, macs[0], false), y = JoinedRound(&w, macs[1], false);
+      quiet = x.actions + x.ops + y.actions + y.ops == 0;
+    }
+    Check(quiet, when + ": there is an end to what is sent");
+    look(when);
+  };
+  if (never) {
+    for (Mac* m : macs) for (const std::string& profile : profiles) if (!(m == never && profile == never_profile)) Open(m, profile);
+    rest("with " + never_profile + " of " + never->tag + " never opened");
+    for (Mac* m : macs) for (const auto& [id, removal] : m->OpenMarkers()) Check(m == never && (removal.profile == never_profile || !removal.to.empty()), m->tag + " has the deletion of " + id + " open, and waits for nothing");
+  }
+  for (Mac* m : macs) for (const std::string& profile : profiles) Open(m, profile);
+  rest("the end");
+  const std::map<std::string, HubNode> hub = w.HubTree();
+  for (const std::string& url : known) {
+    const Form there = form_there(hub, url), a = form_here(*macs[0], url), b = form_here(*macs[1], url);
+    Check(there == a && a == b, url + " is the same on the Hub and on both computers (" + std::to_string(there.size()) + ", " + std::to_string(a.size()) + ", " + std::to_string(b.size()) + ")");
+    ++g_moves.pages;
+    g_moves.met += met.count(url);
+    g_moves.twice += there.size() > 1;
+    if (deleted.count(url)) {
+      Check(there.empty() || met.count(url), url + " was deleted, and is there");
+      continue;
+    }
+    const bool only_there = at_risk["a"].count(url) || at_risk["b"].count(url);  // (made since the old copy of the preferences, and never told)
+    Check(!there.empty() || (only_there && !told.count(url)), url + " is lost");
+    Check(there.size() <= 1 || met.count(url), url + " is there " + std::to_string(there.size()) + " times, and nobody can say why");
+    if (const auto name = named.find(url); name != named.end() && !there.empty() && !met.count(url))
+      Check(std::any_of(there.begin(), there.end(), [&](const std::string& form) { return form.size() > name->second.size() && form.substr(form.size() - name->second.size()) == name->second; }), url + " has lost the name " + name->second);
+  }
+  for (const Mac* m : macs) for (const auto& [id, removal] : m->OpenMarkers()) Check(false, m->tag + " has the deletion of " + id + " open at the end");
+  if (alone) {
+    ++g_moves.alone;
+    Check(met.empty(), "nothing met");
+    std::set<std::string> here, there;  // folders and Spaces too: exactly what that person has
+    for (const PublishNode& n : alone->snap.nodes) here.insert(n.id + " in " + n.parent + " " + n.name);
+    for (const auto& [id, n] : hub) {
+      std::string at = id;
+      for (size_t step = 0; step <= hub.size() && hub.count(at); ++step) at = Strip(hub.at(at).parent);
+      if (at == "root") there.insert(id + " in " + n.parent + " " + (n.type == "pin" ? std::string() : S(ParseJson(n.meta), "name")));
+    }
+    Check(here == there, "the Hub has exactly what the person has (" + std::to_string(here.size()) + ", " + std::to_string(there.size()) + ")");
+  }
+  Check(w.refused == 0, "nothing was refused");
+}
+
+uint64_t MoveSeed(uint64_t i) { return 0x9e3779b97f4a7c15ull * i + 0x3c6ef372fe94f82bull; }
 void MovesBetweenProfiles() {
   for (const bool on_hub : {true, false}) {
     for (const Target how : {Target::kOpen, Target::kClosed, Target::kUnreadable, Target::kUnsettled}) AMoveToAnotherProfile(on_hub, how);
@@ -3116,8 +3409,10 @@ void MovesBetweenProfiles() {
     for (int shut = -1; shut < 3; ++shut) for (const bool sends : {false, true}) for (const bool back : {false, true}) AChainOfMoves(on_hub, shut, sends, back);
     for (int what = 0; what < static_cast<int>(Lost::kCount); ++what) for (const bool waits : {false, true}) AFileIsLostAfterAMove(on_hub, static_cast<Lost>(what), waits);
     for (int how = 0; how < 6; ++how) if (how != 2 || !on_hub) ACopyThatNeverComes(on_hub, how);
+    for (int how = 0; how < 3; ++how) TheOldPlaceGoesWhileAPageWaits(on_hub, how);
     PagesOfAFolderToTwoProfiles(on_hub);
   }
+  for (uint64_t i = 1; i <= 12; ++i) MovesRandom(MoveSeed(i));
 }
 
 void ClosedProfiles() {
@@ -4278,7 +4573,7 @@ void RefuseUnknownVariables() {
   static const char* const kKnown[] = {"CRESCENT_TWO_DESKTOP_DEBUG", "CRESCENT_TWO_DESKTOP_DEBUG_END", "CRESCENT_TWO_DESKTOP_PLAN", "CRESCENT_TWO_DESKTOP_TRACE", "CRESCENT_TWO_DESKTOP_BACK", "CRESCENT_TWO_DESKTOP_WATCH",
                                        "CRESCENT_TWO_DESKTOP_SEEDS", "CRESCENT_TWO_DESKTOP_TABS", "CRESCENT_TWO_DESKTOP_ONE", "CRESCENT_TWO_DESKTOP_ADDED", "CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE", "CRESCENT_TWO_DESKTOP_REMOVALS",
                                        "CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL2_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL_ONE",
-                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING", "CRESCENT_TWO_DESKTOP_MOVES", "CRESCENT_TWO_DESKTOP_MOVES_ONE", "CRESCENT_TWO_DESKTOP_CLOSED", "CRESCENT_TWO_DESKTOP_CLOSED_ONE"};
+                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING", "CRESCENT_TWO_DESKTOP_MOVES", "CRESCENT_TWO_DESKTOP_MOVES_FROM", "CRESCENT_TWO_DESKTOP_MOVES_TO", "CRESCENT_TWO_DESKTOP_CLOSED", "CRESCENT_TWO_DESKTOP_CLOSED_ONE"};
   for (char** at = environ; at && *at; ++at) {
     const std::string entry = *at, name = entry.substr(0, entry.find('='));
     if (name.rfind("CRESCENT_TWO_DESKTOP_", 0) != 0) continue;
@@ -4308,8 +4603,20 @@ int main() {
     return g_failures == 0 ? 0 : 1;
   }
   // CRESCENT_TWO_DESKTOP_MOVES=1: only the moves between Profiles.
+  // CRESCENT_TWO_DESKTOP_MOVES_FROM=N and _TO=M: the histories N to M of them, and nothing else.
   if (std::getenv("CRESCENT_TWO_DESKTOP_MOVES")) {
-    MovesBetweenProfiles();
+    const char *from = std::getenv("CRESCENT_TWO_DESKTOP_MOVES_FROM"), *to = std::getenv("CRESCENT_TWO_DESKTOP_MOVES_TO");
+    if (from && to) {
+      for (uint64_t i = std::strtoull(from, nullptr, 10); i <= std::strtoull(to, nullptr, 10); ++i) {
+        const int was = g_failures;
+        MovesRandom(MoveSeed(i));
+        if (g_failures > was) std::fprintf(stderr, "history %llu failed\n", static_cast<unsigned long long>(i));
+      }
+    } else {
+      MovesBetweenProfiles();
+    }
+    std::printf("%zu moves of pages, %zu of folders, %zu of a copy not told yet, %zu kills, %zu files lost or old; deletions that waited, by round: %zu; pages %zu, of those two things met at %zu, there twice %zu; %zu histories of one person alone\n", g_moves.moves,
+                g_moves.folders, g_moves.chained, g_moves.kills, g_moves.losses, g_moves.waited, g_moves.pages, g_moves.met, g_moves.twice, g_moves.alone);
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
   }

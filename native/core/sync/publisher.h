@@ -288,7 +288,8 @@ struct PublishPlan {
   // `refused`: nothing was planned for it, and why: the marker stays. Reasons: BAD_MARKER (not ValidMarkerId), NO_PROFILE (the marker names no Profile the Hub has), NO_HUB_TREE (a container cannot be
   // deleted without the Hub's tree). Every marker is checked once, before anything else, by one function; a refused one takes part in nothing.
   std::set<std::string> carried_out, kept;
-  std::set<std::string> held_back;  // the markers of moved things whose copy the Hub does not have yet (PublishSnapshot::Removal::to): nothing is done about them, and they stay open
+  // The markers of moved things whose copy the Hub does not have yet (PublishSnapshot::Removal::to), and of the folders and Space that hold one on the Hub: nothing is done about them, and they stay open.
+  std::set<std::string> held_back;
   std::map<std::string, std::string> refused;  // marker id -> NO_HUB_TREE (a container cannot be deleted without the Hub's tree), BAD_MARKER (an id that cannot be carried) or NO_PROFILE (the Profile's Hub id is not certain)
 };
 

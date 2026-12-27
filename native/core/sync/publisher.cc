@@ -2420,8 +2420,20 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     }
     return Copy::kLost;  // (a circle: nothing makes one)
   };
-  if (now.removals_noted)
-    for (const auto& [id, removal] : now.removals) if (!removal.to.empty() && copy_of(id) == Copy::kComes) plan.held_back.insert(removal.marker);
+  std::set<std::string> waits;  // the things that wait for their copy, and what holds them on the Hub: gone, it would hide them
+  if (now.removals_noted) {
+    for (const auto& [id, removal] : now.removals) {
+      if (removal.to.empty() || copy_of(id) != Copy::kComes) continue;
+      std::string at = id;
+      for (size_t step = 0; at != "root" && at != "trash" && step <= before.entries.size() + (hub_parents ? hub_parents->size() : 0) + 1; ++step) {
+        waits.insert(at);
+        if (const auto marked = now.removals.find(at); marked != now.removals.end()) plan.held_back.insert(marked->second.marker);
+        std::string up;
+        if (!view.Parent(at, &up)) break;
+        at = StripFav(up);
+      }
+    }
+  }
   std::vector<std::string> dropped_now;
   std::vector<std::string> in_place;  // what the browser does not have there and nobody removed: it stays where the Hub has it
   std::set<std::string> dropped_set;
@@ -2439,11 +2451,11 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
       after.entries[id] = e;
       continue;
     }
+    if (waits.count(id)) {
+      after.entries[id] = e;
+      continue;
+    }
     if (const auto moved = now.removals.find(id); now.removals_noted && moved != now.removals.end() && !moved->second.to.empty()) {
-      if (plan.held_back.count(moved->second.marker)) {
-        after.entries[id] = e;
-        continue;
-      }
       // The old thing goes only as this computer last told it: what somebody has changed there since (a name, another place) is not in the copy. It stays then, beside the copy, and comes back here.
       const auto there = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
       const bool changed = hub && there != hub->end() && !view.HiddenUnder(id, std::set<std::string>()) && (there->second.parent != e.parent || there->second.meta != e.meta || there->second.content != e.content);
