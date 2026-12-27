@@ -1,8 +1,12 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// macOS only. A tab archived from another computer (SPEC 6.14) where one of the two HOSTS the Hub: two real browsers, each a "computer", and a fixture accounts service on loopback; throwaway data only, everything
+// macOS and Windows. A tab archived from another computer (SPEC 6.14) where one of the two HOSTS the Hub: two real browsers, each a "computer", and a fixture accounts service on loopback; throwaway data only, everything
 // synthetic. First the joined computer asks the Hub computer, then the Hub computer asks the joined one. The one that asks is in a window and is driven through its real row and question
 // (chromium-archive-elsewhere-window.mjs: it moves the pointer, run it alone); the one that has the tab runs headless. The dev Hub's test, with every rule, is chromium-archive-elsewhere-qa.mjs.
 // Usage: node tools/chromium-archive-elsewhere-hub-qa.mjs <browser binary> [--cua <cua-driver>] [--pictures <folder>]
+// Windows: a build that is not official. Each data folder is first started empty, so that the browser marks it as a test run's (sync_qa_folder.h): only then does its Hub listen on 127.0.0.1 alone, and a test
+// run's traces go to "Crescent Sync QA" inside the data folder, whatever a switch names. TEMP is where the data folders are made. The second computer does not sign in there: a PC is not linked through the
+// account (cloud_account_policy.h: MayLinkThroughAccount), and a code that names only this computer (the test Hub's, on 127.0.0.1) is followed by the manual QA enrollment alone (--crescent-join-hub-qa), so
+// the second one joins with that, by a code of the Hub's. The Hub is set up through Welcome with the account as on a Mac.
 import {spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
@@ -13,8 +17,13 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {AskingWindow} from './chromium-archive-elsewhere-window.mjs';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, ONLY_LOCAL_HOSTS} from './chromium-test-process.mjs';
+import {inRun, markDataFolder, oneFeatureList, WindowsHub, WINDOWS_OFFLINE} from './windows-archive-elsewhere-hub.mjs';
+import {killTree, leftOver} from './windows-qa-processes.mjs';
 
-if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
+const WINDOWS = process.platform === 'win32';
+if ((process.platform !== 'darwin' && !WINDOWS) || !process.argv[2]) throw Error('Run on macOS or Windows with a browser binary.');
+// What the two roles write of what they do (Windows: inside the marked data folder).
+const TRACES = {'phone-sync.jsonl': 'hub-trace.jsonl', 'mac-sync.jsonl': 'client-trace.jsonl'};
 const binary = await findTestBrowser(process.argv[2]);
 const flag = name => { const i = process.argv.indexOf(name); return i === -1 ? undefined : process.argv[i + 1]; };
 const account = {email: 'archive@example.invalid', token: 'sessionTokenArchiveQa1234567890', id: 'acct-archive', name: 'Archive'};
@@ -62,19 +71,27 @@ await writeFile(join(driver, 'manifest.json'), JSON.stringify({manifest_version:
 await writeFile(join(driver, 'driver.js'), '');
 class Computer {
   constructor(id, name) { Object.assign(this, {id, name, root: join(dir, id), profile: join(dir, id, 'profile')}); }
+  trace(name) { return WINDOWS ? inRun(this.profile, TRACES[name]) : join(this.root, name); }
   args() {
-    return ['--crescent-config-dir=' + join(this.root, 'config'), ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(this.root, 'sources'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + join(this.root, 'phone-sync.jsonl'),
-      '--crescent-mac-sync-qa=' + join(this.root, 'mac-sync.jsonl'), '--crescent-join-prompt-qa=allow', '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-clock-seconds=0', '--crescent-archive-elsewhere-qa-idle-seconds=9999', '--crescent-archive-elsewhere-qa-screen=on'];
+    return ['--crescent-config-dir=' + join(this.root, 'config'), ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(this.root, 'sources'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + this.trace('phone-sync.jsonl'),
+      '--crescent-mac-sync-qa=' + this.trace('mac-sync.jsonl'), '--crescent-join-prompt-qa=allow', '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-clock-seconds=0', '--crescent-archive-elsewhere-qa-idle-seconds=9999', '--crescent-archive-elsewhere-qa-screen=on',
+      // Windows: the Hub's computer makes the code the other one pastes (QA edits; the code is written beside its trace).
+      ...(WINDOWS && this.id === 'study' ? ['--crescent-phone-sync-qa-secrets', '--crescent-phone-sync-qa-edits'] : []),
+      ...(WINDOWS && this.id === 'kitchen' ? ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair'] : [])];
   }
   async prepare() {
+    // (first, on nothing: a folder that holds anything is not marked)
+    if (WINDOWS) await markDataFolder(binary, this.profile, this.id === 'study' ? ['--crescent-phone-sync-qa', '--crescent-mac-sync-qa'] : ['--crescent-join-hub-qa', '--crescent-mac-sync-qa']);
     for (const folder of ['sources', 'downloads', 'profile/Default', 'profile/Crescent Share']) await mkdir(join(this.root, folder), {recursive: true, mode: 0o700});
     await writeFile(join(this.profile, 'Default', 'Preferences'), JSON.stringify({download: {default_directory: join(this.root, 'downloads'), prompt_for_download: false}}));
     await writeFile(join(this.profile, 'Crescent Share', 'share.json'), JSON.stringify({open_tabs: true, name: this.name}));
   }
   async headless(...more) {
     await rm(join(this.profile, 'DevToolsActivePort'), {force: true});
-    this.child = spawn(binary, ['--user-data-dir=' + this.profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--headless=new', '--no-default-browser-check', '--use-mock-keychain', '--load-extension=' + driver,
-      '--disable-features=SystemNotifications,MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', '--disable-background-networking', ...this.args(), ...more], {stdio: 'ignore'});
+    const all = ['--user-data-dir=' + this.profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--headless=new', '--no-default-browser-check', '--use-mock-keychain', '--load-extension=' + driver,
+      '--disable-features=SystemNotifications,MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', '--disable-background-networking', ...this.args(), ...more];
+    // Windows: nothing leaves this computer, nothing makes the firewall ask, and one list of features that are off.
+    this.child = spawn(binary, WINDOWS ? oneFeatureList([...all, ...WINDOWS_OFFLINE, '--crescent-safe-browsing-proxy=off']) : all, {stdio: 'ignore'});
     const [port, path] = (await until(() => readFile(join(this.profile, 'DevToolsActivePort'), 'utf8'), this.name + ': the debugging port')).trim().split('\n');
     this.cdp = await connectCDP('ws://127.0.0.1:' + port + path);
   }
@@ -101,10 +118,12 @@ class Computer {
     const child = this.child, gone = new Promise(ok => child.once('exit', ok));
     this.child = null;
     this.cdp.send('Browser.close').catch(() => {});
-    const timer = setTimeout(() => child.kill('SIGKILL'), 20000);
+    const timer = setTimeout(() => WINDOWS ? killTree(child, this.profile) : child.kill('SIGKILL'), 20000);
     await gone;
     clearTimeout(timer);
     try { this.cdp.close(); } catch {}
+    // Windows: its other processes let go of the folder a moment later.
+    if (WINDOWS && (await leftOver(this.profile, 10000)).length) await killTree(child, this.profile);
     await pause(1000);
   }
   async finishWelcome(space) {
@@ -117,7 +136,7 @@ class Computer {
     state.browser = {...state.browser, confirm_to_quit: false};
     await writeFile(join(this.profile, 'Local State'), JSON.stringify(state));
   }
-  log(name) { return readFile(join(this.root, name), 'utf8').catch(() => ''); }
+  log(name) { return readFile(this.trace(name), 'utf8').catch(() => ''); }
   // With tabs open, in the background.
   async withTabs(titles) {
     await this.headless('--no-first-run', 'about:blank');
@@ -143,7 +162,10 @@ async function play(asker, holder, titles) {
   record(`${what}: the tab is archived there`, await until(async () => !(await holder.isOpen(titles[0])), 'it closed', 60000).catch(() => false));
   record(`${what}: the other tab stays`, await holder.isOpen(titles[1]));
   record(`${what}: its row goes`, await until(async () => !(await window.row(titles[0])), 'the row went', 45000).catch(() => false));
-  record(`${what}: the page is in the Archive of both`, await until(async () => (await window.listedInArchive()).filter(r => r.url === called(titles[0])).length === 1, 'listed here', 45000).catch(() => false) &&
+  const here = await until(async () => (await window.listedInArchive()).filter(r => r.url === called(titles[0])).length === 1, 'listed here', 45000).catch(() => false);
+  // Windows: a running browser keeps its session files closed to every other program, so the one that had the tab is quit before they are read.
+  if (WINDOWS) await holder.stop();
+  record(`${what}: the page is in the Archive of both`, here &&
     await until(async () => { for (const f of await readdir(join(holder.profile, 'Default', 'Sessions'))) if (f.startsWith('Tabs_') && (await readFile(join(holder.profile, 'Default', 'Sessions', f))).includes(called(titles[0]))) return true; return false; }, 'listed there', 30000).catch(() => false));
   await window.stop();
   await holder.stop();
@@ -164,8 +186,16 @@ try {
   await study.stop(); await study.finishWelcome('Garden');
   await study.withTabs([]);
   await until(async () => (await study.log('phone-sync.jsonl')).includes('"event":"published"'), 'the Hub told of its Profile');
-  await kitchen.welcome();
-  await until(async () => Object.keys(JSON.parse(await readFile(join(kitchen.profile, 'Local State'), 'utf8')).crescent?.account_replicas ?? {}).length > 0, 'the other computer is paired', 120000);
+  if (WINDOWS) {
+    const code = await Object.assign(new WindowsHub({binary, dir}), {data: study.profile}).newCode();
+    await kitchen.finishWelcome('Home');
+    await writeFile(inRun(kitchen.profile, 'join-code.txt'), code);
+    await kitchen.headless('--no-first-run', 'about:blank');
+    await until(async () => (await kitchen.log('mac-sync.jsonl')).includes('"links":1'), 'the other computer is paired', 120000);
+  } else {
+    await kitchen.welcome();
+    await until(async () => Object.keys(JSON.parse(await readFile(join(kitchen.profile, 'Local State'), 'utf8')).crescent?.account_replicas ?? {}).length > 0, 'the other computer is paired', 120000);
+  }
   await kitchen.cdp.send('Target.createTarget', {url: 'about:blank', newWindow: true});
   await until(async () => (await kitchen.log('mac-sync.jsonl')).includes('"phase":6'), 'the other computer is up to date', 180000);
   record('two computers, one of them the Hub', true);
