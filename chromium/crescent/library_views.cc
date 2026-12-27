@@ -2368,6 +2368,22 @@ class SpaceCard : public views::View, public views::ContextMenuController {
 };
 BEGIN_METADATA(SpaceCard)
 END_METADATA
+// A button that is its text alone.
+class CardTitleButton : public views::LabelButton {
+ METADATA_HEADER(CardTitleButton,views::LabelButton)
+ public:
+ CardTitleButton(PressedCallback callback,const std::u16string& text,int size_delta,gfx::Font::Weight weight):views::LabelButton(std::move(callback),text) {
+  SetBorder(nullptr);SetMinSize(gfx::Size());
+  SetTextSubpixelRenderingEnabled(false);
+  label()->SetAutoColorReadabilityEnabled(false);
+  label()->SetFontList(label()->font_list().DeriveWithSizeDelta(size_delta).DeriveWithWeight(weight));
+  label()->SetElideBehavior(gfx::ELIDE_TAIL);
+  SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  SetFocusBehavior(FocusBehavior::ALWAYS);
+ }
+};
+BEGIN_METADATA(CardTitleButton)
+END_METADATA
 // The Space's title on its card, as at the top of the sidebar (space_menu.cc SpaceTitleRow, with the sizes both have from space_title_row_policy.h): its emoji and its name, the whole row highlighted
 // under the pointer and while the keyboard is in it, with "⋯" at its end then. Here the name is a button that shows the Space, and the emoji one that opens the icon picker.
 class CardTitleRow : public views::View, public views::ViewObserver {
@@ -2407,14 +2423,7 @@ class CardTitleRow : public views::View, public views::ViewObserver {
  }
  private:
  views::LabelButton* Add(views::Button::PressedCallback callback,const std::u16string& text,int delta,gfx::Font::Weight weight) {
-  auto* button=AddChildView(std::make_unique<views::LabelButton>(std::move(callback),text));
-  button->SetBorder(nullptr);button->SetMinSize(gfx::Size());
-  button->SetTextSubpixelRenderingEnabled(false);
-  button->label()->SetAutoColorReadabilityEnabled(false);
-  button->label()->SetFontList(button->label()->font_list().DeriveWithSizeDelta(delta).DeriveWithWeight(weight));
-  button->label()->SetElideBehavior(gfx::ELIDE_TAIL);
-  button->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-  button->SetFocusBehavior(FocusBehavior::ALWAYS);
+  auto* button=AddChildView(std::make_unique<CardTitleButton>(std::move(callback),text,delta,weight));
   focus_.AddObservation(button);
   return button;
  }
