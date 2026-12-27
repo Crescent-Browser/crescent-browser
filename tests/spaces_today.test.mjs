@@ -120,7 +120,9 @@ test('the moves: within a Profile Today and the pins are the sidebar\'s own oper
   assert.match(across, /auto spec = was_today \? CarriedToday\(page\) : CarriedPin\(page\)/);
   assert.match(across, /spec->pinned = !into_today\.today;/);
   assert.match(across, /AddUnloadedSpaceTabs\(to, specs, to_space\)/, 'made again in the other Profile\'s window');
-  assert.match(across, /FlushSession\(target, base::BindOnce\(&AfterRowSessionWritten, move\)\)/, 'its session is written before anything leaves');
+  assert.match(across, /AddUnloadedSpaceTabs\(to, specs, to_space\);\n  PlaceRowCopies\(move\.get\(\)\);/, 'the pages are in their place before anything is written');
+  assert.match(across, /move->writes_left = move->to_today \? 1 : 2;[^\n]*\n  FlushSession\(target, base::BindOnce\(&AfterRowWrite, move\)\);/, 'its session is written before anything leaves');
+  assert.match(across, /CommitAndCheckOnDisk\(\{\{target_prefs,[\s\S]{0,160}kKeptPinsPref, kSidebarFoldersPref\}[\s\S]{0,220}AfterRowWrite\(std::move\(move\), missing\.empty\(\)\)/, 'and so is its list of kept pins, looked at on the disk');
   assert.match(across, /A tab in a tab group can't be moved here yet/);
   assert.match(across, /A folder can't go to Today/);
   assert.doesNotMatch(across, /CLOSE_CREATE_HISTORICAL_TAB|CloseTabsIntoArchive/, 'a moved page is not archived as if closed');

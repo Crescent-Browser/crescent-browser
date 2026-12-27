@@ -86,6 +86,8 @@
 #include "crescent/residency.h"
 #include "crescent/profile_delete_policy.h"
 #include "base/command_line.h"
+#include "base/threading/platform_thread.h"
+#include "chrome/common/chrome_constants.h"
 #include "crescent/kept_pins.h"
 #include "crescent/mac_sync.h"
 #include "crescent/phone_sync.h"
@@ -108,6 +110,7 @@
 #include "crescent/space_theme_editor.h"
 #include "crescent/themes.h"
 #include "crescent/url_display.h"
+#include "crescent/prefs_on_disk.h"
 #include "crescent/window_pins.h"
 #include "crescent/split_layout.h"
 #include "crescent/window_pins_policy.h"
@@ -3961,6 +3964,7 @@ struct RowMoveToProfile {
   RowContent copied;                                   // what was copied, looked at again before anything leaves here (ReadRowNow)
   std::vector<base::WeakPtr<tabs::TabInterface>> holders;  // the tabs that held the row when it was copied: one still open but no longer counted stops the move
   std::vector<std::tuple<std::string, std::string, std::string>> made_folders;  // the folders this move made in the target: id, parent, Space
+  int writes_left = 0;  // the writes in the other Profile that are waited for
   bool moved = false;
   bool ended = false;
   uint64_t hold = 0;
@@ -4098,7 +4102,52 @@ void TakeBackRowCopies(const RowMoveToProfile& move) {
   RefreshAll();
 }
 
-// The other Profile's session holds the pages (or it does not): the row leaves this Profile only now.
+// The place of the row among the other Profile's: the pin beside its new neighbours, the tab among its Today's, or the folder in its list.
+void PlaceRowCopies(RowMoveToProfile* move) {
+  BrowserWindowInterface* to = move->to.get();
+  if (!move->is_folder && move->placed) {
+    // One after another: each before the same neighbour, or after the one before it.
+    base::WeakPtr<tabs::TabInterface> after = move->today_after;
+    std::vector<tabs::TabInterface*> favorites;
+    for (const size_t i : PlacementOrder(move->specs.size(), move->first && !move->to_today && !move->to_favorites)) {
+      tabs::TabInterface* made = nullptr;
+      for (auto* page : *to->GetTabStripModel())
+        if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs[i].identity) made = page;
+      if (!made) continue;
+      if (move->to_favorites) {
+        favorites.push_back(made);
+      } else if (move->to_today) {
+        PlaceTodayTab(to, made, move->today_before.get(), after.get());
+        after = made->GetWeakPtr();
+      } else {
+        PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
+      }
+    }
+    if (!favorites.empty()) PlaceFavorites(to, favorites, move->slot);
+  } else if (move->is_folder) {
+    PlaceSpaceRow(to, move->to_space, nullptr, move->new_root, move->list, move->list, move->before, move->first);
+  }  // (the tabs of a Move To arrive in their order at the end of their list)
+}
+
+// For the kill tests, in a throwaway browser: `--crescent-row-move-qa=<step>:<file>` stands still at that step of a move with the file written, until the file is gone, the browser is killed or a
+// minute is over. The steps: "staged" (the pages are made and in their place, nothing is written), "first" (one of the two writes is over), "written" (the other Profile's session and its kept list
+// are on disk), "closed" (the pages have left this Profile, nothing of that is written) and "saved" (it is).
+void HoldRowMoveForQa(std::string_view step) {
+  const auto* command_line = base::CommandLine::ForCurrentProcess();
+  if (!command_line->HasSwitch("use-mock-keychain") || !command_line->HasSwitch("crescent-row-move-qa")) return;
+  const std::string value = command_line->GetSwitchValueASCII("crescent-row-move-qa");
+  if (!value.starts_with(std::string(step) + ":")) return;
+  const std::string file = value.substr(step.size() + 1);
+  if (FILE* out = fopen(file.c_str(), "w")) fclose(out);
+  for (int i = 0; i < 1200; ++i) {
+    base::PlatformThread::Sleep(base::Milliseconds(50));
+    FILE* still = fopen(file.c_str(), "r");
+    if (!still) return;
+    fclose(still);
+  }
+}
+
+// The other Profile's session and its kept list hold the pages (or they do not): the row leaves this Profile only now.
 void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool written) {
   if (move->finished) return;
   move->finished = true;
@@ -4172,29 +4221,6 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
       }
     }
   }
-  // The place of the row among the other Profile's: the pin beside its new neighbours, the tab among its Today's, or the folder in its list.
-  if (!move->is_folder && move->placed) {
-    // One after another: each before the same neighbour, or after the one before it.
-    base::WeakPtr<tabs::TabInterface> after = move->today_after;
-    std::vector<tabs::TabInterface*> favorites;
-    for (const size_t i : PlacementOrder(move->specs.size(), move->first && !move->to_today && !move->to_favorites)) {
-      tabs::TabInterface* made = nullptr;
-      for (auto* page : *to->GetTabStripModel())
-        if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs[i].identity) made = page;
-      if (!made) continue;
-      if (move->to_favorites) {
-        favorites.push_back(made);
-      } else if (move->to_today) {
-        PlaceTodayTab(to, made, move->today_before.get(), after.get());
-        after = made->GetWeakPtr();
-      } else {
-        PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
-      }
-    }
-    if (!favorites.empty()) PlaceFavorites(to, favorites, move->slot);
-  } else if (move->is_folder) {
-    PlaceSpaceRow(to, move->to_space, nullptr, move->new_root, move->list, move->list, move->before, move->first);
-  }  // (the tabs of a Move To arrive in their order at the end of their list)
   // A window that has one of the pins in front shows another tab of its Space (or a new one when they were its only tabs) before they go.
   for (auto* browser : ProfileWindows(source)) {
     std::vector<tabs::TabInterface*> leaving;
@@ -4223,11 +4249,22 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
   // A pin edit queued just before (a reminder woken, a rename) would be reported about 150 ms later from the facts it was queued with and make the pin the old Profile's again.
   for (const std::string& identity : move->identities) ForgetQueuedPinReports(source, identity);
   move->moved = true;
+  HoldRowMoveForQa("closed");
+  // Written now as well, not with the next lazy write: until it is, a kill leaves the pages in both Profiles (never in none).
+  FlushPinSync();
+  source_prefs->CommitPendingWrite(base::BindOnce([] { HoldRowMoveForQa("saved"); }));
+  FlushSession(source, base::DoNothing());
   RefreshAll();
 }
 
-void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written) {
+// One of the writes the move waits for is over: the other Profile's session, or its preferences with the pins it keeps.
+void AfterRowWrite(std::shared_ptr<RowMoveToProfile> move, bool written) {
   if (move->finished) return;
+  if (--move->writes_left > 0 && written) {
+    HoldRowMoveForQa("first");
+    return;
+  }
+  if (written) HoldRowMoveForQa("written");
   AfterRowSessionWrittenNow(move, written);
   move->Finish(move->moved);
 }
@@ -4362,10 +4399,15 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
     if (weak && PageMayAskBeforeLeaving(weak.get())) return u"A page asks before it closes. Close it or answer it first, then move it.";
   // Every page made in the other Profile has an identity of its own: the same one would be the same node for the other computers (the page moved back there by another computer, or taken back, would delete the one
   // that moved here). The old identity stays in `old_identities` for what happens here (the comparison, the closing, the kept records).
+  std::map<std::string, std::string> renamed;
   for (SpaceTabSpec& spec : specs) {
     move->old_identities.push_back(spec.identity);
     spec.identity = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    renamed.emplace(move->old_identities.back(), spec.identity);
   }
+  // The copied folders name some of them: the pin a folder stands before, and the items a live folder has made.
+  if (copy)
+    for (base::Value& record : copy->records) RenamePinsInFolderRecord(record.GetDict(), renamed);
   // Held to the end: neither Space is moved meanwhile, and phone sync takes no snapshot while the pages are in both Profiles.
   for (const auto& [profile, space, key] : held_spaces) {
     if (!MovesInProgress().Begin(key)) return u"A Space is being moved to another Profile. Try again when it has finished.";
@@ -4416,9 +4458,12 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   }
   move->done = std::move(done);  // from here on the move is told when it is over
 
-  // Made in the other Profile: unloaded pins, at the end of its pins (the place is given once they have arrived). Its pages load with that Profile's sign-ins: no cookie or site data
-  // moves. Pins reach disk through that Profile's session only, so the session is written now and the pages leave here only once the write holds; not in time, it is all taken back.
+  // Made in the other Profile: unloaded pins, and put in their place at once, so that what is written has them there. Its pages load with that Profile's sign-ins: no cookie or site data
+  // moves. Its session and the list of pins it keeps are written now, and the pages leave here only once both are on disk; not in time, it is all taken back. So a kill at any moment leaves the
+  // pages here, there, or for that moment in both; never in neither.
   AddUnloadedSpaceTabs(to, specs, to_space);
+  PlaceRowCopies(move.get());
+  HoldRowMoveForQa("staged");
   move->watchdog.Start(FROM_HERE, kMoveWatchdog, base::BindOnce(
       // (holds the move itself, so that the timer still answers when the session never calls back)
       [](std::shared_ptr<RowMoveToProfile> move) {
@@ -4430,7 +4475,13 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
         move->Finish(false);
       },
       move));
-  FlushSession(target, base::BindOnce(&AfterRowSessionWritten, move));
+  move->writes_left = move->to_today ? 1 : 2;  // (a tab of Today is in the session alone)
+  FlushSession(target, base::BindOnce(&AfterRowWrite, move));
+  if (!move->to_today) {
+    FlushPinSync();
+    CommitAndCheckOnDisk({{target_prefs, target->GetPath().Append(chrome::kPreferencesFilename)}}, {kKeptPinsPref, kSidebarFoldersPref},
+                         base::BindOnce([](std::shared_ptr<RowMoveToProfile> move, std::set<base::FilePath> missing) { AfterRowWrite(std::move(move), missing.empty()); }, move));
+  }
   return std::u16string();
 }
 

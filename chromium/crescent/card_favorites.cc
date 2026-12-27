@@ -243,7 +243,6 @@ CardFavoriteTile::CardFavoriteTile(CardFavorites* grid)
   SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
   GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
   GetViewAccessibility().SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
-  set_context_menu_controller(this);
 }
 
 CardFavoriteTile::~CardFavoriteTile() = default;
@@ -260,6 +259,8 @@ void CardFavoriteTile::Bind(size_t index) {
   GetViewAccessibility().SetName(u"Open Favorite: " + data.title);
   if (const bool selected = data.active || data.selected; selected != said_selected_) GetViewAccessibility().SetIsSelected(said_selected_ = selected);
   SetTooltipText(data.title);
+  // (the menu is of a tab: a Favorite of a Profile with no window has none)
+  set_context_menu_controller(data.tab ? this : nullptr);
   if (data.tab) icon_.Look(grid_->profile().get(), data.tab.get());
   else icon_.LookAddress(grid_->profile().get(), GURL(data.address));
   SchedulePaint();
@@ -371,7 +372,7 @@ void CardFavoriteTile::OnMouseExited(const ui::MouseEvent&) {
 }
 
 bool CardFavoriteTile::OnKeyPressed(const ui::KeyEvent& event) {
-  if (event.key_code() == ui::VKEY_F10 && event.IsShiftDown() && !event.IsControlDown() && !event.IsAltDown() && !event.IsCommandDown()) {
+  if (favorite().tab && event.key_code() == ui::VKEY_F10 && event.IsShiftDown() && !event.IsControlDown() && !event.IsAltDown() && !event.IsCommandDown()) {
     ShowContextMenu(GetKeyboardContextMenuLocation(), ui::mojom::MenuSourceType::kKeyboard);
     return true;
   }

@@ -299,7 +299,9 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   assert.ok(mover.indexOf('MayRemoveSourceSpace') < mover.indexOf('DeleteSidebarFolder(folders, registry, folder)'));
   const across = menu.slice(menu.indexOf('static std::u16string StartRowMove('), menu.indexOf('void MoveSpaceToProfile('));
   assert.match(across, /AddUnloadedSpaceTabs\(to, specs, to_space\)/);
-  assert.match(across, /FlushSession\(target, base::BindOnce\(&AfterRowSessionWritten, move\)\)/, 'the other Profile\'s session is written before anything leaves');
+  assert.match(across, /AddUnloadedSpaceTabs\(to, specs, to_space\);\n  PlaceRowCopies\(move\.get\(\)\);/, 'the pages are in their place before anything is written');
+  assert.match(across, /move->writes_left = move->to_today \? 1 : 2;[^\n]*\n  FlushSession\(target, base::BindOnce\(&AfterRowWrite, move\)\);/, 'its session is written before anything leaves');
+  assert.match(across, /CommitAndCheckOnDisk\(\{\{target_prefs,[\s\S]{0,160}kKeptPinsPref, kSidebarFoldersPref\}[\s\S]{0,220}AfterRowWrite\(std::move\(move\), missing\.empty\(\)\)/, 'and so is its list of kept pins, looked at on the disk');
   assert.match(across, /RefuseMoveForCrashAnswer\(WaitsForCrashAnswer\(target\), HasNormalWindow\(target\)\)/);
   assert.match(across, /IsProfileBeingDeleted\(target->GetPath\(\)\)/);
   assert.match(across, /SpaceMovesNow\(/);

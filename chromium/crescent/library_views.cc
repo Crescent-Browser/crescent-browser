@@ -3864,6 +3864,21 @@ void ShowPinOfCard(Window s,Window w,base::WeakPtr<tabs::TabInterface> tab,std::
   if(s) HandOffToWindow(s.get(),w.get()); else w->GetWindow()->Activate();
  },s,w,tab,id));
 }
+// A Favorite of a Profile that has no window: a window of it is made as for a click on its Space's icon, and shows the Favorite once its tabs are back.
+void OpenFavoriteWhenBack(Window w,std::string id,int looks) {
+ if(!w || looks<=0) return;
+ auto* strip=w->GetTabStripModel();
+ for(tabs::TabInterface* tab:*strip)
+  if(tab->IsPinned() && IsFavorite(tab->GetContents()) && TabArchiveIdentity(tab->GetContents())==id) {strip->ActivateTabAt(strip->GetIndexOfTab(tab));return;}
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,base::BindOnce(&OpenFavoriteWhenBack,w,std::move(id),looks-1),base::Milliseconds(100));
+}
+void ShowFavoriteOfClosedProfile(Window s,base::FilePath path,std::string space,std::string id) {
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,base::FilePath path,std::string space,std::string id){
+  if(!s) return;
+  CloseLibrary(s.get());
+  HandOffToProfile(s.get(),path,space,base::BindOnce([](std::string id,BrowserWindowInterface* window){ if(window) OpenFavoriteWhenBack(window->GetWeakPtr(),std::move(id),/*looks=*/50); },id));
+ },s,path,space,id));
+}
 // "New Tab" on a card: the card's Space is shown in its window, and the Command Bar opens there, as the sidebar's own row does.
 void NewTabOfCard(Window s,Window w,std::string id) {
  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,Window w,std::string id){
@@ -3935,8 +3950,7 @@ void ActivateCardRow(SpacesPage* page,SpaceCard* card,Window s,Window w,base::Fi
    NewTabOfCard(s,w,id);
    break;
   case SpaceOutlineRow::Kind::kFavorite:
-   // (one of a Profile with no window: its Space is shown, and it is there)
-   if(row.tab) ShowPinOfCard(s,w,row.tab,id); else show_space.Run();
+   if(row.tab) ShowPinOfCard(s,w,row.tab,id); else ShowFavoriteOfClosedProfile(s,path,id,row.id);
    break;
   case SpaceOutlineRow::Kind::kPin:
   case SpaceOutlineRow::Kind::kToday:
