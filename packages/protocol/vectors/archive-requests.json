@@ -1,0 +1,2921 @@
+{
+ "protocol": 2,
+ "description": "Archive request vectors (SPEC 6.14). `urls`: an address and its hash. `keys`: a request and its key. `reads`: records of the settings collection and what a reader makes of them. `asks`: the command that makes a request, its id included, and the one that keeps it from being made. `dates` and `can`: which times count. `steps`: what the computer `self` does with one request (ignore, wait, archive, or its answer), given what it has of the tab. `ops`: what the joined desktop `self` may send. `dead`: whether any computer may delete a record nobody is left to clean up. `passedOn`: commands of reader version 2, applied in order at seq 1, 2, ..., and the state hash after each.",
+ "limits": {
+  "open": 100,
+  "ageMs": 604800000,
+  "skewMs": 3600000,
+  "clockMs": 600000,
+  "silentMs": 1209600000,
+  "renewMs": 259200000,
+  "usedMs": 300000,
+  "frontMs": 1800000,
+  "deadMs": 2592000000,
+  "valueBytes": 4096,
+  "ops": 64
+ },
+ "urls": [
+  {
+   "url": "https://example.com/recipes?q=soup",
+   "hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae"
+  },
+  {
+   "url": "https://example.com/",
+   "hash": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7"
+  },
+  {
+   "url": "https://example.com/café/日本語?q=ñ",
+   "hash": "2f2ac77a0844a5487aefc7fd7c96db954131c8bc7efe8ece64c63ea3fe6ce638"
+  },
+  {
+   "url": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "hash": "41c173daeef284a48a990fa3a0f4ed761cda96981566a93e0dfb283587bdac66"
+  }
+ ],
+ "keys": [
+  {
+   "name": "the request of these vectors",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+  },
+  {
+   "name": "another tab",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-two",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "key": "closetab.33f955a10c56e6a297d2758a3864e18d"
+  },
+  {
+   "name": "asked again later",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200001
+   },
+   "key": "closetab.af2e7fccad3d52cd9bb62d6ae91bac97"
+  },
+  {
+   "name": "asked by another computer",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAAAAttic",
+    "at": 1798243200000
+   },
+   "key": "closetab.f826487c2bd332cc67ae741fd014a866"
+  },
+  {
+   "name": "another address",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "key": "closetab.75777553593bbb170d096adf383cff3d"
+  }
+ ],
+ "asks": [
+  {
+   "name": "the request of these vectors",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+   "command": {
+    "id": "archive-28e7c992602e6453069b73cd61cdd535",
+    "actor": {
+     "type": "user",
+     "name": "archive-request"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+      "value": {
+       "v": 1,
+       "tab": "profile-one_tab-one",
+       "holder": "AAAAAAAAAAAAAAAAAStudy",
+       "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+       "asked_by": "AAAAAAAAAAAAAAAKitchen",
+       "at": 1798243200000
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   "never": {
+    "id": "archive-28e7c992602e6453069b73cd61cdd535",
+    "actor": {
+     "type": "user",
+     "name": "archive-request"
+    },
+    "ops": [
+     {
+      "op": "collection.delete",
+      "collection": "settings",
+      "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+     }
+    ]
+   }
+  },
+  {
+   "name": "another tab",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-two",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "key": "closetab.33f955a10c56e6a297d2758a3864e18d",
+   "command": {
+    "id": "archive-33f955a10c56e6a297d2758a3864e18d",
+    "actor": {
+     "type": "user",
+     "name": "archive-request"
+    },
+    "ops": [
+     {
+      "op": "collection.put",
+      "collection": "settings",
+      "key": "closetab.33f955a10c56e6a297d2758a3864e18d",
+      "value": {
+       "v": 1,
+       "tab": "profile-one_tab-two",
+       "holder": "AAAAAAAAAAAAAAAAAStudy",
+       "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+       "asked_by": "AAAAAAAAAAAAAAAKitchen",
+       "at": 1798243200000
+      },
+      "scope": "all"
+     }
+    ]
+   },
+   "never": {
+    "id": "archive-33f955a10c56e6a297d2758a3864e18d",
+    "actor": {
+     "type": "user",
+     "name": "archive-request"
+    },
+    "ops": [
+     {
+      "op": "collection.delete",
+      "collection": "settings",
+      "key": "closetab.33f955a10c56e6a297d2758a3864e18d"
+     }
+    ]
+   }
+  }
+ ],
+ "reads": [
+  {
+   "name": "an open request",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "open"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "done",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000,
+     "answer": "done",
+     "answered_at": 1798243205000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "answered",
+      "answer": "done"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "refused",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000,
+     "answer": "refused:unsaved",
+     "answered_at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "answered",
+      "answer": "refused:unsaved"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a refusal with a word this version does not know",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000,
+     "answer": "refused:asleep",
+     "answered_at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "answered",
+      "answer": "refused:kept"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a later format",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 2,
+     "anything": [
+      1
+     ]
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "newer"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a request under another key",
+   "records": {
+    "closetab.00000000000000000000000000000000": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.00000000000000000000000000000000": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a changed address under its key",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "0f115db062b7c0dd030b16878c99dea5c354b49dc37b38eb8846179c7783e9d7",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a changed holder under its key",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAAttic",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a changed tab under its key",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-two",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a changed time under its key",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200001
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a computer that asks itself",
+   "records": {
+    "closetab.dd9df1c339ae2661474e38d95fe7840e": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAAAStudy",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.dd9df1c339ae2661474e38d95fe7840e": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a member too many",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000,
+     "url": "https://example.com/recipes?q=soup"
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a member missing",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "an answer without its time",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000,
+     "answer": "done"
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "an answer that is no answer",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000,
+     "answer": "yes",
+     "answered_at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a hash in upper case",
+   "records": {
+    "closetab.58ce675d373cedf98a29b9435f66d609": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2B2F8CE19459E5012EA1404354B4B449E7B2BE80DD72EAB92F22C17D2ABB08AE",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.58ce675d373cedf98a29b9435f66d609": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a time of 0",
+   "records": {
+    "closetab.40bbee8ed82ef7f8109358e632627507": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 0
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.40bbee8ed82ef7f8109358e632627507": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a time that is text",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": "1798243200000"
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a tab id with a line break",
+   "records": {
+    "closetab.ffe845d17c75d0224d96eee89c6f2be8": {
+     "v": 1,
+     "tab": "a\nb",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.ffe845d17c75d0224d96eee89c6f2be8": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "no object",
+   "records": {
+    "closetab.28e7c992602e6453069b73cd61cdd535": "closetab"
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "broken"
+     }
+    },
+    "can": {}
+   }
+  },
+  {
+   "name": "a computer that can",
+   "records": {
+    "closetab.can.AAAAAAAAAAAAAAAAAStudy": {
+     "v": 1,
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {},
+    "can": {
+     "AAAAAAAAAAAAAAAAAStudy": 1798243200000
+    }
+   }
+  },
+  {
+   "name": "a computer that can do something later",
+   "records": {
+    "closetab.can.AAAAAAAAAAAAAAAAAStudy": {
+     "v": 2,
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {},
+    "can": {}
+   }
+  },
+  {
+   "name": "a computer that says more",
+   "records": {
+    "closetab.can.AAAAAAAAAAAAAAAAAStudy": {
+     "v": 1,
+     "at": 1798243200000,
+     "name": "Study"
+    }
+   },
+   "expect": {
+    "requests": {},
+    "can": {}
+   }
+  },
+  {
+   "name": "other keys are left out",
+   "records": {
+    "hub.mac": {
+     "v": 1
+    },
+    "closetab.": 1,
+    "closetab.can.": 1,
+    "closetab.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "closetab.28e7c992602e6453069b73cd61cdd5350": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "closetabs.00000000000000000000000000000000": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "closetab.28e7c992602e6453069b73cd61cdd535": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    }
+   },
+   "expect": {
+    "requests": {
+     "closetab.28e7c992602e6453069b73cd61cdd535": {
+      "kind": "open"
+     }
+    },
+    "can": {}
+   }
+  }
+ ],
+ "dates": [
+  {
+   "name": "just asked",
+   "at": 1798243200000,
+   "now": 1798243200000,
+   "inDate": true
+  },
+  {
+   "name": "a second under 7 days",
+   "at": 1797638401000,
+   "now": 1798243200000,
+   "inDate": true
+  },
+  {
+   "name": "7 days",
+   "at": 1797638400000,
+   "now": 1798243200000,
+   "inDate": false
+  },
+  {
+   "name": "8 days",
+   "at": 1797552000000,
+   "now": 1798243200000,
+   "inDate": false
+  },
+  {
+   "name": "an hour ahead",
+   "at": 1798246800000,
+   "now": 1798243200000,
+   "inDate": true
+  },
+  {
+   "name": "more than an hour ahead",
+   "at": 1798246800001,
+   "now": 1798243200000,
+   "inDate": false
+  }
+ ],
+ "can": [
+  {
+   "name": "said now",
+   "at": 1798243200000,
+   "now": 1798243200000,
+   "mayAsk": true
+  },
+  {
+   "name": "said 13 days ago",
+   "at": 1797120000000,
+   "now": 1798243200000,
+   "mayAsk": true
+  },
+  {
+   "name": "said 14 days ago",
+   "at": 1797033600000,
+   "now": 1798243200000,
+   "mayAsk": false
+  },
+  {
+   "name": "said more than an hour ahead",
+   "at": 1798246800001,
+   "now": 1798243200000,
+   "mayAsk": false
+  },
+  {
+   "name": "never said",
+   "at": null,
+   "now": 1798243200000,
+   "mayAsk": false
+  }
+ ],
+ "steps": [
+  {
+   "name": "a tab as it was asked for",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "archive"
+  },
+  {
+   "name": "another computer is named",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAAttic",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "the one who asked has it as its own",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAKitchen",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "asked by a computer that was removed",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "handled before",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": true,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "answered already",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000,
+     "answer": "done",
+     "answered_at": 1798243205000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "a damaged request",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-two",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "a request of a later format",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 2
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "older than 7 days",
+   "input": {
+    "key": "closetab.cad1cf259c4edb840354e5648d1097b5",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1797638460000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 0
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "from more than an hour ahead",
+   "input": {
+    "key": "closetab.d74c257549dfe79f3f9c3acc1bf63644",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798246860001
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "ignore"
+  },
+  {
+   "name": "from more than ten minutes ahead: when it was used since is not known",
+   "input": {
+    "key": "closetab.69fd5b37de6eb35f0c06facf4fdaf66f",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243860001
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "from ten minutes ahead",
+   "input": {
+    "key": "closetab.d8752b69252d6017025090ec082790f8",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243860000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "archive"
+  },
+  {
+   "name": "not read right after a pull",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": false,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "a Profile with no window",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": false,
+     "count": 0,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "a Profile whose tabs are still coming back",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": false,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "closed already",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 0,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:gone"
+  },
+  {
+   "name": "two tabs with the id",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 2,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:twice"
+  },
+  {
+   "name": "pinned since",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": true,
+     "split": false,
+     "today": false,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:pinned"
+  },
+  {
+   "name": "in a split view",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": true,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:split"
+  },
+  {
+   "name": "not a tab of Today",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": false,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:kept"
+  },
+  {
+   "name": "on another page now",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:moved"
+  },
+  {
+   "name": "the same page at another place in it",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup#top",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:moved"
+  },
+  {
+   "name": "with typed text",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "unsaved",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:unsaved"
+  },
+  {
+   "name": "with sound",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "busy",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:busy"
+  },
+  {
+   "name": "kept loaded by the person",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "loaded",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:loaded"
+  },
+  {
+   "name": "used a moment ago",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": true,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "used after it was asked for",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798243200001
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "used just before it was asked for, by clocks that may differ",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798242600001
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "used ten minutes before it was asked for",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798242600000
+    }
+   },
+   "expect": "archive"
+  },
+  {
+   "name": "asked for on Monday, used on Tuesday, looked at on Wednesday",
+   "input": {
+    "key": "closetab.b0d713cfd9f9f8f366a243214136f6e0",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798070400000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798156800000
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "archived for one computer, taken back out, and then another's older request arrives",
+   "input": {
+    "key": "closetab.2a71ca6f3cc17818f9cdfeee6b6c2899",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798156800000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": true,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:used"
+  },
+  {
+   "name": "a page the Archive cannot take",
+   "input": {
+    "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+    "value": {
+     "v": 1,
+     "tab": "profile-one_tab-one",
+     "holder": "AAAAAAAAAAAAAAAAAStudy",
+     "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+     "asked_by": "AAAAAAAAAAAAAAAKitchen",
+     "at": 1798243200000
+    },
+    "self": "AAAAAAAAAAAAAAAAAStudy",
+    "members": [
+     "AAAAAAAAAAAAAAAKitchen",
+     "AAAAAAAAAAAAAAAAAAttic",
+     "AAAAAAAAAAAAAAAAAStudy"
+    ],
+    "now": 1798243260000,
+    "handled": false,
+    "fresh": true,
+    "tab": {
+     "ready": true,
+     "count": 1,
+     "pinned": false,
+     "split": false,
+     "today": true,
+     "url": "https://example.com/recipes?q=soup",
+     "archivable": false,
+     "lose": "",
+     "usedLately": false,
+     "usedAt": 1798239600000
+    }
+   },
+   "expect": "refused:kept"
+  }
+ ],
+ "ops": [
+  {
+   "name": "a request of its own",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": true
+  },
+  {
+   "name": "an answer to a request that names it",
+   "self": "AAAAAAAAAAAAAAAAAStudy",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000,
+      "answer": "done",
+      "answered_at": 1798243205000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": true
+  },
+  {
+   "name": "the deletion of a request",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    }
+   ],
+   "allowed": true
+  },
+  {
+   "name": "that it can",
+   "self": "AAAAAAAAAAAAAAAAAStudy",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+     "value": {
+      "v": 1,
+      "at": 1798243200000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": true
+  },
+  {
+   "name": "that it cannot any more",
+   "self": "AAAAAAAAAAAAAAAAAStudy",
+   "ops": [
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy"
+    }
+   ],
+   "allowed": true
+  },
+  {
+   "name": "an answer and that it can",
+   "self": "AAAAAAAAAAAAAAAAAStudy",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000,
+      "answer": "done",
+      "answered_at": 1798243205000
+     },
+     "scope": "all"
+    },
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+     "value": {
+      "v": 1,
+      "at": 1798243200000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": true
+  },
+  {
+   "name": "no ops",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [],
+   "allowed": false
+  },
+  {
+   "name": "a request in the name of another",
+   "self": "AAAAAAAAAAAAAAAAAAttic",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "an answer for another",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000,
+      "answer": "done",
+      "answered_at": 1798243205000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "that another computer can",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+     "value": {
+      "v": 1,
+      "at": 1798243200000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "the deletion of what another can (one that is gone)",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy"
+    }
+   ],
+   "allowed": true
+  },
+  {
+   "name": "a request under another key",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.00000000000000000000000000000000",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "a later format",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 2
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "no scope",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000
+     }
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "the phones scope",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000
+     },
+     "scope": "phones"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "another collection",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "history",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "a node op beside it",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+     "value": {
+      "v": 1,
+      "tab": "profile-one_tab-one",
+      "holder": "AAAAAAAAAAAAAAAAAStudy",
+      "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+      "asked_by": "AAAAAAAAAAAAAAAKitchen",
+      "at": 1798243200000
+     },
+     "scope": "all"
+    },
+    {
+     "op": "node.trash",
+     "id": "profile-one_tab-one"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "another setting",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.put",
+     "collection": "settings",
+     "key": "hub.mac",
+     "value": {
+      "v": 1
+     },
+     "scope": "all"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "the deletion of another setting",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "hub.mac"
+    }
+   ],
+   "allowed": false
+  },
+  {
+   "name": "65 ops",
+   "self": "AAAAAAAAAAAAAAAKitchen",
+   "ops": [
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    },
+    {
+     "op": "collection.delete",
+     "collection": "settings",
+     "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+    }
+   ],
+   "allowed": false
+  }
+ ],
+ "dead": [
+  {
+   "name": "both computers gone, 30 days ago",
+   "key": "closetab.6f44b6fb343fe1df87b327504ffea394",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1795564800000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": true
+  },
+  {
+   "name": "both computers gone, 29 days ago",
+   "key": "closetab.c9f128d84b650b4344ea0051dcee2425",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1795737600000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "one of them is still there",
+   "key": "closetab.6f44b6fb343fe1df87b327504ffea394",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1795564800000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic",
+    "AAAAAAAAAAAAAAAKitchen"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "what a removed computer could",
+   "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+   "value": {
+    "v": 1,
+    "at": 1795564800000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": true
+  },
+  {
+   "name": "what a computer that is there can",
+   "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+   "value": {
+    "v": 1,
+    "at": 1795564800000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic",
+    "AAAAAAAAAAAAAAAAAStudy"
+   ],
+   "firstSeen": 0,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "what a removed computer could, damaged, seen 31 days ago",
+   "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+   "value": 7,
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 1795564800000,
+   "now": 1798243200000,
+   "dead": true
+  },
+  {
+   "name": "a damaged request seen 31 days ago",
+   "key": "closetab.00000000000000000000000000000000",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic",
+    "AAAAAAAAAAAAAAAAAStudy",
+    "AAAAAAAAAAAAAAAKitchen"
+   ],
+   "firstSeen": 1795564800000,
+   "now": 1798243200000,
+   "dead": true
+  },
+  {
+   "name": "a damaged request seen now",
+   "key": "closetab.00000000000000000000000000000000",
+   "value": {
+    "v": 1,
+    "tab": "profile-one_tab-one",
+    "holder": "AAAAAAAAAAAAAAAAAStudy",
+    "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+    "asked_by": "AAAAAAAAAAAAAAAKitchen",
+    "at": 1798243200000
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 1798243200000,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "a later format",
+   "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+   "value": {
+    "v": 2
+   },
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 1795564800000,
+   "now": 1798243200000,
+   "dead": false
+  },
+  {
+   "name": "another setting",
+   "key": "hub.mac",
+   "value": 7,
+   "members": [
+    "AAAAAAAAAAAAAAAAAAttic"
+   ],
+   "firstSeen": 1795564800000,
+   "now": 1798243200000,
+   "dead": false
+  }
+ ],
+ "passedOn": {
+  "commands": [
+   {
+    "device": "AAAAAAAAAAAAAAAAAStudy",
+    "minReaderVersion": 2,
+    "command": {
+     "v": 2,
+     "id": "a0",
+     "cause": "a0",
+     "actor": {
+      "type": "user",
+      "name": "archive-request"
+     },
+     "ops": [
+      {
+       "op": "collection.put",
+       "collection": "settings",
+       "key": "closetab.can.AAAAAAAAAAAAAAAAAStudy",
+       "value": {
+        "v": 1,
+        "at": 1798156800000
+       },
+       "scope": "all"
+      }
+     ]
+    }
+   },
+   {
+    "device": "AAAAAAAAAAAAAAAKitchen",
+    "minReaderVersion": 2,
+    "command": {
+     "v": 2,
+     "id": "a1",
+     "cause": "a1",
+     "actor": {
+      "type": "user",
+      "name": "archive-request"
+     },
+     "ops": [
+      {
+       "op": "collection.put",
+       "collection": "settings",
+       "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+       "value": {
+        "v": 1,
+        "tab": "profile-one_tab-one",
+        "holder": "AAAAAAAAAAAAAAAAAStudy",
+        "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+        "asked_by": "AAAAAAAAAAAAAAAKitchen",
+        "at": 1798243200000
+       },
+       "scope": "all"
+      }
+     ]
+    }
+   },
+   {
+    "device": "AAAAAAAAAAAAAAAAAStudy",
+    "minReaderVersion": 2,
+    "command": {
+     "v": 2,
+     "id": "a2",
+     "cause": "a2",
+     "actor": {
+      "type": "user",
+      "name": "archive-request"
+     },
+     "ops": [
+      {
+       "op": "collection.put",
+       "collection": "settings",
+       "key": "closetab.28e7c992602e6453069b73cd61cdd535",
+       "value": {
+        "v": 1,
+        "tab": "profile-one_tab-one",
+        "holder": "AAAAAAAAAAAAAAAAAStudy",
+        "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+        "asked_by": "AAAAAAAAAAAAAAAKitchen",
+        "at": 1798243200000,
+        "answer": "done",
+        "answered_at": 1798243205000
+       },
+       "scope": "all"
+      }
+     ]
+    }
+   },
+   {
+    "device": "AAAAAAAAAAAAAAAKitchen",
+    "minReaderVersion": 2,
+    "command": {
+     "v": 2,
+     "id": "a3",
+     "cause": "a3",
+     "actor": {
+      "type": "user",
+      "name": "archive-request"
+     },
+     "ops": [
+      {
+       "op": "collection.put",
+       "collection": "settings",
+       "key": "closetab.33f955a10c56e6a297d2758a3864e18d",
+       "value": {
+        "v": 1,
+        "tab": "profile-one_tab-two",
+        "holder": "AAAAAAAAAAAAAAAAAStudy",
+        "url_hash": "2b2f8ce19459e5012ea1404354b4b449e7b2be80dd72eab92f22c17d2abb08ae",
+        "asked_by": "AAAAAAAAAAAAAAAKitchen",
+        "at": 1798243200000
+       },
+       "scope": "all"
+      }
+     ]
+    }
+   },
+   {
+    "device": "AAAAAAAAAAAAAAAKitchen",
+    "minReaderVersion": 2,
+    "command": {
+     "v": 2,
+     "id": "a4",
+     "cause": "a4",
+     "actor": {
+      "type": "user",
+      "name": "archive-request"
+     },
+     "ops": [
+      {
+       "op": "collection.delete",
+       "collection": "settings",
+       "key": "closetab.28e7c992602e6453069b73cd61cdd535"
+      }
+     ]
+    }
+   }
+  ],
+  "hashes": [
+   "24f50d32c3223cad3c00c14378a9a37b4ac0b6408978d78e6b46d6140b55c7b0",
+   "8790edd4b633147fedaa4274cca16d83b2df96c18087fbdf65e7767f0ed16a1f",
+   "04c6988a4be1a11e2c19c10cb8285978ec226ad2e0e9f23d46826b28ecaa421b",
+   "0deba4960ccea22f758f19c4d01cbaf295992231e34e1373f448d94e114d6003",
+   "7cf03bcfdc9deed43ca25f756615493a4854a0247bfa974ccf8aa85aac3f43dd"
+  ]
+ }
+}

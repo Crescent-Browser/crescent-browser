@@ -110,6 +110,23 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   static MacSync* Get();
 
   View view() const { return view_; }
+  // Every Profile of this computer and what is true of it (mac_sync_policy.h: ProfileSyncLineOf). `host`: this computer is the Hub, which reads every Profile it does not hold back.
+  struct ProfileLine {
+    std::string folder, name;
+    ProfileSyncLine line;
+    bool may_add = false;  // its link ended, and the person can put it in the library again (AddProfileBack)
+    std::string id;        // the Hub Profile it holds the id of, "" when none
+  };
+  std::vector<ProfileLine> ProfileLines(bool host) const;
+  // The Hub's own computer: the notice of each Profile that was signed in to another account and no longer syncs, until it is dismissed or the Profile is added again.
+  std::vector<Notice> HostNotices() const;
+  void DismissHostNotice(const std::string& id);
+  // For the QA traces: what Settings says of each Profile, told when it changes ({"event":"profiles"}); null when it is as it was.
+  std::optional<base::DictValue> QaProfileLines(bool host);
+  // Why nothing syncs when Profiles here are signed in to different accounts (mac_sync_policy.h: AccountsDifferText), "" when they are not.
+  std::string AccountsDiffer() const;
+  // The person puts a Profile whose link had ended in the library again (ProfileLine::may_add): what is in it and what the library has of it come together, as at a first link.
+  void AddProfileBack(const std::string& folder, bool host, base::WeakPtr<BrowserWindowInterface> window);
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback) { return callbacks_.Add(std::move(callback)); }
 
   // Called when the joining Mac's replica is launched (desktop_sync_join.cc: StartIfEnabled); idempotent. The loop itself rests until this Mac has joined its Hub.
@@ -162,8 +179,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   Profile* AccountProfile() const { return SignedInProfile(); }
   // The folders (names in the user data directory) of the Profiles this Mac keeps in step with its Hub: the only ones it reads and sends (site icon sync asks, on every pass).
   std::set<std::string> LinkedFolders() const;
+  std::set<std::string> SourceFolders() const;
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }
+  // The same, or null while they are not known: before the first round of a run has read them, or when they are lost.
+  const phone_sync::NodeIds* known_node_ids() const { return ids_read_ && !ids_cache_.lost() ? &ids_cache_ : nullptr; }
   // Whether `profile` (not signed in itself) belongs to the account signed in on another Profile of this Mac (mac_sync_policy.h: ProfileAccountLine). Settings > Account and Welcome never offer such a
   // Profile a sign-in of its own.
   ProfileAccountLine AccountLineFor(Profile* profile) const;
@@ -367,6 +387,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::vector<std::pair<std::string, std::string>> links_;  // (local folder, remote Profile id), as the replica has them
   std::map<std::string, int> own_id_load_failures_;  // per folder: times the Profile the Hub deleted could not be opened to give it an id of its own (ReleaseGone)
   phone_sync::NodeIds ids_cache_;                           // the ids as the last round left them: for looking at the browser between rounds
+  bool ids_read_ = false;                                   // a round has left them there (QA edits, which write them, wait for that)
   std::map<std::string, crescent::sync::OpenTabSaved> open_tab_saved_;  // what the record and the Hub had saved for this computer's rows (a blank title's, the saved page) at the last read: what a look counts in a row's size (OpenTabSavedRows)
   // The other computers' open tabs the Hub's tree last showed (read on the replica's sequence with the members of its verified chain), and what the sidebar shows of them. Kept between rounds,
   // projected through ids_cache_ after a round has adopted the Hub's Spaces, only for the Profiles linked here; cleared when the pairing ends, this computer is removed or the vault changes.
@@ -374,6 +395,22 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::string other_vault_;  // the vault the rows were read from
   void ProjectOtherComputers();
   void TakeOtherMembers(uint64_t asked_under, ReadResult& read);
+  bool windowless_scanned_ = false;     // they have been read once
+  uint64_t round_after_scan_ = 0;       // the round that waits for that first read (ApplyStep)
+  bool ids_checked_ = false;            // ids.json was looked at with them too (RecoverIdsByProfile), once in each run
+  int64_t owed_again_ms_ = 0;           // when a round for a send that is still owed (send_owed_) may be made again
+  bool refreshing_windowless_ = false;  // the Preferences files of the linked Profiles that are not loaded are being read (RefreshWindowlessLinked)
+  void RefreshWindowlessLinked();
+ public:
+  // The last window of a Profile was closed, or a Profile that unloaded after that has been read again: a round is asked for now, so that what was changed there goes within seconds and not at the next looks.
+  void WindowClosed();
+
+ private:
+  // What the last sends proved, for what Settings says of each Profile: the Hub's ids of those a send has spoken for, of those with a change that waits to be settled, and whether the last look saw
+  // something that is not sent yet.
+  std::set<std::string> sent_profiles_, held_profiles_;
+  std::map<std::string, uint64_t> library_keys_, sent_library_keys_;  // each linked Profile's library as the last look found it, and as it was last sent (LibraryKeys)
+  std::string qa_lines_;
   bool qa_edits_pending_ = false;
   std::string qa_edits_text_;  // edits read from the QA file, made when no round is under way
   phone_sync::PublishGate gate_;

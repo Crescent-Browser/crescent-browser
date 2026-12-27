@@ -550,6 +550,15 @@ std::string SyncReplicaService::UnlinkProfile(const std::string& local_folder) {
   }
 }
 
+std::string SyncReplicaService::LinkNoted(const std::string& remote_profile) {
+  if (!state_ || *cancelled_) return kNotReady;
+  try {
+    return sync::CanonicalJson(state_->replica->LinkNoted(remote_profile));
+  } catch (...) {
+    return kInternal;
+  }
+}
+
 std::string SyncReplicaService::HubCall(const std::string& method, const std::string& target, const std::string& body_json) {
   if (!state_ || *cancelled_) return kNotReady;
   try {
@@ -655,6 +664,7 @@ std::string SyncReplicaService::Links() const {
       sync::Json one = sync::Json::MakeObject();
       one.Set("local", link.local);
       one.Set("remote", link.remote);
+      if (!link.mark.empty()) one.Set("mark", link.mark);
       list.Push(std::move(one));
     }
     result.Set("links", std::move(list));

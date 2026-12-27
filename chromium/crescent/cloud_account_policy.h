@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -169,10 +170,114 @@ struct SyncHoldFacts {
   bool joined = false;         // this computer joined the account's library, on Crescent Cloud or on a Hub
   bool being_deleted = false;  // the person deletes this Profile
   bool ephemeral = false;      // this Profile goes when its last window closes, and is only then deleted
-  bool other_signed_in = false;  // another loaded Profile is signed in too: a Mac that joined syncs with one, and closing either window is how the person says which
+  bool not_account_profile = false;  // another Profile is the one the account is signed in on here (AccountProfileFolder): only that one is held
 };
 inline bool KeepsProfileForSync(const SyncHoldFacts& f) {
-  return f.signed_in && (f.hosts_hub || f.joined) && !f.being_deleted && !f.ephemeral && !f.other_signed_in;
+  return f.signed_in && (f.hosts_hub || f.joined) && !f.being_deleted && !f.ephemeral && !f.not_account_profile;
+}
+
+// ---- The Profile the account is signed in on, here (docs/plans/all-profiles-sync.md, section 9) ----
+// Two Profiles of one computer may be signed in to one account. Sync (the joined computer's loop, the hold of the Profile with no window, what starts at launch) uses ONE of them: the one that hosts the Hub,
+// else the one that is held for it already (so that opening or closing a window never changes who syncs), else one that is loaded (nothing has to be loaded then), else `Default`, else the lowest folder
+// (Profile 2 before Profile 10).
+struct AccountCandidate {
+  std::string folder;      // the Profile's folder name ("Default", "Profile 1")
+  std::string account_id;  // "" when its session has no account id (an older session)
+  bool hosts_hub = false;  // known only for a Profile that is loaded: the account service says this Profile hosts the Hub
+  bool held = false;       // it is kept loaded for sync now
+  bool loaded = false;
+  bool managed = false;    // an organization manages it: it is the account's only when no other Profile is signed in, and what is in it is not synced either way
+};
+inline bool FolderComesBefore(const std::string& x, const std::string& y) {
+  const bool first_x = x == "Default", first_y = y == "Default";
+  if (first_x != first_y) return first_x;
+  return x.size() != y.size() ? x.size() < y.size() : x < y;
+}
+// The folder of the account's Profile, "" when there is none or the Profiles are not of one account: with several, a session with no account id cannot be told from another account's.
+inline std::string AccountProfileFolder(const std::vector<AccountCandidate>& signed_in) {
+  if (signed_in.empty()) return std::string();
+  if (signed_in.size() > 1) {
+    if (signed_in.front().account_id.empty()) return std::string();
+    for (const AccountCandidate& one : signed_in) {
+      if (one.account_id != signed_in.front().account_id) return std::string();
+    }
+  }
+  const auto better = [](const AccountCandidate& x, const AccountCandidate& y) {
+    if (x.hosts_hub != y.hosts_hub) return x.hosts_hub;
+    if (x.held != y.held) return x.held;
+    if (x.loaded != y.loaded) return x.loaded;
+    return FolderComesBefore(x.folder, y.folder);
+  };
+  return std::min_element(signed_in.begin(), signed_in.end(), better)->folder;
+}
+// What the browser has recorded at the start (Local State's folder -> account id, kProfileAccountsPref), as candidates: the folders whose account is known, none for an empty id.
+inline std::vector<AccountCandidate> RecordedCandidates(const base::DictValue& recorded) {
+  std::vector<AccountCandidate> out;
+  for (const auto [folder, id] : recorded) {
+    if (id.is_string() && !id.GetString().empty()) out.push_back({.folder = folder, .account_id = id.GetString()});
+  }
+  return out;
+}
+// Whether a session of `account` that is saved in the Profile `folder` may be used: not when this computer was removed from that account's library (`removed`: the account, "" for none) and nobody has signed in there
+// since (`since`: kSignedInAfterRemovalPref). `hub_owner`: the account whose Hub is on this computer: a computer that is the library's Hub is no removed one, whatever an earlier build has left written.
+inline bool SavedSessionCounts(const std::string& account, const std::string& folder, const std::string& removed, const base::DictValue& since, const std::string& hub_owner) {
+  return removed.empty() || account != removed || account == hub_owner || since.Find(folder) != nullptr;
+}
+// One list from what is recorded and what is loaded (a loaded session is newer than the record), of the Profiles that can be used at all (`usable`: in the list of Profiles, not ephemeral, omitted,
+// or being deleted). Every question about "which account" is asked of this one list, so that it has one answer whichever windows are open: a Profile that is signed in to
+// another account is that whether or not it is loaded.
+template <class Usable>
+inline std::vector<AccountCandidate> SessionCandidates(const std::vector<AccountCandidate>& recorded, const std::vector<AccountCandidate>& loaded, const Usable& usable) {
+  std::vector<AccountCandidate> out;
+  for (const AccountCandidate& one : loaded) {
+    if (usable(one.folder)) out.push_back(one);
+  }
+  for (const AccountCandidate& one : recorded) {
+    if (usable(one.folder) && std::none_of(loaded.begin(), loaded.end(), [&](const AccountCandidate& other) { return other.folder == one.folder; })) out.push_back(one);
+  }
+  if (std::any_of(out.begin(), out.end(), [](const AccountCandidate& one) { return !one.managed; })) std::erase_if(out, [](const AccountCandidate& one) { return one.managed; });
+  return out;
+}
+// The folders that hold a session of an account other than `active`: nothing of them is read or sent. With no active account (none is chosen: several accounts), every signed-in folder.
+inline std::set<std::string> FoldersOfOtherAccounts(const std::string& active, const std::vector<AccountCandidate>& candidates) {
+  std::set<std::string> out;
+  for (const AccountCandidate& one : candidates) {
+    if (active.empty() || one.account_id != active) out.insert(one.folder);
+  }
+  return out;
+}
+// The folders that have been signed in to an account other than `account` since they were last put in a library here (`since`: kProfileAccountsSincePref), signed in now or not. What was added there under the
+// other account must never go to this one by itself: such a Profile is no longer this account's library's, whatever link it had, until the person adds it.
+inline std::set<std::string> FoldersSignedInElsewhere(const base::DictValue& since, const std::string& account) {
+  std::set<std::string> out;
+  if (account.empty()) return out;
+  for (const auto [folder, ids] : since) {
+    if (!ids.is_list()) continue;
+    for (const base::Value& id : ids.GetList()) if (id.is_string() && !id.GetString().empty() && id.GetString() != account) out.insert(folder);
+  }
+  return out;
+}
+// Whether a Profile may be put in the library the account's computer syncs: it is signed out, or signed in to that same account.
+inline bool MayBeHostedSource(bool signed_out, bool signed_in, const std::string& its_account, const std::string& account) {
+  return signed_out || (signed_in && !account.empty() && its_account == account);
+}
+// Whether the browser loads the account's Profile at its start, with no window: sync is set up on this computer (a pairing is saved, or it hosts a Hub), a Profile is named, it is not loaded
+// already, the first-run flow is not open, and its last try is not resting.
+struct LaunchLoadFacts {
+  bool sync_set_up = false;  // for the account the Profile is recorded as signed in to
+  bool welcome_open = false;
+  bool loaded = false;
+  bool resting = false;
+  bool unusable = false;  // ephemeral, omitted, marked for deletion, or not in the list of Profiles
+};
+inline bool LoadsAccountProfileAtLaunch(const std::string& folder, const LaunchLoadFacts& f) {
+  return !folder.empty() && f.sync_set_up && !f.welcome_open && !f.loaded && !f.resting && !f.unusable;
+}
+// How long a failed load rests: 15 s, doubling to 10 minutes.
+inline base::TimeDelta LaunchLoadRest(int failures) {
+  base::TimeDelta rest = base::Seconds(15);
+  for (int i = 1; i < failures && rest < base::Minutes(10); ++i) rest *= 2;
+  return std::min(rest, base::Minutes(10));
 }
 
 // The "error" of an OAuth error response, or empty.

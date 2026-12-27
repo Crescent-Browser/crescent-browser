@@ -120,7 +120,9 @@ void Files() {
   using namespace crescent::removals;
   File file;
   file.vault = "v";
+  file.bound = {{"a", "p_1"}, {"z", "p_2"}};
   Check(Finish(&file, {"a", "b"}) && file.finished.size() == 2, "markers are finished");
+  Check(file.bound.size() == 1 && file.bound.count("z"), "a finished marker's binding goes with it; the others stay");
   Check(!Finish(&file, {"a"}), "a second time adds nothing");
   std::set<std::string> many;
   for (size_t i = 0; i < kFinishedKept + 10; ++i) many.insert("m" + std::to_string(1000000 + i));

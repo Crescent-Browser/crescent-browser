@@ -17,8 +17,10 @@
 #else
 #include "base/check.h"
 #include "base/i18n/icu_util.h"
+#include "crescent/archive_elsewhere_text.h"
 #include "crescent/other_computers_policy.h"
 #include "crescent/phone_sync_collect.h"
+#include "crescent/tab_use_policy.h"
 #include <native/core/sync/apply.h>
 #endif
 
@@ -661,6 +663,78 @@ void ACopyOfAProfileFolder() {
   Check(HeldByAnotherFolder(claims, {"Default"}, "id-a", "Profile 2") == IdHeld::kYes, "one that holds it wins over one that is unread");
 }
 
+#ifndef CRESCENT_RULES_ONLY
+// A tab archived on the computer that has it (crescent/archive_elsewhere.h): the question and the answers in words.
+void ArchivedElsewhereInWords() {
+  using namespace crescent::archive_elsewhere;
+  Check(AskTitle("Soup", "Study Mac") == "Archive “Soup” on Study Mac?", "the question");
+  Check(AskBody("Study Mac") == "It is open on Study Mac. Archiving it closes the page there too.", "what it does");
+  Check(CrossText("Soup", "Study Mac") == "Archive “Soup” on Study Mac" && MenuText("Study Mac") == "Archive on Study Mac…", "the cross names the page, the menu the computer");
+  // What a waiting row says is what is known, and no more.
+  const int64_t minute = 60000, asked = 100 * minute;
+  Check(WaitingText("Study Mac", asked, asked + 5000, true, 0) == "Archiving on Study Mac…", "just asked");
+  Check(WaitingText("Study Mac", asked, asked + minute, true, asked + 1) == "Will be sent when this computer is online", "this computer is the one that is offline");
+  Check(WaitingText("Study Mac", asked, asked + minute, false, asked + 1) == "Waiting for Study Mac to archive it", "the other one was heard of since: it is online");
+  Check(WaitingText("Study Mac", asked, asked + minute, false, asked - 1) == "Will be archived when Study Mac is online", "not heard of since");
+  Check(AnswerText("refused:unsaved", "it", "Study Mac") == "Study Mac kept it open. It may have unsaved changes.", "a page with something to lose");
+  for (const char* why : {"refused:busy", "refused:loaded", "refused:used", "refused:kept"}) Check(AnswerText(why, "it", "Study Mac").find("unsaved") == std::string::npos, std::string(why) + " says nothing of unsaved changes");
+  Check(AnswerText("refused:late", "it", "Study Mac").find("online") == std::string::npos, "no answer in 7 days: nobody is said to have been offline");
+  Check(AnswerText("done", Quoted("Soup"), "Study Mac") == "“Soup” was archived on Study Mac.", "done");
+  Check(AnswerText("done", "It", "Study Mac") == "It was archived on Study Mac." && AnswerText("refused:pinned", "It", "Study Mac") == "Study Mac kept it open. It is pinned there now.", "on the page's own row");
+  std::set<std::string> all;
+  for (const char* why : {"done", "refused:gone", "refused:moved", "refused:pinned", "refused:split", "refused:twice", "refused:unsaved", "refused:busy", "refused:loaded", "refused:used", "refused:kept", "refused:late"}) all.insert(AnswerText(why, "it", "Study Mac"));
+  Check(all.size() == 12, "each answer has words of its own");
+  Check(AnswerText("refused:gone", "It", "Study Mac") == "It is no longer listed on Study Mac." && AnswerText("refused:unlisted", "It", "Study Mac") == AnswerText("refused:gone", "It", "Study Mac"), "only what is known: it may be in another Profile there");
+  Check(AnswerText("refused:somethingnew", "it", "X") == AnswerText("refused:kept", "it", "X"), "an answer this version does not know");
+  Check(!StaysOpen("done") && !StaysOpen("refused:gone") && !StaysOpen("refused:pinned") && StaysOpen("refused:unsaved") && StaysOpen("refused:late"), "whether the row stays to say it");
+  // Several at once.
+  const Told soup{"1", "done", "Soup", "Study Mac"}, plan{"2", "done", "Plan", "Study Mac"}, letter{"3", "refused:unsaved", "Letter", "Study Mac"}, trains{"4", "refused:gone", "Trains", "Attic"};
+  Check(SummaryText({soup}) == "“Soup” was archived on Study Mac.", "one is said in full");
+  Check(SummaryText({soup, plan}) == "2 pages archived on Study Mac.", "two of a kind");
+  Check(SummaryText({soup, plan, letter}) == "2 pages archived, 1 kept open on Study Mac.", "two kinds");
+  Check(SummaryText({soup, letter, trains}) == "1 page archived, 1 no longer listed, 1 kept open on your other computers.", "several computers");
+  // Its row was gone, and then its computer said that it had archived it: one page, once.
+  std::vector<Told> told;
+  AddTold(&told, {"1", "refused:unlisted", "Soup", "Study Mac"});
+  Check(SummaryText(told) == "“Soup” is no longer listed on Study Mac." && !StaysOpen("refused:unlisted"), "no row there any more: only what is known");
+  AddTold(&told, {"2", "refused:unlisted", "Plan", "Study Mac"});
+  Check(SummaryText(told) == "2 pages no longer listed on Study Mac.", "two of them");
+  AddTold(&told, soup);
+  Check(told.size() == 2 && SummaryText(told) == "1 page archived, 1 no longer listed on Study Mac.", "a later word takes the place of the earlier one");
+  Check(TakenText({{"Soup", "Kitchen Mac"}}) == "Archived from Kitchen Mac: Soup" && TakenText({{"Soup", "Kitchen Mac"}, {"Plan", "Kitchen Mac"}}) == "Archived from Kitchen Mac: 2 pages" &&
+            TakenText({{"Soup", "Kitchen Mac"}, {"Plan", "Attic"}}) == "Archived from your other computers: 2 pages", "the notice on the computer that had them");
+  const std::string moon(60, 'a'), cut = ShortTitle(moon + "éééééééééééééééé");
+  Check(cut.size() <= kMaxTitleShown + 3 && cut.ends_with("é…"), "a long title is cut between characters");
+  Check(ShortTitle("Soup") == "Soup", "a short one is not");
+}
+
+// When a page is in use, and what a kept form says (crescent/tab_use_policy.h).
+void PagesInUse() {
+  using namespace crescent;
+  const int64_t minute = 60000, now = 1000 * minute, used = 5 * minute, front = 30 * minute;
+  const auto in_use = [&](bool in_front, bool usable, bool full, int64_t ago) { return TabInUse({in_front, usable, full, now - ago * minute}, now, used, front); };
+  Check(in_use(false, true, false, 4) && !in_use(false, true, false, 6), "a tab in the background: five minutes");
+  Check(in_use(true, true, false, 6) && in_use(true, true, false, 29) && !in_use(true, true, false, 31), "a page in front: thirty");
+  Check(in_use(true, false, false, 4) && !in_use(true, false, false, 6), "with the screen locked or off: five");
+  Check(in_use(true, true, true, 600) && !in_use(true, false, true, 600) && !in_use(false, true, true, 600), "full screen: always, while somebody can see it");
+  // Waking the computer.
+  Check(UseOfTouch(now, true, 0) == now, "a touch, on a computer that did not sleep since the browser started");
+  Check(UseOfTouch(now, true, now - 1000) == 0 && UseOfTouch(now, true, now - 2 * minute) == now, "the touch that wakes it is no use; one two minutes later is");
+  Check(UseOfTouch(now, false, 0) == 0, "nor is one while the screen is locked");
+  Check(NextRetryMs(0) == minute && NextRetryMs(minute) == 2 * minute && NextRetryMs(50 * minute) == 60 * minute, "a minute, doubling, at most an hour");
+  Check(IsHomeProfile("work", true, "work") && !IsHomeProfile("home", true, "work") && !IsHomeProfile("work", false, "work"), "the Profile a tab is in");
+  Check(!IsHomeProfile("", true, "work") && !IsHomeProfile("", true, ""), "one that has no id yet is not known to be: the request waits");
+  // Forms, as Blink writes them.
+  using State = std::vector<std::optional<std::u16string>>;
+  Check(!FormStateHasText({}), "no form");
+  Check(!FormStateHasText(State{u"\n\r?% Blink serialized form state version 10 \n\r=&", u"No owner", u"2", u"q", u"text", u"0", u"on", u"checkbox", u"1", u"on"}), "nothing typed; a check box always says something");
+  Check(FormStateHasText(State{u"sig", u"No owner", u"2", u"q", u"text", u"0", u"body", u"textarea", u"1", u"Dear Ada"}), "text in the second control");
+  Check(FormStateHasText(State{u"sig", u"a", u"1", u"q", u"text", u"0", u"b", u"1", u"", u"email", u"1", u"x"}), "text in the second form");
+  Check(!FormStateHasText(State{u"sig", u"a", u"1", u"t", u"hidden", u"1", u"token"}) && !FormStateHasText(State{u"sig", u"a", u"1", u"s", u"select-one", u"2", u"v", u"0"}), "what a script or a list keeps is no draft");
+  for (const State& odd : {State{u"sig", u"a"}, State{u"sig", u"a", u"x"}, State{u"sig", u"a", u"1", u"q"}, State{u"sig", u"a", u"1", u"q", u"text", u"9", u"x"}}) Check(FormStateHasText(odd), "a state that reads another way may hold anything");
+}
+#endif
+
 int main() {
 #ifndef CRESCENT_RULES_ONLY
   CHECK(base::i18n::InitializeICU());  // GURL's IDNA tables: an international host name is turned into punycode with ICU
@@ -683,6 +757,8 @@ int main() {
   HostBindsProfilesToFolders();
   IncompletePullMembership();
   MenuOpenWhileTheSectionChanges();
+  ArchivedElsewhereInWords();
+  PagesInUse();
 #endif
   HostShowsNothingBeforeTheFirstScan();
   ClaimsChangeProjectsAgain();

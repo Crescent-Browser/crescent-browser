@@ -108,6 +108,7 @@ struct ApplyObserver {
     bool type = false;                                       // a page became a pin or a tab (the kind of its new parent says which)
     bool meta = false, content = false, layout = false;      // the node's meta (a Profile, a Space, a folder), content (a pin, a tab) or layout (a split) changed
     bool holder = false;                                     // it was an open tab and still is, and what says who holds it, and since when (`held.at`), changed
+    std::string closed_by = {};                              // with `removed`: the device that closed this open tab of its own (tab.close); empty for a purge and a tab.forget
   };
   std::function<void(const State& state, const Change& change)> changed;
 };

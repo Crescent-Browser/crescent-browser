@@ -284,7 +284,7 @@ class SiteIconSync {
     pass_->joined = !place.hub;
 #if BUILDFLAG(IS_MAC)
     // A joined computer reads only the Profiles it has linked to its Hub, as they are now.
-    if (pass_->joined) pass_->folders = mac_sync::MacSync::Get()->LinkedFolders();
+    if (pass_->joined) pass_->folders = mac_sync::MacSync::Get()->SourceFolders();
 #endif
     since_last_ = base::TimeTicks::Now();
     watchdog_.Start(FROM_HERE, base::Milliseconds(site_icons::kPassTimeoutMs), base::BindOnce(&SiteIconSync::End, weak_.GetWeakPtr(), pass_->id));

@@ -7,6 +7,7 @@
 #include <functional>
 #include <utility>
 
+#include "native/core/sync/archive_request.h"
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/hosting_transfer.h"
@@ -604,6 +605,12 @@ Json DesktopReplica::HostedAddProfile(const Json& profile) {
     command.Set("id", HostedProfileCommandId(*crypto_, remote));
     command.Set("actor", std::move(actor));
     command.Set("ops", std::move(ops));
+    // Noted before it is made: linked for the first time it has nothing on the Hub that this computer does not know of. (One that is linked again later is not new: both sides may have gone on without each other.)
+    Json fresh = NewProfilesBut(remote);
+    fresh.Push(Json(remote));
+    Json state = state_;
+    state.Set("newProfiles", std::move(fresh));
+    SaveRelationship(std::move(state));
     const DeviceCore::CaptureReceipt source{kSealedSpace, receipt_key, Json(local)};
     const Json queued = core_->CommandWithReceipt(command, &source);
     if (!True(queued, "ok")) return queued;
@@ -615,7 +622,9 @@ Json DesktopReplica::HostedAddProfile(const Json& profile) {
     result.Set("reason", SyncRefusal(synced));
     return result;
   }
-  return LinkProfile(local, remote);
+  const Json* made = state_.Get("newProfiles");
+  const bool is_new = made && made->is_array() && std::any_of(made->items().begin(), made->items().end(), [&](const Json& one) { return one.is_string() && one.as_string() == remote; });
+  return LinkProfile(local, remote, is_new ? Str(profile, "mark") : std::string());
 }
 
 // The code of the Recovery Kit made with the vault is still here, and the kit is a way back in (the journal holds its record).
@@ -1532,8 +1541,9 @@ std::string HolderOf(const State& view, const std::string& id) {
 }  // namespace
 
 std::string DesktopReplica::GeneralRefusal(const Json& ops, bool at_send) const {
-  // The one collection a joined computer writes: theme records (SPEC 6.11), site icon puts (6.12) and look puts (6.13). A command with any collection op is a theme command through and through,
-  // or an icon command through and through (puts only: the Hub computer alone deletes), or a look command through and through, or it is refused; it touches no node, so the rule is the same at both moments.
+  // The one collection a joined computer writes: theme records (SPEC 6.11), site icon puts (6.12), look puts (6.13) and archive requests (6.14). A command with any collection op is a theme command
+  // through and through, or an icon command through and through (puts only: the Hub computer alone deletes), or a look or an archive request command through and through, or it is refused; it touches no
+  // node, so the rule is the same at both moments.
   // A later build may only widen this rule. A queued command it refuses at send time holds back every later one, and cannot simply be dropped: the Hub takes this
   // device's commands with consecutive numbers (SPEC 3.1), and one it may already have accepted cannot be given other bytes.
   // The open tabs of this computer (SPEC 6.10, docs/device-open-tabs.md) are the other thing it writes, and only its own: a device's label under its own key (`devices`), the closing of
@@ -1543,7 +1553,9 @@ std::string DesktopReplica::GeneralRefusal(const Json& ops, bool at_send) const 
   for (const Json& op : ops.items()) {
     const std::string name = Str(op, "op");
     if (name.rfind("collection.", 0) != 0) continue;
-    if (Str(op, "collection") != "devices") return ThemeOpsAllowed(ops) || LookOpsAllowed(ops) || (crypto_ && IconOpsAllowed(*crypto_, ops)) ? std::string() : "UNSAFE_OP";
+    if (Str(op, "collection") != "devices") {
+      return ThemeOpsAllowed(ops) || LookOpsAllowed(ops) || (crypto_ && (IconOpsAllowed(*crypto_, ops) || ArchiveOpsAllowed(*crypto_, ops, self))) ? std::string() : "UNSAFE_OP";
+    }
     if ((name != "collection.put" && name != "collection.delete") || self.empty() || Str(op, "key") != self) return "UNSAFE_OP";  // another device's label is its own to write
   }
   // The op kinds are the same at every moment; the rest of the rule needs the state as it was when the command was queued, which the view no longer shows for what the command
@@ -1627,7 +1639,7 @@ std::map<std::string, HubNode> DesktopReplica::ProfileNodes() const {
 std::vector<DesktopReplica::Link> DesktopReplica::LinkedProfiles() const {
   std::vector<Link> links;
   if (const Json* list = state_.Get("links"); list && list->is_array()) {
-    for (const Json& one : list->items()) links.push_back({Str(one, "local"), Str(one, "remote")});
+    for (const Json& one : list->items()) links.push_back({Str(one, "local"), Str(one, "remote"), Str(one, "mark")});
   }
   // An earlier QA build's single binding is one link (it was a dedicated Profile bound to a Hub Profile).
   const std::string local = Str(state_, "localProfile"), remote = Str(state_, "remoteProfile");
@@ -1637,7 +1649,7 @@ std::vector<DesktopReplica::Link> DesktopReplica::LinkedProfiles() const {
   return links;
 }
 
-Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::string& remote_profile) {
+Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::string& remote_profile, const std::string& mark) {
   if (!Ready()) return Fail("NOT_READY");
   if (!LocalNameOk(local_profile) || !Id(remote_profile)) return Fail("BAD_LINK");
   try {
@@ -1655,8 +1667,10 @@ Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::st
     Json one = Json::MakeObject();
     one.Set("local", local_profile);
     one.Set("remote", remote_profile);
+    if (!mark.empty()) one.Set("mark", mark);
     list.Push(std::move(one));
     state.Set("links", std::move(list));
+    if (state.Has("newProfiles")) state.Set("newProfiles", NewProfilesBut(remote_profile));
     state.Set("version", 2);
     // Everything queued up to now was made before there was a general rule: it stays under the older one (an outbox left by an earlier QA build is still refused).
     if (!state.Has("guardFloor")) state.Set("guardFloor", core_->next_device_seq_ - 1);
@@ -1665,6 +1679,35 @@ Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::st
   } catch (const ProtocolError& error) {
     return Fail(error.code());
   }
+}
+
+Json DesktopReplica::LinkNoted(const std::string& remote_profile) {
+  if (!Ready()) return Fail("NOT_READY");
+  try {
+    const Json* list = state_.Get("links");
+    if (!list || !list->is_array()) return Fail("NOT_LINKED");
+    Json links = Json::MakeArray();
+    for (const Json& one : list->items()) {
+      Json link = Json::MakeObject();
+      for (const auto& [key, value] : one.members()) if (key != "mark" || Str(one, "remote") != remote_profile) link.Set(key, value);
+      links.Push(std::move(link));
+    }
+    Json state = state_;
+    state.Set("links", std::move(links));
+    SaveRelationship(std::move(state));
+    return Ok();
+  } catch (const ProtocolError& error) {
+    return Fail(error.code());
+  }
+}
+
+// The Profiles that this computer made in the library and has not linked yet, without `remote`.
+Json DesktopReplica::NewProfilesBut(const std::string& remote) const {
+  Json out = Json::MakeArray();
+  if (const Json* list = state_.Get("newProfiles"); list && list->is_array()) {
+    for (const Json& one : list->items()) if (one.is_string() && one.as_string() != remote) out.Push(one);
+  }
+  return out;
 }
 
 Json DesktopReplica::UnlinkProfile(const std::string& local_profile) {
@@ -1735,6 +1778,10 @@ std::string DesktopReplica::CallText(const std::string& action, const std::strin
     if (action == "lookRecords") {
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
       return CanonicalJson(LookRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending()));
+    }
+    if (action == "archiveRecords") {
+      if (!Ready() || !core_->replica_) return refuse("NOT_READY");
+      return CanonicalJson(ArchiveRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending(), core_->vault(), core_->device_id(), ActiveMembers(core_->chain_records())));
     }
     if (action == "sync") return CanonicalJson(Sync());
     if (action == "command") {

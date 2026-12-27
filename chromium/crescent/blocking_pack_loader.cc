@@ -7,6 +7,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "content/public/browser/browser_context.h"
 #include "extensions/browser/disable_reason.h"
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
@@ -87,6 +88,11 @@ void BlockingPackLoader::Reconcile() {
   if (Installed() && !here) {
     // An extension that a developer loaded under the same id is theirs. Naming the pack would do nothing, and naming it no more would have Chromium remove theirs.
     if (owed_) Publish(base::DictValue());
+    return;
+  }
+  // A Profile with no window does no work for the pack: what it has is named again, which installs and removes nothing.
+  if (BlockingPackHeldFor(context_->GetPath())) {
+    if (owed_) Publish(here ? ListingFor(BlockingPackFile{BlockingPackDirectory(), here->version()}) : base::DictValue());
     return;
   }
   // Newer than the one to have, or here when there is to be none.

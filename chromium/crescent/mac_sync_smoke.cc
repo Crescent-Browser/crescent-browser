@@ -561,6 +561,7 @@ void MassRemovals() {
 // B4/B6: notices, the look gap, wake sources and the long poll.
 void Phase_B_Rules() {
   Check(LookGapMs(0) == kLookEveryMs && LookGapMs(10) == kLookEveryMs && LookGapMs(80) == 8000 && LookGapMs(400) == 40000 && LookGapMs(-5) == kLookEveryMs, "the look gap is 100 times what a look costs, never under 5 s");
+  Check(LookGapMs(599) < kMaxLookGapMs && LookGapMs(3600) == kMaxLookGapMs && kMaxLookGapMs == 60000, "and never over a minute, whatever one look cost");
   Check(EffectOf(Wake::kLongPoll).pull_now && !EffectOf(Wake::kLongPoll).clear_backoff, "the long poll asks for a pull and keeps the back-off");
   Check(EffectOf(Wake::kNetworkChange).clear_backoff && EffectOf(Wake::kResume).clear_backoff && EffectOf(Wake::kResume).pull_now, "a network change and a wake forget the back-off");
   WatchFacts w;
@@ -639,7 +640,16 @@ void RealMacRun() {
   }
   crescent::sync::PublishSnapshot none_left = looked;
   Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
-  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
+  looked.windowless = {"pb"};
+  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.windowless.empty() && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 3 &&
+            std::ranges::none_of(looked.nodes, [](const auto& node) { return node.id == "pb" || node.parent == "pb" || node.parent == "today:space-pb"; }), "one that could not be written, or is another account's, is left out whole: not a Space, not a name; the other is sent");
+  {
+    // A Profile that is only listed stays listed when another one is left out (a Space moved into it is then seen to have moved).
+    crescent::sync::PublishSnapshot three = none_left;
+    for (const char* id : {"pa", "pb", "pc"}) three.nodes.push_back({.id = id, .type = "profile", .parent = "root"});
+    three.covered = {"pa", "pb"};
+    Check(LeaveOut(&three, {"pb"}) && std::ranges::any_of(three.nodes, [](const auto& node) { return node.id == "pc"; }) && std::ranges::none_of(three.nodes, [](const auto& node) { return node.id == "pb"; }), "a Profile that is only listed is still listed");
+  }
   Check(looked.removals.size() == 1 && looked.removals.count("n1") && looked.removed_pins.size() == 1 && looked.removed_pins.count("pa") && looked.no_open_tabs == std::set<std::string>{"pa"}, "(finding 2) what the person deleted from a Profile that could not be written is not sent: its markers, pin notes and tab-less mark go with it, those of the other stay");
   {
     // A plan whose first actions cannot be made: what was reported "not done" goes to the end, the others keep their order, and a container removal waits behind its contents.
@@ -807,8 +817,8 @@ void RemovedRejoinAndKeep() {
 // 2026-12-06 owner decision: the Hub is the single source of truth for an account (docs/design/mac-to-mac-sync.md, "Leaving the Hub").
 void LeavingTheHub() {
   // 2. A removed Mac is signed out the first time it learns, and told; signing in again to the same account joins again. Never "signed in, account without a Hub".
-  Check(StepForRemovedMac(true, true, false) == RemovedMacStep::kSignOutAndTell, "signed in, removed by the Hub, not told yet: signed out and told");
-  Check(StepForRemovedMac(true, true, true) == RemovedMacStep::kRejoin, "signed in again after being told: it joins again as a new Mac");
+  Check(StepForRemovedMac(true, true, false) == RemovedMacStep::kSignOutAndTell, "signed in, removed by the Hub, and nobody signed in since (a session read from the disk is no sign-in): signed out and told");
+  Check(StepForRemovedMac(true, true, true) == RemovedMacStep::kRejoin, "a person signed in again after that: it joins again as a new Mac");
   Check(StepForRemovedMac(true, false, false) == RemovedMacStep::kNothing && StepForRemovedMac(true, false, true) == RemovedMacStep::kNothing, "a Mac the Hub did not remove is left alone");
   Check(StepForRemovedMac(false, true, false) == RemovedMacStep::kNothing && StepForRemovedMac(false, true, true) == RemovedMacStep::kNothing, "a signed-out Mac has nothing to sign out of or join");
   const std::string told(kSignedOutByHubText);
@@ -2252,7 +2262,72 @@ void FirstPullRejoinById() {
 }
 // END first-pull-smoke
 
+// What Settings says of each Profile and of a failed pull (mac_sync_policy.h): true, short, in plain words ("computer", never "Mac").
+void ProfileLinesAndFailures() {
+  using S = ProfileSyncState;
+  const auto line = [](ProfileSyncFacts f) { return ProfileSyncLineOf(f, "Crescent Cloud"); };
+  const ProfileSyncFacts open{.linked = true, .has_window = true, .sent = true};
+  Check(line(open).state == S::kSynced && line(open).summary == "Synced", "a linked Profile with a window that a send has spoken for is synced");
+  ProfileSyncFacts f = open;
+  f.sent = false;
+  Check(line(f).summary == "Syncing", "no send has spoken for it: not synced yet");
+  f = open;
+  f.change_pending = true;
+  Check(line(f).summary == "Syncing", "something is not sent yet");
+  f = open;
+  f.held = true;
+  Check(line(f).summary == "Syncing", "something waits to be settled");
+  f = open;
+  f.not_all_here = true;
+  Check(line(f).detail == "Some pages do not fit here yet.", "and says when the library has pages it cannot show yet");
+  const ProfileSyncFacts closed{.linked = true, .read_without_window = true, .sent = true};
+  Check(line(closed).state == S::kSentOnly && line(closed).summary == "Updates when you open it" && line(closed).detail.find("are sent") != std::string::npos, "one with no window whose changes a send has taken says so");
+  f = closed;
+  f.sent = false;
+  Check(line(f).state == S::kWaitingForWindow && line(f).detail == "Open it to finish syncing.", "not until a send has");
+  f = closed;
+  f.held = true;
+  Check(line(f).detail == "Open it to finish syncing.", "and not while a change waits for a window");
+  Check(line({.linked = true}).state == S::kWaitingForWindow && line({.linked = true}).detail == "Open it to bring in your library.", "one that cannot be read with no window waits for one");
+  Check(line({}).state == S::kOnlyHere && line({.linked = true, .has_window = true, .kept_apart = true}).summary == "Only on this computer", "a Profile the library does not hold, or one kept apart, is only on this computer");
+  Check(line({.linked = true, .has_window = true, .managed = true}).state == S::kNotSynced && line({.linked = true, .managed = true}).detail == "An organization manages it.", "a managed Profile says why it is not synced");
+  Check(line({.linked = true, .other_account = true}).detail == "It is signed in to a different account." && line({.linked = true, .temporary = true}).state == S::kNotSynced, "so does one of another account, or a temporary one");
+  Check(line({.linked = true, .has_window = true, .accounts_differ = true}).state == S::kNotSynced, "and every Profile when the accounts differ");
+  Check(AccountsDifferText({{"Work", "a@example.com"}, {"Side", ""}}) == "Sync is stopped: Work (a@example.com) and Side are signed in to different accounts. Sign out in one of them to go on.", "which is said with the Profiles' names");
+  Check(line({.has_window = true, .was_elsewhere = true}).state == S::kOnlyHere && line({.linked = true, .was_elsewhere = true}).detail == "It was signed in to a different account.", "one that was signed in to another account is only on this computer, and says why");
+  Check(SendsWhatIsHere(RoundReason::kLocalChange) && SendsWhatIsHere(RoundReason::kRequested) && SendsWhatIsHere(RoundReason::kOwed) && SendsWhatIsHere(RoundReason::kCoverage) && !SendsWhatIsHere(RoundReason::kPull), "a round that failed owes a send when it was to send");
+  Check(line({.linked = true, .has_window = true, .refused = true}).state == S::kNotSynced && line({.linked = true, .refused = true}).detail.find("Crescent Cloud refused") == 0, "a Profile whose last send was refused says so, with the library's name");
+  Check(ProfileSyncLineOf({.linked = true, .refused = true}, "your Hub").detail.find("Your Hub refused") == 0, "and begins with a capital");
+  f = closed;
+  f.cannot_save = true;
+  Check(line(f).state == S::kNotSynced && line(f).detail == "This computer cannot save its sync files. Is the disk full?", "a computer that cannot write its own files does not say that the changes are sent");
+  {
+    const Notice ended = SyncEndedByAnotherAccount("id1", "Work");
+    Check(ended.id == "signed-in-elsewhere:id1" && ended.text.find("\xe2\x80\x9cWork\xe2\x80\x9d was signed in to a different account") == 0 && ended.text.find("choose Add in Settings > Account") != std::string::npos && ended.text.find("Mac") == std::string::npos,
+          "a Profile whose sync ended with another sign-in is named, with the way back");
+  }
+  {
+    RoundFacts owed{.now_ms = 100000, .last_pull_ms = 99000, .send_owed = true};
+    Check(NextRound(owed) == RoundReason::kOwed && kOwedAgainMs >= 60000, "a send that is owed is a round; one that ended without a send is asked for again after a minute (MacSync::Tick)");
+  }
+  f = open;
+  f.stopped = true;
+  Check(line(f).summary == "Waiting for Crescent Cloud", "no Profile is called synced while nothing goes to or from the library");
+  for (const ProfileSyncFacts& one : {open, closed, ProfileSyncFacts{.managed = true}, ProfileSyncFacts{.linked = true, .refused = true}, ProfileSyncFacts{}}) {
+    Check(line(one).summary.find("Mac") == std::string::npos && line(one).detail.find("Mac") == std::string::npos, "the words never say Mac");
+  }
+  Check(PullFailureLine("", "Crescent Cloud") == "Crescent Cloud is unreachable. This computer keeps its changes and tries again.", "a request with no answer is unreachable");
+  Check(PullFailureLine("NO_ANSWER", "Your Hub").find("unreachable") != std::string::npos && PullFailureLine("UNAVAILABLE", "Your Hub").find("unreachable") != std::string::npos, "so are the codes that stand for none");
+  for (const char* local : {"NOT_READY", "INTERNAL", "STORE_UNREADABLE"}) {
+    Check(PullFailureLine(local, "Crescent Cloud").find("unreachable") == std::string::npos && PullFailureLine(local, "Crescent Cloud").find("sync files") != std::string::npos, "a fault of this computer is not called unreachable");
+  }
+  Check(PullFailureLine("STORAGE_FULL", "Crescent Cloud") == "Crescent Cloud has no room left for your library." && PullFailureLine("HUB_TOO_OLD", "Your Hub").find("Update") == 0, "a refusal says what it was");
+  Check(PullFailureLine("SOMETHING_NEW", "Your Hub").find("(SOMETHING_NEW)") != std::string::npos && PullFailureLine("SOMETHING_NEW", "Your Hub").find("unreachable") == std::string::npos, "a code it does not know is shown, and is not called unreachable");
+  Check(PullFailureLine("DEVICE_REVOKED", "Your Hub").find("removed") != std::string::npos, "a computer the library removed says so");
+}
+
 int main() {
+  ProfileLinesAndFailures();
   Sweeps();
   HeldProfiles();
   RelinkKeepsUntilLive();
