@@ -3311,7 +3311,7 @@ std::vector<SpaceOutlineRow> SpacesPage::DraggedWith(const CardSlot& slot,const 
  if(lifted && slot.window && lifted->IsSelected() && row.kind!=SpaceOutlineRow::Kind::kSnoozed)
   for(tabs::TabInterface* tab:*slot.window->GetTabStripModel()) {
    if(!tab->IsSelected()) continue;
-   if(const auto split=tab->GetSplit()) tab=slot.window->GetTabStripModel()->GetSplitData(*split)->ListTabs().front();
+   if(const auto panes=SpaceRowPanes(tab);tab->IsSplit() && !panes.empty()) tab=panes.front().tab.get();
    if(std::ranges::any_of(out,[&](const SpaceOutlineRow& other){return other.tab.get()==tab;})) continue;
    SpaceOutlineRow other;
    other.tab=tab->GetWeakPtr();other.split=tab->IsSplit();
