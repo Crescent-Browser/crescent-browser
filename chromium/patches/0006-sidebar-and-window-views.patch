@@ -630,7 +630,7 @@ index 3841cb7d49..0df1ac06f0 100644
        ExpandOnHoverLockType lock_type) override;
  
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index eaab09bd42..5cc667d284 100644
+index eaab09bd42..1a3cf7dee3 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -2,7 +2,35 @@
@@ -752,7 +752,7 @@ index eaab09bd42..5cc667d284 100644
    // Different command IDs are used for the task manager for telemetry
    // purpose. Map thees commands to the Task Manager shortcut ID.
    if (cmd_id == IDC_TASK_MANAGER || cmd_id == IDC_TASK_MANAGER_APP_MENU ||
-@@ -1786,6 +1839,8 @@ bool BrowserView::GetRegularOrGuestSession() const {
+@@ -1768,6 +1821,8 @@ void BrowserView::SetBounds(const gfx::Rect& bounds) {
  }
  
  void BrowserView::Close() {
@@ -796,7 +796,23 @@ index eaab09bd42..5cc667d284 100644
    // It's possible to reach here before we've been notified of being added to a
    // widget, so |toolbar_| is still null.  Return false in this case so callers
    // don't assume they can access the toolbar yet.
-@@ -3380,12 +3447,30 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+@@ -3325,6 +3392,15 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+     return content::KeyboardEventProcessingResult::NOT_HANDLED;
+   }
+ 
++  // Crescent: the rest of the key press that ended a rename in the sidebar: its
++  // repeats and its release are not the page's (crescent/row_rename.h).
++  if (crescent::EndedRename(
++          event.windows_key_code,
++          event.GetType() == blink::WebInputEvent::Type::kRawKeyDown,
++          event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat)) {
++    return content::KeyboardEventProcessingResult::HANDLED;
++  }
++
+   views::FocusManager* focus_manager = GetFocusManager();
+   CHECK(focus_manager, base::NotFatalUntil::M162);
+ 
+@@ -3380,12 +3456,30 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
      return content::KeyboardEventProcessingResult::NOT_HANDLED;
    }
  
@@ -827,7 +843,7 @@ index eaab09bd42..5cc667d284 100644
      UpdateAcceleratorMetrics(accelerator, id);
      return focus_manager->ProcessAccelerator(accelerator)
                 ? content::KeyboardEventProcessingResult::HANDLED
-@@ -3431,7 +3516,20 @@ void BrowserView::HandleDragEnded() {
+@@ -3431,7 +3525,20 @@ void BrowserView::HandleDragEnded() {
    }
  }
  
@@ -848,7 +864,7 @@ index eaab09bd42..5cc667d284 100644
    if (browser_widget_->HandleKeyboardEvent(event)) {
      return true;
    }
-@@ -3628,7 +3726,16 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
+@@ -3628,7 +3735,16 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
            browser_->GetTabStripModel()->GetActiveTab();
  
        if (active_tab->GetSplit() == change.split_id) {
@@ -866,7 +882,7 @@ index eaab09bd42..5cc667d284 100644
        }
        break;
      }
-@@ -3655,6 +3762,15 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
+@@ -3655,6 +3771,15 @@ void BrowserView::OnSplitTabChanged(const SplitTabChange& change) {
    }
  }
  
@@ -882,7 +898,7 @@ index eaab09bd42..5cc667d284 100644
  void BrowserView::OnTabBlockedStateChanged(tabs::TabInterface* tab) {
    if (auto* container = multi_contents_view_->GetContentsContainerViewFor(
            tab->GetContents())) {
-@@ -3741,7 +3857,16 @@ void BrowserView::CloseAllTabsStopped(TabStripModel* tab_strip_model,
+@@ -3741,7 +3866,16 @@ void BrowserView::CloseAllTabsStopped(TabStripModel* tab_strip_model,
  bool BrowserView::GetAcceleratorForCommandId(
      int command_id,
      ui::Accelerator* accelerator) const {
@@ -900,7 +916,7 @@ index eaab09bd42..5cc667d284 100644
    return toolbar_->GetAcceleratorForCommandId(command_id, accelerator);
  }
  
-@@ -3785,6 +3910,9 @@ std::u16string BrowserView::GetWindowTitle() const {
+@@ -3785,6 +3919,9 @@ std::u16string BrowserView::GetWindowTitle() const {
    std::u16string title =
        WindowMetadataController::From(browser_.get())
            ->GetWindowTitleForCurrentTab(true /* include_app_name */);
@@ -910,7 +926,7 @@ index eaab09bd42..5cc667d284 100644
  #if BUILDFLAG(IS_MAC)
    bool any_tab_playing_audio = false;
    bool any_tab_playing_muted_audio = false;
-@@ -3832,8 +3960,10 @@ std::u16string BrowserView::GetAccessibleWindowTitleForChannelAndProfile(
+@@ -3832,8 +3969,10 @@ std::u16string BrowserView::GetAccessibleWindowTitleForChannelAndProfile(
    }
  
    // Add the name of the browser, unless this is an app window.
@@ -923,7 +939,7 @@ index eaab09bd42..5cc667d284 100644
      int message_id;
      switch (channel) {
        case version_info::Channel::CANARY:
-@@ -4316,6 +4446,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
+@@ -4316,6 +4455,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
                                              bool active) {
    if (browser_->GetWindow()) {
      if (active) {
@@ -933,7 +949,7 @@ index eaab09bd42..5cc667d284 100644
        if (restore_focus_on_activation_.has_value() &&
            restore_focus_on_activation_.value()) {
          restore_focus_on_activation_ = false;
-@@ -4465,6 +4598,10 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
+@@ -4465,6 +4607,10 @@ void BrowserView::ShowSplitView(bool focus_active_view) {
    for (size_t i = 0; tabs::TabInterface* tab : split_tabs) {
      multi_contents_view_->SetWebContentsAtIndex(tab->GetContents(), i++);
    }
@@ -944,7 +960,7 @@ index eaab09bd42..5cc667d284 100644
    const int first_split_tab_index =
        browser_->GetTabStripModel()->GetIndexOfTab(split_tabs[0]);
    const int relative_active_position = active_index - first_split_tab_index;
-@@ -4511,18 +4648,19 @@ void BrowserView::UpdateActiveTabInSplitView() {
+@@ -4511,18 +4657,19 @@ void BrowserView::UpdateActiveTabInSplitView() {
    // However, there are cases where inactive tab can be activated without a
    // focus change e.g. using tab shortcuts and in these cases update focus.
    if (GetWidget()->IsActive() &&
@@ -967,7 +983,7 @@ index eaab09bd42..5cc667d284 100644
  }
  
  void BrowserView::UpdateTabModalDialogHost() {
-@@ -4570,11 +4708,14 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
+@@ -4570,11 +4717,14 @@ void BrowserView::MaybeUpdateStoredFocusForWebContents(
  std::vector<ContentsWebView*> BrowserView::GetAllVisibleContentsWebViews() {
    std::vector<ContentsWebView*> contents_views;
    contents_views.push_back(multi_contents_view_->GetActiveContentsView());
@@ -987,7 +1003,7 @@ index eaab09bd42..5cc667d284 100644
    return contents_views;
  }
  
-@@ -4704,6 +4845,8 @@ int BrowserView::GetOverlayContentsCornerRadius() const {
+@@ -4715,6 +4865,8 @@ bool BrowserView::RotatePaneFocusFromView(views::View* focused_view,
  // BrowserView, views::ClientView overrides:
  
  views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
@@ -996,7 +1012,7 @@ index eaab09bd42..5cc667d284 100644
    // You cannot close a frame for which there is an active originating drag
    // session.
    if (tab_strip_view() && !tab_strip_view()->IsTabStripCloseable()) {
-@@ -4746,6 +4889,10 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4746,6 +4898,10 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
  }
  
  int BrowserView::NonClientHitTest(const gfx::Point& point) {
@@ -1007,7 +1023,7 @@ index eaab09bd42..5cc667d284 100644
  #if BUILDFLAG(IS_MAC)
    // The top container while in immersive fullscreen on macOS lives in another
    // Widget (OverlayWidgetMac). This means that BrowserView does not need to
-@@ -4907,6 +5054,49 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4907,6 +5063,49 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
      }
    }
  
@@ -1057,7 +1073,7 @@ index eaab09bd42..5cc667d284 100644
    // For apps with window-controls-overlay or unframed display mode, see if
    // we're in an app defined draggable region so we can return `HTCAPTION`.
    web_app::AppBrowserController* controller =
-@@ -5028,6 +5218,9 @@ void BrowserView::Layout(PassKey) {
+@@ -5028,6 +5227,9 @@ void BrowserView::Layout(PassKey) {
  
    LayoutSuperclass<views::View>(this);
  
@@ -1067,7 +1083,7 @@ index eaab09bd42..5cc667d284 100644
    // TODO(jamescook): Why was this in the middle of layout code?
    toolbar_->location_bar()->UpdateFocusBehavior(IsToolbarVisible());
    GetFrameView()->UpdateMinimumSize();
-@@ -5417,6 +5610,12 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
+@@ -5417,6 +5619,12 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
    if (!FindCommandIdForAccelerator(accelerator, &command_id)) {
      return false;
    }
@@ -1080,7 +1096,7 @@ index eaab09bd42..5cc667d284 100644
  
    UpdateAcceleratorMetrics(accelerator, command_id);
  
-@@ -5868,7 +6067,12 @@ void BrowserView::LoadAccelerators() {
+@@ -5868,7 +6076,12 @@ void BrowserView::LoadAccelerators() {
  #endif
  
      ui::Accelerator accelerator(entry.keycode, entry.modifiers);
@@ -1093,7 +1109,7 @@ index eaab09bd42..5cc667d284 100644
  
      // Also register with the focus manager.
      focus_manager->RegisterAccelerator(
-@@ -6154,11 +6358,14 @@ bool BrowserView::FindCommandIdForAccelerator(
+@@ -6154,11 +6367,14 @@ bool BrowserView::FindCommandIdForAccelerator(
      const ui::Accelerator& accelerator,
      int* command_id) const {
    auto iter = accelerator_table_.find(accelerator);
@@ -1113,7 +1129,7 @@ index eaab09bd42..5cc667d284 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6581,735 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6590,735 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA

@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Renaming a tab in its sidebar row, with a person's key presses and clicks: NSEvents posted inside a throwaway browser by
 // tools/mac-test-real-events.m. On a Mac whose screen is free (the test browser comes to the front; use neither mouse nor keyboard meanwhile):
-//   node tools/chromium-rename-real-keys-qa.mjs --app "<ad-hoc signed test app>" [--only type,end,rows,look,commands,zoom] [--shots <folder>] [--out <file.json>]
+//   node tools/chromium-rename-real-keys-qa.mjs --app "<ad-hoc signed test app>" [--only type,end,rows,keys,folders,windows,look,commands,zoom] [--shots <folder>] [--out <file.json>]
 // The browser starts with a new Profile that --crescent-sidebar-bench fills with Spaces, folders and pins (it only fills it: the bench waits for a
 // file nobody writes), serves its own pages, and uses a private pasteboard (tools/mac-test-pasteboard.m). It exits 1 when a check fails.
 import {execFile} from 'node:child_process';
@@ -17,7 +17,7 @@ import {connectCDP} from './chromium-cdp-client.mjs';
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const {values: options} = parseArgs({options: {
-  app: {type: 'string'}, only: {type: 'string', default: 'type,end,rows,look,commands,zoom'}, shots: {type: 'string'}, out: {type: 'string'},
+  app: {type: 'string'}, only: {type: 'string', default: 'type,end,rows,keys,folders,windows,look,commands,zoom'}, shots: {type: 'string'}, out: {type: 'string'},
   // A program that brings a window to the front, given the process and the window, for when another app took it (a script over ssh may not).
   front: {type: 'string'}, picture: {type: 'string'},
 }});
@@ -35,15 +35,16 @@ async function until(what, condition, ms = 2500) {
 }
 
 // --- Pages -----------------------------------------------------------------
-const box = '<textarea id=t style="width:480px;height:120px"></textarea><script>window.keys="";addEventListener("keydown",e=>keys+=e.key)</script>';
+const box = '<textarea id=t style="width:480px;height:120px"></textarea><script>window.keys="";window.ups="";addEventListener("keydown",e=>keys+=e.key);addEventListener("keyup",e=>ups+=e.key)</script>';
 const pages = {
   '/auto': ['Autofocus page', '<script>t.focus()</script>'],
-  '/grab': ['Grabbing page', '<script>setInterval(()=>{window.focus();t.blur();t.focus()},100)</script>'],
+  '/grab': ['Grabbing page', '<script>window.tries=0;setInterval(()=>{++tries;window.focus();t.blur();t.focus()},100)</script>'],
   '/ticker': ['Ticker page', '<script>let n=0;setInterval(()=>document.title="Ticker page "+(++n),120)</script>'],
 };
 const server = createServer(async (request, response) => {
   const path = request.url.split('?')[0];
   if (path === '/favicon.ico') { response.writeHead(204).end(); return; }
+  if (path === '/pin8') await sleep(2500);  // (a pin that takes its time: it takes the keyboard when it has loaded)
   const [title, extra] = pages[path] ?? ['Page ' + path.slice(1), ''];
   response.writeHead(200, {'content-type': 'text/html;charset=utf-8'});
   response.write(`<!doctype html><title>${title}</title><body style="font:16px sans-serif;padding:24px"><h1>${title}</h1>${box}${extra}`);
@@ -56,7 +57,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 // --- Keys ------------------------------------------------------------------
 const SHIFT = 1 << 17, CTRL = 1 << 18, ALT = 1 << 19, CMD = 1 << 20, ARROW = (1 << 23) | (1 << 21);
 const codes = {a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11, q: 12, w: 13, e: 14, r: 15, y: 16, t: 17, 1: 18, 2: 19, 3: 20, 4: 21, 6: 22, 5: 23,
-  9: 25, 7: 26, 8: 28, 0: 29, o: 31, u: 32, i: 34, p: 35, l: 37, j: 38, k: 40, n: 45, m: 46, ' ': 49};
+  '`': 50, 9: 25, 7: 26, 8: 28, 0: 29, o: 31, u: 32, i: 34, p: 35, l: 37, j: 38, k: 40, n: 45, m: 46, ' ': 49};
 const named = {Return: [36, '\r'], Tab: [48, '\t'], Backspace: [51, '\x7f'], Escape: [53, '\x1b'], Left: [123, '\uf702', ARROW], Right: [124, '\uf703', ARROW],
   Down: [125, '\uf701', ARROW], Up: [126, '\uf700', ARROW]};
 function key(name, modifiers = 0, after = 30) {
@@ -70,6 +71,11 @@ function key(name, modifiers = 0, after = 30) {
   const event = {code, characters, plain, modifiers};
   return [{type: 'keydown', after, ...event}, {type: 'keyup', after: 12, ...event}];
 }
+// A key held down: once, `times` repeats, and up.
+function held(name, times, after = 30) {
+  const [down, up] = key(name, 0, after);
+  return [down, ...Array(times).fill({...down, repeat: true}), up];
+}
 const typed = (text, after = 30) => [...text].flatMap(letter => key(letter, 0, after));
 function click(x, y, clicks = 1, more = {}, gap = 90, hold = 40) {
   const events = [];
@@ -79,21 +85,21 @@ function click(x, y, clicks = 1, more = {}, gap = 90, hold = 40) {
 
 // --- The browser -----------------------------------------------------------
 class Browser {
-  async start({profile, addresses = [], seed = true, theme}) {
+  async start({profile, addresses = [], seed = true, theme, spec = 'spaces=2,pins=30,folders=4,today=6,favorites=2,others=2,collapsed=50'}) {
     browser = this;  // (one whose start fails is ended too)
     if (profile) await rm(join(profile, 'DevToolsActivePort'), {force: true});  // (the last run's)
     this.own = await mkdtemp('/tmp/crescent-real-keys-');  // (a unix socket's path is short)
     this.profile = profile ?? join(this.own, 'profile');
     this.socket = join(this.own, 's');
     if (theme) { await mkdir(join(this.profile, 'Default'), {recursive: true}); await writeFile(join(this.profile, 'Default', 'Preferences'), JSON.stringify({crescent: {theme: {id: theme}}})); }
-    const pins = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `${origin}/pin${n}`).join(',');
+    const pins = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `${origin}/pin${n}`).join(',');
     await run('/usr/bin/open', ['-n', '-a', resolve(options.app),
       '--env', `DYLD_INSERT_LIBRARIES=${library}:${pasteboard}`, '--env', `CRESCENT_TEST_EVENTS=${this.socket}`,
       '--env', 'CRESCENT_TEST_PASTEBOARD=crescent-real-keys', '--env', `CRESCENT_TEST_PASTEBOARD_LOG=${join(this.own, 'pasteboard.log')}`,
       '--args', `--user-data-dir=${this.profile}`, '--profile-directory=Default', `--crescent-config-dir=${join(this.own, 'config')}`, '--use-mock-keychain',
       '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--crescent-safe-browsing-proxy=off',
       '--disable-features=MacAppCodeSignClone,SystemNotifications', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
-      ...(seed ? [`--crescent-qa-pin-urls=${pins}`, '--crescent-sidebar-bench=spaces=2,pins=30,folders=4,today=6,favorites=2,others=2,collapsed=50'] : []), ...addresses]);
+      ...(seed ? [`--crescent-qa-pin-urls=${pins}`, `--crescent-sidebar-bench=${spec}`] : []), ...addresses]);
     const [port, path] = await until('the debugger', async () => { try { return (await readFile(join(this.profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); } catch { return null; } }, 30000);
     this.port = port;
     this.cdp = await connectCDP(`ws://127.0.0.1:${port}${path}`);
@@ -154,6 +160,12 @@ class Browser {
   async pageHasKeys(path) {
     await this.page(path, 'keys=""'); await this.play(typed('zq'));
     return (await this.page(path, 'keys')) === 'zq';
+  }
+  // What the window shows (its page's title).
+  async title() { return (await this.things()).find(t => t.role === 'AXGroup' && t.name.endsWith(' - Crescent'))?.name; }
+  async focusPage(path) {
+    const target = (await (await fetch(`http://127.0.0.1:${this.port}/json/list`)).json()).find(t => t.type === 'page' && t.url.startsWith(origin + path));
+    const cdp = await connectCDP(target.webSocketDebuggerUrl); try { await cdp.send('Page.bringToFront'); } finally { cdp.close(); }
   }
   newTab(url, more = {}) { return this.cdp.send('Target.createTarget', {url, background: true, ...more}); }
   async shot(name) { if (options.shots && options.picture) await run(options.picture, [String(this.pid), String((await this.state()).window), join(options.shots, name + '.png')]).catch(() => {}); }
@@ -251,6 +263,32 @@ try {
       await at(key('z', CMD), 'Sone T3two');
       await b.play([key('Return')]); return named('Sone T3two');
     });
+    await check('type', 'Control with A, E, B, F, H, D, K and Y', async () => {
+      await b.openField(spot); await b.play(typed('one two', 15), 100);
+      const at = async (events, want) => { await b.play(events, 150); const now = (await b.text())?.text; if (now !== want) throw new Error(`"${now}" where "${want}" was due`); };
+      await at([...key('a', CTRL), ...typed('S')], 'Sone two'); await at([...key('e', CTRL), ...typed('E')], 'Sone twoE');
+      await at([...key('b', CTRL), ...key('b', CTRL), ...typed('x')], 'Sone twxoE'); await at([...key('f', CTRL), ...key('h', CTRL)], 'Sone twxE');
+      await at([...key('a', CTRL), ...key('d', CTRL)], 'one twxE'); await at([...key('f', CTRL), ...key('k', CTRL)], 'o'); await at(key('y', CTRL), 'one twxE');
+      await b.play([key('Return')]); return named('one twxE');
+    });
+    await check('type', 'a letter held down: as in the command bar', async () => {
+      const got = [];
+      for (const letter of ['x', 'e']) {
+        await b.openField(spot); await b.play(held(letter, 5), 500); const field = (await b.text())?.text; await b.play([key('Escape'), key('Escape')], 500);
+        await b.play(key('t', CMD), 700); await b.play(held(letter, 5), 500); const bar = (await b.state()).text; await b.play([key('Escape'), key('Escape')], 500);
+        got.push([field, bar]);
+      }
+      return got.every(([field, bar]) => field && bar?.startsWith(field) && field.startsWith(bar.slice(0, 1))) || got; });
+    await check('type', 'the menu of a right click in the field: Select All, and the field stays', async () => {
+      await b.openField(spot); await sleep(700); await b.play(typed('menu text'), 100); const f = await b.field(), x = f.x + 30, y = f.y + f.h / 2;
+      await b.play([{type: 'rightdown', x, y, clicks: 1, after: 0}, {type: 'rightup', x, y, clicks: 1, after: 40}], 500);
+      let menu = await b.ask({op: 'menu', path: ['Select All']}); if (!menu.picked) menu = await b.ask({op: 'menu', path: ['Select all']});
+      await sleep(500); const {selected, text} = (await b.text()) ?? {}; await b.play([...typed('after'), ...key('Return')]);
+      return menu.picked && text === 'menu text' && selected?.[1] === 9 && await named('after') === true || {menu, text, selected, name: await b.nameAt(spot)}; });
+    await check('type', 'a drag from the field out over the page selects and does not end it', async () => {
+      await b.openField(spot); await sleep(700); await b.play(typed('drag me out'), 100); const f = await b.field(), y = f.y + f.h / 2;
+      await b.play([{type: 'down', x: f.x + 3, y, clicks: 1, after: 0}, ...[40, 120, 300, 600].map(dx => ({type: 'drag', x: f.x + dx, y: y + dx / 4, clicks: 1, after: 30})), {type: 'up', x: f.x + 600, y: y + 150, clicks: 1, after: 40}], 300);
+      const {selected, text} = (await b.text()) ?? {}; await b.play([key('Escape')]); return text === 'drag me out' && selected?.[1] > 5 || {text, selected}; });
     await browser.quit();
   }
 
@@ -278,6 +316,10 @@ try {
     await check('end', 'a click in the address bar', () => end(click(Math.round((240 + width) / 2), 26)).then(async done => { await b.play([key('Escape'), key('Escape')]); return done; }));
     await check('end', 'a click on the field itself does not end it', async () => {
       await b.openField(spot); const f = await b.field(); await b.play(click(f.x + 20, f.y + f.h / 2)); const still = !!(await b.text()); await b.play([key('Escape')]); return still || 'the field is gone'; });
+    for (const [where, x, dy] of [["on the row's icon", 28, 0], ['on the row above the title', 120, -15], ["at the row's right edge", 226, 0]])
+      await check('end', `a triple click ${where}: the field stays, all of the name selected`, async () => {
+        await b.front(); await b.play(click(x, spot[1] + dy, 3), 700); const {selected, text} = (await b.text()) ?? {}; await b.play([key('Escape')], 700);
+        return text?.length > 0 && selected?.[0] === 0 && selected[1] === text.length || {text, selected}; });
     await check('end', 'Return', () => end(key('Return'), '/one'));
     await check('end', 'Tab', () => end(key('Tab'), '/one'));
     await check('end', 'Escape: the old name stays', async () => {
@@ -295,7 +337,9 @@ try {
       const row = (await b.things(first)).find(t => t.role === 'AXRadioButton' && t.y < spot[1] && spot[1] < t.y + t.h);
       await b.play(click(row.x + 90, row.y + row.h / 2, 2, {window: first}), 400); await b.play(typed('Two windows'), 60);
       await b.play(click(700, 500, 1, {window: other}), 600);
-      const things = await b.things(first); return !things.some(t => t.name === 'Tab name') && things.some(t => t.name.includes('Two windows')) || 'not ended or not saved'; });
+      const things = await b.things(first); if (things.some(t => t.name === 'Tab name') || !things.some(t => t.name.includes('Two windows'))) return 'not ended or not saved';
+      if (!(await b.state(other)).key) return 'the other window is not in front';
+      await b.ask({op: 'activate', window: first}); await sleep(600); return await b.pageHasKeys('/one') || 'back in the first window, letters do not reach its page'; });
     await browser.quit();
   }
 
@@ -311,7 +355,16 @@ try {
     const spots = {}; for (const [name, row] of Object.entries({slow: 'Page slow1', auto: 'Autofocus page', grab: 'Grabbing page', tick: 'Ticker page', today: 't0000s0', pin: 'p0002s0', folder: 'p0003s0'})) spots[name] = await b.point(row);
     await check('rows', 'a tab not in front whose page still loads', () => rename(spots.slow, 'Slow name', '/slow1'));
     await check('rows', 'a page with an autofocus field', () => rename(spots.auto, 'Auto name', '/auto'));
-    await check('rows', 'a page that takes the focus by script every 100 ms', () => rename(spots.grab, 'Grab name', '/grab'));
+    await check('rows', 'a page that takes the focus by script every 100 ms', async () => {
+      // A click in it first: a page may take the focus for a moment after one.
+      await b.front(); await b.play(click(...spots.grab), 500); await b.play(click(700, 600), 100); const before = await b.page('/grab', 'tries');
+      const done = await rename(spots.grab, 'Grab name', '/grab'); const tries = (await b.page('/grab', 'tries')) - before;
+      return done !== true ? done : tries > 5 || `the page tried only ${tries} times`; });
+    await check('rows', 'a page brought to the front and given the focus from outside, ten times while a name is typed', async () => {
+      await b.openField(spots.tick); const took = (await b.state()).pageTook; const typing = b.play(typed('Taken back', 130), 500);
+      for (let i = 0; i < 10; ++i) { await b.focusPage('/ticker'); await sleep(110); }
+      await typing; const now = await b.text(), times = (await b.state()).pageTook - took; await b.play([key('Return')]);
+      return times === 0 ? 'the page never took the keyboard' : same(now?.text, 'Taken back') === true && same(await b.nameAt(spots.tick), 'Taken back') === true || {text: now?.text, times}; });
     await check('rows', 'a page whose title changes every 120 ms', () => rename(spots.tick, 'Tick name', '/ticker'));
     await check('rows', 'an unloaded Today tab', () => rename(spots.today, 'Today name'));
     await check('rows', 'an unloaded pin at the top level (its first click loads it)', () => rename(spots.pin, 'Pin name', '/pin3'));
@@ -321,9 +374,92 @@ try {
     await check('rows', "the tab menu's Rename Tab…, of a tab not in front", async () => {
       await b.front(); await b.play(click(...await b.point('Page one'))); const [x, y] = spots.auto;
       await b.play([{type: 'rightdown', x, y, clicks: 1, after: 0}, {type: 'rightup', x, y, clicks: 1, after: 40}], 500);
-      const menu = await b.ask({op: 'menu', title: 'Rename Tab…'}); await sleep(700);
+      const menu = await b.ask({op: 'menu', path: ['Rename Tab…']}); await sleep(700);
       if (!(await b.text())) return {menu};
       await b.play([...typed('Menu name'), ...key('Return')]); return !!(await b.row('Menu name')) && await b.pageHasKeys('/one') || 'not saved, or the page in front has no keyboard'; });
+    await browser.quit();
+  }
+
+  // The key that ends a rename is the field's until it is let go: a page must not get its repeats or its release (a held Return would send a form).
+  if (groups.has('keys')) {
+    browser = await new Browser().start({addresses: [origin + '/one']});
+    const b = browser, spot = await b.point('Page one'), heard = () => b.page('/one', 'JSON.stringify([keys, ups])');
+    for (const name of ['Return', 'Tab', 'Escape'])
+      await check('keys', `${name} held down and let go: nothing of it reaches the page, the next one does`, async () => {
+        await b.openField(spot); await b.play(typed('Held ' + name.toLowerCase()), 60); await b.page('/one', 'keys=ups=""');
+        await b.play(held(name, 6), 400); if (await b.field()) return 'the field is still there'; const during = await heard();
+        await b.play(typed('z')); const then = await heard(); if (name === 'Tab') return during === '["",""]' && then === '["z","z"]' || {during, then};
+        await b.play([key(name)]); const next = await heard(), as = name === 'Return' ? 'Enter' : 'Escape';
+        return during === '["",""]' && then === '["z","z"]' && next === JSON.stringify(['z' + as, 'z' + as]) || {during, then, next}; });
+    await check('keys', 'a letter pressed before Return is let go reaches the page', async () => {
+      await b.openField(spot); await b.play(typed('Rolled'), 60); await b.page('/one', 'keys=ups=""'); const [down, up] = key('Return');
+      await b.play([down, ...key('z', 0, 60), up, ...key('q', 0, 60)]); return same(await heard(), '["zq","zq"]'); });
+    await browser.quit();
+  }
+
+  // Clicks while a name is edited, in a folder in the person's own order and in one sorted by name: that one's rows are made again with the new name.
+  if (groups.has('folders')) {
+    for (const sorted of [false, true]) {
+      browser = await new Browser().start({addresses: [origin + '/one'], spec: 'spaces=1,pins=12,folders=3,today=2,favorites=0,others=0,collapsed=50'});
+      const b = browser, kind = sorted ? 'a folder sorted by name' : 'a folder in its own order';
+      if (sorted) await check('folders', 'Sort, Name in the folder menu', async () => {
+        const [x, y] = await b.point('f01s0', 'AXButton'); await b.front(); await b.play([{type: 'rightdown', x, y, clicks: 1, after: 0}, {type: 'rightup', x, y, clicks: 1, after: 40}], 600);
+        const menu = await b.ask({op: 'menu', path: ['Sort', 'Name, A → Z']}); await sleep(900); return menu.picked || menu; });
+      // The row's name is typed anew ("Zz…": under the rule it goes last), and then the press.
+      const editing = async (row, name) => { const spot = await b.point(row); await b.play(click(...spot), 900); await b.openField(spot); await b.play(typed(name), 60); };
+      await check('folders', `${kind}: another pin opens, the name is saved`, async () => {
+        await editing('p0003s0', 'Zz one'); await b.play(click(...await b.point('p0006s0')), 1500);
+        return !(await b.field()) && !!(await b.row('Zz one')) && await b.pageHasKeys('/pin7') || {name: !!(await b.row('Zz one')), keys: await b.page('/pin7', 'keys')}; });
+      await check('folders', `${kind}: the header of a folder in it opens and shuts, the name is saved`, async () => {
+        await editing('p0006s0', 'Zz two'); const header = async () => (await b.things()).find(t => t.role === 'AXButton' && t.name.includes('folder: f02s0')); const was = await header();
+        await b.play(click(was.x + 90, was.y + was.h / 2), 900); const is = await header(); await b.play(click(is.x + 90, is.y + is.h / 2), 700);
+        return !(await b.field()) && !!(await b.row('Zz two')) && was.name !== is.name || {was: was.name, is: is.name, name: !!(await b.row('Zz two'))}; });
+      await check('folders', `${kind}: the pin's own button closes it, the name is saved`, async () => {
+        await editing('p0009s0', 'Zz three'); const showed = await b.title();
+        const f = await b.field(), row = (await b.things()).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.y <= f.y && f.y < t.y + t.h); await b.play(click(row.x + row.w - 16, row.y + row.h / 2), 1500);
+        return !(await b.field()) && !!(await b.row('Zz three')) && (await b.title()) !== showed || {name: !!(await b.row('Zz three')), showed}; });
+      await browser.quit();
+    }
+  }
+
+  // A second window, another app, a list that is scrolled, full screen.
+  if (groups.has('windows')) {
+    browser = await new Browser().start({addresses: [origin + '/one', origin + '/two']});
+    const b = browser, spot = await b.point('Page one');
+    await b.front(); const first = (await b.state()).window; await b.newTab(origin + '/other', {newWindow: true, background: false}); await sleep(1500);
+    const other = (await b.state()).windows.find(w => w !== first), to = async window => { await b.ask({op: 'activate', window}); await sleep(600); };
+    const nameHere = async () => (await b.things(first)).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.y <= spot[1] && spot[1] < t.y + t.h)?.name ?? '';
+    const start = async name => { await to(first); await b.play(click(...spot, 2, {window: first}), 400); await b.play(typed(name), 100); };
+    await check('windows', 'Cmd+T in the other window: that one stays in front with its command bar, the name is saved, and back in the first its page has the keyboard', async () => {
+      if (!other) return 'no second window';
+      await start('Left for'); await to(other); await b.play(key('t', CMD), 700); const front = await b.state(other), back = await b.state(first); await b.play(typed('abc')); const bar = (await b.state(other)).text;
+      await b.play([key('Escape'), key('Escape')], 500); const name = await nameHere(); await to(first);
+      return front.key && !back.key && String(bar).startsWith('abc') && name.startsWith('Left for') && await b.pageHasKeys('/one') || {otherInFront: front.key, bar, name, page: await b.page('/one', 'keys')}; });
+    await check('windows', 'the other window in front and back by Cmd+`: the field stays and still types', async () => {
+      await start('Stay '); await to(other); await to(first); await b.play(typed('here')); const now = (await b.text())?.text; await b.play([key('Escape')]); return same(now, 'Stay here'); });
+    await to(first);
+    await check('windows', 'a page that is given the focus while another app is in front: the field still types on return', async () => {
+      const pin = await b.point('p0007s0'); await b.openField(pin); await until('the page', () => b.page('/pin8', 'document.readyState'), 8000).catch(() => {}); await sleep(600);
+      await b.ask({op: 'away'}); await sleep(700); await b.focusPage('/pin8'); await sleep(700); const away = await b.state(); if (away.active) return 'the browser came to the front';
+      await b.front(); await sleep(400); await b.play(typed('Back again')); const now = (await b.text())?.text, page = await b.page('/pin8', 'keys'); await b.play([key('Return')]);
+      return same(now, 'Back again') === true && same(await b.nameAt(pin), 'Back again') === true || {field: now, page}; });
+    await check('windows', 'a field scrolled away under the header: a click on the header where it lies ends it', async () => {
+      await b.ask({op: 'frame', rect: '{{40, 300}, {1280, 560}}'}); await sleep(700); await b.front();
+      const pin = await b.point('p0005s0'); await b.play(click(...pin), 700); await b.openField(await b.point('p0005s0')); await sleep(700); await b.play(typed('Under it'), 100);
+      const space = (await b.things()).find(t => t.name.startsWith('Space: ')); let f = await b.field(); const want = space.y + space.h / 2;
+      const turn = await b.ask({op: 'wheel', x: 120, y: 420, by: -Math.round(f.y + f.h / 2 - want)}); await sleep(900); f = await b.field();
+      if (!f || Math.abs(f.y + f.h / 2 - want) > f.h) return {why: 'the field did not come under the header', turn, field: f, want};
+      await b.play(click(100, f.y + f.h / 2), 500); const gone = !(await b.field()); return gone && !!(await b.row('Under it')) || 'the field is still there'; });
+    await b.ask({op: 'frame', rect: '{{40, 140}, {1280, 900}}'}); await sleep(700);
+    await check('windows', 'full screen: typing, and a click in empty sidebar and in the page end it', async () => {
+      await b.ask({op: 'fullscreen', window: first}); await until('full screen', async () => (await b.state(first)).fullscreen, 8000); await sleep(1500);
+      try {
+        const row = (await b.row('Page two')) ?? (await b.row('Full')), at = [row.x + 90, row.y + row.h / 2], got = [];
+        for (const [name, press] of [['Full page', click(900, 700)], ['Full empty', click(120, (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0) + 16)]]) {
+          await b.openField(at); await b.play(typed(name), 60); await b.play(press, 600); got.push(!(await b.field()), same(await b.nameAt(at), name), await b.pageHasKeys('/two'));
+        }
+        return got.every(x => x === true) || got;
+      } finally { await b.ask({op: 'fullscreen', window: first}); await until('the window back', async () => !(await b.state(first)).fullscreen, 8000).catch(() => {}); await sleep(1200); } });
     await browser.quit();
   }
 
@@ -369,21 +505,30 @@ try {
   if (groups.has('zoom')) {
     browser = await new Browser().start({addresses: ['one', 'two', 'three'].map(p => `${origin}/${p}`)});
     const b = browser;
-    const zooms = async (events, settle = 500) => { await b.front(); const before = (await b.state()).zooms; await b.play(events, settle); return (await b.state()).zooms - before; };
-    const never = (name, point) => check('zoom', `never: ${name}`, async () => { const n = await zooms(click(...await point(), 2)); if (await b.field()) await b.play([key('Escape')]); return n === 0 || `zoomed ${n} times`; });
+    // What the window did with its title bar's double click, and where the presses landed: on views, or on what it takes for its title bar.
+    const acts = async (events, settle = 500) => {
+      await b.front(); const was = await b.state(); await b.play(events, settle); const is = await b.state();
+      return Object.fromEntries(['zooms', 'fills', 'minimizes', 'viewPresses', 'barPresses'].map(k => [k, is[k] - was[k]]));
+    };
+    const zooms = async (events, settle) => (await acts(events, settle)).zooms;
+    // `landed`: what shows that the click did reach the row; every press has to be one on a view.
+    const never = (name, point, landed) => check('zoom', `never: ${name}`, async () => {
+      const did = await acts(click(...await point(), 2)), reached = landed ? await landed() : true; if (await b.field()) await b.play([key('Escape')]);
+      return did.zooms === 0 && did.viewPresses === 2 && did.barPresses === 0 && !!reached || {...did, reached}; });
+    const opened = () => b.text(), front = path => async () => (await b.pageHasKeys(path));
     for (const [name, point] of [['empty sidebar', async () => [120, (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0) + 14]], ['the header beside the window buttons', async () => [170, 26]]])
       await check('zoom', `still: ${name}`, async () => { const n = await zooms(click(...await point(), 2), 900); await zooms(click(...await point(), 2), 900); return n === 1 || `zoomed ${n} times`; });
     await check('zoom', "never: a double click on the last tab's close button, whose first click takes the row away", async () => {
       await b.front(); await b.play(click(...await b.point('t0002s0')), 700);
-      const row = await b.row('t0002s0'), n = await zooms(click(212, row.y + row.h / 2, 2, {}, 260));
-      return (await b.row('t0002s0')) ? 'the tab did not close' : n === 0 || `zoomed ${n} times`; });
+      const row = await b.row('t0002s0'), did = await acts(click(212, row.y + row.h / 2, 2, {}, 260));
+      return (await b.row('t0002s0')) ? 'the tab did not close' : did.zooms === 0 && did.viewPresses === 1 && did.barPresses === 1 || did; });
     await b.play([...click(...await b.point('Page two')), ...key('E', CMD)], 1200);  // a split view
     const split = (await b.things()).find(t => t.name.includes('Left view') && t.x < 230);
-    await never('a Today tab', () => b.point('Page one'));
-    await never('a pin at the top level', () => b.point('p0002s0'));
-    await never('a pin in a folder', () => b.point('p0003s0'));
-    await never('a Favorites tile', () => b.point('p0000s0'));
-    if (split) await never('a split view', async () => [split.x + 40, split.y + split.h / 2]);
+    await never('a Today tab', () => b.point('Page one'), opened);
+    await never('a pin at the top level', () => b.point('p0002s0'), opened);
+    await never('a pin in a folder', () => b.point('p0003s0'), opened);
+    await never('a Favorites tile', () => b.point('p0000s0'), async () => { await sleep(700); return front('/pin1')(); });
+    if (split) await never('a split view', async () => [split.x + 40, split.y + split.h / 2], front('/two'));
     else await check('zoom', 'never: a split view', async () => 'no split view was made');
     await never('a folder', () => b.point('Bench folder', 'AXButton'));
     await never('the New Tab row', () => b.point('New Tab', 'AXButton')); await b.play([key('Escape'), key('Escape')]);
@@ -400,6 +545,25 @@ try {
         if (await b.field()) await b.play([key('Escape')]);
       }
       return n === 0 || `zoomed ${n} times`; });
+    const bar = [170, 26], today = () => b.point('Page one');
+    for (const [action, count] of [['Fill', 'fills'], ['Minimize', 'minimizes'], ['None', null]])
+      await check('zoom', `System Settings "${{Fill: 'Fill', Minimize: 'Minimize', None: 'Do Nothing'}[action]}": the title bar does it, a row never`, async () => {
+        await b.ask({op: 'titlebar', action});
+        try {
+          const row = await acts(click(...await today(), 2)); if (await b.field()) await b.play([key('Escape')]);
+          const did = await acts(click(...bar, 2), 1300); await b.ask({op: 'unminimize'}); await sleep(900);
+          const of = d => ({zooms: d.zooms, fills: d.fills, minimizes: d.minimizes}), want = {zooms: 0, fills: 0, minimizes: 0, ...(count ? {[count]: 1} : {})};
+          return row.viewPresses === 2 && did.barPresses === 2 && same(JSON.stringify(of(row)), JSON.stringify({zooms: 0, fills: 0, minimizes: 0})) === true && same(JSON.stringify(of(did)), JSON.stringify(want)) === true || {row, did};
+        } finally { await b.ask({op: 'titlebar'}); if ((await b.state()).fills % 2) await b.ask({op: 'frame', rect: '{{40, 140}, {1280, 900}}'}); } });
+    await check('zoom', 'two windows: a first press in the other one makes no double click here, and leaves the next one alone', async () => {
+      await b.ask({op: 'frame', rect: '{{40, 140}, {1280, 900}}'}); await b.front(); const first = (await b.state()).window; await b.newTab(origin + '/other', {newWindow: true, background: false}); await sleep(1500);
+      const other = (await b.state()).windows.find(w => w !== first); if (!other) return 'no second window';
+      await b.ask({op: 'activate', window: first}); await sleep(500); await b.play(click(...bar, 1, {window: first}), 700);  // (the last press here was on the title bar)
+      const [a1, a2] = click(...bar, 1, {window: other}), [, , c1, c2] = click(...bar, 2, {window: first}); const was = await b.state(first);
+      await b.play([a1, a2, c1, c2], 900); const across = (await b.state(first)).zooms - was.zooms; await b.ask({op: 'activate', window: first}); await sleep(700);
+      const row = click(...await b.point('Page two'), 1, {window: first}); await b.play(row, 700); const mid = (await b.state(first)).zooms;
+      await b.play(click(...bar, 2, {window: first}), 900); const here = (await b.state(first)).zooms - mid; await b.play(click(...bar, 2, {window: first}), 900);
+      return across === 0 && here === 1 || {across, here}; });
     await browser.quit();
   }
 } finally {

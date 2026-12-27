@@ -11,8 +11,10 @@
 #include <optional>
 #include <string>
 
+#include "base/functional/callback_helpers.h"
 #include "ui/gfx/geometry/rect.h"
 
+class BrowserWindowInterface;
 namespace tabs {
 class TabInterface;
 }
@@ -60,6 +62,13 @@ bool BeginRowRenameFor(tabs::TabInterface* tab);
 // run in the field itself). Escape pressed before still cancels.
 void CommitRowRename();
 void CommitRowRenameForCommand(int command);
+
+// Whether this key of a page (its code, pressed or let go, a repeat of one held down) belongs to the press that ended a rename: the page got the keyboard
+// while the key was still down, and is not told of it (a Return held a little long would send a form). BrowserView::PreHandleKeyboardEvent asks.
+bool EndedRename(int key_code, bool pressed, bool repeat);
+
+// Keeps the rows of `browser`'s folders as they are until the returned closure runs or goes (folder_views.cc).
+base::ScopedClosureRunner HoldFolderRows(BrowserWindowInterface* browser);
 
 // Whether `tab` is being renamed in a row now.
 bool IsRenamingTab(const tabs::TabInterface* tab);

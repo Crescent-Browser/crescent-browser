@@ -7,23 +7,43 @@
 // Used by tools/chromium-rename-real-keys-qa.mjs, which says what the commands are for.
 // Build: xcrun clang -dynamiclib -fobjc-arc -framework AppKit -o test-events.dylib tools/mac-test-real-events.m
 #import <AppKit/AppKit.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 #import <sys/socket.h>
 #import <sys/un.h>
 
-static int gZooms;                 // times a window was zoomed by its title bar
+static int gZooms, gFills, gMinimizes;  // times a window was asked for each, the three things a double click on a title bar can do
+static int gViewPresses, gBarPresses;  // left presses that came to a view, and to what the window takes for its title bar
+static int gPageTook;              // times a page's view was given the keyboard
 static int gLost;                  // times another app came to the front without "away"
+static NSString* gTitleBarAction;  // stands for AppleActionOnDoubleClick, when set
 static NSMenu* gMenu;              // the menu that is open
 static BOOL gInputMethod;          // the stand-in for an input method is on (InputMethodKey)
 static NSMutableString* gSpelling; // what it has marked
 
-static void CountZoom(Class cls, SEL selector) {
+static void Count(Class cls, SEL selector, int* times) {
   Method method = class_getInstanceMethod(cls, selector);
   if (!method) return;
   IMP before = method_getImplementation(method);
   method_setImplementation(method, imp_implementationWithBlock(^(id me, id sender) {
-    ++gZooms;
+    ++*times;
     ((void (*)(id, SEL, id))before)(me, selector, sender);
+  }));
+}
+
+// Where each left press lands, as the window itself asks, and when a page's view gets the keyboard.
+static void WatchWindows(void) {
+  Class window = NSClassFromString(@"NativeWidgetMacNSWindow") ?: NSWindow.class;
+  SEL send = @selector(sendEvent:), make = @selector(makeFirstResponder:);
+  Method sending = class_getInstanceMethod(window, send), making = class_getInstanceMethod(NSWindow.class, make);
+  IMP sent = method_getImplementation(sending), made = method_getImplementation(making);
+  method_setImplementation(sending, imp_implementationWithBlock(^(NSWindow* me, NSEvent* event) {
+    if (event.type == NSEventTypeLeftMouseDown) ++*([me.contentView hitTest:event.locationInWindow] ? &gViewPresses : &gBarPresses);
+    ((void (*)(id, SEL, id))sent)(me, send, event);
+  }));
+  method_setImplementation(making, imp_implementationWithBlock(^BOOL(NSWindow* me, NSResponder* to) {
+    if ([NSStringFromClass(to.class) isEqualToString:@"RenderWidgetHostViewCocoa"]) ++gPageTook;
+    return ((BOOL (*)(id, SEL, id))made)(me, make, to);
   }));
 }
 
@@ -95,15 +115,14 @@ static void PostKey(NSDictionary* e, NSEventType type) {
                                      context:nil
                                   characters:characters
                  charactersIgnoringModifiers:e[@"plain"] ?: characters
-                                   isARepeat:NO
+                                   isARepeat:[e[@"repeat"] boolValue]
                                      keyCode:[e[@"code"] unsignedShortValue]]
            atStart:NO];
 }
 
 static void PostMouse(NSDictionary* e, NSEventType type) {
-  static NSInteger number = 1000;
+  static NSInteger number = 1000;  // (each event its own: nothing may count on a press and its release having one number)
   const BOOL down = type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown;
-  if (down) ++number;
   NSWindow* window = Window(e);
   const NSPoint at = NSMakePoint([e[@"x"] doubleValue], NSHeight(window.contentView.frame) - [e[@"y"] doubleValue]);
   [NSApp postEvent:[NSEvent mouseEventWithType:type
@@ -112,7 +131,7 @@ static void PostMouse(NSDictionary* e, NSEventType type) {
                                      timestamp:NSProcessInfo.processInfo.systemUptime
                                   windowNumber:window.windowNumber
                                        context:nil
-                                   eventNumber:number
+                                   eventNumber:++number
                                     clickCount:[e[@"clicks"] integerValue]
                                       pressure:down ? 1 : 0]
            atStart:NO];
@@ -121,10 +140,12 @@ static void PostMouse(NSDictionary* e, NSEventType type) {
 static void Post(NSDictionary* e) {
   NSDictionary* keys = @{@"keydown" : @(NSEventTypeKeyDown), @"keyup" : @(NSEventTypeKeyUp)};
   NSDictionary* mouse = @{@"down" : @(NSEventTypeLeftMouseDown), @"up" : @(NSEventTypeLeftMouseUp), @"rightdown" : @(NSEventTypeRightMouseDown),
-                          @"rightup" : @(NSEventTypeRightMouseUp), @"move" : @(NSEventTypeMouseMoved)};
+                          @"rightup" : @(NSEventTypeRightMouseUp), @"move" : @(NSEventTypeMouseMoved),
+                          @"drag" : @(NSEventTypeLeftMouseDragged)};
   NSString* type = e[@"type"];
   if (keys[type]) PostKey(e, [keys[type] unsignedIntegerValue]);
   if (mouse[type]) PostMouse(e, [mouse[type] unsignedIntegerValue]);
+  if ([type isEqualToString:@"activate"]) [Window(e) makeKeyAndOrderFront:nil];  // (another window of the browser, at once)
   // The character viewer (emoji) and dictation put text in outside of any key.
   NSView<NSTextInputClient>* view = (id)NSApp.keyWindow.firstResponder;
   if ([type isEqualToString:@"text"] && [view conformsToProtocol:@protocol(NSTextInputClient)])
@@ -140,8 +161,14 @@ static NSDictionary* Do(NSDictionary* command) {
     for (NSWindow* each in NSApp.orderedWindows)
       if (each.visible && [NSStringFromClass(each.class) isEqualToString:@"BrowserNativeWidgetWindow"]) [windows addObject:@(each.windowNumber)];
     NSMutableDictionary* state = [@{@"active" : @(NSApp.active), @"key" : @(window.keyWindow), @"window" : @(window.windowNumber), @"windows" : windows,
-                                    @"frame" : NSStringFromRect(window.frame), @"zooms" : @(gZooms), @"lost" : @(gLost), @"height" : @(NSHeight(content.frame)),
+                                    @"frame" : NSStringFromRect(window.frame), @"zooms" : @(gZooms), @"fills" : @(gFills), @"minimizes" : @(gMinimizes),
+                                    @"viewPresses" : @(gViewPresses), @"barPresses" : @(gBarPresses), @"pageTook" : @(gPageTook),
+                                    @"fullscreen" : @((window.styleMask & NSWindowStyleMaskFullScreen) != 0), @"lost" : @(gLost), @"height" : @(NSHeight(content.frame)),
                                     @"width" : @(NSWidth(content.frame)), @"responder" : NSStringFromClass(window.firstResponder.class)} mutableCopy];
+    // The text in whatever has the keyboard (the command bar has a window of its own).
+    id<NSTextInputClient> typing = (id)NSApp.keyWindow.firstResponder;
+    if ([typing isKindOfClass:NSClassFromString(@"BridgedContentView")])
+      state[@"keyText"] = [typing attributedSubstringForProposedRange:NSMakeRange(0, 400) actualRange:nil].string ?: @"";
     if (window.firstResponder == content && [content conformsToProtocol:@protocol(NSTextInputClient)]) {
       id<NSTextInputClient> client = (id)content;
       const NSRange selected = client.selectedRange;
@@ -175,16 +202,19 @@ static NSDictionary* Do(NSDictionary* command) {
     }
     return @{@"ms" : @(at)};
   }
-  // Picks an item of the menu that is open, by its title.
+  // Picks an item of the menu that is open, by its title, or by the titles on the way to it.
   if ([op isEqualToString:@"menu"]) {
-    for (NSMenuItem* item in gMenu.itemArray) {
-      if (![item.title isEqualToString:command[@"title"]] || !item.enabled) continue;
-      NSMenu* menu = gMenu;
-      [menu cancelTrackingWithoutAnimation];
-      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [menu performActionForItemAtIndex:[menu indexOfItem:item]]; });
-      return @{@"picked" : @YES};
+    NSMenu* menu = gMenu;
+    NSMenuItem* item = nil;
+    for (NSString* title in command[@"path"]) {
+      menu = item ? item.submenu : menu;
+      if ([menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) [menu.delegate menuNeedsUpdate:menu];
+      item = [menu itemWithTitle:title];
     }
-    return @{@"titles" : [gMenu.itemArray valueForKey:@"title"] ?: @[]};
+    if (!item) return @{@"titles" : [menu.itemArray valueForKey:@"title"] ?: @[]};
+    [gMenu cancelTrackingWithoutAnimation];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [menu performActionForItemAtIndex:[menu indexOfItem:item]]; });
+    return @{@"picked" : @YES};
   }
   if ([op isEqualToString:@"activate"]) {
     [NSApp activateIgnoringOtherApps:YES];
@@ -194,6 +224,26 @@ static NSDictionary* Do(NSDictionary* command) {
     [[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.finder"].firstObject activateWithOptions:0];
   } else if ([op isEqualToString:@"frame"]) {
     [window setFrame:NSRectFromString(command[@"rect"]) display:YES];
+  } else if ([op isEqualToString:@"fullscreen"]) {
+    [window toggleFullScreen:nil];
+  } else if ([op isEqualToString:@"unminimize"]) {
+    for (NSWindow* each in NSApp.windows) if (each.miniaturized) [each deminiaturize:nil];
+  } else if ([op isEqualToString:@"titlebar"]) {
+    // What the setting for a double click on a title bar says, for this process only: the computer's own setting is not touched.
+    gTitleBarAction = command[@"action"];
+  } else if ([op isEqualToString:@"wheel"]) {
+    // A turn of the wheel over a point of the window (a CGEvent: NSEvent makes none).
+    const NSPoint screen = [window convertPointToScreen:NSMakePoint([command[@"x"] doubleValue], NSHeight(content.frame) - [command[@"y"] doubleValue])];
+    CGEventRef turn = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, [command[@"by"] intValue]);
+    CGEventSetLocation(turn, CGPointMake(screen.x, NSMaxY(NSScreen.screens.firstObject.frame) - screen.y));
+    CGEventSetIntegerValueField(turn, 51, window.windowNumber);  // (the window it is for)
+    // (where in that window: not in the public headers)
+    void (*locate)(CGEventRef, CGPoint) = dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation");
+    if (locate) locate(turn, CGPointMake([command[@"x"] doubleValue], NSHeight(window.frame) - NSHeight(content.frame) + [command[@"y"] doubleValue]));
+    NSEvent* event = [NSEvent eventWithCGEvent:turn];
+    CFRelease(turn);
+    [NSApp postEvent:event atStart:NO];
+    return @{@"window" : @(event.windowNumber), @"at" : NSStringFromPoint(event.locationInWindow)};
   } else if ([op isEqualToString:@"inputmethod"]) {
     gInputMethod = [command[@"on"] boolValue];
     [gSpelling setString:@""];
@@ -236,9 +286,17 @@ __attribute__((constructor)) static void Install(void) {
     if (!path) return;
     unsetenv("DYLD_INSERT_LIBRARIES");  // (the helpers are sandboxed and need none of this)
     gSpelling = [NSMutableString string];
-    CountZoom(NSWindow.class, @selector(performZoom:));
-    CountZoom(NSWindow.class, NSSelectorFromString(@"_zoomFill:"));
-    CountZoom(NSWindow.class, @selector(performMiniaturize:));
+    Count(NSWindow.class, @selector(performZoom:), &gZooms);
+    Count(NSWindow.class, NSSelectorFromString(@"_zoomFill:"), &gFills);
+    Count(NSWindow.class, @selector(performMiniaturize:), &gMinimizes);
+    WatchWindows();
+    SEL read = @selector(stringForKey:);
+    Method reading = class_getInstanceMethod(NSUserDefaults.class, read);
+    IMP stored = method_getImplementation(reading);
+    method_setImplementation(reading, imp_implementationWithBlock(^NSString*(NSUserDefaults* me, NSString* name) {
+      if (gTitleBarAction && [name isEqualToString:@"AppleActionOnDoubleClick"]) return gTitleBarAction;
+      return ((NSString* (*)(id, SEL, id))stored)(me, read, name);
+    }));
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification* note) { gMenu = note.object; }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification* note) { ++gLost; }];
     SEL interpret = @selector(interpretKeyEvents:);
