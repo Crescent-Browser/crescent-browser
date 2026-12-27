@@ -52,7 +52,7 @@ test("the shield's bubble leaves no delegate behind when it closes by itself", (
   const bar = read('chromium/crescent/page_bar.cc');
   const body = name => new RegExp(`^void PageBar::${name}\\([^)]*\\) \\{\\n(.*?)^\\}`, 'ms').exec(bar)[1];
   assert.match(body('ToggleBlockingBubble'), /blocking_->AddObserver\(this\);\s*blocking_->Show\(\);/);
-  assert.match(body('OnWidgetDestroying'), /if \(widget == blocking_\.get\(\)\) \{[^}]*DeleteSoon\(FROM_HERE, std::move\(blocking_\)\);[^}]*DeleteSoon\(FROM_HERE, std::move\(blocking_delegate_\)\);\s*return;\s*\}/);
+  assert.match(body('OnWidgetDestroying'), /^\s*widget->RemoveObserver\(this\);[^{}]*if \(widget == blocking_\.get\(\)\) \{[^}]*DeleteSoon\(FROM_HERE, std::move\(blocking_\)\);[^}]*DeleteSoon\(FROM_HERE, std::move\(blocking_delegate_\)\);\s*return;\s*\}/);
   // Closed by the page bar itself, it goes at once: the observer must be off before, or the widget would be taken from under CloseNow().
   assert.match(body('CloseBlockingBubble'), /^\s*if \(blocking_\) blocking_->RemoveObserver\(this\);/);
 });
