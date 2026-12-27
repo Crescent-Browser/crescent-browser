@@ -97,7 +97,7 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
   assert.match(refresh, /cards_\[index\]\.card->SetRows\(std::move\(outline\),folded_\)/, 'the others take their rows through the list');
   assert.match(refresh, /CardRows\(now\[index\]\.profile,now\[index\]\.target,now\[index\]\.slot\.space\)/, 'the rows are the pinned ones and the Space\'s Today');
   assert.match(views, /ReadOutlineFacts\(row\)/);
-  assert.match(refresh, /if\(!favorites_moved && inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);\n   continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
+  assert.match(refresh, /if\(!favorites_moved && inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);[\s\S]{0,140}if\(!list->TakeKeptStale\(\)\) continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
   assert.match(views, /void PrefsChanged\(\) \{ Dirty\(DirtyKind::kStructure\); \}/, 'a preference does not count as a change of the tabs');
   assert.match(views, /void Queue\(\) \{ \+\+tabs_epoch_;Dirty\(DirtyKind::kStructure\); \}/, 'a refresh asked for from outside does');
   assert.match(views, /SpacesTabFeed>\(base::BindRepeating\(&SpacesPage::TabsChanged/);
@@ -115,7 +115,7 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
 
 test('changes that only change what a row says repaint rows; changes of structure build the Space\'s rows again', () => {
   assert.match(views, /DirtyBuildsRows\(kind\)\) \{RebuildLibrarySpaces\(window_\.get\(\)\);return;\}/);
-  assert.match(views, /list->RefreshFacts\(\)/, 'a title or the page in front repaints the row');
+  assert.match(views, /list->RefreshFacts\(only\);/, 'a title or the page in front repaints the row');
   const feed = views.slice(views.indexOf('class SpacesTabFeed'), views.indexOf('// The lifted card is about 3% larger'));
   assert.match(feed, /type==TabChangeType::kLoadingOnly \|\| !tab\) return;/, 'a page loading changes no row; a pin\'s and a Today tab\'s title repaint theirs');
   assert.match(feed, /OnTabStripModelDestroyed\(TabStripModel\* model\) override \{ observed_\.erase\(model\); \}/, 'a closed window is let go of');

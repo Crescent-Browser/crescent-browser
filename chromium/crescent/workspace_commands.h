@@ -178,6 +178,7 @@ struct SpaceOutlineRow {
   int alert = -1;           // tabs::TabAlert, -1 for none
   std::string address;      // the page's address
   bool has_icon = false;    // the page has an icon of its own
+  bool loaded = false;      // the page is loaded (a shut folder keeps such a pin in view: collapsed_folder_policy.h)
   int64_t handle = 0;       // the tab's handle (0: none)
   int today_count = 0;      // the divider's: how many Today rows come after it
   int snoozed_count = 0;    // the Snoozed header's: how many snoozed rows come after it

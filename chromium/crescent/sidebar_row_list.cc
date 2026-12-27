@@ -119,7 +119,7 @@ int WakeAllWidth(int row_width) {
 
 void ReadOutlineFacts(SpaceOutlineRow& row) {
   tabs::TabInterface* tab = row.tab.get();
-  row.active = row.selected = row.attention = false;
+  row.active = row.selected = row.attention = row.loaded = false;
   row.alpha = 255;
   row.alert = -1;
   row.has_icon = false;
@@ -145,6 +145,7 @@ void ReadOutlineFacts(SpaceOutlineRow& row) {
   row.address = contents->GetVisibleURL().spec();
   auto* driver = favicon::ContentFaviconDriver::FromWebContents(contents);
   row.has_icon = driver && driver->FaviconIsValid() && !driver->GetFavicon().IsEmpty();
+  row.loaded = !IsPinUnloaded(tab) && !contents->WasDiscarded() && !contents->GetController().NeedsReload();
 }
 
 OutlineEntry EntryOf(const SpaceOutlineRow& row) {
@@ -491,13 +492,14 @@ void SidebarRowView::ConfigureButton() {
   UpdateButton();
 }
 
-void SidebarRowView::RefreshButtonKind() {
-  if (!button_view_ || row().kind != SpaceOutlineRow::Kind::kPin || !row().tab) return;
+bool SidebarRowView::RefreshButtonKind() {
+  if (!button_view_ || row().kind != SpaceOutlineRow::Kind::kPin || !row().tab) return false;
   const PinRowButton kind = row().chip.empty() ? PinRowButtonOf(row().tab.get()) : PinRowButton::kNone;
-  if (kind == button_) return;
+  if (kind == button_) return false;
   button_ = kind;
   ConfigureButton();
   SchedulePaint();
+  return true;
 }
 
 bool SidebarRowView::Pressed() const {
@@ -1024,6 +1026,7 @@ class SidebarRowAX : public views::AXVirtualView {
   // What was told to assistive technology last, so that a refresh says only what changed.
   std::u16string last_name;
   std::optional<bool> last_open;
+  bool last_selected = false;
   gfx::RectF last_bounds;
   int last_position = -1, last_size = -1, last_level = -1;
   PinRowButton button_kind = PinRowButton::kNone;
@@ -1189,19 +1192,27 @@ void SidebarRowList::SetOpenFolders(const std::set<std::string>& open) {
   SyncAX();
 }
 
-bool SidebarRowList::RefreshFacts() {
+bool SidebarRowList::RefreshFacts(const std::set<int64_t>* only) {
   TRACE_EVENT0("views", "Crescent.SidebarRowList.RefreshFacts");
   bool changed = false;
+  const auto spoke = [only](const SpaceOutlineRow& row) {
+    return !only || only->contains(row.handle) || std::ranges::any_of(row.panes, [only](const SpaceRowPane& pane) { return pane.tab && only->contains(pane.tab->GetHandle().raw_value()); });
+  };
   for (size_t i = 0; i < rows_.size(); ++i) {
     SpaceOutlineRow& row = rows_[i];
-    if ((row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday && row.kind != SpaceOutlineRow::Kind::kSnoozed) || !RefreshOutlinePin(row)) continue;
+    if ((row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday && row.kind != SpaceOutlineRow::Kind::kSnoozed) || !spoke(row)) continue;
+    const bool was_active = row.active, was_loaded = row.loaded;
+    const bool differs = RefreshOutlinePin(row);
+    if (row.kind == SpaceOutlineRow::Kind::kPin && !row.list.empty() && (row.active != was_active || row.loaded != was_loaded) && (shown_at_[i] < 0 || row.kept)) kept_stale_ = true;
+    if (!differs) continue;
     entries_[i] = EntryOf(row);
     changed = true;
     if (SidebarRowView* view = ViewFor(i)) view->Bind(i, /*reset=*/false);
   }
   // A pin's "-" or "x" follows its page (another window may have closed or opened its copy): not only rows whose text changed.
-  for (const auto& [index, view] : built_) view->RefreshButtonKind();
-  UpdateAX();
+  bool buttons = false;
+  for (const auto& [index, view] : built_) buttons = view->RefreshButtonKind() || buttons;
+  if (changed || buttons) UpdateAX();
   return changed;
 }
 
@@ -1377,9 +1388,18 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
   switch (row.kind) {
     case SpaceOutlineRow::Kind::kFolder:
       name = (IsOpen(row.id) ? u"Collapse folder: " : u"Expand folder: ") + row.title;
+      // The words of the sidebar's own folder: how many of its tabs it keeps in view while it is shut, and how many are due.
+      if (!IsOpen(row.id) && !row.kept) {
+        size_t kept = 0;
+        for (size_t i = index + 1; i < rows_.size() && rows_[i].depth > row.depth; ++i)
+          if (rows_[i].kind == SpaceOutlineRow::Kind::kPin && rows_[i].kept) kept += std::max<size_t>(1, rows_[i].panes.size());
+        if (kept) name += u", " + base::NumberToString16(kept) + (kept == 1 ? u" tab shown" : u" tabs shown");
+      }
+      if (row.due_count) name += u", " + base::NumberToString16(row.due_count) + (row.due_count == 1 ? u" tab due" : u" tabs due");
       break;
     case SpaceOutlineRow::Kind::kPin:
       name = u"Open pin: " + row.title;
+      if (row.chip == u"Due") name += u", due";
       break;
     case SpaceOutlineRow::Kind::kPending:
       name = u"Open imported page: " + row.title;
@@ -1411,6 +1431,7 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
     if (*node.last_open) node.SetIsExpanded();
     else node.SetIsCollapsed();
   }
+  if (const bool selected = row.active || row.selected; node.last_selected != selected) node.SetIsSelected(node.last_selected = selected);
   const int set_size = static_cast<int>(shown_.size());
   const int level = static_cast<int>(row.depth) + 1;
   if (node.last_position != static_cast<int>(position) + 1) node.SetPosInSet(node.last_position = static_cast<int>(position) + 1);

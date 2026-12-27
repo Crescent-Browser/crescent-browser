@@ -42,13 +42,15 @@ struct CardFavoritesHooks {
 class CardFavorites : public views::View {
   METADATA_HEADER(CardFavorites, views::View)
  public:
-  // `columns`: Settings > Appearance > Favorites per row, of the card's Profile.
-  CardFavorites(const ThemeTokens& tokens, base::WeakPtr<Profile> profile, int columns, CardFavoritesHooks hooks);
+  // `columns`: Settings > Appearance > Favorites per row, of the card's Profile. `most_shown`: the height the card gives the area at most; a grid with more rows scrolls in its scroll view.
+  CardFavorites(const ThemeTokens& tokens, base::WeakPtr<Profile> profile, int columns, int most_shown, CardFavoritesHooks hooks);
   ~CardFavorites() override;
 
   // The Favorites now (SpaceFavorites, with their facts read). True when tiles came, went or moved.
   bool SetFavorites(std::vector<SpaceOutlineRow> favorites, int columns);
   const std::vector<SpaceOutlineRow>& favorites() const { return favorites_; }
+  // What these tabs (their handles) say now, of those that are here.
+  void RefreshFacts(const std::set<int64_t>& only);
   void SetTokens(const ThemeTokens& tokens);
   const ThemeTokens& tokens() const { return tokens_; }
   base::WeakPtr<Profile> profile() const { return profile_; }
@@ -82,13 +84,16 @@ class CardFavorites : public views::View {
   void OnPaint(gfx::Canvas* canvas) override;
 
  private:
+  // The part of the area that shows, in its own coordinates.
+  gfx::Rect Shown() const;
   int Columns(int width) const;
-  int Shown() const;  // the tiles that show: the Favorites, less the dragged ones while the area has the drag
+  int StayingTiles() const;  // the Favorites, less the dragged ones while the area has the drag
   int RestHeight(int width) const;
 
   ThemeTokens tokens_;
   base::WeakPtr<Profile> profile_;
   int columns_;
+  const int most_shown_;
   CardFavoritesHooks hooks_;
   std::vector<SpaceOutlineRow> favorites_;
   std::vector<raw_ptr<CardFavoriteTile>> tiles_;
@@ -103,8 +108,9 @@ class CardFavoriteTile : public views::View, public views::ContextMenuController
  public:
   explicit CardFavoriteTile(CardFavorites* grid);
   ~CardFavoriteTile() override;
-  // The grid's Favorite `index` is this tile's.
+  // The grid's Favorite `index` is this tile's; Place: it is the one it was, or says what it did.
   void Bind(size_t index);
+  void Place(size_t index);
   const SpaceOutlineRow& favorite() const { return grid_->favorites()[index_]; }
   ui::ImageModel IconModel() const;
 
@@ -126,6 +132,7 @@ class CardFavoriteTile : public views::View, public views::ContextMenuController
 
  private:
   void Activate();
+  bool said_selected_ = false;
   raw_ptr<CardFavorites> grid_;
   size_t index_ = 0;
   bool hot_ = false, pressed_ = false, focus_visible_ = false;

@@ -64,7 +64,7 @@ test('a Today row is a pin row\'s look: icon and title, an "x" while the pointer
   assert.match(close, /CloseSplitView\(first, SplitClose::kArchive\)/, 'a split view goes to the Archive as one');
   assert.match(close, /CLOSE_USER_GESTURE \| TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB/);
   assert.match(views, /case SpaceOutlineRow::Kind::kPin:\n  case SpaceOutlineRow::Kind::kToday:\n  case SpaceOutlineRow::Kind::kSnoozed:\n   \/\/ [^\n]*\n   ShowPinOfCard\(s,w,row\.tab,id\);/, 'a click shows the Space and the tab, as a pin\'s does');
-  assert.match(rowList, /\(row\.kind != SpaceOutlineRow::Kind::kPin && row\.kind != SpaceOutlineRow::Kind::kToday && row\.kind != SpaceOutlineRow::Kind::kSnoozed\) \|\| !RefreshOutlinePin\(row\)/, 'a Today tab\'s title repaints its row');
+  assert.match(rowList, /\(row\.kind != SpaceOutlineRow::Kind::kPin && row\.kind != SpaceOutlineRow::Kind::kToday && row\.kind != SpaceOutlineRow::Kind::kSnoozed\) \|\| !spoke\(row\)\) continue;[\s\S]{0,140}RefreshOutlinePin\(row\);/, 'a Today tab\'s title repaints its row');
 });
 
 test('the card scrolls pinned rows and Today together: one list, rows of their own heights', () => {
@@ -145,7 +145,8 @@ test('the refresh notices Today tabs without building every card on every title 
   assert.match(views, /today_epochs_\.find\(target->GetTabStripModel\(\)\)/);
   assert.match(views, /\+"\|t"\+std::to_string\(today!=today_epochs_\.end\(\)\?today->second:0\)/);
   assert.match(views, /std::map<raw_ptr<TabStripModel>,uint64_t> today_epochs_;/);
-  assert.match(feed, /changed_\.Run\(DirtyKindOf\(OutlineEvent::kTabTitle\)\)/, 'a title repaints rows (RefreshFacts), it builds none');
+  assert.match(feed, /spoke_\.Run\(tab\);/);
+  assert.match(views, /void TabSpoke\(tabs::TabInterface\* tab\) \{\n  spoke_\.insert\(tab->GetHandle\(\)\.raw_value\(\)\);\n  Dirty\(DirtyKindOf\(OutlineEvent::kTabTitle\)\);/, 'a title repaints the rows of its tab (RefreshFacts), it builds none');
   assert.doesNotMatch(feed, /today_changed_\.Run[\s\S]{0,40}kTabTitle/);
   assert.doesNotMatch(feed, /Today tab has no row/, 'the old comment, which said Today tabs change no row, is gone');
 });

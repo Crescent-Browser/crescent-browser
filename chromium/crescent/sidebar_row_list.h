@@ -135,7 +135,7 @@ class SidebarRowView : public views::View {
   PinRowButton button_kind() const { return button_; }
   void PressButton(const ui::Event& event);
   // The button the page has now (another window may have closed its copy, a pin may have been unpinned), drawn, and reachable by the keyboard only while it is drawn.
-  void RefreshButtonKind();
+  bool RefreshButtonKind();  // true when it is another one now
   void UpdateButton();
   // Pressed and not yet released (or dragged): such a row is never given back to the pool.
   bool Pressed() const;
@@ -203,7 +203,11 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   // Folders opened or shut (a click on a folder row, a drop into one).
   void SetOpenFolders(const std::set<std::string>& open);
   // Reads the facts of every pin's row again (a title, the page in front, an icon); a row that differs is repainted. True when one did.
-  bool RefreshFacts();
+  // `only`: the tabs (their handles) that said something; nullptr: any may have.
+  bool RefreshFacts(const std::set<int64_t>* only = nullptr);
+  // Whether, since this was last asked, a pin that a shut folder hides or keeps in view was gone to, left, loaded or unloaded: what the folder keeps in view may be another set now, which takes the
+  // Space's rows built again.
+  bool TakeKeptStale() { return std::exchange(kept_stale_, false); }
   // The time left of every snoozed row read again (a pin's own wake time; the slow tick of the page calls it). True when a row changed.
   bool RefreshSnoozed();
   // The card's look changed: every row paints with it.
@@ -306,6 +310,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   std::map<size_t, raw_ptr<SidebarRowView>> built_;  // by row
   std::vector<raw_ptr<SidebarRowView>> free_pins_, free_folders_;  // built and parked: children with no size
   std::string hold_key_;
+  bool kept_stale_ = false;
   std::optional<size_t> focus_hint_;
   std::map<std::string, raw_ptr<SidebarRowAX>> ax_by_key_;
   int ax_width_ = 0;

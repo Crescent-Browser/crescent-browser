@@ -30,6 +30,7 @@
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/gfx/scoped_canvas.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/scroll_view.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
@@ -40,8 +41,8 @@ constexpr int kIcon = 16;
 constexpr uint8_t kLiftedAlpha = 90;  // as a row that is dragged (35%)
 }  // namespace
 
-CardFavorites::CardFavorites(const ThemeTokens& tokens, base::WeakPtr<Profile> profile, int columns, CardFavoritesHooks hooks)
-    : tokens_(tokens), profile_(std::move(profile)), columns_(columns), hooks_(std::move(hooks)) {
+CardFavorites::CardFavorites(const ThemeTokens& tokens, base::WeakPtr<Profile> profile, int columns, int most_shown, CardFavoritesHooks hooks)
+    : tokens_(tokens), profile_(std::move(profile)), columns_(columns), most_shown_(most_shown), hooks_(std::move(hooks)) {
   GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
   GetViewAccessibility().SetName(u"Favorites");
   hint_ = AddChildView(std::make_unique<FavoritesHintCard>(base::RepeatingClosure()));
@@ -55,6 +56,9 @@ bool CardFavorites::SetFavorites(std::vector<SpaceOutlineRow> favorites, int col
   // (the keyboard stays with its Favorite, wherever that went)
   const std::string focused = same ? std::string() : FocusedId();
   columns_ = columns;
+  // (a tile whose Favorite is and says what it did is left alone)
+  std::vector<bool> differs(favorites.size(), true);
+  for (size_t i = 0; i < std::min(favorites.size(), tiles_.size()); ++i) differs[i] = !(EntryOf(favorites[i]) == EntryOf(favorites_[i]));
   favorites_ = std::move(favorites);
   while (tiles_.size() > favorites_.size()) {
     CardFavoriteTile* tile = tiles_.back();
@@ -62,13 +66,20 @@ bool CardFavorites::SetFavorites(std::vector<SpaceOutlineRow> favorites, int col
     RemoveChildViewT(tile);
   }
   while (tiles_.size() < favorites_.size()) tiles_.push_back(AddChildView(std::make_unique<CardFavoriteTile>(this)));
-  for (size_t i = 0; i < tiles_.size(); ++i) tiles_[i]->Bind(i);
+  for (size_t i = 0; i < tiles_.size(); ++i)
+    if (differs[i]) tiles_[i]->Bind(i);
+    else tiles_[i]->Place(i);
   hint_->SetVisible(favorites_.empty());
   if (same) return false;
   if (!focused.empty()) FocusTile(focused);
   PreferredSizeChanged();
   InvalidateLayout();
   return true;
+}
+
+void CardFavorites::RefreshFacts(const std::set<int64_t>& only) {
+  for (size_t i = 0; i < favorites_.size(); ++i)
+    if (only.contains(favorites_[i].handle) && RefreshOutlinePin(favorites_[i])) tiles_[i]->Bind(i);
 }
 
 void CardFavorites::SetTokens(const ThemeTokens& tokens) {
@@ -82,8 +93,13 @@ bool CardFavorites::Dragged(const SpaceOutlineRow& favorite) const {
   return drag_ && drag_->entered && dragged_.contains(favorite.id);
 }
 
-int CardFavorites::Shown() const {
+int CardFavorites::StayingTiles() const {
   return static_cast<int>(std::ranges::count_if(favorites_, [this](const SpaceOutlineRow& favorite) { return !Dragged(favorite); }));
+}
+
+gfx::Rect CardFavorites::Shown() const {
+  const views::ScrollView* scroll = views::ScrollView::GetScrollViewForContents(const_cast<CardFavorites*>(this));
+  return scroll ? scroll->GetVisibleRect() : GetLocalBounds();
 }
 
 int CardFavorites::Columns(int width) const {
@@ -107,6 +123,9 @@ bool CardFavorites::FollowDrag(const gfx::Point& point, int brings, const std::s
   }
   gfx::Point at = point;
   views::View::ConvertPointFromScreen(this, &at);
+  // Rows that are scrolled out of sight are not under the pointer, whatever is there: the title and the pins, or the card's edge.
+  const int below_top = at.y() - Shown().y(), slack = drag_->entered ? kFavoritesDragSlack : 0;
+  if (below_top < -slack || below_top >= most_shown_ + slack) at.set_y(-kFavoritesDragSlack - 1);
   changed |= drag_->MoveTo(at.x(), at.y(), width());
   changed |= drag_->FollowGap(GetMirroredXInView(at.x()), at.y(), width());
   if (changed) {
@@ -142,7 +161,7 @@ std::optional<int> CardFavorites::DropSlot() const {
 std::optional<gfx::Rect> CardFavorites::DropTile() const {
   const auto slot = DropSlot();
   if (!slot) return std::nullopt;
-  const FavoriteTile tile = FavoriteTileAt(*slot, Shown() + drag_->brings, drag_->columns, width());
+  const FavoriteTile tile = FavoriteTileAt(*slot, StayingTiles() + drag_->brings, drag_->columns, width());
   gfx::Rect bounds = GetMirroredRect(gfx::Rect(tile.x, tile.y, tile.width, tile.height));
   views::View::ConvertRectToScreen(this, &bounds);
   return bounds;
@@ -151,6 +170,7 @@ std::optional<gfx::Rect> CardFavorites::DropTile() const {
 bool CardFavorites::ContainsScreenPoint(const gfx::Point& point) const {
   gfx::Rect area = GetBoundsInScreen();
   if (!favorites_.empty()) area.set_height(std::max(0, area.height() - kFavoritesRowsGap));
+  if (parent()) area.Intersect(parent()->GetBoundsInScreen());
   return area.Contains(point);
 }
 
@@ -170,7 +190,7 @@ void CardFavorites::Layout(PassKey) {
   const int columns = drag_ ? drag_->columns : Columns(width());
   const int new_tiles = DropSlot() ? drag_->brings : 0;
   const int gap = DropSlot().value_or(-1);
-  const int count = Shown() + new_tiles;
+  const int count = StayingTiles() + new_tiles;
   int placed = 0;
   for (size_t i = 0; i < tiles_.size(); ++i) {
     // (left where it is, not painted: the press that drags it is its own, and a hidden view loses the mouse)
@@ -185,7 +205,7 @@ void CardFavorites::OnPaint(gfx::Canvas* canvas) {
   const auto slot = DropSlot();
   if (!slot) return;
   for (int i = 0; i < drag_->brings; ++i) {
-    const FavoriteTile tile = FavoriteTileAt(*slot + i, Shown() + drag_->brings, drag_->columns, width());
+    const FavoriteTile tile = FavoriteTileAt(*slot + i, StayingTiles() + drag_->brings, drag_->columns, width());
     PaintFavoriteSlot(canvas, gfx::RectF(GetMirroredRect(gfx::Rect(tile.x, tile.y, tile.width, tile.height))), SkColor(tokens_.icon));
   }
 }
@@ -228,12 +248,17 @@ CardFavoriteTile::CardFavoriteTile(CardFavorites* grid)
 
 CardFavoriteTile::~CardFavoriteTile() = default;
 
-void CardFavoriteTile::Bind(size_t index) {
+void CardFavoriteTile::Place(size_t index) {
   index_ = index;
-  const SpaceOutlineRow& data = favorite();
-  GetViewAccessibility().SetName(u"Open Favorite: " + data.title);
   GetViewAccessibility().SetPosInSet(static_cast<int>(index) + 1);
   GetViewAccessibility().SetSetSize(static_cast<int>(grid_->favorites().size()));
+}
+
+void CardFavoriteTile::Bind(size_t index) {
+  Place(index);
+  const SpaceOutlineRow& data = favorite();
+  GetViewAccessibility().SetName(u"Open Favorite: " + data.title);
+  if (const bool selected = data.active || data.selected; selected != said_selected_) GetViewAccessibility().SetIsSelected(said_selected_ = selected);
   SetTooltipText(data.title);
   if (data.tab) icon_.Look(grid_->profile().get(), data.tab.get());
   else icon_.LookAddress(grid_->profile().get(), GURL(data.address));
