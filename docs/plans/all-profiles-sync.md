@@ -322,7 +322,7 @@ A move between Profiles is not one write: two Profiles have two Preferences file
 - A page can be in both Profiles after a kill in the middle of a move, or after a take-back whose window was closed. It is never in neither.
 - A name that a person gave the old page on another computer while it waited goes with the old page.
 - A change made elsewhere while the deletion is on its way (in the second of the send, or while either computer is offline and its queue waits) goes with the page into the Trash. The copy stays.
-- A page that somebody elsewhere takes out of its folder to the place just above, and then deletes the folder, is where such pages go by themselves. Nothing says that a person put it there, so it goes, and the copy stays.
+- When somebody elsewhere takes a page out of its folder to the place just above, and the folder is deleted later, the page is where such pages go by themselves. Nothing says that a person put it there, so it goes, and the copy stays.
 - A page that is moved to Today is a tab of this computer: the old pin is deleted at once.
 - If a new place was already told to the Hub, the sync file is then put back to before that, and the page is moved on, the place in the middle can stay as a second page.
 - At most 4,096 deletions can wait in a Profile. A move that would not fit is refused: "That is too much to move to another Profile at once. Move it in smaller parts."
