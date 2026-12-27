@@ -15,7 +15,6 @@
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
-#include "chrome/browser/favicon/favicon_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -47,6 +46,8 @@
 #include "ui/base/cursor/cursor.h"
 #include "ui/base/cursor/mojom/cursor_type.mojom.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/resource/resource_bundle.h"
+#include "ui/resources/grit/ui_resources.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/keycodes/keyboard_codes.h"
@@ -253,7 +254,7 @@ ui::ImageModel PageIconFinder::Model(SkColor ink) const {
 
 void PageIconFinder::Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, std::optional<SkColor> glyph) const {
   if (image_ || !glyph) {
-    const gfx::ImageSkia image = image_ ? *image_ : favicon::GetDefaultFaviconForColorScheme(on_dark).AsImageSkia();
+    const gfx::ImageSkia image = image_ ? *image_ : *ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(on_dark ? IDR_DEFAULT_FAVICON_DARK : IDR_DEFAULT_FAVICON).ToImageSkia();
     canvas->DrawImageInt(image, 0, 0, image.width(), image.height(), at.x(), at.y(), at.width(), at.height(), /*filter=*/true);
     return;
   }
