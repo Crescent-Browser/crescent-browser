@@ -69,9 +69,7 @@
 #include "crescent/profile_id_service.h"
 #include "crescent/quick_window.h"
 #include "crescent/removal_ledger.h"
-#include "crescent/moving_in.h"
 #include "crescent/removal_prefs.h"
-#include "crescent/space_menu.h"
 #include "crescent/sidebar_outline.h"
 #include "crescent/space_icon_policy.h"
 #include "crescent/window_pins.h"
@@ -297,7 +295,6 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   }
   out.removed_pins = RemovedProfilePins(profile);
   out.markers = ReadRemovalMarkers(prefs);
-  if (prefs->FindPreference(kMovingInPref)) out.arriving = NotArrived(ReadMovingIn(prefs->GetList(kMovingInPref)));
   for (removals::Marker& pending : PendingPinMarkers(profile)) out.markers.push_back(std::move(pending));  // (a pin removed this moment: its marker is written with the next pass of the kept pins)
   if (!read_only) CheckRemovals(prefs);
   // (A page of an import removed before it was ever a tab has its own marker, written with the removal: SetImportedLibrary. A tombstone alone is not the person's word: the apply round and the moves make them too.)
@@ -911,7 +908,7 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     if (auto* manager = g_browser_process->profile_manager()) {
       if (ProfileAttributesEntry* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath())) ephemeral = entry->IsEphemeral();
     }
-    if (!ProfileMayBePublished(profile->IsRegularProfile(), crescent::ProfileIsRestoring(profile) || SavedTabsStillToCome(profile) || MovesLeftOver(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), ephemeral)) {
+    if (!ProfileMayBePublished(profile->IsRegularProfile(), crescent::ProfileIsRestoring(profile) || SavedTabsStillToCome(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), ephemeral)) {
       return true;
     }
     if (!windows_of.contains(profile)) {
@@ -1028,7 +1025,11 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
         if (!keep.empty()) ledger->KeepBindings(keep);
       }
       // What the snapshot is made of: the markers as bound now, the ones not written yet included (a pin removed this moment: its marker comes with the next pass of the kept pins, bound the same way); the rest waits.
+      const std::vector<crescent::removals::Marker> all = row.profile.markers;
       crescent::removals::BindOrWait(&row.profile.markers, can_bind && row.prefs, noted.vault, hub_of);
+      for (const crescent::removals::Marker& marker : all) {
+        if (!noted.file.IsFinished(marker.id) && std::ranges::none_of(row.profile.markers, [&](const auto& used) { return used.id == marker.id; })) SetAside(marker, row.profile.id, ids, &snapshot);
+      }
     }
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
     if (!windowless) row.profile.windowless_read = false;
