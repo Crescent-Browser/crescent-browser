@@ -5790,20 +5790,22 @@ The owner tried it by hand: a double click showed the field, letters did nothing
 
 **The test that stays:** `tools/chromium-rename-real-keys-qa.mjs` with `tools/mac-test-real-events.m`, a library loaded into a throwaway ad-hoc signed test copy: it builds NSEvents with characters and click counts and posts them to the browser's own window, the way a person's come in. Run it after any change to the field, the rows, the window's hit test or the input method code, and use it, not the driver's text insertion, for anything that is typed. It needs the screen for about seven minutes. `--pointer <program>` adds a group done with the computer's own pointer.
 
-"Before" is the code of `main` for the first groups, and the branch as it was reviewed (`31ec8b9e5`) for the cases the review asked for.
+"Before" is the code of `main` before #199 for the first groups, the branch as it was first reviewed (`31ec8b9e5`) for the cases that review asked for, and #199 as merged for those of the second review (branch `desktop/rename-follow-up`).
 
 | Group | Before | After |
 | --- | --- | --- |
 | type: first letter 60 ms after the double click; a click then a double click, a triple click; capitals, digits, Space; emoji; Option+E, E; Pinyin; Shift, Cmd, Option and Control editing keys; a letter held down (as in the command bar); the field's right-click menu | `main`: 3 of 9 | 12 of 12 |
 | end: a click in the page, another row, empty sidebar, header, Space title, page bar, address bar, the field, another window; a triple click on the row's icon, above the title, at its edge; Return, Tab, Escape; another app and back. Letters go to the page afterwards | `main`: 2 of 13; reviewed: 12 of 16 | 16 of 16 |
-| rows: a page still loading, with autofocus, taking the focus every 100 ms by script, given it from outside ten times (the test counts that it got it), changing its title; unloaded and loaded rows; Rename Tab… in the menu | `main`: 0 of 10 | 11 of 11 |
-| keys: Return, Tab, Escape held down; a letter pressed before Return is let go | reviewed: 1 of 4 | 4 of 4 |
-| folders: a click on another pin, a folder's header and a pin's own button while a name is edited, in the person's order and sorted by name | reviewed: 4 of 7 (sorted: none) | 7 of 7 |
+| rows: a page still loading, with autofocus, taking the focus every 100 ms by script, given it from outside ten and thirty times (the test counts that it got it), changing its title; unloaded and loaded rows; Rename Tab… in the menu, and a click in the name right after it | `main`: 0 of 10; #199: 11 of 13 | 13 of 13 (three runs) |
+| keys: Return, Tab, Escape held down; a letter pressed before Return is let go; Return held while another window comes to the front | reviewed: 1 of 4; #199: 4 of 5 | 5 of 5 |
+| folders: a click on another pin, a folder's header and a pin's own button while a name is edited, in the person's order and sorted by name; a long press on a pin, in the same window and in another one | reviewed: 4 of 7 (sorted: none); #199: the long press in another window was lost | 9 of 9 |
 | windows: Cmd+T in the other window; another window and back; the focus given to a page in the background; a field scrolled under the header; full screen | reviewed: 3 of 6 | 6 of 6 |
 | pointer, with the computer's own: double click, typing, a click in the page; drags; triple click; the floating sidebar; empty sidebar saves, and zooms on a double click | not run | 6 of 6 |
 | look: Lumen and Eclipse | not run | 6 of 6 |
 | commands while a name is typed: Cmd+D, S, T, W and reopen, Ctrl+2 and back, Cmd+Q and start again | `main`: 0 of 6 | 6 of 6 |
 | zoom: never on ten kinds of rows (every press is checked to have landed on a view); System Settings' Fill, Minimize and Do Nothing; a double click across two windows; still on empty sidebar and the header | `main`: 11 of 13; reviewed: 15 of 17 | 17 of 17 |
+
+**Looked at, nothing to see:** a second mouse button pressed and let go during a held click let the folders' rows go early; now only the button that began the press does. Chromium itself forgets such a click (`RootView::OnMouseReleased`), with or without a rename. An item of the field's own menu, clicked with the computer's own pointer (Select All, tried once), is no press outside: the field stays.
 
 **An input method's Return** needs no guard in the field: a key it uses does not come to the views at all (`-keyDown:` in `bridged_content_view.mm`; the input method itself on Windows and Linux).
 

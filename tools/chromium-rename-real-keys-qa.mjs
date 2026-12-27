@@ -630,7 +630,7 @@ try {
       let n = 0; const seen = [];
       for (let i = 0; i < 2; ++i) {
         const last = (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0);
-        await b.newTab(`${origin}/new${i}`); const at = [90, last + 19], did = await acts(click(...at, 2, {}, 25, 15), 700, true), then = await b.ask({op: 'landed', x: at[0], y: at[1]}); n += did.zooms;
+        await b.newTab(`${origin}/new${i}`); const at = [90, last + 19], did = await acts(click(...at, 2, {}, 25, 15), 700, true), then = await until('the new row', async () => { const row = await b.ask({op: 'landed', x: at[0], y: at[1]}); return /new\d/.test(row.name) && row; }); n += did.zooms;
         seen.push({row: then.name, lists: did.landed.map(l => l.list), then: then.list, view: did.viewPresses});
         if (await b.field()) await b.play([key('Escape')]);
       }
