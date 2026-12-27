@@ -125,9 +125,10 @@ const listing = async folder => {
 };
 // What the person presses. The browser takes it only while a Profile is linked, or is asked about: nothing taken is no press, so the scenario ends there.
 async function edit(list) {
-  const seen = (await lines()).filter(e => e.event === 'qa-edits').length;
+  const taken = async () => (await lines()).filter(e => e.event === 'qa-edits' || e.event === 'choice').length;  // (the answer to the one question, given while nothing is linked, has an event of its own)
+  const seen = await taken();
   await writeFile(files.edits, JSON.stringify(list));
-  await until(async () => (await lines()).filter(e => e.event === 'qa-edits').length > seen, 'the browser did ' + list.map(one => one.op).join(), 60000);
+  await until(async () => await taken() > seen, 'the browser did ' + list.map(one => one.op).join(), 60000);
 }
 
 try {
