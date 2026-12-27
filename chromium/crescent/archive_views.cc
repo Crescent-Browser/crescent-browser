@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/subtle_scroll.h"
+#include "crescent/tab_use.h"
 #include "base/trace_event/trace_event.h"
+#include "crescent/archive_elsewhere_text.h"
 #include "crescent/archive_policy.h"
 #include "crescent/archive_expiry_policy.h"
 #include "crescent/archive_expiry_history.h"
@@ -500,6 +502,19 @@ bool ArchiveIsUsable(BrowserWindowInterface* window) {
   return window && CanUseArchive(window) && TabRestoreServiceFactory::GetForProfile(window->GetProfile()) != nullptr;
 }
 
+void NoteArchivedFrom(Profile* profile, const std::string& identity, const std::string& from) {
+  auto* service = profile && !profile->IsOffTheRecord() ? TabRestoreServiceFactory::GetForProfile(profile) : nullptr;
+  if (!service || identity.empty()) return;
+  for (const auto& entry : service->entries()) {  // (the newest first)
+    for (const auto* tab : ArchiveEntryTabs(*entry)) {
+      const auto id = tab->extra_data.find(kArchiveTabIdentityKey);
+      if (id == tab->extra_data.end() || id->second != identity) continue;
+      service->SetClosedTabData({tab->id}, kArchivedFromKey, from);
+      return;
+    }
+  }
+}
+
 size_t TabsNotArchivable(const std::vector<base::WeakPtr<content::WebContents>>& tabs) {
   size_t count = 0;
   for (const auto& contents : tabs) {
@@ -853,6 +868,7 @@ void RestoreImportedArchive(base::WeakPtr<BrowserWindowInterface> window, std::s
   if (!window) return;
   RestoreStash(params.navigated_or_inserted_contents.get(),
                {{kArchiveTabIdentityKey, record.id}, {kSpaceIDKey, record.space}});
+  NoteTabTakenBack(params.navigated_or_inserted_contents.get());
   RefreshSpaces(window.get());
 }
 void RestoreArchived(base::WeakPtr<BrowserWindowInterface> window, std::string space, SessionID id) {
@@ -1214,7 +1230,7 @@ class ArchiveEntryButton : public LibraryTextButton {
  METADATA_HEADER(ArchiveEntryButton, LibraryTextButton)
  public:
  ArchiveEntryButton(Profile* profile, base::RepeatingClosure callback, std::u16string title, const GURL& url,
-                    bool indented)
+                    bool indented, const std::u16string& elsewhere = std::u16string())
   : LibraryTextButton(std::move(callback),u"") {
   label()->SetVisible(false); image_container_view()->SetVisible(false);
   SetBorder(views::CreateEmptyBorder(gfx::Insets()));
@@ -1236,7 +1252,8 @@ class ArchiveEntryButton : public LibraryTextButton {
   // Shown without a user name or password (crescent/url_display.h): the address under the row, its tooltip. The favicon is asked of the page's own address.
   const GURL shown=WithoutUserInfo(url);
   auto detail=shown.spec();const auto prefix=detail.find("://");if(prefix!=std::string::npos) detail.erase(0,prefix+3);
-  auto* subtitle=labels->AddChildView(std::make_unique<views::Label>(base::UTF8ToUTF16(detail)));
+  // `elsewhere`: that another computer had to do with it (crescent/archive_elsewhere.h), before the address.
+  auto* subtitle=labels->AddChildView(std::make_unique<views::Label>((elsewhere.empty()?std::u16string():elsewhere+u" · ")+base::UTF8ToUTF16(detail)));
   subtitle->SetHorizontalAlignment(gfx::ALIGN_LEFT);subtitle->SetSubpixelRenderingEnabled(false);
   subtitle->SetEnabledColor(kColorToolbarButtonIcon);
   GetViewAccessibility().SetName(u"Restore: "+title);SetTooltipText(base::UTF8ToUTF16(shown.spec()));
@@ -1550,6 +1567,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     bool of_split = false;     // A page's row that says it is part of a split view.
     bool indented = false;     // ... of a split view the Archive records as one, and stands in from the edge.
     bool quick = false;        // A page a Quick Window closed on its own (an imported record says so).
+    std::u16string elsewhere;  // "Archived from Kitchen Mac", "Archived on Study Mac": a page another computer had to do with.
     std::u16string title;
     GURL url;
     ArchiveReason reason = ArchiveReason::kUnknown;
@@ -1605,6 +1623,8 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
             row.title = std::move(title);
             row.url = tab.navigations[tab.normalized_navigation_index()].virtual_url();
             row.reason = reason;
+            if (const auto from = tab.extra_data.find(kArchivedFromKey); from != tab.extra_data.end())
+              row.elsewhere = base::UTF8ToUTF16(archive_elsewhere::ArchivedFromText(from->second));
             items.push_back(std::move(row));
           };
           if (whole && ArchiveMatchesSearch(*entry, search_->GetText(), import_title)) {
@@ -1631,6 +1651,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
         row.reason = record.reason == "auto" ? ArchiveReason::kAutomatic
                      : record.reason == "manual" ? ArchiveReason::kManual : ArchiveReason::kUnknown;
         row.quick = record.quick_window;
+        if (!record.archived_on.empty()) row.elsewhere = base::UTF8ToUTF16(archive_elsewhere::ArchivedOnText(record.archived_on));
         if (!wanted(row.reason, record.space, record.quick_window)) continue;
         if (!needle.empty() && base::i18n::ToLower(row.title).find(needle) == std::u16string::npos &&
             base::i18n::ToLower(base::UTF8ToUTF16(DisplaySpec(row.url))).find(needle) == std::u16string::npos) continue;
@@ -1662,12 +1683,13 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
             : row.page.is_valid()
                 ? base::BindRepeating(&ArchiveView::RestorePage, weak_.GetWeakPtr(), row.space, row.session, row.page)
                 : base::BindRepeating(&ArchiveView::Restore, weak_.GetWeakPtr(), row.space, row.session),
-            row.title, row.url, row.indented));
+            row.title, row.url, row.indented, row.elsewhere));
         std::u16string description = row.reason == ArchiveReason::kAutomatic ? u"Auto-Closed" :
                   row.reason == ArchiveReason::kManual ? u"Manually Closed" : u"Earlier record";
         if (row.split) description = u"Split view · " + description;
         if (row.of_split) description = u"Part of a split view · " + description;
         if (row.quick) description += u" · Quick Window";
+        else if (!row.elsewhere.empty()) description = row.elsewhere;
         // Kept in the same list as pages an import brought, so only a record no Quick Window made is said to be imported.
         else if (!row.imported_id.empty()) description += u" · Imported";
         button->GetViewAccessibility().SetDescription(description);

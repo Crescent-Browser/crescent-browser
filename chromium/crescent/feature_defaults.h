@@ -11,6 +11,7 @@
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/common/chrome_features.h"
 #include "components/autofill/core/common/autofill_debug_features.h"
+#include "components/feature_engagement/public/feature_constants.h"
 #include "components/network_time/network_time_tracker.h"
 #include "components/variations/feature_overrides.h"
 
@@ -43,6 +44,13 @@ inline void RegisterFeatureDefaults(variations::FeatureOverrides& overrides) {
   // its hover cards, and only where this feature is on; it is off by default on macOS. The ⌃Tab switcher shows the same
   // pictures (crescent/tab_switcher.h), and tab hover cards show them too.
   overrides.EnableFeature(features::kTabHoverCardImages);
+
+  // Chromium's tutorial tips (split view after switching between two tabs a few times, vertical tabs with many tabs open,
+  // saving a video frame): they teach Chrome's own window, whose buttons Crescent's does not have. These are the tips that
+  // offer a tutorial and are on by default in Chromium.
+  overrides.DisableFeature(feature_engagement::kIPHSideBySideTabSwitchFeature);
+  overrides.DisableFeature(feature_engagement::kIPHVerticalTabstripTutorialFeature);
+  overrides.DisableFeature(feature_engagement::kIPHGMCSaveVideoFrameFeature);
 }
 
 }  // namespace crescent

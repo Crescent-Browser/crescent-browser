@@ -2787,7 +2787,44 @@ void AnOpenTabInADeletedSpace(bool on_hub, bool was_shared) {
   Check(LiveOnHub(&p.w(), "pa_n") && !LiveOnHub(&p.w(), "pa_s2") && !Find(&p.here->snap, "pa_s2") && p.w().refused == 0, "in the end the Space is gone, the pin is there");
 }
 
+// A page that is archived because another computer asked for it (SPEC 6.14) ends as this computer's own open tab. That row is no pin's past: taken back out of the Archive and pinned, the page stays a pin
+// everywhere. And a pin that was unpinned there before, and archived as an open tab after that, is gone here too.
+void AnArchivedTabAndAPin(bool on_hub) {
+  Pair p("an open tab is archived, comes back and is pinned", on_hub);
+  for (Mac* m : {p.here, p.other}) { m->snap.open_tabs = true; m->snap.device_name = m->tag; m->snap.device_platform = "macos"; }
+  PublishNode tab = Pin("pa_t", "today:pa_s1", "https://example.com/t", "T");
+  tab.type = "tab";
+  p.here->snap.nodes.push_back(tab);
+  Settle(p.scene.get(), "both share");
+  Check(p.ParentOnHub("pa_t") == "today:pa_s1", "it is an open tab");
+  const size_t pins = p.other->snap.nodes.size();
+  const auto archive = [](Mac* m, const std::string& id) { std::erase_if(m->snap.nodes, [&](const PublishNode& n) { return n.id == id; }); };
+  archive(p.here, "pa_t");
+  p.Round(p.here);
+  Check(p.ParentOnHub("pa_t") == "nowhere", "its row goes at once");
+  Settle(p.scene.get(), "archived");
+  Check(p.other->snap.nodes.size() == pins && LiveOnHub(&p.w(), "pa_x") && LiveOnHub(&p.w(), "pa_p1"), "and nothing else does");
+  p.here->snap.nodes.push_back(Pin("pa_t", "pa_s1", "https://example.com/t", "T"));
+  Settle(p.scene.get(), "taken back and pinned");
+  for (int i = 0; i < 2; ++i) { p.Round(p.here); p.Round(p.other); }
+  Check(LiveOnHub(&p.w(), "pa_t") && Find(&p.here->snap, "pa_t") && Find(&p.other->snap, "pa_t") && Find(&p.other->snap, "pa_t")->type == "pin", "it is a pin on both, and stays one");
+  // Unpinned on the other computer, archived there as its open tab, while the Profile here has no window.
+  p.here->closed = {"pa"};
+  PublishNode* pin = Find(&p.other->snap, "pa_x");
+  pin->type = "tab";
+  pin->parent = "today:pa_s1";
+  p.Round(p.other);
+  archive(p.other, "pa_x");
+  p.Round(p.other);
+  p.Round(p.here);
+  Check(!LiveOnHub(&p.w(), "pa_x"), "it does not come back");
+  p.here->closed.clear();
+  Settle(p.scene.get(), "a window opens");
+  Check(!Find(&p.here->snap, "pa_x") && Find(&p.here->snap, "pa_t") && !LiveOnHub(&p.w(), "pa_x") && LiveOnHub(&p.w(), "pa_t") && p.w().refused == 0, "that pin is gone here, the other stays");
+}
+
 void LostOrOldKnowledge() {
+  for (const bool on_hub : {true, false}) AnArchivedTabAndAPin(on_hub);
   for (const bool on_hub : {false, true}) for (const bool was_shared : {false, true}) AnOpenTabInADeletedSpace(on_hub, was_shared);
   APinOpenElsewhereWhenAddedAgain();
   APinUnpinnedByAComputerThatIsGone();

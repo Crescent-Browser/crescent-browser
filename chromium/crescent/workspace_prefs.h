@@ -118,9 +118,18 @@ inline constexpr char kDeadSpaceCopiesPref[] = "crescent.dead_space_copies";
 inline constexpr char kSyncThemesPref[] = "crescent.sync.themes";
 // Local State: per library, what this computer and the vault last agreed each look is (look_sync.h: LookMemory), key -> [this computer's fingerprint, the record's].
 inline constexpr char kLookSyncPref[] = "crescent.look_sync";
+// Local State: per library, what this computer handled and asked for of the archive requests between computers (archive_request.h: ArchiveMemory, as text).
+inline constexpr char kArchiveRequestsPref[] = "crescent.archive_requests";
+// Local State: this computer told the others that it archives a tab when asked. A build that does not do it takes that back once (archive_elsewhere.cc).
+inline constexpr char kArchiveCanSaidPref[] = "crescent.archive_can_said";
+// Local State: when each tab was last used, by its own id, for at most 8 days, and since when that is known (tab_use.h).
+inline constexpr char kTabUsePref[] = "crescent.tab_use";
 inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
   registry->RegisterDictionaryPref(kLookSyncPref);
+  registry->RegisterDictionaryPref(kArchiveRequestsPref);
+  registry->RegisterBooleanPref(kArchiveCanSaidPref, false);
+  registry->RegisterDictionaryPref(kTabUsePref);
   registry->RegisterListPref(kPendingSpaceMovesPref);
   registry->RegisterStringPref(kHubInstallationPref, "");
   registry->RegisterStringPref(kPlanEndPref, "");
