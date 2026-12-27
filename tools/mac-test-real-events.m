@@ -35,18 +35,18 @@ static void Count(Class cls, SEL selector, int* times) {
 
 static void Collect(id element, NSWindow* window, int depth, NSMutableArray* out);
 
-// The tab's row under a point of the window (by its accessible frame), and how tall the list it is in is just now.
+// The tab's row under a point of the window (by its accessible frame; none: no name), and how tall the last list of tabs is just now.
 static NSDictionary* Landed(NSWindow* window, NSPoint at) {
-  __block NSDictionary* found = nil;
+  __block NSString* name = @"";
+  __block double list = 0;
   __block void (^look)(id, int);
   void (^walk)(id, int) = ^(id element, int depth) {
-    if (found || depth > 40 || ![element respondsToSelector:@selector(accessibilityChildren)]) return;
+    if (depth > 40 || ![element respondsToSelector:@selector(accessibilityChildren)]) return;
     for (id child in [element accessibilityChildren]) {
       if (![child respondsToSelector:@selector(accessibilityRole)] || [[child accessibilityRole] isEqualToString:@"AXWebArea"]) continue;
-      if ([[child accessibilityRole] isEqualToString:NSAccessibilityRadioButtonRole] &&
-          NSPointInRect(at, [window convertRectFromScreen:[child accessibilityFrame]])) {
-        found = @{@"name" : [child accessibilityLabel] ?: [child accessibilityTitle] ?: @"", @"list" : @(NSHeight([element accessibilityFrame]))};
-        return;
+      if ([[child accessibilityRole] isEqualToString:NSAccessibilityRadioButtonRole]) {
+        list = NSHeight([element accessibilityFrame]);
+        if (NSPointInRect(at, [window convertRectFromScreen:[child accessibilityFrame]])) name = [child accessibilityLabel] ?: [child accessibilityTitle] ?: @"";
       }
       look(child, depth + 1);
     }
@@ -54,7 +54,7 @@ static NSDictionary* Landed(NSWindow* window, NSPoint at) {
   look = walk;
   walk(window.contentView, 0);
   look = nil;
-  return found ?: @{};
+  return @{@"name" : name, @"list" : @(list)};
 }
 
 // Where each left press lands, as the window itself asks, and when a page's view gets the keyboard.

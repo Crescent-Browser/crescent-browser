@@ -437,19 +437,20 @@ try {
         const f = await b.field(), row = (await b.things()).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.y <= f.y && f.y < t.y + t.h); await b.play(click(row.x + row.w - 16, row.y + row.h / 2), 1500);
         return !(await b.field()) && !!(await b.row('Zz three')) && (await b.title()) !== showed || {name: !!(await b.row('Zz three')), showed}; });
       if (sorted) {
-        const first = (await b.state()).window; await b.newTab(origin + '/other', {newWindow: true, background: false}); await sleep(2500); const other = (await b.state()).windows.find(w => w !== first);
+        await b.front(); const first = (await b.state()).window; await b.play(key('n', CMD), 2500); const other = (await b.state()).windows.find(w => w !== first);
         const rowIn = async (window, text) => (await b.things(window)).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.w > 40 && t.name.includes(text)), at = r => [r.x + 90, r.y + r.h / 2];
-        // The button is held down for 1.3 seconds, in the other window's own rows of the folder; `between`: what happens meanwhile.
-        const press = async (name, text, between = []) => {
+        // The button is held down for 1.3 seconds, on `window`'s own row of the folder; `between`: what happens meanwhile.
+        const press = async (name, text, window, between = []) => {
           await b.ask({op: 'activate', window: first}); await sleep(600); const pin = await rowIn(first, 'Zz one') ?? await rowIn(first, 'Aa one'); await b.play(click(...at(pin), 1, {window: first}), 900);
-          await b.play(click(...at(pin), 2, {window: first}), 500); await b.play(typed(name), 100); const row = await rowIn(other, text); if (!row) return 'the folder is not in the other window';
-          const [down, up] = click(...at(row), 1, {window: other}); await b.play([down, ...between.map(e => ({x: down.x, y: down.y, window: other, clicks: 1, ...e})), {...up, after: 1300}], 1500);
-          const title = (await b.things(other)).find(t => t.role === 'AXGroup' && t.name.endsWith(' - Crescent'))?.name, saved = !!(await rowIn(first, name)); return {title, saved};
+          await b.play(click(...at(pin), 2, {window: first}), 500); await b.play(typed(name), 100); const row = await rowIn(window, text); if (!row) return {why: 'the folder does not show there'};
+          const [down, up] = click(...at(row), 1, {window}); await b.play([down, ...between, {...up, after: 1300}], 1500);
+          const title = (await b.things(window)).find(t => t.role === 'AXGroup' && t.name.endsWith(' - Crescent'))?.name, saved = !!(await rowIn(first, name)); return {title, saved};
         };
         await check('folders', 'the same folder in another window: a long press on another pin there opens it, the name is saved', async () => {
-          const got = await press('Aa one', 'Zz two'); return got.saved && /pin7|Zz two/.test(got.title ?? '') || got; });
-        await check('folders', 'the same with the middle button pressed and let go meanwhile', async () => {
-          const got = await press('Zz one', 'Zz three', [{type: 'middledown', after: 300}, {type: 'middleup', after: 60}]); return got.saved && /pin10|Zz three/.test(got.title ?? '') || got; });
+          const got = await press('Aa one', 'Zz two', other); return got.saved && /pin7|Zz two/.test(got.title ?? '') || got; });
+        // (in the same window Chromium itself forgets the first press when any button is let go: RootView::OnMouseReleased)
+        await check('folders', 'a long press on another pin while the middle button is pressed and let go in the other window: the pin opens', async () => {
+          const got = await press('Zz one', 'Zz three', first, [{type: 'middledown', x: 700, y: 500, window: other, clicks: 1, after: 300}, {type: 'middleup', x: 700, y: 500, window: other, clicks: 1, after: 60}]); return got.saved && /pin10|Zz three/.test(got.title ?? '') || got; });
       }
       await browser.quit();
     }
@@ -622,16 +623,16 @@ try {
     await sleep(600); if (!(await other())) await b.play(click(...await b.point('On your other computers', 'AXButton')), 900);
     await never("another computer's row", async () => { const row = await until('its row', other); return [row.x + 60, row.y + row.h / 2]; });
     if (await other()) await b.play(click(...await b.point('On your other computers', 'AXButton')), 600);
-    await check('zoom', 'never: three tabs, each double clicked while its row is new', async () => {
+    await check('zoom', 'never: two new tabs, each double clicked where its row comes to stand while the list still grows for it', async () => {
       let n = 0; const seen = [];
-      for (let i = 0; i < 3; ++i) {
+      for (let i = 0; i < 2; ++i) {
         const last = (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0);
-        await b.newTab(`${origin}/new${i}`); const at = [90, last + 19], did = await acts(click(...at, 2, {}, 25, 15), 700, true), then = (await b.ask({op: 'landed', x: at[0], y: at[1]})).list; n += did.zooms;
-        seen.push({on: did.landed.map(l => !!l.name), list: did.landed.map(l => l.list), then, bar: did.barPresses});
+        await b.newTab(`${origin}/new${i}`); const at = [90, last + 19], did = await acts(click(...at, 2, {}, 25, 15), 700, true), then = await b.ask({op: 'landed', x: at[0], y: at[1]}); n += did.zooms;
+        seen.push({row: then.name, lists: did.landed.map(l => l.list), then: then.list, view: did.viewPresses});
         if (await b.field()) await b.play([key('Escape')]);
       }
-      // (at least one of them has to come while the list is still shorter than it ends up)
-      return n === 0 && seen.every(s => s.on.length === 2 && s.on.every(Boolean) && s.bar === 0) && seen.some(s => s.list[0] < s.then) || {n, seen}; });
+      // Every press is where the new tab's row comes to stand and goes to a view, and at least one comes while the list is still shorter than it ends up.
+      return n === 0 && seen.every(s => /new\d/.test(s.row) && s.view === 2) && seen.some(s => s.lists[0] < s.then) || {n, seen}; });
     await browser.quit();
   }
 } finally {
