@@ -3421,9 +3421,12 @@ void MovesRandom(uint64_t seed) {
         const std::string from = pin->parent;
         pin->parent = Pick(5) ? OneOf(holders) : "fav:" + home;
         say(m->tag + " puts " + pin->id + " in " + pin->parent);
+        if (pin->parent == from) touched.clear();  // (it was there)
         // (And now and then the folder it was in goes, with what is left in it.)
         const PublishNode* old = Find(&m->snap, from);
         if (Pick(2) && old && old->type == "folder" && !IsBelow(m->snap, pin->parent, from)) {
+          // (Put just where the things of a folder that is deleted go by themselves: nobody can tell that somebody put it there. It goes with the old page, and the copy stays.)
+          if (IsBelow(m->snap, from, pin->parent)) touched.clear();
           for (const std::string& url : pages_below(m, from)) { touch(m, url); deleted.insert(url); }
           RemoveFrom(m, {from});
           say(m->tag + " deletes " + from + ", which it was in");
@@ -3494,6 +3497,12 @@ void MovesRandom(uint64_t seed) {
         for (const PublishNode& n : m->snap.nodes) {
           if (n.type != "pin" || n.url != url || (hub.count(n.id) && hub.at(n.id).parent == n.parent)) continue;
           quiet = quiet && std::any_of(open.begin(), open.end(), [&](const auto& marker) { return marker.second.to == n.id; });
+        }
+        // (Nor a deletion that it has sent, and that is still in its queue.)
+        const Published told_there = Published::Parse(m->record);
+        for (const auto& [id, n] : hub) {
+          if (n.type != "pin" || n.parent != place || S(ParseJson(n.content), "url") != url) continue;
+          if (const auto e = told_there.entries.find(id); e != told_there.entries.end() && e->second.gone_at) quiet = false;
         }
         for (const auto& [id, removal] : open) quiet = quiet && !(removal.to.empty() && hub.count(id) && hub.at(id).type == "pin" && S(ParseJson(hub.at(id).content), "url") == url);
       }
