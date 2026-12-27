@@ -143,6 +143,8 @@ class PhoneSync : private ProfileDeletionObserver {
   const std::set<std::string>& UnsentProfiles() const { return unsent_profiles_; }  // (the Hub's ids) whose library is not sent yet, as the last look or send found it
   // The Hub's ids of the browser's nodes, as the last round left them.
   const NodeIds& node_ids() const { return node_ids_; }
+  // The same, or null while they are not known: before the first round of a run has looked at them, or when they are lost.
+  const NodeIds* known_node_ids() const { return ids_checked_ && !node_ids_.lost() ? &node_ids_ : nullptr; }
 
   View view() const { return view_; }
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback) { return callbacks_.Add(std::move(callback)); }

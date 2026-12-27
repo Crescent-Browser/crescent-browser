@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/phone_sync.h"
+#include "crescent/archive_elsewhere.h"
 #include "crescent/look_sync_browser.h"
 #include "crescent/prefs_on_disk.h"
 #include "crescent/removal_ledger.h"
@@ -1959,6 +1960,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   // and icons this computer has that the vault lacks are written (crescent/site_icon_sync.h).
   crescent::SiteIconSyncRoundApplied();
   crescent::LookSyncRoundApplied();
+  crescent::ArchiveElsewhereRoundApplied();
   // A Space another computer deleted that is still here (refused: a page the Archive cannot hold, no Archive, no other Profile to take the window; or the window is moving): a Profile's last one is tried once in
   // five minutes (space_delete_policy.h), and nothing else asks for another round, so one is scheduled for when the wait is over. Closing the page that held it back lets the deletion finish on that round.
   if (!last_space_retry_scheduled_) {

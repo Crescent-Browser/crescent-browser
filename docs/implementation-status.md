@@ -1,5 +1,15 @@
 # Implementation status — 2026-11-13
 
+## A tab archived where it is open, from another computer (2026-12-26, branch `desktop/archive-elsewhere`)
+
+The "×" on a row under "On your other computers" (`docs/plans/all-profiles-sync.md` step 8, section 11; SPEC 6.14). Off in release builds until the tests on two real computers have passed: `CrescentArchiveElsewhere`, `archive_elsewhere.cc`.
+
+- **A request, not a command.** A record of the `settings` collection asks; the computer that has the tab archives it, or says why not. No new op, collection or reader version: older computers and the phones pass the records on.
+- **The rules** (`native/core/sync/archive_request.*`): only the named computer, only for an active member, only read right after a pull, only once per request (the key is on the disk before the tab is touched), at most 7 days old, exactly one tab with that id at that address, in Today, not in a split view, with nothing to lose, not used since the request was made nor in the last 5 minutes (30 for a page in front; `tab_use.*`).
+- **The row** (`other_computers.cc`): under the pointer or the keyboard the device's icon moves left and "×" takes the end; the question; "Will be archived when … is online" with Undo; why a page was kept; "Archive on …" in the row's menu. After "done" the page is listed in the Archive here too, and the other computer says "Archived from …".
+- **Tests.** `vectors/archive-requests.json` (Node and C++), `archive_request_test.cc` (each rule with and without), `desktop_replica_test.cc` (the guard, both roles), `other_computers_smoke` (the words). Live: `tools/chromium-archive-elsewhere-qa.mjs` (dev Hub; each rule with and without; `--ui` for the asking side in a window) and `tools/chromium-archive-elsewhere-hub-qa.mjs` (one of the two is the Hub).
+- **Not checked.** Two real computers (plan, section 5 C), a library on Crescent Cloud, a phone in the same library, a real call, camera or sound in the page, Windows and Linux. Without its rule a pin is still kept, by what closes the tab, and so are two tabs with one id, as no one tab can be named: for these two the live test shows a second guard, and `archive_request_test.cc` the rule.
+
 ## After a crash the open tabs come back by themselves, in every Profile (2026-12-25, branch `desktop/today-tabs-after-crash`)
 
 After a kill, a crash or a power cut, every Profile started with its pins and one empty page. Its open tabs were still in its session file, behind Chromium's "Restore pages?" bubble, one per Profile's window. A person who goes between the Spaces of several Profiles got a window and a bubble for each, exactly on top of each other, and the first switch to another Space hid the ones behind; and until a Profile's bubble was answered its session was not written, so what was opened next was lost as well.
@@ -14,6 +24,7 @@ After a kill, a crash or a power cut, every Profile started with its pins and on
 - **Windows.** Hiding the other Profiles' windows after a crash now applies only to Profiles the start itself opened (`WasOpenedAtStart`): the window of one opened later is one the person has just asked for.
 - **The Archive** does not list a session that comes back by itself (`ChromeTabRestoreServiceClient::HasLastSession`).
 - **Tests:** `crash_recovery_smoke` (when it asks), `sidebar_policy_smoke` (which windows are hidden), and live `tools/chromium-today-after-crash-qa.mjs` (four Profiles, five Spaces, kills at random moments, and a quit as the measure) and `tools/chromium-crash-starts-qa.mjs` (the other ways a start can go).
+
 
 ## A selected pin in a folder reads as any other row; a damaged folder entry stops nothing (2026-12-26, branch `desktop/small-fixes`)
 

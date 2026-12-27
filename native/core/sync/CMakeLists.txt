@@ -122,6 +122,11 @@ if(OpenSSL_FOUND AND NOT WIN32)
   target_link_libraries(crescent_sync_look_test PRIVATE crescent_sync_test_crypto)
   target_compile_options(crescent_sync_look_test PRIVATE ${CRESCENT_STRICT})
   add_test(NAME crescent_sync_look COMMAND crescent_sync_look_test)
+  # Archive requests (SPEC 6.14, archive_request.h): records, the holder's rules, both sides' plans.
+  add_executable(crescent_sync_archive_request_test test/archive_request_test.cc)
+  target_link_libraries(crescent_sync_archive_request_test PRIVATE crescent_sync_test_crypto)
+  target_compile_options(crescent_sync_archive_request_test PRIVATE ${CRESCENT_STRICT})
+  add_test(NAME crescent_sync_archive_request COMMAND crescent_sync_archive_request_test)
 
   # The reporter of the hosted vault's sweep (SPEC 8.8, sweep_report.h): hosted replicas and a phone against a played Crescent Cloud, every duty and random runs.
   add_executable(crescent_sync_sweep_test test/sweep_report_test.cc)

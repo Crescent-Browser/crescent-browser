@@ -19,4 +19,7 @@ bool ShowZoomNotice(BrowserWindowInterface* browser, content::WebContents* conte
 // updated in place.
 void ShowCaptureNotice(BrowserWindowInterface* browser, const std::u16string& text);
 
+// What became of a tab the person archived on another computer (crescent/archive_elsewhere.cc).
+void ShowArchiveNotice(BrowserWindowInterface* browser, const std::u16string& text);
+
 }  // namespace crescent

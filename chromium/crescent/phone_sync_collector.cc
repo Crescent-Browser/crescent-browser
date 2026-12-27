@@ -560,12 +560,16 @@ crescent::other_computers::FileStamp StampOf(const base::File& file, const base:
   return stamp;
 }
 
+}  // namespace
+
 // Whether the Profile's saved windows are still to come by themselves (crash_recovery.h: a start after a crash before it has read them, one that waits because the last few stopped soon, or one whose window was
 // closed first). A window it has meanwhile does not show its open tabs: until they are back it is read as a Profile with no window, which says nothing of them (else every other device would see them closed).
 bool SavedTabsStillToCome(Profile* profile) {
   const ExitTypeService* service = ExitTypeService::GetInstanceForProfile(profile);
   return service && service->waiting_for_user_to_ack_crash() && (service->CrescentReopensAfterCrash() || service->CrescentReopensOnceLasted());
 }
+
+namespace {
 
 // A Profile that is loaded but is not read for want of a usable window (none open, or its session still being restored): as its own prefs tell, nothing of its pages.
 std::optional<CollectedProfile> ReadLoadedWithoutWindow(Profile* profile, const std::string& name) {
