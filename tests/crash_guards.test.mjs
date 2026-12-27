@@ -56,3 +56,14 @@ test("the shield's bubble leaves no delegate behind when it closes by itself", (
   // Closed by the page bar itself, it goes at once: the observer must be off before, or the widget would be taken from under CloseNow().
   assert.match(body('CloseBlockingBubble'), /^\s*if \(blocking_\) blocking_->RemoveObserver\(this\);/);
 });
+
+test('Archive Tab with several pins selected needs no key', () => {
+  const patch = read('chromium/patches/0004-pinned-stash-lifecycle.patch');
+  const path = 'chrome/browser/ui/browser_commands.cc';
+  const start = patch.indexOf(`diff --git a/${path} b/${path}`);
+  assert.ok(start >= 0, `${path} is not in the patch`);
+  const section = patch.slice(start, patch.indexOf('\ndiff --git ', start + 10));
+  assert.match(section, /^-    CHECK\(\n-        browser_view->GetAcceleratorForCommandId\(IDC_CLOSE_TAB, &accelerator\)\);$/m, "Chromium's CHECK is taken out");
+  assert.match(section, /^\+    if \(browser_view->GetAcceleratorForCommandId\(IDC_CLOSE_TAB, &accelerator\)\) \{$/m);
+  assert.match(section, /^\+    \} else \{\n\+      params\.body_string_override =\n/m, 'the notice names no key');
+});
