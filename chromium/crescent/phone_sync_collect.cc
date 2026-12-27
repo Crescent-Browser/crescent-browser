@@ -18,6 +18,7 @@
 #include "base/uuid.h"
 #include "build/build_config.h"
 #include "base/values.h"
+#include "crescent/moving_in.h"
 #include "crescent/onboarding.h"
 #include "crescent/workspace_registry.h"
 #include "crescent/sidebar_outline.h"
@@ -333,6 +334,7 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
     out->emptied_on_purpose = crescent->FindBool("spaces_removed").value_or(false);
     if (const base::DictValue* marks = crescent->FindDict("sync_marks")) out->stamp = StampFromPref(*marks);
     if (const std::string* trashed = crescent->FindString("trashed_space")) out->removed_space = *trashed;
+    if (const base::ListValue* moving_in = crescent->FindList("moving_in")) out->arriving = NotArrived(ReadMovingIn(*moving_in));
     if (const base::ListValue* removed = crescent->FindList("removed_pins")) {
       for (const base::Value& entry : *removed)
         if (entry.is_string()) out->removed_pins.insert(entry.GetString());
@@ -351,6 +353,7 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
         marker.type = text("type");
         marker.vault = text("vault");
         marker.hub = text("hub");
+        crescent::removals::SetMovedTo(&marker, text("to"), text("to_profile"));
         if (crescent::removals::MarkerIsWhole(marker)) out->markers.push_back(std::move(marker));
       }
     }
@@ -439,7 +442,13 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
   } else {
     snapshot->covered.insert(read.id);
   }
-  const CollectedProfile& profile = covered ? read : trimmed;
+  if (covered && !read.arriving.empty()) {
+    trimmed = read;
+    std::erase_if(trimmed.pins, [&](const CollectedPin& pin) { return read.arriving.contains(pin.identity); });
+    std::erase_if(trimmed.tabs, [&](const CollectedTab& tab) { return read.arriving.contains(tab.identity); });
+    std::erase_if(trimmed.folders, [&](const CollectedFolder& folder) { return read.arriving.contains(folder.id); });
+  }
+  const CollectedProfile& profile = covered && read.arriving.empty() ? read : trimmed;
   snapshot->nodes.push_back(Group(profile.id, "profile", "root", ProfileNodeName(profile.name), profile.emoji));
   if (profile.unfinished_first) {
     snapshot->unfinished_first.insert(profile.id);
@@ -472,6 +481,11 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     crescent::removals::DropPresent(&markers, present, covered, covered, true, &noted->withdrawn);
     const crescent::removals::Use use = crescent::removals::UseMarkers(markers, noted->vault, noted->file, [&](const std::string&, const std::string& thing) { return node_id(thing); });
     for (const auto& [hub, marker] : use.removals) snapshot->removals[hub] = {.marker = marker, .profile = profile.id};  // (the Profile whose preferences hold the marker: the mark names it)
+    for (const auto& [hub, there] : use.moved) {
+      crescent::sync::PublishSnapshot::Removal& removal = snapshot->removals[hub];
+      removal.to = ids ? ids->HubId(there.second, there.first) : there.second + "_" + there.first;
+      removal.to_profile = there.second;
+    }
     noted->use.finished.insert(use.finished.begin(), use.finished.end());
     noted->use.other_vault.insert(use.other_vault.begin(), use.other_vault.end());
     noted->use.contradicted.insert(use.contradicted.begin(), use.contradicted.end());
@@ -717,7 +731,7 @@ uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_
   if (snapshot.removals_noted) {
     text += "M\n";
     for (const auto& [id, removal] : snapshot.removals) {
-      text += "M" + id + "\t" + removal.marker + "\t" + removal.profile + "\n";
+      text += "M" + id + "\t" + removal.marker + "\t" + removal.profile + (removal.to_profile.empty() || snapshot.library.contains(removal.to_profile) ? "\n" : "\tgone\n");
     }
   }
   for (const crescent::sync::PublishNode& n : snapshot.nodes) {

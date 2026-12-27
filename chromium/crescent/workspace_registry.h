@@ -30,9 +30,11 @@ inline constexpr char kSyncMarksPref[] = "crescent.sync_marks";
 // The identities of the pins removed from the Profile on this computer (a list, newest last, the last 4096): what tells sync a removal from a pin the last session lost
 // (native/core/sync/publisher.h: PublishSnapshot::removed_pins).
 inline constexpr char kRemovedPinsPref[] = "crescent.removed_pins";
-// The deletions the person made here that sync has not finished with (crescent/removal_markers.h): a list of {"id","thing","type"[,"vault","hub"]}. A pin, folder or Space is trashed on the other
+// The deletions the person made here that sync has not finished with (crescent/removal_markers.h): a list of {"id","thing","type"[,"vault","hub"][,"to","to_profile"]}. A pin, folder or Space is trashed on the other
 // computers only when one names it.
 inline constexpr char kRemovalMarkersPref[] = "crescent.removal_markers";
+// What is being moved into the Profile from another one, noted until the disk says how it ended (crescent/moving_in.h).
+inline constexpr char kMovingInPref[] = "crescent.moving_in";
 inline constexpr size_t kMaxSpaces = 1024;
 inline std::optional<std::u16string> NormalizeSpaceName(std::u16string_view value) {
   std::u16string name;

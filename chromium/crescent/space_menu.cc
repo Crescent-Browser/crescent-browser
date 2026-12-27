@@ -43,6 +43,8 @@
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -84,7 +86,13 @@
 #include "crescent/residency.h"
 #include "crescent/profile_delete_policy.h"
 #include "base/command_line.h"
+#include "base/threading/platform_thread.h"
+#include "chrome/common/chrome_constants.h"
 #include "crescent/kept_pins.h"
+#include "crescent/live_folders.h"
+#include "crescent/moving_in.h"
+#include "crescent/prefs_on_disk.h"
+#include "crescent/sidebar_outline.h"
 #include "crescent/mac_sync.h"
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_collector.h"
@@ -3910,8 +3918,15 @@ size_t SnapshotsInRow(Profile* profile, bool is_folder, const std::string& folde
 }
 
 namespace {
-// A pin or folder on its way to another Profile: made there, its session written, and only then removed here (as a Space's move does it: MoveSpaceToProfile). It holds the moves'
-// keys of both Spaces and phone sync's hold until it is over, and is taken back if it is not over in time.
+// A pin or folder on its way to another Profile. At every moment the disk alone says what is true of it (moving_in.h): not begun, both Profiles have it, or done. In this order, each step once the one before is read back
+// from the disk:
+//   1. The other Profile notes the move, as not arrived (StartRowMove).
+//   2. The pages and folders are made there, and its session is written (MakeRowCopies).
+//   3. They get their place, and the note says that they have arrived: one write of its preferences, with the list of pins it keeps, its folders and the note (CountRowCopies). From here on they are that Profile's.
+//   4. They leave this Profile: its windows, its lists with a deletion marker each that says where the thing went (what is sent to other computers waits by it: removal_markers.h), and its session (LetGoOfRow,
+//      WriteOldProfile). A folder goes last, when it is empty (EndRowMove).
+// Until step 4 anything that is not as it should be takes the move back (TakeBackRowMove): what somebody changes meanwhile, here or there, always wins. A kill leaves the pages here, there or in both, never in neither.
+// It holds the moves' keys of both Spaces and phone sync's hold until it is over, and is taken back if it is not over in time.
 struct RowMoveToProfile {
   // Every end of the move (done, taken back, or not answered in time) comes here once: the Spaces' keys and phone sync's hold are let go and `done` is told. A reply that comes later does nothing.
   void Finish(bool ok) {
@@ -3925,6 +3940,8 @@ struct RowMoveToProfile {
       if (auto* sync = phone_sync::PhoneSync::Get()) sync->EndSpaceMove(hold);
       hold = 0;
     }
+    moved_away.reset();
+    keep_alive.clear();
     // Told a moment later: whoever asked then changes windows, which must not happen inside this object's end. (At shutdown there is no task runner to tell.)
     if (done && base::SingleThreadTaskRunner::HasCurrentDefault())
     {
@@ -3933,7 +3950,18 @@ struct RowMoveToProfile {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), ok, std::move(made)));
     }
   }
-  ~RowMoveToProfile() { Finish(false); }  // only a fallback
+  ~RowMoveToProfile() { Finish(moved); }  // only a fallback
+  MovingIn note;                                       // what the other Profile's preferences say of it
+  std::vector<std::unique_ptr<ScopedProfileKeepAlive>> keep_alive;  // both Profiles stay until the end: one whose last window is closed meanwhile could not be put right
+  std::unique_ptr<ScopedMovedAway> moved_away;         // from step 4 on: a marker made for one of these says where it went
+  base::ListValue new_folders;                         // the records of the folders that are made there
+  std::map<std::string, OutlinePlacement> places_before, places_given;  // of the other Profile's folders, before step 3 and after it
+  std::string folder_name;
+  bool begun = false;   // step 2 has begun: there is something there to take away
+  int writes_left = 0;  // of step 3
+  bool writes_held = true;
+  bool slowed = false;  // (tests: RowMoveQa)
+  bool over = false;    // the end has begun: what still answers does nothing
   base::WeakPtr<BrowserWindowInterface> from, to;
   base::WeakPtr<BrowserWindowInterface> notes;  // the window the person is looking at (the Library's): where a take-back says why
   base::FilePath source, target;
@@ -3953,12 +3981,11 @@ struct RowMoveToProfile {
   std::vector<std::string> old_identities;  // the identity each of `specs` had here: the pages are made in the other Profile under identities of their own, never the old ones
   std::vector<base::WeakPtr<tabs::TabInterface>> tabs;  // a move of tabs: the tabs
   RowContent copied;                                   // what was copied, looked at again before anything leaves here (ReadRowNow)
-  std::vector<base::WeakPtr<tabs::TabInterface>> holders;  // the tabs that held the row when it was copied: one still open but no longer counted stops the move
+  std::vector<std::pair<base::WeakPtr<tabs::TabInterface>, GURL>> holders;  // the tabs that held the row when it was copied, and the page each showed: one still open but no longer counted, or showing another, stops the move
   std::vector<std::tuple<std::string, std::string, std::string>> made_folders;  // the folders this move made in the target: id, parent, Space
   bool moved = false;
   bool ended = false;
   uint64_t hold = 0;
-  bool finished = false;
   base::OneShotTimer watchdog;
 };
 
@@ -4060,57 +4087,336 @@ void NoteRowNotMoved(const RowMoveToProfile& move, const std::u16string& note) {
   }
 }
 
-// What was made in the other Profile is closed again and forgotten, and the new folders go: this Profile keeps all it had.
-void TakeBackRowCopies(const RowMoveToProfile& move) {
-  Profile* target = LoadedProfile(move.target);
-  if (!target) return;
-  std::set<std::string> identities;
-  for (const SpaceTabSpec& spec : move.specs) identities.insert(spec.identity);
-  // Nothing holds a send while a row or folder is moved to another Profile (only a Space move does), so a send may have told the Hub of the copies: taking them back deletes what was sent under the other
-  // Profile's ids, and that gets markers (one for what was never sent ends as never told to the Hub, and does no harm). The old Profile's own are not touched, and a folder left on purpose is not removed: no marker.
-  // The copies are looked for pinned and not (one may have been pinned or unpinned while the session was written), and a kept record is forgotten whichever it was.
-  auto copies = PinCopies(target, identities);
-  for (auto& today : TodayCopies(target, identities)) copies.push_back(std::move(today));
-  CloseTabs(copies, removals::Why::kMoveTakenBack);  // (the copies have identities of their own and were never sent: phone sync is held during the move)
-  for (const std::string& identity : identities) {
+// The pages are in the other Profile and have left this one, and its files could not be written: said as it is.
+void NoteOldProfileNotSaved(const RowMoveToProfile& move) {
+  for (const base::WeakPtr<BrowserWindowInterface>* window : {&move.notes, &move.from, &move.to}) {
+    if (*window && (*window)->GetWindow()) {
+      ShowProfileNote((*window)->GetWindow()->GetNativeWindow(), u"Moved, but not all of it was saved", u"The old Profile could not be saved on this computer. After a restart its pages may be there once more.");
+      return;
+    }
+  }
+}
+
+std::map<std::string, std::set<std::string>>& CalledOffPages() {
+  static base::NoDestructor<std::map<std::string, std::set<std::string>>> pages;  // by the Profile's path
+  return *pages;
+}
+
+// What was made in the other Profile is taken away again: its pages are closed and forgotten, the new folders go, and the folders that were given another place beside them get theirs back. This Profile keeps all it had.
+// A page somebody has used there meanwhile (it shows another page, was renamed, moved or put to sleep) stays there, and so does a folder with something else in it. Gives what went.
+struct TakenAway {
+  std::set<std::string> pages, folders;
+};
+bool FolderIsEmpty(Profile* profile, const std::string& id) {
+  const auto contents = CollectFolder(profile, id);
+  return contents && contents->tabs.empty() && contents->pending_pins.empty() && CollectTablessPins(profile, "", contents->folders, {}).specs.empty();
+}
+TakenAway TakeAwayCopies(Profile* target, const std::set<std::string>& pages, const std::vector<std::string>& folders) {
+  TakenAway out;
+  out.pages = pages;
+  // The copies are looked for pinned and not (one may have been pinned or unpinned meanwhile), and a kept record is forgotten whichever it was.
+  auto copies = PinCopies(target, pages);
+  for (auto& today : TodayCopies(target, pages)) copies.push_back(std::move(today));
+  CloseTabs(copies, removals::Why::kMoveTakenBack);  // (no marker: the copies have identities of their own and were never told to anybody, moving_in.h: NotArrived)
+  for (const std::string& identity : pages) {
     ForgetRetainedPin(target, identity, removals::Why::kMoveTakenBack);
     ForgetQueuedPinReports(target, identity);  // (an edit queued just before would make the pin the Profile's again)
   }
-  if (!move.new_root.empty()) {
-    // Only the folders this move made go; one that holds something else now (a folder the person moved into it meanwhile) stays, and so do the folders above it.
-    auto* prefs = target->GetPrefs();
-    std::set<std::string> made;
-    for (const auto& folder : move.made_folders) made.insert(std::get<0>(folder));
-    for (const auto& folder : move.made_folders) {
-      auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
-      const auto removed = DeleteSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), std::get<0>(folder));
-      if (removed && std::ranges::all_of(*removed, [&](const std::string& id) { return made.contains(id); })) SetSidebarFolders(prefs, std::move(folders), removals::Why::kMoveTakenBack);  // (only what this move made, never sent: no marker)
-    }
+  auto* prefs = target->GetPrefs();
+  const std::set<std::string> ours(folders.begin(), folders.end());
+  for (auto id = folders.rbegin(); id != folders.rend(); ++id) {  // (the innermost first)
+    if (!FolderIsEmpty(target, *id)) continue;
+    auto left = prefs->GetDict(kSidebarFoldersPref).Clone();
+    const auto removed = DeleteSidebarFolder(left, prefs->GetDict(kWorkspaceRegistryPref), *id);
+    if (!removed || !std::ranges::all_of(*removed, [&](const std::string& one) { return ours.contains(one); })) continue;  // (it holds a folder the person put in it)
+    SetSidebarFolders(prefs, std::move(left), removals::Why::kMoveTakenBack);
+    out.folders.insert(*id);
   }
-  RefreshAll();
+  std::set<std::string>& called_off = CalledOffPages()[target->GetPath().AsUTF8Unsafe()];
+  called_off.insert(pages.begin(), pages.end());
+  return out;
 }
 
-// The other Profile's session holds the pages (or it does not): the row leaves this Profile only now.
-void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool written) {
-  if (move->finished) return;
-  move->finished = true;
+// The place of every folder of a Profile among its pins: putting a row beside them changes some, and a move that is taken back gives those back.
+std::map<std::string, OutlinePlacement> FolderPlaces(Profile* profile) {
+  std::map<std::string, OutlinePlacement> out;
+  const base::DictValue& stored = profile->GetPrefs()->GetDict(kSidebarFoldersPref);
+  if (const base::ListValue* records = stored.FindList("folders"))
+    for (const base::Value& record : *records)
+      if (record.is_dict() && record.GetDict().FindString("id")) out.emplace(*record.GetDict().FindString("id"), ReadOutlinePlacement(record.GetDict()));
+  return out;
+}
+void GiveBackFolderPlaces(Profile* profile, const std::map<std::string, OutlinePlacement>& before, const std::map<std::string, OutlinePlacement>& given) {
+  base::DictValue folders = profile->GetPrefs()->GetDict(kSidebarFoldersPref).Clone();
+  bool changed = false;
+  if (base::ListValue* records = folders.FindList("folders")) {
+    for (base::Value& record : *records) {
+      const std::string* id = record.is_dict() ? record.GetDict().FindString("id") : nullptr;
+      const auto was = id ? before.find(*id) : before.end();
+      const auto put = id ? given.find(*id) : given.end();
+      // (Only one that still has the place the move gave it: the person may have moved the folder since.)
+      if (was == before.end() || put == given.end() || was->second == put->second || !(ReadOutlinePlacement(record.GetDict()) == put->second)) continue;
+      WriteOutlinePlacement(record.GetDict(), was->second);
+      changed = true;
+    }
+  }
+  if (changed) profile->GetPrefs()->SetDict(kSidebarFoldersPref, std::move(folders));
+}
+
+// Whether somebody has used a page that a move made in the other Profile, before the move was over: it is not as it was made.
+bool CopyWasUsed(BrowserWindowInterface* window, tabs::TabInterface* tab, const SpaceTabSpec& spec, const std::string& space) {
+  content::WebContents* contents = tab->GetContents();
+  if (tab->IsPinned() != spec.pinned || SpaceForTab(window, tab) != space || PinName(contents) != spec.name || PinEmoji(contents) != spec.emoji) return true;
+  if (spec.pinned && (TabFolder(contents) != spec.folder || SnoozeUntil(contents) != spec.snooze_until_ms || SavedURL(contents) != GURL(spec.url))) return true;
+  return contents->GetVisibleURL().is_valid() && contents->GetVisibleURL() != GURL(spec.url);
+}
+
+base::FilePath PreferencesFile(const base::FilePath& profile) { return profile.Append(chrome::kPreferencesFilename); }
+
+// The notes of the moves into a Profile (moving_in.h). The moves of this run: a note of any other is of a run that ended in the middle.
+std::set<std::string>& MovesOfThisRun() {
+  static base::NoDestructor<std::set<std::string>> moves;
+  return *moves;
+}
+// Puts the note in the list, or takes it off it (nothing in it any more). No commit.
+void NoteMovingIn(Profile* target, const MovingIn& note) {
+  auto* prefs = target->GetPrefs();
+  std::vector<MovingIn> notes = ReadMovingIn(prefs->GetList(kMovingInPref));
+  std::erase_if(notes, [&](const MovingIn& one) { return one.id == note.id; });
+  if (!note.pages.empty() || !note.folders.empty()) notes.push_back(note);
+  MovesOfThisRun().insert(note.id);
+  prefs->SetList(kMovingInPref, WriteMovingIn(notes));
+}
+// What a file says of a note, on disk: nothing, that the move has not arrived, or that it has.
+enum class NoteOnDisk { kNone, kNotArrived, kArrived };
+NoteOnDisk NoteInFile(const base::DictValue& preferences, const std::string& id) {
+  if (const base::ListValue* list = preferences.FindListByDottedPath(kMovingInPref))
+    for (const MovingIn& note : ReadMovingIn(*list))
+      if (note.id == id) return note.arrived ? NoteOnDisk::kArrived : NoteOnDisk::kNotArrived;
+  return NoteOnDisk::kNone;
+}
+std::set<std::string> KeptInFile(const base::DictValue& preferences) {
+  std::set<std::string> out;
+  if (const base::ListValue* kept = preferences.FindListByDottedPath(kKeptPinsPref))
+    for (const RetainedPin& pin : DecodeKeptPins(*kept)) out.insert(pin.identity);
+  return out;
+}
+std::set<std::string> FoldersInFile(const base::DictValue& preferences) {
+  std::set<std::string> out;
+  const base::DictValue* stored = preferences.FindDictByDottedPath(kSidebarFoldersPref);
+  if (const base::ListValue* records = stored ? stored->FindList("folders") : nullptr)
+    for (const base::Value& record : *records)
+      if (record.is_dict() && record.GetDict().FindString("id")) out.insert(*record.GetDict().FindString("id"));
+  return out;
+}
+
+// A note that was taken back has done its work once no session of the Profile has its pages: when one was written with a window open. Until then it stays, for the next start.
+void DropNoteOnceSaved(base::WeakPtr<Profile> target, const std::string& id) {
+  if (!target || !HasNormalWindow(target.get()) || WaitsForCrashAnswer(target.get())) return;
+  FlushSession(target.get(), base::BindOnce([](base::WeakPtr<Profile> target, std::string id, bool written) {
+    if (target && written && HasNormalWindow(target.get())) NoteMovingIn(target.get(), MovingIn{id, {}, false, {}, {}});
+  }, target, id));
+}
+
+// For the kill tests, in a throwaway browser: `--crescent-row-move-qa=<step>:<file>` stands still at that step with the file written, until the file is gone, the browser is killed or a minute is over; `time:<file>` goes
+// on and adds a line for each step, with the time in microseconds; `slow:<milliseconds>` goes on for that long before the pages leave the old Profile, for the tests of what may happen meanwhile. The steps, each once
+// the disk has it: "noted" (the other Profile knows of the move), "made" (its session has the pages), "counted" (they have their place and count), "closed" (the old Profile's preferences let go of them), "saved" (and its
+// session), "back" (a move was taken back) and "start" (a note of an earlier run was found, nothing is done about it yet).
+std::string RowMoveQa() {
+#if !defined(OFFICIAL_BUILD)
+  const auto* command_line = base::CommandLine::ForCurrentProcess();
+  if (command_line->HasSwitch("use-mock-keychain")) return command_line->GetSwitchValueASCII("crescent-row-move-qa");
+#endif
+  return std::string();
+}
+void HoldRowMoveForQa(std::string_view step) {
+  const std::string value = RowMoveQa();
+  if (value.empty()) return;
+  if (value.starts_with("time:")) {
+    if (FILE* out = fopen(value.substr(5).c_str(), "a")) {
+      fprintf(out, "%s %lld\n", std::string(step).c_str(), static_cast<long long>((base::TimeTicks::Now() - base::TimeTicks()).InMicroseconds()));
+      fclose(out);
+    }
+    return;
+  }
+  if (!value.starts_with(std::string(step) + ":")) return;
+  const std::string file = value.substr(step.size() + 1);
+  if (FILE* out = fopen(file.c_str(), "w")) fclose(out);
+  for (int i = 0; i < 1200; ++i) {
+    base::PlatformThread::Sleep(base::Milliseconds(50));
+    FILE* still = fopen(file.c_str(), "r");
+    if (!still) return;
+    fclose(still);
+  }
+}
+
+constexpr int kMoveWrites = 3;  // a write that fails is made again this many times in all, a moment apart
+constexpr base::TimeDelta kMoveWriteAgain = base::Milliseconds(500);
+
+// Nothing was moved: what was made there goes again, and the other Profile's files say so before anybody is told (moving_in.h). Then the person is, with `note`.
+void CommitTakeBack(std::shared_ptr<RowMoveToProfile> move, std::u16string note, int tries);
+void TakeBackRowMove(std::shared_ptr<RowMoveToProfile> move, std::u16string note) {
+  if (move->over) return;
+  move->over = true;
+  move->watchdog.Stop();
+  Profile* target = LoadedProfile(move->target);
+  if (!target) {  // (the browser is ending: the disk says that the move did not arrive, or that both have everything)
+    move->Finish(false);
+    return;
+  }
+  if (move->begun) {
+    std::map<std::string, const SpaceTabSpec*> specs;
+    for (const SpaceTabSpec& spec : move->specs) specs.emplace(spec.identity, &spec);
+    bool used = false;
+    for (auto* browser : ProfileWindows(target))
+      for (auto* tab : *browser->GetTabStripModel())
+        if (const auto spec = specs.find(TabArchiveIdentity(tab->GetContents())); spec != specs.end() && CopyWasUsed(browser, tab, *spec->second, move->to_space)) used = move->note.pages.erase(spec->first) > 0 || used;
+    std::set<std::string> pages;
+    for (const auto& [here, there] : move->note.pages) pages.insert(here);
+    std::vector<std::string> folders;
+    for (const auto& folder : move->made_folders) folders.push_back(std::get<0>(folder));
+    const TakenAway went = TakeAwayCopies(target, pages, folders);
+    std::erase_if(move->note.folders, [&](const auto& folder) { return !went.folders.contains(folder.first); });
+    GiveBackFolderPlaces(target, move->places_before, move->places_given);
+    if (used) note += u" A page you used in the other Profile meanwhile stays there.";
+    RefreshAll();
+  } else {
+    move->note.pages.clear();  // (nothing was made: there is nothing to know of it)
+    move->note.folders.clear();
+  }
+  move->note.arrived = false;
+  NoteMovingIn(target, move->note);
+  FlushPinSync();
+  CommitTakeBack(move, std::move(note), kMoveWrites);
+}
+void CommitTakeBack(std::shared_ptr<RowMoveToProfile> move, std::u16string note, int tries) {
+  Profile* target = LoadedProfile(move->target);
+  if (!target) {
+    move->Finish(false);
+    return;
+  }
+  CommitAndLook(target->GetPrefs(), PreferencesFile(move->target), {kMovingInPref, kKeptPinsPref, kSidebarFoldersPref},
+                base::BindOnce([](std::string id, const base::DictValue& preferences) { return NoteInFile(preferences, id) != NoteOnDisk::kArrived; }, move->note.id),
+                base::BindOnce(
+                    [](std::shared_ptr<RowMoveToProfile> move, std::u16string note, int tries, bool held) {
+                      if (!held && tries > 1) {
+                        base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&CommitTakeBack, move, std::move(note), tries - 1), kMoveWriteAgain);
+                        return;
+                      }
+                      if (!held) LOG(WARNING) << "a row move was taken back, and the receiving Profile's preferences could not be written";
+                      HoldRowMoveForQa("back");
+                      if (Profile* target = LoadedProfile(move->target)) DropNoteOnceSaved(target->GetWeakPtr(), move->note.id);
+                      NoteRowNotMoved(*move, note);
+                      move->Finish(false);
+                    },
+                    move, std::move(note), tries),
+                base::Seconds(5));
+}
+
+// The place of the row among the other Profile's: the pin beside its new neighbours, the tab among its Today's, or the folder in its list.
+void PlaceRowCopies(RowMoveToProfile* move) {
+  BrowserWindowInterface* to = move->to.get();
+  if (!move->is_folder && move->specs.size() == 1) {
+    tabs::TabInterface* made = nullptr;
+    for (auto* page : *to->GetTabStripModel())
+      if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs.front().identity) made = page;
+    if (made && move->to_today) PlaceTodayTab(to, made, move->today_before.get(), move->today_after.get());
+    else if (made) PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
+  } else if (move->is_folder) {
+    PlaceSpaceRow(to, move->to_space, nullptr, move->new_root, move->list, move->list, move->before, move->first);
+  }  // (several tabs arrive in their order at the end of their list)
+}
+
+// The last step: the old Profile's files say that the pages are gone. A folder that was moved goes now, if nothing has been put in it since, and then the other Profile's note. (Before the session has let its pages go, a
+// kill would bring them back with no folder to be in.)
+void EndRowMove(std::shared_ptr<RowMoveToProfile> move, bool written) {
+  if (move->over) return;
+  move->over = true;
   move->watchdog.Stop();
   Profile* source = LoadedProfile(move->source);
   Profile* target = LoadedProfile(move->target);
-  BrowserWindowInterface* to = move->to.get();
-  const auto stop = [&](const std::u16string& note) {
-    TakeBackRowCopies(*move);
-    NoteRowNotMoved(*move, note);
-  };
-  if (!source || !target || !to) {
-    TakeBackRowCopies(*move);
-    NoteRowNotMoved(*move, u"A window or Profile went away while the pages were being made, so nothing was moved.");
-    return;
+  if (written && source && move->is_folder) {
+    auto* prefs = source->GetPrefs();
+    auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+    const base::DictValue* record = FindSidebarFolder(folders, move->folder);
+    const bool as_it_was = record && *record->FindString("name") == move->folder_name && FolderIsEmpty(source, move->folder);
+    const auto removed = as_it_was ? DeleteSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), move->folder) : std::nullopt;
+    if (removed && std::ranges::all_of(*removed, [&](const std::string& id) { return move->source_folders_gone.contains(id); })) SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);  // (committed at once)
+    RefreshAll();
+  }
+  move->moved_away.reset();
+  if (target) {
+    NoteMovingIn(target, MovingIn{move->note.id, {}, false, {}, {}});
+    target->GetPrefs()->CommitPendingWrite();
   }
   if (!written) {
-    // A session that does not save until "Restore pages?" is answered is told to the person; any other failure is only logged.
-    LOG(WARNING) << "a row move is taken back: the receiving Profile's session could not be written, so its pins are not safe yet";
-    stop(NoteForFailedSessionWrite(written, WaitsForCrashAnswer(target)).value_or(u"The other Profile could not save the pages, so nothing was moved."));
+    LOG(WARNING) << "a row move: the old Profile could not be saved";
+    NoteOldProfileNotSaved(*move);
+  }
+  move->Finish(true);
+}
+
+// The pages have left the old Profile's windows and lists: both files are written and looked at, the preferences and then the session. One that fails is made again, a few times.
+void WriteOldProfile(std::shared_ptr<RowMoveToProfile> move, int tries) {
+  Profile* source = LoadedProfile(move->source);
+  if (!source || move->over) {
+    EndRowMove(move, false);
+    return;
+  }
+  const auto again = [](std::shared_ptr<RowMoveToProfile> move, int tries) {
+    if (tries <= 1) EndRowMove(move, false);
+    else base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&WriteOldProfile, move, tries - 1), kMoveWriteAgain);
+  };
+  FlushPinSync();
+  std::set<std::string> gone(move->identities.begin(), move->identities.end());
+  gone.insert(move->old_identities.begin(), move->old_identities.end());
+  CommitAndLook(source->GetPrefs(), PreferencesFile(move->source), {kKeptPinsPref, kSidebarFoldersPref, kRemovalMarkersPref},
+                base::BindOnce(
+                    [](std::set<std::string> gone, const base::DictValue& preferences) {
+                      return std::ranges::none_of(KeptInFile(preferences), [&](const std::string& id) { return gone.contains(id); });
+                    },
+                    std::move(gone)),
+                base::BindOnce(
+                    [](std::shared_ptr<RowMoveToProfile> move, int tries, void (*again)(std::shared_ptr<RowMoveToProfile>, int), bool held) {
+                      if (move->over) return;
+                      Profile* source = LoadedProfile(move->source);
+                      if (!held || !source) {
+                        again(move, tries);
+                        return;
+                      }
+                      HoldRowMoveForQa("closed");
+                      FlushSession(source, base::BindOnce(
+                                               [](std::shared_ptr<RowMoveToProfile> move, int tries, void (*again)(std::shared_ptr<RowMoveToProfile>, int), bool written) {
+                                                 if (move->over) return;
+                                                 if (!written) {
+                                                   again(move, tries);
+                                                   return;
+                                                 }
+                                                 HoldRowMoveForQa("saved");
+                                                 EndRowMove(move, true);
+                                               },
+                                               move, tries, again));
+                    },
+                    move, tries, static_cast<void (*)(std::shared_ptr<RowMoveToProfile>, int)>(again)),
+                base::Seconds(5));
+}
+
+// Step 4: the other Profile's files hold the pages, in their place, and say that they count: the row leaves this Profile only now.
+void LetGoOfRow(std::shared_ptr<RowMoveToProfile> move) {
+  if (move->over) return;
+  // (`slow:<milliseconds>`: the browser goes on for that long before the pages leave)
+  int slow = 0;
+  if (const std::string value = RowMoveQa(); !move->slowed && value.starts_with("slow:") && base::StringToInt(value.substr(5), &slow)) {
+    move->slowed = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&LetGoOfRow, move), base::Milliseconds(slow));
+    return;
+  }
+  Profile* source = LoadedProfile(move->source);
+  Profile* target = LoadedProfile(move->target);
+  BrowserWindowInterface* to = move->to.get();
+  const auto stop = [&](const std::u16string& note) { TakeBackRowMove(move, note); };
+  if (!source || !target || !to) {
+    stop(u"A window or Profile went away while the pages were being made, so nothing was moved.");
     return;
   }
   if (IsProfileBeingDeleted(target->GetPath()) || !CanEditSpaces(source) || !CanEditSpaces(target)) {
@@ -4138,7 +4444,8 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
     std::set<tabs::TabInterface*> counted;
     for (const auto& weak : now.held)
       if (weak) counted.insert(weak.get());
-    const bool lost_one = std::ranges::any_of(move->holders, [&](const auto& weak) { return weak && !counted.contains(weak.get()); });
+    // So does one that shows another page by now: only the pin's own address was copied, and what somebody went on to would close with it.
+    const bool lost_one = std::ranges::any_of(move->holders, [&](const auto& held) { return held.first && (!counted.contains(held.first.get()) || held.first->GetContents()->GetVisibleURL() != held.second); });
     if (!now.ok || lost_one || RowChangedSinceCopy(move->copied, now.content)) {
       stop(u"What was being moved changed while it was moved, so nothing was moved.");
       return;
@@ -4164,16 +4471,6 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
       }
     }
   }
-  // The place of the row among the other Profile's: the pin beside its new neighbours, the tab among its Today's, or the folder in its list.
-  if (!move->is_folder && move->specs.size() == 1) {
-    tabs::TabInterface* made = nullptr;
-    for (auto* page : *to->GetTabStripModel())
-      if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs.front().identity) made = page;
-    if (made && move->to_today) PlaceTodayTab(to, made, move->today_before.get(), move->today_after.get());
-    else if (made) PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
-  } else if (move->is_folder) {
-    PlaceSpaceRow(to, move->to_space, nullptr, move->new_root, move->list, move->list, move->before, move->first);
-  }  // (several tabs arrive in their order at the end of their list)
   // A window that has one of the pins in front shows another tab of its Space (or a new one when they were its only tabs) before they go.
   for (auto* browser : ProfileWindows(source)) {
     std::vector<tabs::TabInterface*> leaving;
@@ -4184,12 +4481,27 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
     if (!leaving.empty()) KeepSpaceTabInFront(browser, leaving, /*also_in_space=*/true);
   }
   // Only now does it leave here, and without a record in the Archive: it did not close, it moved.
-  // (Made again in the other Profile under that Profile's own Hub ids: the old ones are deleted, and each gets a marker.)
+  // (Made again in the other Profile under that Profile's own Hub ids: the old ones are deleted, and each gets a marker, which names the new one.)
+  move->moved = true;
+  {
+    std::map<std::string, std::string> there;
+    if (!move->to_today)  // (a Today tab is told as this computer's open tab, or not at all: the pin it was is deleted, and waits for nothing)
+      for (size_t i = 0; i < move->specs.size(); ++i) there.emplace(move->old_identities[i], move->specs[i].identity);
+    for (const auto& [here, old] : move->note.folders) there.emplace(old, here);
+    move->moved_away = std::make_unique<ScopedMovedAway>(there, target->GetPrefs()->GetString(kProfileSyncIdPref));
+  }
   CloseTabs(move->closing, removals::Why::kPersonDeleted);
   auto* source_prefs = source->GetPrefs();
   if (move->is_folder) {
+    // (The folder itself goes last: EndRowMove. A live one follows its feed no more from now on: an answer that comes in between would fill it again.)
     auto folders = source_prefs->GetDict(kSidebarFoldersPref).Clone();
-    if (DeleteSidebarFolder(folders, source_prefs->GetDict(kWorkspaceRegistryPref), move->folder)) SetSidebarFolders(source_prefs, std::move(folders), removals::Why::kPersonDeleted);
+    bool live = false;
+    for (base::Value& record : *folders.FindList("folders")) {
+      if (!move->source_folders_gone.contains(*record.GetDict().FindString("id"))) continue;
+      live = record.GetDict().Remove(kLiveFeedKey) || live;
+      record.GetDict().Remove(kLiveItemsKey);
+    }
+    if (live) source_prefs->SetDict(kSidebarFoldersPref, std::move(folders));
     ForgetRetainedPins(source, "", move->source_folders_gone, removals::Why::kPersonDeleted);
     if (!move->forgotten.empty()) {
       auto library = source_prefs->GetDict(kImportedLibraryPref).Clone();
@@ -4201,15 +4513,151 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
   for (const std::string& identity : move->other_pins) ForgetRetainedPin(source, identity, removals::Why::kPersonDeleted);
   // A pin edit queued just before (a reminder woken, a rename) would be reported about 150 ms later from the facts it was queued with and make the pin the old Profile's again.
   for (const std::string& identity : move->identities) ForgetQueuedPinReports(source, identity);
-  move->moved = true;
+  move->watchdog.Start(FROM_HERE, base::Seconds(15), base::BindOnce(&EndRowMove, move, false));
+  WriteOldProfile(move, kMoveWrites);
   RefreshAll();
 }
 
-void AfterRowSessionWritten(std::shared_ptr<RowMoveToProfile> move, bool written) {
-  if (move->finished) return;
-  AfterRowSessionWrittenNow(move, written);
-  move->Finish(move->moved);
+// Step 3: the pages are in the other Profile's session. They get their place and count: from this write on both Profiles have them.
+void CountRowCopies(std::shared_ptr<RowMoveToProfile> move, bool written) {
+  if (move->over) return;
+  Profile* target = LoadedProfile(move->target);
+  if (!written || !target || !move->to) {
+    // A session that does not save until "Restore pages?" is answered is told to the person; any other failure is only logged.
+    LOG(WARNING) << "a row move is taken back: the receiving Profile's session could not be written, so its pins are not safe yet";
+    TakeBackRowMove(move, NoteForFailedSessionWrite(written, WaitsForCrashAnswer(target)).value_or(u"The other Profile could not save the pages, so nothing was moved."));
+    return;
+  }
+  HoldRowMoveForQa("made");
+  move->places_before = FolderPlaces(target);
+  PlaceRowCopies(move.get());
+  move->places_given = FolderPlaces(target);
+  FlushPinSync();
+  move->note.arrived = true;
+  NoteMovingIn(target, move->note);
+  // Its preferences and, for the places, its session once more: both are waited for.
+  const auto one_done = [](std::shared_ptr<RowMoveToProfile> move, bool held) {
+    if (move->over) return;
+    move->writes_held = move->writes_held && held;
+    if (--move->writes_left > 0) return;
+    if (!move->writes_held) {
+      LOG(WARNING) << "a row move is taken back: the receiving Profile could not be written";
+      TakeBackRowMove(move, u"The other Profile could not save the pages, so nothing was moved.");
+      return;
+    }
+    HoldRowMoveForQa("counted");
+    LetGoOfRow(move);
+  };
+  move->writes_left = 2;
+  std::set<std::string> pins, folders;
+  if (!move->to_today)
+    for (const SpaceTabSpec& spec : move->specs) pins.insert(spec.identity);
+  for (const auto& folder : move->made_folders) folders.insert(std::get<0>(folder));
+  CommitAndLook(target->GetPrefs(), PreferencesFile(move->target), {kMovingInPref, kKeptPinsPref, kSidebarFoldersPref},
+                base::BindOnce(
+                    [](std::string id, std::set<std::string> pins, std::set<std::string> folders, const base::DictValue& preferences) {
+                      return NoteInFile(preferences, id) == NoteOnDisk::kArrived && std::ranges::includes(KeptInFile(preferences), pins) && std::ranges::includes(FoldersInFile(preferences), folders);
+                    },
+                    move->note.id, std::move(pins), std::move(folders)),
+                base::BindOnce(one_done, move));
+  FlushSession(target, base::BindOnce(one_done, move));
 }
+
+// Step 2: the other Profile's file says that the move has begun and has not arrived. The pages and folders are made: unloaded, at the end of its list. They load with that Profile's sign-ins: no cookie or site data moves.
+void MakeRowCopies(std::shared_ptr<RowMoveToProfile> move, bool noted) {
+  if (move->over) return;
+  Profile* target = LoadedProfile(move->target);
+  BrowserWindowInterface* to = move->to.get();
+  if (!noted) {
+    LOG(WARNING) << "a row move is not begun: the receiving Profile's preferences could not be written";
+    TakeBackRowMove(move, u"The other Profile can't be saved right now, so nothing was moved.");
+    return;
+  }
+  HoldRowMoveForQa("noted");
+  if (!target || !to || IsProfileBeingDeleted(move->target) || !CanEditSpaces(target)) {
+    TakeBackRowMove(move, u"A window or Profile went away, so nothing was moved.");
+    return;
+  }
+  auto* prefs = target->GetPrefs();
+  const base::DictValue registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
+  auto staged = prefs->GetDict(kSidebarFoldersPref).Clone();
+  if (!HasRealSpaceID(registry, move->to_space) || (!move->list.empty() && !IsFolderInSpace(staged, registry, move->list, move->to_space))) {
+    TakeBackRowMove(move, u"The place it was going to is not there any more, so nothing was moved.");
+    return;
+  }
+  if (!move->new_folders.empty()) {
+    // The new folders exist in the other Profile before any pin is made in one.
+    if (staged.empty()) {
+      staged.Set("version", 1);
+      staged.Set("folders", base::ListValue());
+    }
+    for (const auto& value : move->new_folders) staged.FindList("folders")->Append(value.Clone());
+    if (!IsValidSidebarFolders(staged, registry)) {
+      TakeBackRowMove(move, u"Its folders could not be moved, so nothing was changed.");
+      return;
+    }
+    prefs->SetDict(kSidebarFoldersPref, std::move(staged));
+  }
+  move->begun = true;
+  AddUnloadedSpaceTabs(to, move->specs, move->to_space);
+  FlushSession(target, base::BindOnce(&CountRowCopies, move));
+}
+
+// ---- What an earlier run left in the middle ----
+
+// The notes of `profile` that no move of this run made, and that say "not arrived".
+std::vector<MovingIn> NotesLeftOver(Profile* profile) {
+  std::vector<MovingIn> notes = ReadMovingIn(profile->GetPrefs()->GetList(kMovingInPref));
+  std::erase_if(notes, [](const MovingIn& note) { return note.arrived || MovesOfThisRun().contains(note.id); });
+  return notes;
+}
+
+// The old Profiles' files were read: what each move left over goes again, or stays for good.
+void SettleLeftOver(base::WeakPtr<Profile> weak, std::map<std::string, std::optional<OldProfileOnDisk>> old) {
+  Profile* profile = weak.get();
+  if (!profile) return;
+  for (MovingIn& note : NotesLeftOver(profile)) {
+    std::optional<OldProfileOnDisk> theirs;
+    if (const auto read = old.find(note.from); read != old.end()) theirs = read->second;
+    // The old Profile is loaded: what it has in memory is newer than its file, and must have the page too.
+    if (Profile* source = LoadedProfile(profile->GetPath().DirName().Append(base::FilePath::FromUTF8Unsafe(note.from))); source && theirs) {
+      std::set<std::string> kept;
+      if (const auto pins = RetainedProfilePins(source))
+        for (const RetainedPin& pin : *pins) kept.insert(pin.identity);
+      std::erase_if(theirs->pins, [&](const auto& pin) { return !kept.contains(pin.first); });
+    }
+    std::map<std::string, MovedInPage> here;
+    if (const auto pins = RetainedProfilePins(profile))
+      for (const RetainedPin& pin : *pins)
+        if (note.pages.contains(pin.identity)) here[pin.identity] = {pin.url, base::UTF16ToUTF8(pin.name), base::UTF16ToUTF8(pin.emoji), false};
+    for (auto* browser : ProfileWindows(profile)) {
+      for (auto* tab : *browser->GetTabStripModel()) {
+        content::WebContents* contents = tab->GetContents();
+        const std::string id = TabArchiveIdentity(contents);
+        if (!note.pages.contains(id)) continue;
+        MovedInPage& page = here[id];
+        const GURL saved = SavedURL(contents), shown = contents->GetVisibleURL();
+        if (page.url.empty()) page = {(saved.is_valid() ? saved : shown).spec(), base::UTF16ToUTF8(PinName(contents)), base::UTF16ToUTF8(PinEmoji(contents)), false};
+        page.went_elsewhere = page.went_elsewhere || (shown.is_valid() && shown != GURL(page.url));
+      }
+    }
+    std::map<std::string, std::string> folders_here;
+    const base::DictValue stored = profile->GetPrefs()->GetDict(kSidebarFoldersPref).Clone();
+    for (const auto& [id, there] : note.folders)
+      if (const base::DictValue* record = FindSidebarFolder(stored, id)) folders_here[id] = *record->FindString("name");
+    const LeftOver goes = WhatGoesAgain(note, theirs, here, folders_here);
+    TakeAwayCopies(profile, goes.pages, std::vector<std::string>(goes.folders.begin(), goes.folders.end()));
+    LOG(WARNING) << "a move between Profiles was cut short: " << goes.pages.size() << " page(s) are taken away again, " << note.pages.size() - goes.pages.size() << " stay";
+    std::erase_if(note.pages, [&](const auto& page) { return !goes.pages.contains(page.first); });
+    note.folders.clear();
+    NoteMovingIn(profile, note);
+    DropNoteOnceSaved(weak, note.id);
+  }
+  FlushPinSync();
+  profile->GetPrefs()->CommitPendingWrite();
+  RefreshAll();
+}
+
 }  // namespace
 
 // The one move behind MoveRowToOtherProfile (a row of the Spaces page: one tab or one folder) and MoveTabsToOtherProfile (the tabs of Move To, one move for all of them).
@@ -4224,6 +4672,8 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   // As a Space's move: not into a Profile that is being deleted, nor one waiting for "Restore pages?" after a crash (its session would not save the pages).
   if (IsProfileBeingDeleted(target->GetPath())) return u"That Profile is being deleted, so nothing was moved.";
   if (RefuseMoveForCrashAnswer(WaitsForCrashAnswer(target), HasNormalWindow(target))) return RestorePagesFirstNote();
+  // Nor from one: what leaves it would be there again after a restart.
+  if (RefuseMoveForCrashAnswer(WaitsForCrashAnswer(source), HasNormalWindow(source))) return u"Restore or close “Restore pages?” first, then move it.";
   auto* source_prefs = source->GetPrefs();
   auto* target_prefs = target->GetPrefs();
   const base::DictValue target_registry = target_prefs->GetDict(kWorkspaceRegistryPref).Clone();
@@ -4261,6 +4711,10 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
     for (const auto& weak : tabs) snapshots += SnapshotsInRow(source, false, folder, weak.get());
   if (snapshots) return SpacesCannotMoveNote(snapshots, 0, /*deleting_a_profile=*/false);
   auto move = std::make_shared<RowMoveToProfile>();
+  for (Profile* profile : {source, target}) {
+    move->keep_alive.push_back(ScopedProfileKeepAlive::TryAcquire(profile, ProfileKeepAliveOrigin::kProfileCreationFlow));
+    if (!move->keep_alive.back()) return u"One of the Profiles is being closed or deleted, so nothing was moved.";
+  }
   std::vector<SpaceTabSpec>& specs = move->specs;
   std::vector<base::WeakPtr<content::WebContents>>& closing = move->closing;
   std::set<std::string> carried;                // the identities of the pins that are made
@@ -4337,10 +4791,16 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
     if (weak && PageMayAskBeforeLeaving(weak.get())) return u"A page asks before it closes. Close it or answer it first, then move it.";
   // Every page made in the other Profile has an identity of its own: the same one would be the same node for the other computers (the page moved back there by another computer, or taken back, would delete the one
   // that moved here). The old identity stays in `old_identities` for what happens here (the comparison, the closing, the kept records).
+  std::map<std::string, std::string> renamed;
   for (SpaceTabSpec& spec : specs) {
     move->old_identities.push_back(spec.identity);
     spec.identity = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    renamed.emplace(move->old_identities.back(), spec.identity);
+    move->note.pages.emplace(spec.identity, move->old_identities.back());
   }
+  // The copied folders name some of them: the pin a folder stands before, and the pages a live folder has made.
+  if (copy)
+    for (base::Value& record : copy->records) RenamePinsInFolderRecord(record.GetDict(), renamed);
   // Held to the end: neither Space is moved meanwhile, and phone sync takes no snapshot while the pages are in both Profiles.
   for (const auto& [profile, space, key] : held_spaces) {
     if (!MovesInProgress().Begin(key)) return u"A Space is being moved to another Profile. Try again when it has finished.";
@@ -4368,42 +4828,85 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
     if (!now.ok) return u"That can't be moved right now.";
     if (now.differ) return u"This pin is not the same in all windows yet. Try again in a moment.";
     move->copied = now.content;
-    move->holders = now.held;
+    for (const auto& held : now.held) move->holders.emplace_back(held, held->GetContents()->GetVisibleURL());
   }
   if (copy) {
-    // The new folders exist in the other Profile before any pin is made in one.
-    auto staged = target_folders.Clone();
-    if (staged.empty()) {
-      staged.Set("version", 1);
-      staged.Set("folders", base::ListValue());
-    }
-    for (const auto& value : copy->records) staged.FindList("folders")->Append(value.Clone());
-    if (!IsValidSidebarFolders(staged, target_registry)) return u"Its folders could not be moved, so nothing was changed.";
-    target_prefs->SetDict(kSidebarFoldersPref, std::move(staged));
+    move->folder_name = *FindSidebarFolder(source_folders, folder)->FindString("name");
     move->new_root = copy->root;
+    for (const auto& [there, here] : copy->renamed) move->note.folders.emplace(here, there);
     for (const auto& value : copy->records) {
       const base::DictValue& made = value.GetDict();
       move->made_folders.emplace_back(*made.FindString("id"), *made.FindString("parent_id"), *made.FindString("space_id"));
     }
+    move->new_folders = std::move(copy->records);
   }
   move->done = std::move(done);  // from here on the move is told when it is over
-
-  // Made in the other Profile: unloaded pins, at the end of its pins (the place is given once they have arrived). Its pages load with that Profile's sign-ins: no cookie or site data
-  // moves. Pins reach disk through that Profile's session only, so the session is written now and the pages leave here only once the write holds; not in time, it is all taken back.
-  AddUnloadedSpaceTabs(to, specs, to_space);
   move->watchdog.Start(FROM_HERE, kMoveWatchdog, base::BindOnce(
-      // (holds the move itself, so that the timer still answers when the session never calls back)
+      // (holds the move itself, so that the timer still answers when a write never does)
       [](std::shared_ptr<RowMoveToProfile> move) {
-        if (move->finished) return;
-        move->finished = true;
+        if (move->over) return;
         LOG(WARNING) << "a row move is taken back: the receiving Profile did not save in time";
-        TakeBackRowCopies(*move);
-        NoteRowNotMoved(*move, u"The other Profile did not save the pages in time, so nothing was moved.");
-        move->Finish(false);
+        TakeBackRowMove(move, u"The other Profile did not save the pages in time, so nothing was moved.");
       },
       move));
-  FlushSession(target, base::BindOnce(&AfterRowSessionWritten, move));
+  // Step 1.
+  move->note.id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  move->note.from = source->GetPath().BaseName().AsUTF8Unsafe();
+  NoteMovingIn(target, move->note);
+  CommitAndLook(target_prefs, PreferencesFile(move->target), {kMovingInPref},
+                base::BindOnce([](std::string id, const base::DictValue& preferences) { return NoteInFile(preferences, id) == NoteOnDisk::kNotArrived; }, move->note.id), base::BindOnce(&MakeRowCopies, move));
   return std::u16string();
+}
+
+bool MovesLeftOver(Profile* profile) { return !profile->IsOffTheRecord() && !NotesLeftOver(profile).empty(); }
+
+bool IsCalledOff(const std::string& profile, const std::string& identity) {
+  const auto found = CalledOffPages().find(profile);
+  return found != CalledOffPages().end() && found->second.contains(identity);
+}
+
+void SettleMovesLeftOver(Profile* profile, base::OnceClosure then) {
+  if (profile->IsOffTheRecord() || profile->GetPrefs()->GetList(kMovingInPref).empty()) {
+    std::move(then).Run();
+    return;
+  }
+  // What is not whole, and what has arrived (both Profiles have it: nothing is ended for the person), is dropped.
+  std::vector<MovingIn> notes = ReadMovingIn(profile->GetPrefs()->GetList(kMovingInPref));
+  std::erase_if(notes, [](const MovingIn& note) { return note.arrived && !MovesOfThisRun().contains(note.id); });
+  if (base::ListValue list = WriteMovingIn(notes); list != profile->GetPrefs()->GetList(kMovingInPref)) profile->GetPrefs()->SetList(kMovingInPref, std::move(list));
+  const std::vector<MovingIn> left = NotesLeftOver(profile);
+  if (left.empty()) {
+    std::move(then).Run();
+    return;
+  }
+  HoldRowMoveForQa("start");
+  std::set<std::string> folders;
+  for (const MovingIn& note : left) {
+    const base::FilePath name = base::FilePath::FromUTF8Unsafe(note.from);
+    if (name == name.BaseName() && !name.ReferencesParent() && !IsProfileBeingDeleted(profile->GetPath().DirName().Append(name))) folders.insert(note.from);
+  }
+  auto* sync = phone_sync::PhoneSync::Get();
+  const uint64_t hold = sync ? sync->BeginSpaceMove() : 0;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](base::FilePath user_data, std::set<std::string> folders) {
+            std::map<std::string, std::optional<OldProfileOnDisk>> out;
+            for (const std::string& folder : folders) {
+              std::string text;
+              if (base::ReadFileToStringWithMaxSize(PreferencesFile(user_data.Append(base::FilePath::FromUTF8Unsafe(folder))), &text, 128 * 1024 * 1024)) out[folder] = ReadOldProfile(text);
+            }
+            return out;
+          },
+          profile->GetPath().DirName(), std::move(folders)),
+      base::BindOnce(
+          [](base::WeakPtr<Profile> profile, uint64_t hold, base::OnceClosure then, std::map<std::string, std::optional<OldProfileOnDisk>> old) {
+            SettleLeftOver(profile, std::move(old));
+            if (hold)
+              if (auto* sync = phone_sync::PhoneSync::Get()) sync->EndSpaceMove(hold);
+            std::move(then).Run();
+          },
+          profile->GetWeakPtr(), hold, std::move(then)));
 }
 
 std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,

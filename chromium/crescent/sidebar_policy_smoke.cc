@@ -820,6 +820,15 @@ void SpacesBoardRows() {
   const auto& grandchild = copy->records[3].GetDict();  // "d"
   CHECK(*grandchild.FindString("parent_id") == copy->renamed.at(id('b')));
   CHECK(*copy->records[2].GetDict().FindString("sort") == "name_asc" && copy->records[2].GetDict().FindBool("collapsed") == true);  // "c": its look kept
+  {
+    // Pins made again under other identities: the folders that name them name the new ones (a live folder would make every item of its feed once more).
+    base::DictValue record = copy->records[1].GetDict().Clone();
+    record.Set("live_items", base::ListValue().Append(base::DictValue().Set("id", "pin-3").Set("url", "https://feed.test/1")).Append("pin-4").Append(base::DictValue().Set("id", "gone").Set("url", "https://feed.test/2")));
+    crescent::RenamePinsInFolderRecord(record, {{"pin-2", "new-2"}, {"pin-3", "new-3"}, {"pin-4", "new-4"}});
+    CHECK_EQ(*record.FindString("before_pin"), "new-2");
+    const base::ListValue& items = *record.FindList("live_items");
+    CHECK(*items[0].GetDict().FindString("id") == "new-3" && *items[0].GetDict().FindString("url") == "https://feed.test/1" && items[1].GetString() == "new-4" && *items[2].GetDict().FindString("id") == "gone");
+  }
   // The source is untouched, and the result with the copy added is a valid set of folders.
   CHECK(*crescent::FindSidebarFolder(placed, id('a'))->FindString("space_id") == space);
   {

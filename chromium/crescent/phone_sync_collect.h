@@ -141,6 +141,8 @@ struct CollectedProfile {
   std::set<std::string> removed_pins;
   // The deletions the person made here that sync has not finished with (crescent/removal_markers.h), those of pins not yet written included. Read for a Profile with a window or not.
   std::vector<crescent::removals::Marker> markers;
+  // What a move from another Profile was making here when the browser ended, or took back (crescent/moving_in.h): the ids of pages (as pins or as open tabs) and folders that have not arrived. Nothing is said of them.
+  std::set<std::string> arriving;
   // What its preferences say of themselves (kSyncMarksPref): whether they and the record are of one time (PublishSnapshot::stamps).
   crescent::sync::ProfileStamp stamp;
   // Read from the Profile's preferences with no window open (the folders and the kept pins), so that a send may speak for it (PublishSnapshot::windowless). Set only for a Profile with a Space, whose kept list

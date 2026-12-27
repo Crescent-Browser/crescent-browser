@@ -23,6 +23,7 @@
 #include <native/core/sync/hub.h>
 #include "crescent/kept_pins.h"
 #include "crescent/mac_sync_policy.h"
+#include "crescent/moving_in.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/profile_id_file.h"
 #include "crescent/phone_sync_files.h"
@@ -2324,10 +2325,127 @@ void LostIdsAreMatchedByIdAlone() {
   }
 }
 
+// What is noted of a move into a Profile (moving_in.h), and what a later start does about a note that says "not arrived".
+void WhatIsMovingIn() {
+  using crescent::MovedInPage;
+  using crescent::MovingIn;
+  using crescent::OldProfileOnDisk;
+  using crescent::RetainedPin;
+  MovingIn move{"move-1", "Profile 1", false, {{"new-a", "old-a"}, {"new-b", "old-b"}}, {{"new-f", "old-f"}}};
+  MovingIn done{"move-2", "Default", true, {{"new-c", "old-c"}}, {}};
+  const std::vector<MovingIn> read = crescent::ReadMovingIn(crescent::WriteMovingIn({move, done}));
+  Check(read.size() == 2 && read[0].id == "move-1" && read[0].from == "Profile 1" && !read[0].arrived && read[0].pages == move.pages && read[0].folders == move.folders && read[1].arrived, "two notes are read as they were written");
+  Check(crescent::NotArrived(read) == std::set<std::string>({"new-a", "new-b", "new-f"}), "what has not arrived does not count, and what has does");
+
+  // Damaged notes, in every way: dropped, and nothing is taken away for them. The others stand.
+  for (const char* damaged : {R"([1,"x",null,[],{}])", R"([{"id":"m","from":"Default","pages":{"n":"o"}}])", R"([{"id":"","from":"Default","arrived":false,"pages":{"n":"o"}}])", R"([{"id":"m","arrived":false,"pages":{"n":"o"}}])",
+                              R"([{"id":"m","from":"Default","arrived":false}])", R"([{"id":"m","from":"Default","arrived":false,"pages":["n"]}])", R"([{"id":"m","from":"Default","arrived":false,"pages":{"n":7}}])",
+                              R"([{"id":"m","from":"Default","arrived":false,"pages":{"n":"n"}}])", R"([{"id":"m","from":"Default","arrived":"no","pages":{"n":"o"}}])", R"([{"id":"m","from":"Default","arrived":false,"pages":{"n":"o"},"folders":"f"}])"}) {
+    base::ListValue list = *base::JSONReader::ReadList(damaged, base::JSON_PARSE_RFC);
+    Check(crescent::ReadMovingIn(list).empty(), std::string("a note that is not whole is dropped: ") + damaged);
+    for (base::Value& good : crescent::WriteMovingIn({done})) list.Append(good.Clone());
+    Check(crescent::ReadMovingIn(list).size() == 1, "and the one beside it stands");
+  }
+  // Bounds: neither a very large folder nor many notes grow without end, and none stops a move.
+  MovingIn large{"large", "Default", false, {}, {{"f", "of"}}};
+  for (int i = 0; i < 5000; ++i) large.pages["n" + std::to_string(i)] = "o" + std::to_string(i);
+  const std::vector<MovingIn> cut = crescent::ReadMovingIn(crescent::WriteMovingIn({large}));
+  Check(cut.size() == 1 && cut[0].pages.size() + cut[0].folders.size() == crescent::kMaxMovingInIds && cut[0].folders.size() == 1, "a very large folder is noted up to the bound, its folders first");
+  std::vector<MovingIn> many;
+  for (int i = 0; i < 40; ++i) many.push_back({"m" + std::to_string(i), "Default", false, {{"n" + std::to_string(i), "o"}}, {}});
+  const std::vector<MovingIn> kept = crescent::ReadMovingIn(crescent::WriteMovingIn(many));
+  Check(kept.size() == crescent::kMaxMovingIn && kept.back().id == "m39", "the newest notes are kept");
+
+  // The old Profile's own file.
+  const auto pin = [](const std::string& id, const std::string& url) {
+    RetainedPin p;
+    p.identity = id;
+    p.url = url;
+    p.space = "s";
+    p.name = u"Mine";
+    return p;
+  };
+  base::DictValue crescent_dict, whole;
+  crescent_dict.Set("kept_pins", crescent::EncodeKeptPins({pin("old-a", "https://example.com/a"), pin("old-b", "https://example.com/b")}));
+  crescent_dict.Set("sidebar_folders", *base::JSONReader::ReadDict(R"({"version":1,"folders":[{"id":"old-f","name":"Trips","space_id":"s","parent_id":""}]})", base::JSON_PARSE_RFC));
+  whole.Set("crescent", std::move(crescent_dict));
+  const std::optional<OldProfileOnDisk> old = crescent::ReadOldProfile(*base::WriteJson(whole));
+  Check(old && old->pins.size() == 2 && old->folders == std::map<std::string, std::string>({{"old-f", "Trips"}}), "its pins and folders are read");
+  Check(!crescent::ReadOldProfile("") && !crescent::ReadOldProfile("{\"crescent\":") && !crescent::ReadOldProfile("[]"), "a file that is gone or damaged says nothing");
+  const std::map<std::string, MovedInPage> here = {{"new-a", {"https://example.com/a", "Mine", "", false}}, {"new-b", {"https://example.com/b", "Mine", "", false}}};
+  const std::map<std::string, std::string> folders_here = {{"new-f", "Trips"}};
+  const auto goes = [&](const MovingIn& of, const std::optional<OldProfileOnDisk>& from, const std::map<std::string, MovedInPage>& pages, const std::map<std::string, std::string>& folders) { return crescent::WhatGoesAgain(of, from, pages, folders); };
+  Check(goes(move, old, here, folders_here).pages == std::set<std::string>({"new-a", "new-b"}) && goes(move, old, here, folders_here).folders.size() == 1, "a move that did not arrive is taken away again: the old Profile has everything");
+  Check(goes(move, old, {}, {}).pages.size() == 2, "also a page that only a closed window still has");
+  Check(goes(move, std::nullopt, here, folders_here).pages.empty() && goes(move, std::nullopt, here, folders_here).folders.empty(), "nothing goes when the old Profile is gone, or cannot be read");
+  Check(goes(done, old, here, folders_here).pages.empty(), "nor for one that has arrived");
+  // These preferences are from before the end of the move: the old Profile is rid of them.
+  OldProfileOnDisk rid = *old;
+  rid.pins.erase("old-a");
+  rid.folders.clear();
+  Check(goes(move, rid, here, folders_here).pages == std::set<std::string>({"new-b"}) && goes(move, rid, here, folders_here).folders.empty(), "a page the old Profile does not have stays, and so does its folder");
+  // Somebody has used what is here, or changed what is there.
+  for (const MovedInPage& used : {MovedInPage{"https://example.com/a", "Mine", "", true}, MovedInPage{"https://example.com/other", "Mine", "", false}, MovedInPage{"https://example.com/a", "Named here", "", false}, MovedInPage{"https://example.com/a", "Mine", "*", false}}) {
+    auto pages = here;
+    pages["new-a"] = used;
+    Check(goes(move, old, pages, folders_here).pages == std::set<std::string>({"new-b"}), "a page that was used here stays");
+  }
+  Check(goes(move, old, here, {{"new-f", "Named here"}}).folders.empty(), "and so does a folder that was renamed");
+
+  // A closed Profile's file: what has not arrived is not told to anybody, a pin, a folder or an open tab.
+  CollectedProfile p = Full();
+  p.arriving = {p.pins.front().identity, p.folders.front().id};
+  p.tabs = {{"tab-1", "https://example.com/t", "T", p.spaces.front().id, 1}, {"tab-2", "https://example.com/u", "U", p.spaces.front().id, 1}};
+  p.arriving.insert("tab-1");
+  PublishSnapshot all, without;
+  CollectedProfile q = p;
+  q.arriving.clear();
+  AppendProfile(q, &all);
+  AppendProfile(p, &without);
+  const auto has = [](const PublishSnapshot& s, const std::string& raw) { return std::any_of(s.nodes.begin(), s.nodes.end(), [&](const auto& n) { return n.id.size() >= raw.size() && n.id.substr(n.id.size() - raw.size()) == raw; }); };
+  for (const std::string& id : p.arriving) Check(has(all, id) && !has(without, id), "it is not in the snapshot: " + id);
+  Check(has(without, "tab-2"), "the others are");
+}
+
+// A deletion that says where the thing went (removal_markers.h: Marker::to) gets to the publisher with the Hub's ids, from the preferences of an open Profile and of a closed one.
+void AMovedThingSaysWhereItWent() {
+  using crescent::removals::Marker;
+  CollectedProfile p = Full();
+  Marker marker;
+  marker.id = "AB12";
+  marker.type = crescent::removals::kPin;
+  marker.thing = "gone";
+  crescent::removals::SetMovedTo(&marker, "copy", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb");
+  p.markers = {marker};
+  crescent::removals::Noted noted;
+  noted.on = true;
+  noted.vault = "v";
+  NodeIds ids;
+  ids.Keep("bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb", "copy", "a-phone's-own");
+  PublishSnapshot s;
+  AppendProfile(p, &s, &ids, true, &noted);
+  const auto removal = s.removals.find(p.id + "_gone");
+  Check(removal != s.removals.end() && removal->second.marker == "AB12" && removal->second.to == "a-phone's-own" && removal->second.to_profile == "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb", "with the id the Hub has for it");
+  s.library = {"bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"};
+  PublishSnapshot out_of_it = s;
+  out_of_it.library.clear();
+  Check(SnapshotKey(s, true, true) != SnapshotKey(out_of_it, true, true), "a Profile that leaves the library is something to send: nothing is waited for any more");
+  Marker half = marker;
+  half.to = half.to_profile = "";
+  crescent::removals::SetMovedTo(&half, "copy", "");
+  crescent::removals::SetMovedTo(&half, "gone", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb");
+  Check(half.to.empty() && half.to_profile.empty(), "half of it, or the thing itself, says nothing");
+  const auto closed = ParseWindowlessProfile(R"({"crescent":{"profile_id":"aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa","removal_markers":[{"id":"AB12","thing":"gone","type":"pin","to":"copy","to_profile":"p"},{"id":"AB13","thing":"other","type":"pin"}],
+      "moving_in":[{"id":"m","from":"Default","arrived":false,"pages":{"n":"o"}}]}})", "Closed");
+  Check(closed && closed->markers.size() == 2 && closed->markers[0].to == "copy" && closed->markers[0].to_profile == "p" && closed->markers[1].to.empty() && closed->arriving == std::set<std::string>({"n"}), "a closed Profile's file says it too");
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
   Mapping();
+  WhatIsMovingIn();
+  AMovedThingSaysWhereItWent();
   LostIdsAreMatchedByIdAlone();
   LocalWelcome();
   Fallbacks();
