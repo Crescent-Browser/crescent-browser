@@ -275,39 +275,54 @@ The contract is SPEC 6.14 (`packages/protocol/SPEC.md`) with `vectors/archive-re
 
 ## 12. A page or folder moved to another Profile (2026-12-27)
 
-A move between Profiles is not one write: two Profiles have two Preferences files and two session files, and other computers hear of it from two places. A page is made again in the other Profile under a new id, and the old one goes. The rule for all of it: **at every moment the disk alone says what is true. A move is not begun, both sides are kept, or it is done.** It is never lost, and twice only where nothing can tell.
+A move between Profiles is not one write: two Profiles have two Preferences files and two session files, and other computers hear of it from two places. A page is made again in the other Profile under a new id, and the old one goes. Two rules carry all of it:
 
-**On this computer** (`space_menu.cc`: `StartRowMove`; the note is `crescent.moving_in` in the Profile that receives, `moving_in.h`). Each step begins once the one before was read back from the disk.
+1. **The old page goes only when the new one is on the disk**, read back from the file in this run; and, for other computers, only when the Hub has the new one.
+2. **Nothing throws a page away because of a move**, at a start or behind a closed window. Where it cannot be known what is true, both pages stay, as ordinary pages. A second copy is the person's to close.
 
-| Step | What is written | A kill after it |
+**On this computer** (`space_menu.cc`: `StartRowMove`, `LetGoOfRow`, `TakeBackRowMove`). Each step begins when the one before was read back.
+
+| Step | What is on the disk | A kill after it |
 |---|---|---|
-| 1. noted | The other Profile's note: the move has begun, *not arrived* | Not begun: only the old Profile has the page |
-| 2. made | Its session has the pages and folders | Not begun: the next start takes them away again, by the note |
-| 3. counted | One write of its Preferences: the pins it keeps, its folders, the places, and the note, *arrived* | Both sides are kept |
-| 4. closed | The old Profile's Preferences: its list without the pages, a deletion marker for each | Both, or done (its session may still bring the page back; its marker then ends) |
-| 5. saved | The old Profile's session | Done. A folder may be there once more, empty: it goes last, when nothing was put in it |
+| 1. made | Nothing yet: the pages and folders are in the other Profile's window, each in its place | Only the old Profile has them |
+| 2. counted | One write of the other Profile's Preferences (the pins it keeps, its folders, their places), and its session | Both have them |
+| 3. closed | The old Profile's Preferences: its lists without the pages, a deletion marker for each that says where it went | Both, or only the new one (the old session may bring a page back; its marker then ends) |
+| 4. saved | The old Profile's session | Only the new one has them. An empty folder may be in the old one still: it goes last |
 
-- Up to step 4 anything that is not as it was when the move began takes it back: a page renamed, moved, asleep, on another page, closed; a window gone; a file that cannot be written. The other Profile's file says *not arrived* again before the person is told. Folders beside it that were given another place get theirs back. A page that somebody has used there meanwhile stays, and the note under it says so.
-- What was taken back stays away: in this run a window that is brought back leaves it out (`IsCalledOff`), later the note does.
-- A note of an earlier run is no proof by itself: the file may be a copy from before the end. A page is taken away only when the old Profile's own file has it still, as it was, and nobody used the one here. Else it stays.
+- **Before step 3 everything is looked at again**, here and there. If a page was renamed, moved, put to sleep, closed, or has gone on to another page, if a window is gone, or if a file could not be written, the person's change wins and the move is taken back.
+- **A take-back** removes only copies that are in an open window of the other Profile and exactly as they were made: address shown and saved, name, emoji, reminder, pin or Favorite, place, folder. Folders beside them get the places back that they had. Everything else stays, also when that window is gone or its file cannot be written, and the person is told: "Nothing was moved. … A copy may have stayed in Work."
+- **After step 3** the same holds for the old folder: renamed meanwhile, or with something new in it, it stays.
+- There is no note of a move on the disk, and a start does nothing about one. Only the move that is under way knows what it made.
 
-*How a note ends.* The move is done, or nothing was made: at once. Taken back: when a session of the Profile was written with a window open. *Arrived*, found by a later start: at once, both stay. *Not arrived*, found by a later start: what the old Profile still has goes, the rest stays. The old Profile was deleted, or cannot be read: everything stays. Not whole: dropped, nothing is done for it. At most 16 notes and 2,000 ids in one (of a larger folder the rest would be in both Profiles after a kill).
+**On other computers** (`publisher.cc`). The deletion marker of a moved thing says which id it has now, and in which Profile (`to`, `to_profile`). Such a deletion is sent when the Hub has the copy. The copy goes first, in a command of its own; then the Hub is looked at; then the old page goes to the Trash. Nothing else of the old Profile waits. A folder or Space that still holds a waiting page on the Hub waits with it.
 
-**On other computers** (`publisher.cc`: `Copy`). The deletion marker of a moved thing says which id it has now, and in which Profile (`to`, `to_profile`). Such a deletion is sent when the Hub has the copy, or is given it by the same send, before it. Nothing else of the old Profile waits. A folder or Space that still holds a waiting page on the Hub waits with it.
+*While a move is under way* this computer sends nothing, and a round that had begun goes no further. That hold lapses after 60 seconds. A move ends by itself before that: 40 seconds at most until the pages leave, and 15 for the last writes. If it lapsed all the same, the copy would be told while the old page is still there, so both would be on the Hub for a moment; the old page still goes only by its marker.
 
-*How the wait ends.* The copy is told. It was deleted, or unpinned. It was moved on: then its next copy counts, any number of times, also back to where it began. Its address is not one that is sent. Its Profile is deleted, is only on this computer, or belongs to another account. The Profile was read and has no such page, and no marker of it (its files are from before the move): the old page stays, and comes back here. A Profile that stays closed is read from its file and holds up nothing; only one that cannot be read or is not settled (section 10) makes the page wait, and Settings says to open it. Nothing is sent again and again meanwhile.
+*How the wait ends.* The copy is on the Hub. It was deleted, or unpinned. It was moved on: then its next copy counts, any number of times, also back to where it began. Its address is not one that is sent. Its Profile is deleted, is only on this computer, or belongs to another account. The Profile was read and has no such page, and no marker of it (its files are from before the move): the old page stays, and comes back here. A Profile that is closed is read from its file and holds up nothing. One that cannot be read, is not settled (section 10), or is being joined makes the page wait, and Settings says to open it. A marker that a send had to leave out counts as one that is there. Nothing is sent again and again meanwhile.
 
-*What somebody does to the old page elsewhere while it waits.* The old page goes only as this computer last told it.
+*A deletion that was lost* (the sync file was put back, or the answer never came) is made again, as long as nobody has changed the old page since.
+
+*What somebody does to the old page elsewhere while it waits.* It goes only as this computer last told it.
 
 | Elsewhere | In the end, on every computer |
 |---|---|
-| Renamed, another address, moved, put in a folder, made a Favorite | Two pages: the copy where it was put here, and the old one as it was changed there |
+| Another address, a reminder, moved to another list or folder, made a Favorite | Two pages: the copy where it was put here, and the old one as it was changed there |
+| Another title | One page, the copy. A page changes its title by itself, and the Hub's record does not say who did |
+| Another place in the same list | One page, the copy |
 | Its folder renamed | The copy of the folder with the pages, and the renamed folder without them |
+| Its folder moved | One folder, the copy |
 | Taken out of a folder that was moved here | It stays where it was put there; the copy of the folder has it too |
 | A page added to a folder that was moved here | It goes to the live place above; the rest is in the copy |
-| Another place in the same list | One page, the copy |
 | Unpinned (it is that computer's open tab now) | The copy, and that tab |
 | Deleted, or its Space deleted | The copy stays: the person moved it here |
 
-*Limits.* A change made elsewhere in the very second of the send, or on a computer that is offline then, arrives after the deletion and goes with the page into the Trash. A page that is moved to Today is a tab of this computer: the old pin is deleted at once. A Today tab that was in the middle of a move when the browser was killed, or whose window was closed, can be in both Profiles after a restart: a tab is in no list that could prove it. An older version knows neither the note nor `to`: a kill in the middle leaves both, and the deletion is sent at once.
+*Limits.*
 
+- A page can be in both Profiles after a kill in the middle of a move, or after a take-back whose window was closed. It is never in neither.
+- A name that a person gave the old page on another computer while it waited goes with the old page.
+- A change made elsewhere in the very second of the send, or on a computer that is offline then, arrives after the deletion and goes with the page into the Trash.
+- A page that is moved to Today is a tab of this computer: the old pin is deleted at once.
+- If a new place was already told to the Hub, the sync file is then put back to before that, and the page is moved on, the place in the middle can stay as a second page.
+- At most 4,096 deletions can wait in a Profile. A move that would not fit is refused: "That is too much to move to another Profile at once. Move it in smaller parts."
+- A move is refused while either Profile asks "Restore pages?", and while the other Profile has no sync id yet.
+- An older version does not know `to`: it sends the deletion at once.
