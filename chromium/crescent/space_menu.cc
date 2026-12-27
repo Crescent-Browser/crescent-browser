@@ -37,6 +37,7 @@
 #include "base/scoped_observation.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -4221,26 +4222,25 @@ void DropNoteOnceSaved(base::WeakPtr<Profile> target, const std::string& id) {
 // For the kill tests, in a throwaway browser: `--crescent-row-move-qa=<step>:<file>` stands still at that step with the file written, until the file is gone, the browser is killed or a minute is over; `time:<file>` goes
 // on and adds a line for each step, with the time in microseconds; `slow:<milliseconds>` goes on for that long before the pages leave the old Profile, for the tests of what may happen meanwhile. The steps, each once
 // the disk has it: "noted" (the other Profile knows of the move), "made" (its session has the pages), "counted" (they have their place and count), "closed" (the old Profile's preferences let go of them), "saved" (and its
-// session), "back" (a move was taken back) and "start" (a note of an earlier run was found, nothing is done about it yet).
-std::string RowMoveQa() {
+// session), "back" (a move was taken back) and "start" (a note of an earlier run was found, nothing is done about it yet). More than one of these can be given, with commas between. Gives what stands after `what`.
+std::string RowMoveQa(std::string_view what) {
 #if !defined(OFFICIAL_BUILD)
   const auto* command_line = base::CommandLine::ForCurrentProcess();
-  if (command_line->HasSwitch("use-mock-keychain")) return command_line->GetSwitchValueASCII("crescent-row-move-qa");
+  if (!command_line->HasSwitch("use-mock-keychain")) return std::string();
+  for (const std::string& part : base::SplitString(command_line->GetSwitchValueASCII("crescent-row-move-qa"), ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY))
+    if (part.starts_with(std::string(what) + ":")) return part.substr(what.size() + 1);
 #endif
   return std::string();
 }
 void HoldRowMoveForQa(std::string_view step) {
-  const std::string value = RowMoveQa();
-  if (value.empty()) return;
-  if (value.starts_with("time:")) {
-    if (FILE* out = fopen(value.substr(5).c_str(), "a")) {
+  if (const std::string times = RowMoveQa("time"); !times.empty()) {
+    if (FILE* out = fopen(times.c_str(), "a")) {
       fprintf(out, "%s %lld\n", std::string(step).c_str(), static_cast<long long>((base::TimeTicks::Now() - base::TimeTicks()).InMicroseconds()));
       fclose(out);
     }
-    return;
   }
-  if (!value.starts_with(std::string(step) + ":")) return;
-  const std::string file = value.substr(step.size() + 1);
+  const std::string file = RowMoveQa(step);
+  if (file.empty()) return;
   if (FILE* out = fopen(file.c_str(), "w")) fclose(out);
   for (int i = 0; i < 1200; ++i) {
     base::PlatformThread::Sleep(base::Milliseconds(50));
@@ -4406,7 +4406,7 @@ void LetGoOfRow(std::shared_ptr<RowMoveToProfile> move) {
   if (move->over) return;
   // (`slow:<milliseconds>`: the browser goes on for that long before the pages leave)
   int slow = 0;
-  if (const std::string value = RowMoveQa(); !move->slowed && value.starts_with("slow:") && base::StringToInt(value.substr(5), &slow)) {
+  if (!move->slowed && base::StringToInt(RowMoveQa("slow"), &slow)) {
     move->slowed = true;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&LetGoOfRow, move), base::Milliseconds(slow));
     return;

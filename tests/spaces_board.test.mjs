@@ -286,7 +286,7 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   assert.ok(step('CountRowCopies').indexOf('PlaceRowCopies(move.get())') < step('CountRowCopies').indexOf('move->note.arrived = true;'), 'their places and the note are one write');
   assert.match(step('CountRowCopies'), /NoteOnDisk::kArrived && std::ranges::includes\(KeptInFile\(preferences\), pins\) && std::ranges::includes\(FoldersInFile\(preferences\), folders\)/, 'read back from the disk');
   assert.match(step('CountRowCopies'), /if \(!move->writes_held\) \{[\s\S]*?return;\n\s*\}\n\s*HoldRowMoveForQa\("counted"\);\n\s*LetGoOfRow\(move\);/);
-  assert.match(menu.slice(menu.indexOf('std::string RowMoveQa()')), /^std::string RowMoveQa\(\) \{\n#if !defined\(OFFICIAL_BUILD\)/, 'the test switch is not in a release');
+  assert.match(menu.slice(menu.indexOf('std::string RowMoveQa(std::string_view what)')), /^std::string RowMoveQa\(std::string_view what\) \{\n#if !defined\(OFFICIAL_BUILD\)/, 'the test switch is not in a release');
   assert.match(across, /RefuseMoveForCrashAnswer\(WaitsForCrashAnswer\(target\), HasNormalWindow\(target\)\)/);
   assert.match(across, /IsProfileBeingDeleted\(target->GetPath\(\)\)/);
   assert.match(across, /SpaceMovesNow\(/);
