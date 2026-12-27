@@ -95,12 +95,13 @@ class PageIconFinder {
   // The page's icon, or the globe in `ink`.
   ui::ImageModel Model(SkColor ink) const;
   // The page's icon; for one with none, the globe the tab strip shows on a dark or a light row (`on_dark`), or a glyph in `glyph` (a plain button's: the folders' pins).
-  void Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, std::optional<SkColor> glyph = std::nullopt) const;
+  void Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, const ThemeTokens& tokens, std::optional<SkColor> glyph = std::nullopt) const;
 
  private:
   void OnImage(const std::string& key, const favicon_base::FaviconImageResult& result);
   const base::RepeatingClosure found_;
   std::optional<gfx::ImageSkia> image_;
+  bool themify_ = false;  // an icon of the browser's own
   std::string key_;  // the lookup under way, or done, for image_
   base::CancelableTaskTracker tasks_;
   base::WeakPtrFactory<PageIconFinder> weak_{this};

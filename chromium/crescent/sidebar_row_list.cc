@@ -15,6 +15,7 @@
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
+#include "chrome/browser/favicon/favicon_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -57,6 +58,7 @@
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/paint_vector_icon.h"
+#include "ui/gfx/render_text.h"
 #include "ui/gfx/scoped_canvas.h"
 #include "ui/gfx/text_elider.h"
 #include "ui/gfx/text_utils.h"
@@ -78,13 +80,16 @@ constexpr int kButtonSize = 24;   // the "-" or "x" at the end
 constexpr int kRowRadius = kFolderRowRadius;
 constexpr int kDividerHeight = 13;  // the line between the pinned rows and Today, as far from them as in the sidebar
 constexpr int kNewTabIcon = 18;     // the plus of "New Tab", in a page icon's place
-constexpr int kPaneGap = 4;         // between two pages of a split view's row
+constexpr int kPaneGap = 4;         // between two pages of a split view's row, and
+constexpr int kPaneLine = 16;       // the line there
+constexpr int kTabGap = 4;          // before the button, the alert and the end of a tab's title
 constexpr char16_t kClearLabel[] = u"\u2193 Clear";
 constexpr int kClearPad = 6;        // either side of the label
 constexpr int kWakeIconSize = 18;   // the slashed alarm clock at the end of a snoozed row, and
 constexpr int kWakeButtonSize = 28;  // its button
 constexpr int kSnoozedWhereStart = 38;  // the name of the folder a snoozed pin wakes to, under its row
 constexpr int kClockSize = 16;      // the alarm clock beside the time left
+constexpr int kChipRoom = 70;       // what the clock and its time take from the title, however long they are
 constexpr int kClockGap = 4;        // the clock to the time, and the time to the title
 
 // Page icons found in the favicon database, kept across the page's rebuilds (a card lists every pin of its Space, a rebuild would ask the database for each again).
@@ -204,6 +209,7 @@ PageIconFinder::~PageIconFinder() = default;
 
 void PageIconFinder::Reset() {
   image_.reset();
+  themify_ = false;
   key_.clear();
   tasks_.TryCancelAll();
 }
@@ -217,6 +223,8 @@ void PageIconFinder::Look(Profile* profile, tabs::TabInterface* tab) {
   if (auto* entry = contents->GetController().GetLastCommittedEntry(); entry && entry->GetFavicon().valid && !entry->GetFavicon().image.IsEmpty()) {
     image_ = entry->GetFavicon().image.AsImageSkia();
     key_ = "entry";
+    TabUIHelper* helper = TabUIHelper::From(tab);
+    themify_ = helper && helper->ShouldThemifyFavicon();
     return;
   }
   const GURL saved = SavedURL(contents);
@@ -255,9 +263,10 @@ ui::ImageModel PageIconFinder::Model(SkColor ink) const {
   return image_ ? ui::ImageModel::FromImageSkia(*image_) : ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, ink, kIconSize);
 }
 
-void PageIconFinder::Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, std::optional<SkColor> glyph) const {
+void PageIconFinder::Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, const ThemeTokens& tokens, std::optional<SkColor> glyph) const {
   if (image_ || !glyph) {
-    const gfx::ImageSkia image = image_ ? *image_ : *ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(on_dark ? IDR_DEFAULT_FAVICON_DARK : IDR_DEFAULT_FAVICON).ToImageSkia();
+    // (the icon of one of the browser's own pages takes the colour of the sidebar's icons where it would hardly show: tabs::ThemeFaviconForTab)
+    const gfx::ImageSkia image = image_ && themify_ ? favicon::ThemeFavicon(*image_, SkColor(tokens.icon), SkColor(tokens.tab_selected), SkColor(tokens.frame)) : image_ ? *image_ : *ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(on_dark ? IDR_DEFAULT_FAVICON_DARK : IDR_DEFAULT_FAVICON).ToImageSkia();
     canvas->DrawImageInt(image, 0, 0, image.width(), image.height(), at.x(), at.y(), at.width(), at.height(), /*filter=*/true);
     return;
   }
@@ -717,7 +726,7 @@ void SidebarRowView::PaintSnoozeIndicator(gfx::Canvas* canvas, int* text_end) {
   if (chip_w)
     canvas->DrawStringRectWithFlags(data.chip, *small, ink, GetMirroredRect(gfx::Rect(start + kClockSize + kClockGap, 0, chip_w, BodyHeight())),
                                     gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
-  *text_end = std::max(0, start - kClockGap * 2);
+  *text_end = std::max(0, Highlight().right() - kChipRoom);
 }
 
 void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
@@ -752,7 +761,10 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   const bool label = !folder_ && !shape.loose;
   const SkColor ink = data.active || data.selected ? SkColor(tokens.tab_selected_text) : label ? list_->LabelColor() : SkColor(tokens.tab_text);
   const bool button = ButtonDrawn();
-  int text_end = button ? ButtonRect().x() - 2 : Highlight().right() - kTail;
+  // A tab's own row is laid out as its TabView does it (tab_view_vertical_layout.cc): kLead at both ends, the button, the alert and the title each kTabGap from the next. The rows of folders are
+  // plain buttons.
+  const bool tab_row = shape.loose;
+  int text_end = tab_row ? width() - kLead - (button ? kIconSize + kTabGap : 0) : button ? ButtonRect().x() - 2 : Highlight().right();
   if (!button && !data.chip.empty()) PaintSnoozeIndicator(canvas, &text_end);
   if (data.alert >= 0) {
     // The page's speaker (or camera, ...), at the end, before the button.
@@ -762,7 +774,7 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     gfx::ScopedCanvas scoped(canvas);
     canvas->Translate(GetMirroredRect(at).OffsetFromOrigin());
     gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kIconSize, color == list_->colors().alerts.end() ? ink : color->second);
-    text_end = at.x() - kIconGap;
+    text_end = at.x() - (tab_row ? kTabGap : kIconGap);
   }
   if (folder_) {
     const gfx::Rect icon_at = GetMirroredRect(gfx::Rect(shape.icon, (local.height() - kIconSize) / 2, kIconSize, kIconSize));
@@ -783,12 +795,18 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
       text_end = Highlight().right() - 2 - w - 4;
     }
   }
-  // A split view is its pages side by side, each with its icon and title.
-  const int panes = static_cast<int>(std::max<size_t>(1, data.panes.size()));
-  const int room = std::max(0, text_end - shape.icon - kPaneGap * (panes - 1));
-  for (int i = 0; i < panes; ++i) {
-    const int x = shape.icon + (room * i) / panes + kPaneGap * i;
-    PaintPage(canvas, static_cast<size_t>(i), x, shape.icon + (room * (i + 1)) / panes + kPaneGap * i, ink);
+  if (const int panes = static_cast<int>(data.panes.size()); panes < 2) {
+    PaintPage(canvas, 0, shape.icon, text_end - (tab_row ? kTabGap : 0), ink);
+  } else {
+    // A split view is its pages side by side, each with its icon and title, and a thin line between two (SplitTabView, FolderSplitRow). The row's button takes its room after them all.
+    const int from = tab_row ? 0 : shape.icon;
+    const int room = std::max(0, (button ? ButtonRect().x() - kPaneGap : width()) - from);
+    const int cell = std::max(0, (room - kPaneGap * (panes - 1)) / panes);
+    for (int i = 0; i < panes; ++i) {
+      const int x = from + i * (cell + kPaneGap), end = i + 1 < panes ? x + cell : from + room;
+      PaintPage(canvas, static_cast<size_t>(i), x + (tab_row ? kLead : 0), tab_row ? std::min(end - kLead, text_end) - kTabGap : end, ink);
+      if (i) canvas->FillRect(GetMirroredRect(gfx::Rect(x - kPaneGap / 2, (local.height() - kPaneLine) / 2, 1, kPaneLine)), SkColorSetA(ink, tokens.increase_contrast ? 0xB0 : 0x4D));
+    }
   }
   if (!data.where.empty()) {
     // The folder it wakes to, in the small print of the sidebar's own label under the row.
@@ -824,8 +842,8 @@ void SidebarRowView::PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end,
     const bool label = !marked && (!data.list.empty() || data.kind == SpaceOutlineRow::Kind::kSnoozed);
     const bool on_dark = marked ? color_utils::IsDark(SkColor(tokens.tab_selected)) : tokens.dark;
     const std::optional<SkColor> glyph = label ? std::optional<SkColor>(SkColor(tokens.icon)) : std::nullopt;
-    if (pane < icons_.size()) icons_[pane]->Paint(canvas, at, on_dark, glyph);
-    else PageIconFinder(base::DoNothing()).Paint(canvas, at, on_dark, glyph);
+    if (pane < icons_.size()) icons_[pane]->Paint(canvas, at, on_dark, tokens, glyph);
+    else PageIconFinder(base::DoNothing()).Paint(canvas, at, on_dark, tokens, glyph);
     if (data.attention && pane == 0)
       PaintAttentionDot(canvas, RowIconDot(at.x(), at.y(), base::i18n::IsRTL()), AttentionRedFor(tokens.dark),
                         data.active || data.selected ? SkColor(tokens.tab_selected) : SkColor(tokens.frame));
@@ -834,6 +852,20 @@ void SidebarRowView::PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end,
   const gfx::Rect text_at = GetMirroredRect(gfx::Rect(x + kIconSize + gap, 0, std::max(0, end - x - kIconSize - gap), BodyHeight()));
   if (text_at.IsEmpty()) return;
   const gfx::FontList& font = RowFont(folder_);
+  if (!folder_ && Shape().loose) {
+    // The title of a tab fades out (TabTitle), where a folder's rows end in an ellipsis.
+    auto text = gfx::RenderText::CreateRenderText();
+    text->SetFontList(font);
+    text->SetText(data.panes.empty() ? data.title : data.panes[pane].title);
+    text->SetElideBehavior(gfx::FADE_TAIL);
+    text->SetHorizontalAlignment(gfx::ALIGN_TO_HEAD);
+    text->SetVerticalAlignment(gfx::ALIGN_MIDDLE);
+    text->SetColor(ink);
+    text->set_subpixel_rendering_suppressed(true);
+    text->SetDisplayRect(text_at);
+    text->Draw(canvas);
+    return;
+  }
   if (elided_.size() <= pane) elided_.resize(pane + 1);
   Elided& elided = elided_[pane];
   if (elided.width != text_at.width()) {
