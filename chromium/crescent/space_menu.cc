@@ -3965,6 +3965,7 @@ struct RowMoveToProfile {
   std::vector<base::WeakPtr<tabs::TabInterface>> holders;  // the tabs that held the row when it was copied: one still open but no longer counted stops the move
   std::vector<std::tuple<std::string, std::string, std::string>> made_folders;  // the folders this move made in the target: id, parent, Space
   int writes_left = 0;  // the writes in the other Profile that are waited for
+  bool slowed = false;  // (tests: RowMoveQa)
   bool moved = false;
   bool leaving = false;  // it has moved, and the old Profile's session is being written (LetGoOfMovedFolder ends the move)
   bool ended = false;
@@ -4133,10 +4134,13 @@ void PlaceRowCopies(RowMoveToProfile* move) {
 // For the kill tests, in a throwaway browser: `--crescent-row-move-qa=<step>:<file>` stands still at that step of a move with the file written, until the file is gone, the browser is killed or a
 // minute is over; `time:<file>` goes on and adds a line for each step, with the time in microseconds. The steps: "staged" (the pages are made and in their place, nothing is written), "first" (one of the two writes is over), "written" (the other Profile's session and its kept list
 // are on disk), "closed" (the pages have left this Profile, nothing of that is written) and "saved" (its session is).
-void HoldRowMoveForQa(std::string_view step) {
+std::string RowMoveQa() {
   const auto* command_line = base::CommandLine::ForCurrentProcess();
-  if (!command_line->HasSwitch("use-mock-keychain") || !command_line->HasSwitch("crescent-row-move-qa")) return;
-  const std::string value = command_line->GetSwitchValueASCII("crescent-row-move-qa");
+  return command_line->HasSwitch("use-mock-keychain") ? command_line->GetSwitchValueASCII("crescent-row-move-qa") : std::string();
+}
+void HoldRowMoveForQa(std::string_view step) {
+  const std::string value = RowMoveQa();
+  if (value.empty()) return;
   if (value.starts_with("time:")) {
     if (FILE* out = fopen(value.substr(5).c_str(), "a")) {
       fprintf(out, "%s %lld\n", std::string(step).c_str(), static_cast<long long>((base::TimeTicks::Now() - base::TimeTicks()).InMicroseconds()));
@@ -4282,6 +4286,14 @@ void AfterRowWrite(std::shared_ptr<RowMoveToProfile> move, bool written) {
   if (move->finished) return;
   if (--move->writes_left > 0 && written) {
     HoldRowMoveForQa("first");
+    return;
+  }
+  // (`slow:<milliseconds>`: the browser goes on for that long before the pages leave, for the tests of what may happen meanwhile)
+  int slow = 0;
+  if (const std::string value = RowMoveQa(); written && !move->slowed && value.starts_with("slow:") && base::StringToInt(value.substr(5), &slow)) {
+    move->slowed = true;
+    move->writes_left = 1;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&AfterRowWrite, move, true), base::Milliseconds(slow));
     return;
   }
   if (written) HoldRowMoveForQa("written");

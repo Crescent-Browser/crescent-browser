@@ -17,9 +17,21 @@
 
 **A card scrolls.** Since the row list came (#19) a card with more rows than fit could not be scrolled: the list was as tall as what showed of it (`SidebarRowList::CalculatePreferredSize` gave a width of 0, which `views::ScrollView` takes for no size, and the scroll view was not told to use it). It is now, by the wheel and by a drag held near the top or bottom edge.
 
-**So that the two cannot drift apart:** `tools/spaces-page-parity.py <app>` starts a throwaway browser and compares the sidebar of a Space with its card: the place and size of every tile, title, row and button, and the pixels. Light and dark, a Space's own look, no, one, six and twelve Favorites, the window in front and behind (`--behind`): the same, but for the hint's "x".
+**So that the two cannot drift apart:** `tools/spaces-page-parity.py <app>` starts a throwaway browser and compares the sidebar of a Space with its card: the place and size of the title, every tile, row and button, and the pixels, row by row. There is no allowance for "a few pixels": a missing icon is a few pixels. In its Space: pages not loaded, drawn dimmer; a pin with an unread count and one that is due (the red dot); a folder with a due pin ("1 due", "Due"), a folder in it, a shut one with an open one inside; the Snoozed section with a pin that wakes to a folder; a page that plays; a split view. Light and dark, a Space's own look, no to twelve Favorites, the window in front and behind (`--behind`).
 
-**Tried in the real browser, with the mouse:** each of Favorite, pin, pin in a folder and Today tab to each of Favorites, pins, a folder and Today, within a card, to another Space, to another Profile and back, to an empty card and as the last Favorite of one (72 moves; after each the cards, the lists on the disk and a restart); the 16 moves between Profiles again with the browser killed a second after the drop. Also Escape, a drop where it was, a folder (to another Profile; refused by Favorites and Today), a snoozed pin, several selected tabs, the scrolling at the edges, the tiles' keys and menu.
+**A row on its way to another Profile.** The pages are made in the other Profile and put in their place at once; its session **and** its list of kept pins are written, and looked at on the disk; only then do the pages leave the old Profile, whose list and session are written at once too (a moved folder goes last, when that session has let its pages go). A write that fails, or takes longer than 40 seconds, takes everything back, a snoozed pin's reminder included. What is on the disk when the browser is killed at each step (`--crescent-row-move-qa=<step>:<file>` holds a move there, in a throwaway browser; each step tried with a Favorite, a pin, a pin into a folder, a Today tab and a folder):
+
+| Killed when | The old Profile has it | The other Profile has it |
+|---|---|---|
+| the pages are made and in their place, nothing is written (`staged`) | yes | no |
+| the first of the two writes is over (`first`) | yes | yes, in its place |
+| both are over (`written`) | yes | yes, in its place |
+| the pages have left, nothing of that is written (`closed`) | yes | yes, in its place |
+| the old Profile's session is written (`saved`) | no | yes, in its place |
+
+Never in neither, never out of its place. The time with both, from `first` to `saved`, was 10 to 20 ms. (To end it a small record would do, written before the pages are made and looked at by the next start: the two Profiles' folders, and for each page its old and new identity, about 100 bytes a page, in Local State. Not built.) A move within a Profile is undone or done by a kill, whole.
+
+**Tried in the real browser, with the mouse:** each of Favorite, pin, pin in a folder and Today tab to each of Favorites, pins, a folder and Today, within a card, to another Space, to another Profile and back, to an empty card and as the last Favorite of one (after each the cards, the lists on the disk and a restart). Several selected Favorites, pins, Today tabs and mixtures of them, in every direction and dropped back where they were (`row_block.h`: they are put as one block into the list without them). More Favorites than a card shows; the card of a Space that is not shown (a drag takes the pressed tile alone); a folder with a folder in it; Escape; refusals; a snoozed pin; the scrolling at the edges; the tiles' keys and menu, also with the other Profile's window behind, hidden, minimised, full screen and closed.
 
 **Known, not new:** with Keyboard navigation on in macOS, Tab does not stop at a card's rows (they are out of the accessibility tree, which has a node for each instead, and Chromium's Tab only stops at what is in it). The tiles, the title and the footer are stops.
 
