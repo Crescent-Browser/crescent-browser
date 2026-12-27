@@ -399,6 +399,9 @@ struct PublishResult {
   // `refused` (plan.refused): the marker stays, and why. A marker in none of the three is still open: ask again at the next send. Added up over the Profiles by PublishNowIsolated.
   std::set<std::string> carried_out, kept;
   std::map<std::string, std::string> refused;
+  // The markers that wait for the copy of what was moved (PublishPlan::held_back): the Profile that the copy is in is in `waiting`. Nothing is to be sent for them until what this browser has changes, so a host does
+  // not ask again on their account.
+  std::set<std::string> held_back;
 };
 
 // Reads the Hub's tree, plans, applies the commands in order through `call` ("command"), reads the tree again and confirms: what a host does each time the browser's state may have

@@ -3037,6 +3037,9 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     result.changed = result.record != record_text;
     result.waiting = plan.waiting;
     result.waiting.insert(unsettled.begin(), unsettled.end());
+    result.held_back = plan.held_back;
+    for (const auto& [id, removal] : snapshot.removals)
+      if (!removal.to.empty() && !snapshot.removals.count(removal.to) && plan.held_back.count(removal.marker)) result.waiting.insert(removal.to_profile);  // (what is to be opened)
     for (const std::string& marker : result.carried_out) result.kept.erase(marker);
     result.refused = plan.refused;
   } catch (...) {
@@ -3107,6 +3110,7 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
     if (profiles.size() < 2) return all;
     PublishResult total = all;  // (what the first attempt carried out before a command was refused stays: the record already says it is dropped)
     total.error.clear();
+    total.held_back.clear();  // (a copy may be told after the turn of the Profile that waits for it: the host asks again)
     std::string record = all.record;
     size_t refusals = 0;
     for (const std::string& profile : profiles) {
