@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "native/core/sync/desktop.h"
+#include "native/core/sync/archive_request.h"
 #include "native/core/sync/desktop_replica.h"
 
 #include "native/core/sync/membership.h"
@@ -1087,6 +1088,14 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
       const Replica* replica = core_->replica();
       if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
       return LookRecordsAnswer(replica->confirmed(), replica->pending());
+    }
+    if (action == "archiveRecords") {
+      const Json status = core_->Status();
+      const Json* blocked = status.Get("blocked");
+      const Json* bootstrap = status.Get("needsBootstrap");
+      const Replica* replica = core_->replica();
+      if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
+      return ArchiveRecordsAnswer(replica->confirmed(), replica->pending(), core_->vault(), core_->device_id(), Members());
     }
     if (action == "placedBy") {
       const Json* ids = args.Get("ids");
