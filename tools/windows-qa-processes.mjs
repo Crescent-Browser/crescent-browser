@@ -1,0 +1,40 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Windows only. The processes of a test browser, found by its data folder on their command lines, and how they are ended. The data folder of a test run is made for that run, so nothing else names it.
+import {execFile} from 'node:child_process';
+import {setTimeout as pause} from 'node:timers/promises';
+import {promisify} from 'node:util';
+
+const run = promisify(execFile);
+
+// The process ids whose command line holds `--user-data-dir=<folder>` (a browser quotes it for its own processes, and a space in the path makes node quote it too).
+export async function processesOf(folder) {
+  const {stdout} = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:QA_DATA) -and $_.Name -eq $env:QA_IMAGE } | ForEach-Object { $_.ProcessId }"],
+    {env: {...process.env, QA_DATA: folder, QA_IMAGE: process.env.QA_IMAGE || 'chrome.exe'}, windowsHide: true});
+  return stdout.split(/\s+/).filter(Boolean).map(Number);
+}
+
+// How many processes of the folder are still there after at most `ms` (0: none is left).
+export async function leftOver(folder, ms = 15000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const left = await processesOf(folder);
+    if (!left.length || Date.now() > deadline) return left;
+    await pause(500);
+  }
+}
+
+// Ends the browser at once, as a crash does: the main process first, then whatever it had started. Returns when none of them is left.
+export async function killTree(child, folder) {
+  if (child.exitCode === null && child.signalCode === null) {  // (the id of one that has ended may be another program's by now)
+    try { process.kill(child.pid, 'SIGKILL'); } catch {}
+    await run('taskkill', ['/PID', String(child.pid), '/T', '/F'], {windowsHide: true}).catch(() => {});
+  }
+  for (let i = 0; i < 40; i++) {
+    const left = await processesOf(folder);
+    if (!left.length) return true;
+    if (i > 4) for (const pid of left) await run('taskkill', ['/PID', String(pid), '/T', '/F'], {windowsHide: true}).catch(() => {});
+    await pause(500);
+  }
+  return false;
+}

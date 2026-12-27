@@ -9,6 +9,7 @@
 //   await accounts.close();
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
@@ -87,11 +88,15 @@ export async function startFakeAccounts({providers = [], link, account = FAKE_AC
   return state;
 }
 
+// The name of a Profile's saved session, in its "Crescent Cloud" folder: a build may keep the session of an accounts service on this computer in a file of its own (cloud_session_store.cc).
+export const sessionName = profileDir => existsSync(join(profileDir, 'Crescent Cloud', 'session-local')) ? 'session-local' : 'session';
+
 // The saved session of a sign-in at `service`, made by a throwaway browser of its own in `dir` (a new folder): the path of its file. A test puts it in another Profile's folder to have that Profile signed in: every
 // test browser has the same test keychain.
-export async function savedSession(binary, dir, service) {
+// (On Windows each data folder has a key of its own: the caller puts the key of the folder the file is for in `dir`'s Local State first.) `extra`: more switches.
+export async function savedSession(binary, dir, service, extra = []) {
   const until = async (check, why) => { for (let i = 0; i < 120; i++) { const v = await Promise.resolve().then(check).catch(() => null); if (v) return v; await pause(500); } throw Error('Timed out: ' + why); };
-  const b = launchTestBrowser(binary, dir, null, 'Default', [`--crescent-accounts-origin=${service.origin}`, '--headless=new', '--crescent-allow-welcome-tab', '--disable-features=SystemNotifications,MacAppCodeSignClone']);
+  const b = launchTestBrowser(binary, dir, null, 'Default', [`--crescent-accounts-origin=${service.origin}`, '--headless=new', '--crescent-allow-welcome-tab', '--disable-features=SystemNotifications,MacAppCodeSignClone', ...extra]);
   try {
     const port = await until(async () => (await readFile(join(dir, 'DevToolsActivePort'), 'utf8')).split('\n')[0], 'the browser that signs in');
     const version = await until(async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).json(), 'its debugger');
@@ -103,8 +108,9 @@ export async function savedSession(binary, dir, service) {
     await ask(`document.getElementById('setup-open-email')?.click()`);
     await pause(800);
     await ask(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(service.account.email)}; document.getElementById('setup-password').value = ${JSON.stringify(service.account.password)}; document.getElementById('setup-email').requestSubmit(); })()`);
-    const file = join(dir, 'Default', 'Crescent Cloud', 'session');
-    await until(() => stat(file).then(() => true), 'the sign-in');
+    const profileFolder = join(dir, 'Default'), path = () => join(profileFolder, 'Crescent Cloud', sessionName(profileFolder));
+    await until(() => stat(path()).then(() => true), 'the sign-in');
+    const file = path();
     await pause(3000);
     cdp.close();
     return file;
