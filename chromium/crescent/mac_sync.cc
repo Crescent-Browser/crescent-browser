@@ -1094,8 +1094,8 @@ void MacSync::OnHostedWatchPrepared(
     StopHostedWatch();
     return;
   }
-  // (A test browser opens no watch, and pulls by the clock: its connection does not follow Chromium's host rules, so it would leave the computer.)
-  if (!request || origin.is_empty() || QaOn()) {
+  // (On a Mac a test browser opens no watch, and pulls by the clock: its connection does not follow Chromium's host rules, so it would leave the computer. On Windows it is Chromium's own.)
+  if (!request || origin.is_empty() || (BUILDFLAG(IS_MAC) && QaOn())) {
     RetryHostedWatch(generation);
     return;
   }
