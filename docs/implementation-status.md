@@ -5740,6 +5740,21 @@ Also there: lifted about 0.1 s after opening, also when every small window is wh
 **Not tried:** the setting off and Stage Manager on (read from the preferences, not switched on this computer), a trackpad swipe that turns back, going to another Space inside Mission Control and back.
 
 
+## A crash when macOS changes between light and dark: a closed bubble hears of the theme (2026-12-27, branch `fix/theme-change-closed-bubble-crash`)
+
+A user's report of v0.1.3 (macOS 26.5.2): `EXC_BAD_ACCESS` at 0x350 on the main thread, the browser in the background, as the system appearance changed. Read from the addresses in the released v0.1.3 framework (same build UUID) and Chromium's source at the pinned tag. v0.1.4, v0.1.5 and `main` had the same code.
+
+- **Cause.** A bubble's delegate watches the window it is anchored to and passes a change of theme on: `owner_->GetWidget()->ThemeChanged()` (`BubbleDialogDelegate::AnchorWidgetObserver`, `ui/views/bubble/bubble_dialog_delegate_view.cc`). A delegate its owner keeps after the bubble has closed goes on watching, and has no widget.
+- **The check (patch 0006).** Nothing is passed on when the widget is gone or closed. It covers every bubble, Chromium's own too. Chromium's main branch has the same check; at the move to a version that has it, this hunk goes.
+- **The shield's bubble.** `PageBar` kept its delegate after a click elsewhere had closed it, until the next press of the shield, the next page or the shield going away. `PageBar::OnWidgetDestroying` now lets go of both, as it does for the page controls panel.
+
+**Not known:** which bubble it was in the user's browser. The report does not say; the shield's is the one found by reading Crescent's bubbles.
+
+**Checked:** `tests/crash_guards.test.mjs` (source guards). The hunk is made from the pinned upstream file.
+
+**Not checked:** a Chromium build (no checkout on the computer this was written on), and the crash was not reproduced. To try in a build: press the shield, click in the page so that the bubble closes, then change System Settings > Appearance between Light and Dark, also with the browser in the background. Without the change this may crash (it follows from the code and has not been tried); with it the browser should stay and take the new look. Then press the shield again: its bubble opens as before.
+
+
 ## Two crashes of v0.1.5: a tutorial tip without its key, and a ping answered twice (2026-12-26, branch `fix/tutorial-ping-copy-crashes`)
 
 Both are a Chromium `CHECK` that ends the whole browser (`EXC_BREAKPOINT`). The release keeps no symbols (`symbol_level = 0`), so both were read from the reports' addresses in the installed framework (same build UUID) and Chromium's source at the pinned tag.
