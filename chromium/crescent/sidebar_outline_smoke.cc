@@ -431,9 +431,9 @@ void KeptUnderShutFolders() {
 // The places of a row's parts are the sidebar's (folder_views.cc reads the same numbers).
 void RowShapes() {
   using crescent::SidebarRowShapeFor;
-  Check(SidebarRowShapeFor(false, 0).loose && SidebarRowShapeFor(false, 0).start == 0 && SidebarRowShapeFor(false, 0).icon == 8 && SidebarRowShapeFor(false, 0).end_inset == 0, "a loose pin: the whole row");
-  Check(SidebarRowShapeFor(true, 0).start == 0 && SidebarRowShapeFor(true, 0).icon == 8 && SidebarRowShapeFor(true, 0).end_inset == 8, "a folder's icon is under the pins' icons");
-  Check(SidebarRowShapeFor(false, 1).start == 20 && SidebarRowShapeFor(false, 1).icon == 32 && SidebarRowShapeFor(false, 1).end_inset == 12, "a pin in a folder");
+  Check(SidebarRowShapeFor(false, 0).loose && SidebarRowShapeFor(false, 0).start == 0 && SidebarRowShapeFor(false, 0).icon == 8, "a loose pin: the whole row");
+  Check(SidebarRowShapeFor(true, 0).start == 0 && SidebarRowShapeFor(true, 0).icon == 8 && crescent::FolderRowOverhangs(true, 0) && !crescent::FolderRowOverhangs(true, 1) && !crescent::FolderRowOverhangs(false, 0), "a folder's icon is under the pins' icons");
+  Check(SidebarRowShapeFor(false, 1).start == 20 && SidebarRowShapeFor(false, 1).icon == 32, "a pin in a folder");
   Check(SidebarRowShapeFor(true, 1).icon == 20 && SidebarRowShapeFor(false, 2).icon == 44, "a folder in a folder, and its pin");
   Check(SidebarRowShapeFor(false, 20).icon == SidebarRowShapeFor(false, 8).icon, "no deeper than eight levels");
 }

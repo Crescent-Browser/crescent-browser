@@ -22,6 +22,8 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "crescent/prism_views.h"
+#include "crescent/sidebar_row_metrics.h"
 #include "crescent/sidebar_outline_model.h"
 #include "crescent/sidebar_row_list_policy.h"
 #include "crescent/split_row.h"
@@ -160,6 +162,8 @@ class SidebarRowView : public views::View {
   void LoadIcons();
   // Where the row's highlight is, in the row (the sidebar's: a folder's rows are narrower).
   gfx::Rect Highlight() const;
+  SidebarRowShape Shape() const;
+  int BodyHeight() const;  // the row itself: a snoozed row may have a line under it
   void PaintNewTab(gfx::Canvas* canvas);
   // One page of the row: its icon (with its dot) and its title, from `x` to `end`, in the row's own order.
   void PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end, SkColor ink);
@@ -214,7 +218,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   void SetTokens(const ThemeTokens& tokens);
   const ThemeTokens& tokens() const { return tokens_; }
   // The colours of the text of a folder's pins and of the snoozed ones, which are plain buttons in the sidebar (prism_views.h SpaceLabelColorsOf): in front, and in a window behind others.
-  void SetLabelColors(SkColor front, SkColor behind);
+  void SetLabelColors(const SpaceLabelColors& colors);
+  const SpaceLabelColors& colors() const { return colors_; }
   SkColor LabelColor() const;
   // The scroll view this list is the contents of: the list builds rows for what it shows.
   void SetScrollView(views::ScrollView* scroll);
@@ -257,6 +262,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   const SidebarRowListHooks& hooks() const { return hooks_; }
   void RowFocused(SidebarRowView* row);
   int RowHeight() const { return row_height_; }
+  int RowGap() const { return row_gap_; }
 
   // views::View:
   void AddedToWidget() override;
@@ -287,7 +293,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   void FillAXRow(SidebarRowAX& node, size_t index, size_t position);
 
   ThemeTokens tokens_;
-  SkColor label_front_ = SK_ColorBLACK, label_behind_ = SK_ColorBLACK;
+  SpaceLabelColors colors_;
   base::CallbackListSubscription painted_as_active_;
   base::WeakPtr<Profile> profile_;
   SidebarRowListHooks hooks_;

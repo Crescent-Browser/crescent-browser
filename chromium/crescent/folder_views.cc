@@ -6553,6 +6553,7 @@ std::vector<SpaceOutlineRow> SpaceSnoozedOutline(Profile* profile, BrowserWindow
   header.title = u"Snoozed";
   header.snoozed_count = static_cast<int>(order.size());
   out.push_back(std::move(header));
+  const auto folders = IndexSidebarFolders(profile->GetPrefs()->GetDict(kSidebarFoldersPref));
   const int64_t now = NowMs();
   for (const SnoozedTab& item : order) {
     SpaceOutlineRow row;
@@ -6560,6 +6561,7 @@ std::vector<SpaceOutlineRow> SpaceSnoozedOutline(Profile* profile, BrowserWindow
     row.id = item.id;
     row.title = item.title;
     row.tab = by_id[item.id]->GetWeakPtr();
+    if (const std::string folder = TabFolder(by_id[item.id]->GetContents()); !folder.empty()) row.where = SidebarFolderPath(folders, folder);
     row.snooze_until_ms = item.until_ms;
     row.chip = SnoozeChipText(item.until_ms, now);
     out.push_back(std::move(row));

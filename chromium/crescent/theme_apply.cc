@@ -1,6 +1,9 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Applies a Profile's Crescent theme to Chromium: light/dark scheme and the
 // seed colour that identifies the theme to AddCrescentColorMixer.
+#include "chrome/browser/ui/tabs/alert/tab_alert_icon.h"
+#include "components/tabs/public/tab_alert.h"
+#include "crescent/snooze_icon.h"
 #include "crescent/hooks_browser.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/page_bar.h"
@@ -368,7 +371,14 @@ SpaceLabelColors SpaceLabelColorsOf(Profile* profile, const std::string& space_i
                                                                                           : ui::ColorProviderKey::SchemeVariant::kTonalSpot;
   const ui::ColorProvider* colors = ui::ColorProviderManager::Get().GetColorProviderFor(key);
   SpaceLabelColors out;
-  if (colors) out = {colors->GetColor(ui::kColorLabelForeground), colors->GetColor(ui::kColorLabelForegroundDisabled)};
+  if (colors)
+    out = {colors->GetColor(ui::kColorLabelForeground), colors->GetColor(ui::kColorLabelForegroundDisabled), colors->GetColor(ui::kColorSysPrimary), colors->GetColor(ui::kColorSysOnPrimary),
+           colors->GetColor(kSidebarDueBackground), {}};
+  // (one alert of each group that has a colour of its own)
+  for (const auto alert : {tabs::TabAlert::kAudioPlaying, tabs::TabAlert::kPipPlaying, tabs::TabAlert::kMediaRecording})
+    for (const bool active : {false, true})
+      for (const bool in_front : {false, true})
+        if (const ui::ColorId id = tabs::GetAlertIndicatorColor(alert, active, in_front); colors) out.alerts[id] = colors->GetColor(id);
 #if !BUILDFLAG(IS_MAC)
   out.behind = out.front;  // (only macOS draws the buttons of a window behind as disabled)
 #endif

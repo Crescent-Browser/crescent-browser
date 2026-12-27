@@ -2,6 +2,7 @@
 // Theme views and hooks compiled with the browser view (declarations only).
 #pragma once
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -9,6 +10,7 @@
 #include "base/files/file_path.h"
 #include "crescent/preview_look_policy.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/color/color_id.h"
 #include "ui/gfx/geometry/point.h"
 class BrowserView;
 class BrowserWindowInterface;
@@ -86,6 +88,9 @@ ThemeTokens SpaceThemeTokens(Profile* profile, const std::string& space_id);
 struct SpaceLabelColors {
   SkColor front = SK_ColorBLACK;
   SkColor behind = SK_ColorBLACK;
+  SkColor due = SK_ColorBLACK, on_due = SK_ColorWHITE;  // "2 due" on a folder's row, and its text
+  SkColor due_chip = SK_ColorBLACK;                     // behind "Due" on a pin's row in a folder
+  std::map<ui::ColorId, SkColor> alerts;                // a page's speaker, camera, ...: by tabs::GetAlertIndicatorColor
 };
 SpaceLabelColors SpaceLabelColorsOf(Profile* profile, const std::string& space_id);
 // The theme as painted, adjusted for Reduce Transparency and Increase Contrast.

@@ -4130,12 +4130,19 @@ void PlaceRowCopies(RowMoveToProfile* move) {
 }
 
 // For the kill tests, in a throwaway browser: `--crescent-row-move-qa=<step>:<file>` stands still at that step of a move with the file written, until the file is gone, the browser is killed or a
-// minute is over. The steps: "staged" (the pages are made and in their place, nothing is written), "first" (one of the two writes is over), "written" (the other Profile's session and its kept list
+// minute is over; `time:<file>` goes on and adds a line for each step, with the time in microseconds. The steps: "staged" (the pages are made and in their place, nothing is written), "first" (one of the two writes is over), "written" (the other Profile's session and its kept list
 // are on disk), "closed" (the pages have left this Profile, nothing of that is written) and "saved" (it is).
 void HoldRowMoveForQa(std::string_view step) {
   const auto* command_line = base::CommandLine::ForCurrentProcess();
   if (!command_line->HasSwitch("use-mock-keychain") || !command_line->HasSwitch("crescent-row-move-qa")) return;
   const std::string value = command_line->GetSwitchValueASCII("crescent-row-move-qa");
+  if (value.starts_with("time:")) {
+    if (FILE* out = fopen(value.substr(5).c_str(), "a")) {
+      fprintf(out, "%s %lld\n", std::string(step).c_str(), static_cast<long long>((base::TimeTicks::Now() - base::TimeTicks()).InMicroseconds()));
+      fclose(out);
+    }
+    return;
+  }
   if (!value.starts_with(std::string(step) + ":")) return;
   const std::string file = value.substr(step.size() + 1);
   if (FILE* out = fopen(file.c_str(), "w")) fclose(out);

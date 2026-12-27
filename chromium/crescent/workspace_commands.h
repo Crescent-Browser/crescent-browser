@@ -166,6 +166,7 @@ struct SpaceOutlineRow {
   bool ruled = false;   // a folder a sort rule orders (no new place by hand inside it)
   bool collapsed = false;    // a folder that is shut in the sidebar
   bool holds_split = false;  // a folder with a split view in it, at any depth
+  std::u16string where;  // a snoozed row's: the folder its pin wakes to, said under it
   bool kept = false;    // in view under its shut folder: the tab in use, or one still loaded (collapsed_folder_policy.h), or a folder on the way to one
   int due_count = 0;    // a folder's: how many tabs in it are due (snooze_policy.h)
   std::vector<SpaceRowPane> panes;  // a split view's pages, left to right

@@ -76,13 +76,14 @@ constexpr int kIconGap = kSidebarIconGap;
 constexpr int kTail = 6;          // the row's end to its last thing
 constexpr int kButtonSize = 24;   // the "-" or "x" at the end
 constexpr int kRowRadius = kFolderRowRadius;
-constexpr int kSnoozeHeaderHeight = 24;
 constexpr int kDividerHeight = 13;  // the line between the pinned rows and Today, as far from them as in the sidebar
 constexpr int kNewTabIcon = 18;     // the plus of "New Tab", in a page icon's place
 constexpr int kPaneGap = 4;         // between two pages of a split view's row
 constexpr char16_t kClearLabel[] = u"\u2193 Clear";
 constexpr int kClearPad = 6;        // either side of the label
-constexpr int kWakeIconSize = 18;   // the slashed alarm clock at the end of a snoozed row
+constexpr int kWakeIconSize = 18;   // the slashed alarm clock at the end of a snoozed row, and
+constexpr int kWakeButtonSize = 28;  // its button
+constexpr int kSnoozedWhereStart = 38;  // the name of the folder a snoozed pin wakes to, under its row
 constexpr int kClockSize = 16;      // the alarm clock beside the time left
 constexpr int kClockGap = 4;        // the clock to the time, and the time to the title
 
@@ -176,6 +177,7 @@ OutlineEntry EntryOf(const SpaceOutlineRow& row) {
   entry.data.handle = row.handle;
   entry.data.count = row.kind == SpaceOutlineRow::Kind::kSnoozeHeader ? row.snoozed_count : row.kind == SpaceOutlineRow::Kind::kFolder ? row.due_count : row.today_count;
   entry.data.chip = row.chip;
+  entry.data.where = row.where;
   return entry;
 }
 
@@ -581,11 +583,20 @@ void SidebarRowView::LoadIcons() {
   for (size_t i = 0; i < pages; ++i) icons_[i]->Look(list_->profile().get(), data.panes.empty() ? data.tab.get() : data.panes[i].tab.get());
 }
 
-gfx::Rect SidebarRowView::Highlight() const {
+// Where the row's parts are: a snoozed pin's row is one of the folders' (FolderPinButton), in a list of their margin.
+SidebarRowShape SidebarRowView::Shape() const {
   const SpaceOutlineRow& data = row();
-  const SidebarRowShape shape = data.kind == SpaceOutlineRow::Kind::kFolder || data.kind == SpaceOutlineRow::Kind::kPin || data.kind == SpaceOutlineRow::Kind::kPending
-                                    ? SidebarRowShapeFor(folder_, data.depth) : SidebarRowShape();
-  return gfx::Rect(shape.start, 0, std::max(0, width() - shape.start - shape.end_inset), height());
+  if (data.kind == SpaceOutlineRow::Kind::kSnoozed) return {kSidebarListInset, kSidebarListInset, false};
+  return data.kind == SpaceOutlineRow::Kind::kFolder || data.kind == SpaceOutlineRow::Kind::kPin || data.kind == SpaceOutlineRow::Kind::kPending ? SidebarRowShapeFor(folder_, data.depth) : SidebarRowShape();
+}
+
+int SidebarRowView::BodyHeight() const {
+  return row().where.empty() ? height() : std::min(height(), list_->RowHeight());
+}
+
+gfx::Rect SidebarRowView::Highlight() const {
+  const int start = Shape().start;
+  return gfx::Rect(start, 0, std::max(0, width() - start), BodyHeight());
 }
 
 gfx::Rect SidebarRowView::ButtonRect() const {
@@ -594,9 +605,10 @@ gfx::Rect SidebarRowView::ButtonRect() const {
   // (the child's own bounds are in the row's own order: the view mirrors them in a right-to-left window)
   if (end_ == EndButton::kWakeAll) {
     const int w = WakeAllWidth(width());
-    return gfx::Rect(std::max(0, end - w), 0, w, height());
+    return gfx::Rect(std::max(0, width() - w), 0, w, height());
   }
-  return gfx::Rect(std::max(0, end - kButtonSize), (height() - kButtonSize) / 2, kButtonSize, kButtonSize);
+  const int size = end_ == EndButton::kWake ? kWakeButtonSize : kButtonSize;
+  return gfx::Rect(std::max(0, end - size), (BodyHeight() - size) / 2, size, size);
 }
 
 // The pin's "-" or "x", at the trailing end while the pointer or the keyboard is on the row. It is always where it is; it is only drawn (or not): no layout changes when the pointer arrives.
@@ -658,14 +670,14 @@ void SidebarRowView::PaintSnoozeHeader(gfx::Canvas* canvas) {
   const SpaceOutlineRow& data = row();
   const gfx::Rect local = GetLocalBounds();
   const std::u16string text = SnoozedHeaderText(static_cast<size_t>(data.snoozed_count), list_->IsOpen(data.id));
-  const gfx::FontList& font = RowFont(true);
-  const int label_w = std::min(gfx::GetStringWidth(text, font), std::max(0, local.width() - 2 * kLead));
-  const gfx::Rect label = GetMirroredRect(gfx::Rect(kLead, 0, label_w, local.height()));
-  canvas->DrawStringRectWithFlags(text, font, SkColor(tokens.tab_text), label, gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
-  const int start = kLead + label_w + kClearPad;
-  const int end = ButtonDrawn() ? std::max(start, ButtonRect().x() - kClearPad) : local.width() - kLead;
-  if (end > start)
-    canvas->FillRect(GetMirroredRect(gfx::Rect(start, local.height() / 2, end - start, 1)), SkColorSetA(tokens.text, tokens.increase_contrast ? 140 : 48));
+  // (a plain button and a separator, as SnoozedHeaderBar lays them out)
+  const gfx::FontList& font = RowFont(false);
+  const int label_w = std::min(gfx::GetStringWidth(text, font), std::max(0, local.width() - 2 * (kLead + kClearPad)));
+  const gfx::Rect label = GetMirroredRect(gfx::Rect(kLead + kClearPad, 0, label_w, local.height()));
+  canvas->DrawStringRectWithFlags(text, font, list_->LabelColor(), label, gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  const int start = kLead + 2 * kClearPad + label_w + 6;
+  const int end = ButtonDrawn() ? std::max(start, ButtonRect().x() - 8) : local.width() - 4;
+  if (end > start) canvas->FillRect(GetMirroredRect(gfx::Rect(start, local.height() / 2, end - start, 1)), SkColor(tokens.separator));
   if (HasFocus() && focus_visible_) {
     cc::PaintFlags ring;
     ring.setAntiAlias(true);
@@ -678,23 +690,33 @@ void SidebarRowView::PaintSnoozeHeader(gfx::Canvas* canvas) {
   }
 }
 
-// A snoozed row's end while its wake button is not drawn: the alarm clock and the time left ("15h"), as the sidebar's Snoozed rows show them. `text_end` is where the title may reach.
+// A snoozed row's end while its wake button is not drawn: the alarm clock and the time left ("15h"); or "Due", on its own ground, on a pin in a folder. As the sidebar's rows show them
+// (SnoozeRowIndicator). `text_end` is where the title may reach.
 void SidebarRowView::PaintSnoozeIndicator(gfx::Canvas* canvas, int* text_end) {
   const ThemeTokens& tokens = list_->tokens();
   const SpaceOutlineRow& data = row();
   static const base::NoDestructor<gfx::FontList> small(gfx::FontList().DeriveWithSizeDelta(-1));
   const int chip_w = data.chip.empty() ? 0 : gfx::GetStringWidth(data.chip, *small);
   const int w = kClockSize + (chip_w ? kClockGap + chip_w : 0);
-  const int start = std::max(0, Highlight().right() - kTail - w);
+  const bool due = data.kind != SpaceOutlineRow::Kind::kSnoozed;
+  const int pad = due ? 4 : 0;
+  const int start = std::max(0, Highlight().right() - kTail - pad - w);
   const SkColor ink = SkColor(tokens.tab_text);
-  gfx::Rect clock = GetMirroredRect(gfx::Rect(start, (height() - kClockSize) / 2, kClockSize, kClockSize));
+  if (due) {
+    const int h = std::max(kClockSize, small->GetHeight()) + 4;
+    cc::PaintFlags ground;
+    ground.setAntiAlias(true);
+    ground.setColor(list_->colors().due_chip);
+    canvas->DrawRoundRect(gfx::RectF(GetMirroredRect(gfx::Rect(start - pad, (BodyHeight() - h) / 2, w + 2 * pad, h))), 6, ground);
+  }
+  gfx::Rect clock = GetMirroredRect(gfx::Rect(start, (BodyHeight() - kClockSize) / 2, kClockSize, kClockSize));
   {
     gfx::ScopedCanvas scoped(canvas);
     canvas->Translate(clock.OffsetFromOrigin());
     gfx::PaintVectorIcon(canvas, kAlarmClockIcon, kClockSize, ink);
   }
   if (chip_w)
-    canvas->DrawStringRectWithFlags(data.chip, *small, ink, GetMirroredRect(gfx::Rect(start + kClockSize + kClockGap, 0, chip_w, height())),
+    canvas->DrawStringRectWithFlags(data.chip, *small, ink, GetMirroredRect(gfx::Rect(start + kClockSize + kClockGap, 0, chip_w, BodyHeight())),
                                     gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
   *text_end = std::max(0, start - kClockGap * 2);
 }
@@ -702,7 +724,7 @@ void SidebarRowView::PaintSnoozeIndicator(gfx::Canvas* canvas, int* text_end) {
 void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   const SpaceOutlineRow& data = row();
   const ThemeTokens& tokens = list_->tokens();
-  const gfx::Rect local = GetLocalBounds();
+  const gfx::Rect local(0, 0, width(), BodyHeight());
   if (data.kind == SpaceOutlineRow::Kind::kDivider) {
     PaintDivider(canvas);
     return;
@@ -715,8 +737,7 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     PaintNewTab(canvas);
     return;
   }
-  const bool pinned_section = data.kind == SpaceOutlineRow::Kind::kFolder || data.kind == SpaceOutlineRow::Kind::kPin || data.kind == SpaceOutlineRow::Kind::kPending;
-  const SidebarRowShape shape = pinned_section ? SidebarRowShapeFor(folder_, data.depth) : SidebarRowShape();
+  const SidebarRowShape shape = Shape();
   const float radius = shape.loose ? GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius) : kRowRadius;
   const gfx::Rect highlight = GetMirroredRect(Highlight());
   cc::PaintFlags flags;
@@ -729,7 +750,7 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     canvas->DrawRoundRect(gfx::RectF(highlight), radius, flags);
   }
   // (a pin in a folder, or asleep, is a plain button in the sidebar, with a button's text)
-  const bool label = !folder_ && (!shape.loose || data.kind == SpaceOutlineRow::Kind::kSnoozed);
+  const bool label = !folder_ && !shape.loose;
   const SkColor ink = data.active || data.selected ? SkColor(tokens.tab_selected_text) : label ? list_->LabelColor() : SkColor(tokens.tab_text);
   const bool button = ButtonDrawn();
   int text_end = button ? ButtonRect().x() - 2 : Highlight().right() - kTail;
@@ -737,12 +758,11 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   if (data.alert >= 0) {
     // The page's speaker (or camera, ...), at the end, before the button.
     const auto alert = static_cast<tabs::TabAlert>(data.alert);
-    const ui::ColorProvider* colors = GetColorProvider();
+    const auto color = list_->colors().alerts.find(tabs::GetAlertIndicatorColor(alert, data.active, !GetWidget() || GetWidget()->ShouldPaintAsActive()));
     const gfx::Rect at(text_end - kIconSize, (local.height() - kIconSize) / 2, kIconSize, kIconSize);
     gfx::ScopedCanvas scoped(canvas);
     canvas->Translate(GetMirroredRect(at).OffsetFromOrigin());
-    gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kIconSize,
-                         alert == tabs::TabAlert::kAudioPlaying || !colors ? ink : colors->GetColor(tabs::GetAlertIndicatorColor(alert, data.active, /*is_frame_active=*/true)));
+    gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kIconSize, color == list_->colors().alerts.end() ? ink : color->second);
     text_end = at.x() - kIconGap;
   }
   if (folder_) {
@@ -757,10 +777,10 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
       const std::u16string due = base::NumberToString16(data.due_count) + u" due";
       static const base::NoDestructor<gfx::FontList> small(gfx::FontList().DeriveWithSizeDelta(-2));
       const int w = gfx::GetStringWidth(due, *small) + 14;
-      const gfx::Rect pill = GetMirroredRect(gfx::Rect(Highlight().right() - 2 - w, 8, w, local.height() - 16));
-      flags.setColor(SkColor(tokens.accent));
+      const gfx::Rect pill = GetMirroredRect(gfx::Rect(Highlight().right() - 2 - w, (local.height() - kDuePillHeight) / 2, w, kDuePillHeight));
+      flags.setColor(list_->colors().due);
       canvas->DrawRoundRect(gfx::RectF(pill), 9, flags);
-      canvas->DrawStringRectWithFlags(due, *small, SkColor(tokens.accent_ink), pill, gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+      canvas->DrawStringRectWithFlags(due, *small, list_->colors().on_due, pill, gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_SUBPIXEL_RENDERING);
       text_end = Highlight().right() - 2 - w - 4;
     }
   }
@@ -770,6 +790,13 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   for (int i = 0; i < panes; ++i) {
     const int x = shape.icon + (room * i) / panes + kPaneGap * i;
     PaintPage(canvas, static_cast<size_t>(i), x, shape.icon + (room * (i + 1)) / panes + kPaneGap * i, ink);
+  }
+  if (!data.where.empty()) {
+    // The folder it wakes to, in the small print of the sidebar's own label under the row.
+    static const base::NoDestructor<gfx::FontList> small(gfx::FontList().DeriveWithSizeDelta(-2));
+    const gfx::Rect at(kSnoozedWhereStart, BodyHeight() + list_->RowGap(), std::max(0, width() - kSnoozedWhereStart), small->GetHeight());
+    canvas->DrawStringRectWithFlags(gfx::ElideText(data.where, *small, static_cast<float>(at.width()), gfx::ELIDE_TAIL), *small, SkColor(tokens.tab_text), GetMirroredRect(at),
+                                    gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
   }
   if (data.alpha != 255) canvas->Restore();
   // The row under the pointer, as the sidebar's rows are highlighted (crescent/split_row.h).
@@ -793,7 +820,7 @@ void SidebarRowView::PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end,
   const SpaceOutlineRow& data = row();
   const ThemeTokens& tokens = list_->tokens();
   if (!folder_) {
-    const gfx::Rect at = GetMirroredRect(gfx::Rect(x, (height() - kIconSize) / 2, kIconSize, kIconSize));
+    const gfx::Rect at = GetMirroredRect(gfx::Rect(x, (BodyHeight() - kIconSize) / 2, kIconSize, kIconSize));
     const bool marked = data.active || data.selected;
     const bool label = !marked && (!data.list.empty() || data.kind == SpaceOutlineRow::Kind::kSnoozed);
     const bool on_dark = marked ? color_utils::IsDark(SkColor(tokens.tab_selected)) : tokens.dark;
@@ -805,7 +832,7 @@ void SidebarRowView::PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end,
                         data.active || data.selected ? SkColor(tokens.tab_selected) : SkColor(tokens.frame));
   }
   const int gap = folder_ ? kFolderTitleGap : kIconGap;
-  const gfx::Rect text_at = GetMirroredRect(gfx::Rect(x + kIconSize + gap, 0, std::max(0, end - x - kIconSize - gap), height()));
+  const gfx::Rect text_at = GetMirroredRect(gfx::Rect(x + kIconSize + gap, 0, std::max(0, end - x - kIconSize - gap), BodyHeight()));
   if (text_at.IsEmpty()) return;
   const gfx::FontList& font = RowFont(folder_);
   if (elided_.size() <= pane) elided_.resize(pane + 1);
@@ -1055,14 +1082,13 @@ SidebarRowList::SidebarRowList(const ThemeTokens& tokens, base::WeakPtr<Profile>
 
 SidebarRowList::~SidebarRowList() = default;
 
-void SidebarRowList::SetLabelColors(SkColor front, SkColor behind) {
-  label_front_ = front;
-  label_behind_ = behind;
+void SidebarRowList::SetLabelColors(const SpaceLabelColors& colors) {
+  colors_ = colors;
   for (const auto& [index, view] : built_) view->SchedulePaint();
 }
 
 SkColor SidebarRowList::LabelColor() const {
-  return !GetWidget() || GetWidget()->ShouldPaintAsActive() ? label_front_ : label_behind_;
+  return !GetWidget() || GetWidget()->ShouldPaintAsActive() ? colors_.front : colors_.behind;
 }
 
 void SidebarRowList::AddedToWidget() {
@@ -1252,20 +1278,27 @@ int SidebarRowList::HeightOf(const SpaceOutlineRow& row, bool no_loose_pins) con
     case SpaceOutlineRow::Kind::kDivider:
       return kDividerHeight + (no_loose_pins ? row_height_ + row_gap_ : 0);
     case SpaceOutlineRow::Kind::kSnoozeHeader:
-      return kSnoozeHeaderHeight;
+      return kSnoozedHeaderHeight;
     case SpaceOutlineRow::Kind::kPin:
       return row.list.empty() ? SidebarPinnedHeight() : row_height_;
+    case SpaceOutlineRow::Kind::kFolder:
+      return row.due_count ? std::max(row_height_, kDuePillHeight + 16) : row_height_;
+    case SpaceOutlineRow::Kind::kSnoozed:
+      return row_height_ + (row.where.empty() ? 0 : row_gap_ + gfx::FontList().DeriveWithSizeDelta(-2).GetHeight() + 2);
     default:
       return row_height_;
   }
 }
 
 gfx::Rect SidebarRowList::RowBounds(size_t position) const {
-  const gfx::Rect row(0, geometry_.tops[position], width(), geometry_.heights[position]);
-  if (rows_[shown_[position]].kind != SpaceOutlineRow::Kind::kDivider) return row;
+  const SpaceOutlineRow& listed = rows_[shown_[position]];
+  const bool overhangs = listed.kind == SpaceOutlineRow::Kind::kSnoozeHeader || listed.kind == SpaceOutlineRow::Kind::kSnoozed ||
+                         FolderRowOverhangs(listed.kind == SpaceOutlineRow::Kind::kFolder, listed.depth);
+  const gfx::Rect row(0, geometry_.tops[position], std::max(0, width() - (overhangs ? 0 : kFolderRowOverhang)), geometry_.heights[position]);
+  if (listed.kind != SpaceOutlineRow::Kind::kDivider) return row;
   // The line's band is a little taller than the gap the line stands in, for its "↓ Clear" (ClearLineBandFor).
   const ClearLineBand band = ClearLineBandFor(row.bottom() - kDividerHeight / 2 - 1, 1);
-  return gfx::Rect(0, band.top, width(), band.height);
+  return gfx::Rect(0, band.top, row.width(), band.height);
 }
 
 // The rows kept built whatever the band says: the one that has the keyboard and the rows beside it (Tab goes on to a row that is there), and the row a drag lifted.
@@ -1478,11 +1511,13 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
   if (node.button_node) {
     // (the button is at the row's end: the other side in a right-to-left list)
     const bool wake_all = row.kind == SpaceOutlineRow::Kind::kSnoozeHeader;
-    const int button_w = wake_all ? WakeAllWidth(width()) : kButtonSize;
-    const int button_h = wake_all ? geometry_.heights[position] : kButtonSize;
-    const int button_end = row.list.empty() && (row.kind == SpaceOutlineRow::Kind::kPin || row.kind == SpaceOutlineRow::Kind::kToday) ? kLooseRowButtonEnd : kFolderRowButtonEnd;
-    const int end_inset = row.kind == SpaceOutlineRow::Kind::kPin ? SidebarRowShapeFor(/*folder=*/false, row.depth).end_inset : 0;
-    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, width() - end_inset - button_end - button_w), geometry_.tops[position] + (geometry_.heights[position] - button_h) / 2, button_w, button_h));
+    const gfx::Rect line = RowBounds(position);
+    const int size = row.kind == SpaceOutlineRow::Kind::kSnoozed ? kWakeButtonSize : kButtonSize;
+    const int button_w = wake_all ? WakeAllWidth(line.width()) : size;
+    const int button_h = wake_all ? line.height() : size;
+    const int button_end = wake_all ? 0 : row.list.empty() && (row.kind == SpaceOutlineRow::Kind::kPin || row.kind == SpaceOutlineRow::Kind::kToday) ? kLooseRowButtonEnd : kFolderRowButtonEnd;
+    const int body = row.where.empty() ? line.height() : row_height_;
+    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, line.width() - button_end - button_w), line.y() + (body - button_h) / 2, button_w, button_h));
     const gfx::RectF button_bounds(at);
     if (node.button_node->last_bounds != button_bounds) {
       node.button_node->last_bounds = button_bounds;

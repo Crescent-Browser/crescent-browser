@@ -2297,6 +2297,7 @@ class SpaceCard : public views::View, public views::ContextMenuController {
  // The look the card is painted with changed (a preview, a save): the card and what is drawn in it follow, without the page being built again. Each part that holds colours says how
  // it takes the new ones (OnRestyle).
  void OnRestyle(base::RepeatingCallback<void(const ThemeTokens&)> restyle) { restyle_.push_back(std::move(restyle)); }
+ base::OneShotTimer& label_colors_due() { return label_colors_due_; }
  void SetTokens(const ThemeTokens& tokens);  // defined after the row's class
  // The card is narrow (SpaceCardChipCompact): what shows in it that can be smaller is.
  void OnCompact(base::RepeatingCallback<void(bool)> compact) { compact_cbs_.push_back(std::move(compact)); }
@@ -2364,6 +2365,7 @@ class SpaceCard : public views::View, public views::ContextMenuController {
  gfx::ImageSkia backdrop_;ThemeTokens backdrop_tokens_;AppearanceMode backdrop_mode_=AppearanceMode::kSpectrum;gfx::Size backdrop_size_;float backdrop_scale_=0;
  base::RepeatingCallback<void(views::View*,const gfx::Point&)> show_;
  raw_ptr<views::ScrollView> list_=nullptr;raw_ptr<SidebarRowList> rows_=nullptr;raw_ptr<CardFavorites> favorites_=nullptr;
+ base::OneShotTimer label_colors_due_;
  std::vector<base::RepeatingCallback<void(const ThemeTokens&)>> restyle_;
  std::vector<base::RepeatingCallback<void(bool)>> compact_cbs_;
  bool compact_=false;
@@ -3635,7 +3637,7 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   // Where it would land, as the sidebar's drop shows it: a line between rows, or an outline round the folder it goes into.
   // The line is as wide as the row it stands for (sidebar_row_metrics.h): in a folder, as far in as the folder's rows.
   const auto line=[&](const gfx::Rect& row,int y,const SidebarRowShape& shape) {
-   gfx::Rect rect(row.x()+(base::i18n::IsRTL()?shape.end_inset:shape.start),y-1,std::max(0,row.width()-shape.start-shape.end_inset),3);
+   gfx::Rect rect(row.x()+(base::i18n::IsRTL()?0:shape.start),y-1,std::max(0,row.width()-shape.start),3);
    rect.Intersect(area);
    return rect;
   };
@@ -3659,7 +3661,7 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
    case RowDropKind::kEnd: {
     int bottom=area.y();
     for(const auto& block:blocks) bottom=std::max(bottom,block.bottom());
-    out.line=gfx::Rect(area.x()+8,std::min(bottom+1,area.bottom()-3),std::max(0,area.width()-16),3);
+    out.line=gfx::Rect(area.x()+8,std::min(bottom+1,area.bottom()-3),std::max(0,area.width()-16-kFolderRowOverhang),3);
     break;
    }
    case RowDropKind::kNone:
@@ -4004,7 +4006,10 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   card->SetPaintToLayer();card->layer()->SetFillsBoundsOpaquely(false);
   card->layer()->SetRoundedCornerRadius(gfx::RoundedCornersF(14));card->layer()->SetMasksToBounds(true);
 
-  auto* card_layout=card->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets(kCardInset),0));
+  auto* card_layout=card->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
+    gfx::Insets::TLBR(kCardInset,kCardInset,kCardInset,kCardInset-kFolderRowOverhang),0));
+  // (the rows' list goes that much further than the rest of the column: a folder's row does, as in the sidebar)
+  const gfx::Insets column=gfx::Insets::TLBR(0,0,0,kFolderRowOverhang);
   const auto name=base::UTF8ToUTF16(*record.FindString("name"));
   const auto profile_emoji=base::UTF8ToUTF16(profile->GetPrefs()->GetString(kProfileEmojiPref));
   auto icon=SpaceIcon(record);if(icon.empty()) icon=profile_emoji;
@@ -4044,6 +4049,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   constexpr int kMostShown=FavoriteGridHeight(kCardFavoriteRows,1)+kFavoritesRowsGap;
   grid_scroll->ClipHeightTo(0,kMostShown);
   auto* grid=grid_scroll->SetContents(std::make_unique<CardFavorites>(tokens,profile->GetWeakPtr(),CardFavoriteColumns(profile),kMostShown,std::move(tiles)));
+  grid_scroll->SetProperty(views::kMarginsKey,column);
   card->AddChildView(std::move(grid_scroll));
   card->SetFavorites(grid);
   grid->SetFavorites(CardFavoritesNow(profile,target),CardFavoriteColumns(profile));
@@ -4052,7 +4058,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   auto* title=card->AddChildView(std::make_unique<CardTitleRow>(icon.empty()?u"●":icon,name,
     base::BindRepeating([](Window w,std::string id){if(w) ShowSpaceIconPicker(w.get(),id);},window,id),show_space,
     base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* button){if(s) ShowSpaceMenu(s.get(),path,id,button,gfx::Point(),/*context_menu=*/false);},source,path,id),tokens));
-  title->SetProperty(views::kMarginsKey,gfx::Insets::TLBR(kSpaceTitleMarginV,kSpaceTitleMarginH,kSpaceTitleMarginV,kSpaceTitleMarginH));
+  title->SetProperty(views::kMarginsKey,gfx::Insets::TLBR(kSpaceTitleMarginV,kSpaceTitleMarginH,kSpaceTitleMarginV,kSpaceTitleMarginH)+column);
   auto* icon_button=title->icon();
   icon_button->SetEnabled(target!=nullptr);
   icon_button->GetViewAccessibility().SetName(u"Choose Space Icon: "+name);
@@ -4116,16 +4122,19 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   items->SetContents(std::move(list));card_layout->SetFlexForView(card->AddChildView(std::move(items)),1);
   card->SetList(items_view,row_list);
   row_list->SetScrollView(items_view);
-  // Now, and whenever the card's look changes.
-  const auto label_colors=base::BindRepeating([](SidebarRowList* list,std::string id,const ThemeTokens&) {
-   const auto colors=SpaceLabelColorsOf(list->profile().get(),id);
-   list->SetLabelColors(colors.front,colors.behind);
+  // Now, and when the card's look changes: a few times a second at most while a colour is dragged, for each new one makes Chromium work out all of its colours.
+  const auto label_colors=base::BindRepeating([](SidebarRowList* list,std::string id) {
+   list->SetLabelColors(SpaceLabelColorsOf(list->profile().get(),id));
   },base::Unretained(row_list),id);
-  label_colors.Run(tokens);card->OnRestyle(label_colors);
+  label_colors.Run();
+  card->OnRestyle(base::BindRepeating([](SpaceCard* card,base::RepeatingClosure label_colors,const ThemeTokens&) {
+   if(!card->label_colors_due().IsRunning()) card->label_colors_due().Start(FROM_HERE,base::Milliseconds(120),label_colors);
+  },base::Unretained(card),label_colors));
   card->SetRows(std::move(outline),page->folded());
   page->TrackScroll(key,items_view);
   // The footer: its own row under the list, a thin line above it. The drag handle and the Space's Profile are at its start, the theme and "⋯", which opens the Space's menu, at its end.
   auto* footer=card->AddChildView(std::make_unique<views::View>());
+  footer->SetProperty(views::kMarginsKey,column);
   footer->SetBorder(views::CreateSolidSidedBorder(gfx::Insets::TLBR(1,0,0,0),SkColorSetA(tokens.text,36)));
   card->OnRestyle(base::BindRepeating([](views::View* footer,const ThemeTokens& tokens){footer->SetBorder(views::CreateSolidSidedBorder(gfx::Insets::TLBR(1,0,0,0),SkColorSetA(tokens.text,36)));},base::Unretained(footer)));
   auto* footer_layout=footer->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,gfx::Insets::TLBR(6,0,0,0),0));

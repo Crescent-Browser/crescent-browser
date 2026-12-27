@@ -36,6 +36,7 @@ struct OutlineRowData {
   bool has_icon = false;    // the page has an icon of its own yet
   int64_t handle = 0;       // the tab's handle (0 for a folder or a pin not made yet)
   int count = 0;            // the divider's: how many Today rows are under it (Clear shows while there are some); the Snoozed header's: how many snoozed rows; a folder's: how many tabs in it are due
+  std::u16string where;     // a snoozed row's: the folder its pin wakes to
   std::u16string chip;      // a snoozed row's time left ("15h", "45m"), "Due" on a pin in a folder whose snooze is over
   friend bool operator==(const OutlineRowData&, const OutlineRowData&) = default;
 };
