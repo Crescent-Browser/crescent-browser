@@ -2351,10 +2351,8 @@ class SpaceCard : public views::View, public views::ContextMenuController {
    backdrop_tokens_=tokens_;backdrop_mode_=mode_;backdrop_size_=size();backdrop_scale_=scale;
   }
   canvas->DrawImageInt(backdrop_,0,0);
-  // A card reads as a card on a theme whose gradient is the page's own colour: a faint fill and a hairline in the text's colour.
+  // A card reads as a card on a theme whose gradient is the page's own colour by a hairline in the text's colour. No fill over the backdrop: what is on the card is drawn for the sidebar's.
   cc::PaintFlags flags;flags.setAntiAlias(true);
-  flags.setColor(SkColorSetA(tokens_.text,tokens_.increase_contrast?24:12));
-  canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()),14,flags);
   flags.setStyle(cc::PaintFlags::kStroke_Style);flags.setStrokeWidth(1);
   flags.setColor(SkColorSetA(tokens_.text,tokens_.increase_contrast?140:48));
   gfx::RectF edge(GetLocalBounds());edge.Inset(.5f);
@@ -3352,11 +3350,14 @@ bool SpacesPage::LiftRow(views::View* view,SpaceCard* card,const gfx::Point& pre
  // A row that is lifted stays built (its card's list recycles the rows that scroll out of sight).
  if(auto* list=card->row_list();list && button) list->HoldRow(button->key());
  mark_=strip_->AddChildView(std::make_unique<BoardDropMark>());
- // The row stays in its place, faded, until the drop.
- drag.made_layer=!view->layer();
- if(drag.made_layer) view->SetPaintToLayer();
- view->layer()->SetFillsBoundsOpaquely(false);
- view->layer()->SetOpacity(0.35f);
+ // The row stays in its place, faded, until the drop. A Favorite is faded on every card of its Profile: it is one tile, shown on each.
+ if(button) {
+  drag.made_layer=!view->layer();
+  if(drag.made_layer) view->SetPaintToLayer();
+  view->layer()->SetFillsBoundsOpaquely(false);
+  view->layer()->SetOpacity(0.35f);
+ }
+ for(const auto& slot:cards_) slot.card->favorites()->SetLifted(drag.favorites);
  row_drag_=std::move(drag);
  keys_=views::EventMonitor::CreateWindowMonitor(this,GetWidget()->GetNativeWindow(),{ui::EventType::kKeyPressed});
  // (the ghost's reason, once there is one, is set by ShowRowTarget)
@@ -3965,7 +3966,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   tiles.select=base::BindRepeating(&SelectOnCard,base::Unretained(card),window);
   auto grid_scroll=std::make_unique<BoardListScrollView>();crescent::UseSubtleScrollBars(grid_scroll.get());grid_scroll->SetBackgroundColor(std::nullopt);
   grid_scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
-  grid_scroll->ClipHeightTo(0,FavoriteGridHeight(kCardFavoriteRows,1));
+  grid_scroll->ClipHeightTo(0,FavoriteGridHeight(kCardFavoriteRows,1)+kFavoritesRowsGap);
   auto* grid=grid_scroll->SetContents(std::make_unique<CardFavorites>(tokens,profile->GetWeakPtr(),CardFavoriteColumns(profile),std::move(tiles)));
   card->AddChildView(std::move(grid_scroll));
   card->SetFavorites(grid);

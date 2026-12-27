@@ -36,6 +36,7 @@
 namespace crescent {
 namespace {
 constexpr int kIcon = 16;
+constexpr uint8_t kLiftedAlpha = 90;  // as a row that is dragged (35%)
 }  // namespace
 
 CardFavorites::CardFavorites(const ThemeTokens& tokens, base::WeakPtr<Profile> profile, int columns, CardFavoritesHooks hooks)
@@ -117,12 +118,18 @@ bool CardFavorites::FollowDrag(const gfx::Point& point, int brings, const std::s
 }
 
 void CardFavorites::EndDrag() {
-  if (!drag_) return;
+  if (!drag_ && lifted_.empty()) return;
   drag_.reset();
+  lifted_.clear();
   dragged_.clear();
   PreferredSizeChanged();
   InvalidateLayout();
   SchedulePaint();
+  for (CardFavoriteTile* tile : tiles_) tile->SchedulePaint();
+}
+
+void CardFavorites::SetLifted(const std::set<std::string>& ids) {
+  lifted_ = ids;
   for (CardFavoriteTile* tile : tiles_) tile->SchedulePaint();
 }
 
@@ -141,12 +148,15 @@ std::optional<gfx::Rect> CardFavorites::DropTile() const {
 }
 
 bool CardFavorites::ContainsScreenPoint(const gfx::Point& point) const {
-  return GetBoundsInScreen().Contains(point);
+  gfx::Rect area = GetBoundsInScreen();
+  if (!favorites_.empty()) area.set_height(std::max(0, area.height() - kFavoritesRowsGap));
+  return area.Contains(point);
 }
 
 gfx::Size CardFavorites::CalculatePreferredSize(const views::SizeBounds& available) const {
-  if (drag_ && drag_->entered) return gfx::Size(0, drag_->over_grid);
-  return gfx::Size(0, RestHeight(available.width().is_bounded() ? available.width().value() : width()));
+  // Under a grid comes the sidebar's gap (FavoritesArea::RowsStart); the empty card has its own room.
+  if (drag_ && drag_->entered) return gfx::Size(0, drag_->over_grid + kFavoritesRowsGap);
+  return gfx::Size(0, RestHeight(available.width().is_bounded() ? available.width().value() : width()) + (favorites_.empty() ? 0 : kFavoritesRowsGap));
 }
 
 int CardFavorites::RestHeight(int width) const {
@@ -240,7 +250,8 @@ void CardFavoriteTile::OnPaint(gfx::Canvas* canvas) {
   const ThemeTokens& tokens = grid_->tokens();
   const FavoriteTileLook look = FavoriteTileLookFor(tokens, data.active || data.selected);
   const gfx::RectF bounds(GetLocalBounds());
-  if (data.alpha != 255) canvas->SaveLayerAlpha(data.alpha);
+  const uint8_t alpha = grid_->Lifted(data) ? kLiftedAlpha : data.alpha;
+  if (alpha != 255) canvas->SaveLayerAlpha(alpha);
   PaintFavoriteTile(canvas, bounds, look);
   // Under the pointer a tile goes toward the look of the page in front, as the sidebar's does.
   if ((hot_ || pressed_) && !data.active) {
@@ -262,7 +273,7 @@ void CardFavoriteTile::OnPaint(gfx::Canvas* canvas) {
     icon_.Paint(canvas, at, look.ink);
   }
   if (data.attention) PaintAttentionDot(canvas, FavoriteTileDot(width(), height(), base::i18n::IsRTL()), AttentionRedFor(tokens.dark), look.fill);
-  if (data.alpha != 255) canvas->Restore();
+  if (alpha != 255) canvas->Restore();
   if (HasFocus() && focus_visible_) {
     cc::PaintFlags ring;
     ring.setAntiAlias(true);

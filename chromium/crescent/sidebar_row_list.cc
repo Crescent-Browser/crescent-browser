@@ -58,6 +58,8 @@
 #include "ui/gfx/text_utils.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button.h"
+#include "ui/views/style/typography.h"
+#include "ui/views/style/typography_provider.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
@@ -95,8 +97,9 @@ std::u16string RowButtonName(const SpaceOutlineRow& row, PinRowButton kind) {
 }
 
 const gfx::FontList& RowFont(bool folder) {
-  static const base::NoDestructor<gfx::FontList> plain;
-  static const base::NoDestructor<gfx::FontList> medium(gfx::FontList().DeriveWithWeight(gfx::Font::Weight::MEDIUM));
+  // The font of the sidebar's own labels.
+  static const base::NoDestructor<gfx::FontList> plain(views::TypographyProvider::Get().GetFont(views::style::CONTEXT_LABEL, views::style::STYLE_PRIMARY));
+  static const base::NoDestructor<gfx::FontList> medium(plain->DeriveWithWeight(gfx::Font::Weight::MEDIUM));
   return folder ? *medium : *plain;
 }
 
@@ -203,7 +206,7 @@ void PageIconFinder::Look(Profile* profile, tabs::TabInterface* tab) {
     Reset();
     return;
   }
-  if (auto* entry = contents->GetController().GetLastCommittedEntry(); entry && !entry->GetFavicon().image.IsEmpty()) {
+  if (auto* entry = contents->GetController().GetLastCommittedEntry(); entry && entry->GetFavicon().valid && !entry->GetFavicon().image.IsEmpty()) {
     image_ = entry->GetFavicon().image.AsImageSkia();
     key_ = "entry";
     return;
@@ -591,7 +594,9 @@ gfx::Rect SidebarRowView::ButtonRect() const {
 bool SidebarRowView::ButtonDrawn() const {
   const bool hot = hot_ || pressed_ || HasFocus() || (button_view_ && button_view_->HasFocus());
   if (end_ != EndButton::kNone) return hot;
-  return PinRowButtonDrawn(button_, /*activated=*/false, hot, /*collapsed=*/false);
+  // The tab in front shows its close button all the time, as in the sidebar; so does a pin its "-".
+  if (row().kind == SpaceOutlineRow::Kind::kToday && row().active) return button_ != PinRowButton::kNone;
+  return PinRowButtonDrawn(button_, row().active, hot, /*collapsed=*/false);
 }
 
 gfx::Size SidebarRowView::CalculatePreferredSize(const views::SizeBounds&) const {

@@ -262,7 +262,7 @@ test('the list is the Space\'s outline as the sidebar draws it, with each folder
 
 test('a pin row has the sidebar\'s own button; a row is styled by the sidebar\'s metrics', () => {
   assert.match(rowList, /PressPinRowButton\(row\(\)\.tab\.get\(\), event, button_\)/);
-  assert.match(rowList, /PinRowButtonDrawn\(button_, \/\*activated=\*\/false, hot, \/\*collapsed=\*\/false\)/);
+  assert.match(rowList, /PinRowButtonDrawn\(button_, row\(\)\.active, hot, \/\*collapsed=\*\/false\)/);
   assert.match(rowList, /gfx::Size\(0, list_->RowHeight\(\)\)/);
   assert.match(rowList, /BuildRowGeometry\(heights, row_gap_\)/, 'the list is as tall as the rows are, by the sidebar\'s metrics (the divider has its own height)');
   assert.match(rowList, /return row\.list\.empty\(\) \? SidebarPinnedHeight\(\) : row_height_;/, 'a loose pin is as tall as the sidebar\'s');

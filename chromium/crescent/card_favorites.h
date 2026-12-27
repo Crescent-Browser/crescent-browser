@@ -62,10 +62,13 @@ class CardFavorites : public views::View {
   bool following() const { return drag_.has_value(); }
   // Whether this Favorite's tile is out of the grid while the area has the drag.
   bool Dragged(const SpaceOutlineRow& favorite) const;
+  // These Favorites are being dragged, from this card or another of the Profile: their tiles are faded where they are, until EndDrag.
+  void SetLifted(const std::set<std::string>& ids);
+  bool Lifted(const SpaceOutlineRow& favorite) const { return lifted_.contains(favorite.id); }
   // Where the drop would go among the Favorites that are not dragged (0 first), and its tile on screen; nullopt while the area does not have the drag.
   std::optional<int> DropSlot() const;
   std::optional<gfx::Rect> DropTile() const;
-  // Whether `point` (screen) is in the area as it shows now.
+  // Whether `point` (screen) is on the grid (or the empty card) as it shows now, not in the gap under it.
   bool ContainsScreenPoint(const gfx::Point& point) const;
 
   // The Favorite whose tile has the keyboard (empty: none), and a way to give it back after the card was built again.
@@ -91,7 +94,7 @@ class CardFavorites : public views::View {
   std::vector<raw_ptr<CardFavoriteTile>> tiles_;
   raw_ptr<FavoritesHintCard> hint_ = nullptr;
   std::optional<FavoritesDrag> drag_;
-  std::set<std::string> dragged_;
+  std::set<std::string> dragged_, lifted_;
 };
 
 // One tile: a button with the page's icon alone.
