@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Renaming a tab where it is listed: a double click on a row of the sidebar (a Today tab, a pin at the top level, a pin in a folder) turns its
-// title into a text field in place, as Arc does, with the present name selected. Return or a click elsewhere saves it as the tab's own name
+// title into a text field in place, as Arc does, with the present name selected. Return, Tab or a click elsewhere saves it as the tab's own name
 // (the one Rename Tab… sets, which syncs), Escape cancels, an empty field gives the page's own title back. The rules are in
 // row_rename_policy.h. Definitions are compiled into //chrome/browser/ui/views/frame:browser_view, as the other sidebar code.
 //

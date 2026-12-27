@@ -96,6 +96,7 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
      "//crescent:content_blocking_mirror",
      "//crescent:content_blocking_policy",
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 83ce1c41f2..d046e0bfc4 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -12,6 +12,7 @@
@@ -106,18 +107,18 @@ diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/c
  
  #include <algorithm>
  #include <optional>
-@@ -217,6 +218,11 @@
-   // Crescent: Now Playing, above the Space bar, for a page still playing off
-   // screen (crescent/now_playing.h).
+@@ -223,6 +224,11 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    content_area_view_->AddChildView(crescent::CreateNowPlayingCard(browser_view->browser()))
-+      ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
-+                                                          region_horizontal_padding));
+       ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
+                                                           region_horizontal_padding));
 +  // Crescent: "Update available" / "Restart to update", directly above the Space bar, only while there is an update
 +  // (crescent/updater/updater_row.h).
 +  content_area_view_->AddChildView(crescent::updater::CreateUpdateRow(browser_view->browser()))
-       ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
-                                                           region_horizontal_padding));
++      ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
++                                                          region_horizontal_padding));
    content_area_view_->AddChildView(crescent::CreateSidebarFolderActions(browser_view->browser()));
+ 
+   // Views that go into the content area above
 diff --git a/chrome/browser/ui/webui/help/BUILD.gn b/chrome/browser/ui/webui/help/BUILD.gn
 --- a/chrome/browser/ui/webui/help/BUILD.gn
 +++ b/chrome/browser/ui/webui/help/BUILD.gn

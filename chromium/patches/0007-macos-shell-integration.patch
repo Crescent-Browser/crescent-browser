@@ -892,6 +892,51 @@ index 34b52a6fd0..ed9dbf2c40 100644
      gfx::Size new_size(bounds.width(), tab_widget_height_);
      browser_view_->tab_overlay_widget()->SetSize(new_size);
      browser_view_->tab_overlay_view()->SetSize(new_size);
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+index 95532e9a29..2a4d8ae0d2 100644
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -227,6 +227,10 @@ struct NSEdgeAndCornerThicknesses {
+   BOOL _activationIndependence;
+   BOOL _isTooltip;
+   BOOL _isShufflingForOrdering;
++  // Crescent: whether a view took one of the presses of the click, double click
++  // or triple click going on, and the event number of its last press.
++  BOOL _crescentPressOnView;
++  NSInteger _crescentPressNumber;
+   BOOL _miniaturizationInProgress;
+   BOOL _inSetFrameFromAdjustment;
+   std::unique_ptr<NativeWidgetMacNSWindowHeadlessInfo> _headless_info;
+@@ -759,6 +763,15 @@ struct NSEdgeAndCornerThicknesses {
+ 
+   NSEventType type = [event type];
+ 
++  // Crescent: where the presses of a double click landed, for the release below.
++  if (type == NSEventTypeLeftMouseDown) {
++    const BOOL onView =
++        [[self contentView] hitTest:event.locationInWindow] != nil;
++    _crescentPressOnView =
++        onView || ([event clickCount] > 1 && _crescentPressOnView);
++    _crescentPressNumber = [event eventNumber];
++  }
++
+   // Handle double-click on custom draggable regions outside the native
+   // titlebar. macOS AppKit natively handles double-click-to-zoom for the
+   // native titlebar region (via _NSTitlebarContainerView), but not for custom
+@@ -772,7 +785,12 @@ struct NSEdgeAndCornerThicknesses {
+     const BOOL hitCustomDraggableArea =
+         NSPointInRect(event.locationInWindow, self.contentLayoutRect) &&
+         [[self contentView] hitTest:event.locationInWindow] == nil;
+-    if (hitCustomDraggableArea) {
++    // Crescent: a double click is one on the title bar only when both presses
++    // were on it, too: a press on a row of the sidebar can move or remove what is
++    // under the pointer before the release.
++    const BOOL crescentPressedView =
++        _crescentPressOnView && [event eventNumber] == _crescentPressNumber;
++    if (hitCustomDraggableArea && !crescentPressedView) {
+       NSString* action = [[NSUserDefaults standardUserDefaults]
+           stringForKey:@"AppleActionOnDoubleClick"];
+       if ([action isEqualToString:@"Fill"] &&
 diff --git a/ui/base/clipboard/clipboard_mac.mm b/ui/base/clipboard/clipboard_mac.mm
 index d977c5ed36..dccd8cb39a 100644
 --- a/ui/base/clipboard/clipboard_mac.mm
