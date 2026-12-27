@@ -47,11 +47,15 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
+#include "ui/views/controls/webview/webview.h"
 #include "ui/views/event_monitor.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
+#include "ui/views/metrics.h"
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
 #include "ui/views/view_tracker.h"
+#include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
 
 namespace crescent {
@@ -63,6 +67,8 @@ constexpr int kMinFieldWidth = 40;
 constexpr base::TimeDelta kWaitForRow = base::Milliseconds(800);
 constexpr base::TimeDelta kRetryAttach = base::Milliseconds(40);
 constexpr int kAttachTries = 20;
+// How often a field takes the keyboard back from the page (a guard against two that never give in).
+constexpr int kMostTakenBack = 20;
 // How far the field's faint fill reaches beyond its text.
 constexpr int kPadX = 4;
 constexpr int kPadY = 3;
@@ -100,6 +106,17 @@ class RenameField : public views::Textfield {
   bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
     return event.key_code() == ui::VKEY_TAB || views::Textfield::SkipDefaultKeyEventProcessing(event);
   }
+  // The presses until `time` belong to the clicks that opened the field (a triple click, or a click and a double click right after it): they put
+  // no caret into the name, which stays selected for the first letter to replace.
+  void IgnorePressesUntil(base::TimeTicks time) { ignore_until_ = time; }
+  bool OnMousePressed(const ui::MouseEvent& event) override {
+    ignored_ = event.IsOnlyLeftMouseButton() && base::TimeTicks::Now() < ignore_until_;
+    return ignored_ || views::Textfield::OnMousePressed(event);
+  }
+  bool OnMouseDragged(const ui::MouseEvent& event) override { return ignored_ || views::Textfield::OnMouseDragged(event); }
+  void OnMouseReleased(const ui::MouseEvent& event) override {
+    if (!ignored_) views::Textfield::OnMouseReleased(event);
+  }
   void OnBlur() override {
     views::Textfield::OnBlur();
     if (blurred_) blurred_.Run();
@@ -115,6 +132,8 @@ class RenameField : public views::Textfield {
     SchedulePaint();
   }
   base::RepeatingClosure blurred_;
+  base::TimeTicks ignore_until_;
+  bool ignored_ = false;  // the press going on is one of those
   SkColor ink_ = SK_ColorTRANSPARENT;
 };
 BEGIN_METADATA(RenameField)
@@ -265,6 +284,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     field->set_blurred(base::BindRepeating(&Session::Blurred, weak_.GetWeakPtr()));
     field->SetText(draft_);
     field->SetSelectedRange(selection_);
+    field->IgnorePressesUntil(began_ + views::GetDoubleClickInterval());
     RenameHost* raw_host = view->AddChildView(std::move(host));
     field_.SetView(raw_host);
     ink_ = SK_ColorTRANSPARENT;
@@ -461,7 +481,9 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     if (presses_) base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(presses_));
   }
 
-  // The focus left the field without a press (a key): that saves too. The window going to the background, or the row going away, does not end it.
+  // The focus left the field without a press. The page in front takes it by itself when it has loaded (a pin that was not open yet): the field
+  // takes it back. Anything else is the person's doing (a key, a screen reader): that saves too. The window going to the background, or the row
+  // going away, does not end it.
   void Blurred() {
     if (finishing_) return;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&Session::CheckBlurred, weak_.GetWeakPtr()));
@@ -470,6 +492,11 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     RenameField* field = Field();
     if (finishing_ || !field || !field->GetWidget()) return;
     if (!field->GetWidget()->IsActive() || field->HasFocus()) return;
+    views::View* const focused = field->GetFocusManager()->GetFocusedView();
+    if ((!focused || views::IsViewClass<views::WebView>(focused)) && ++taken_back_ <= kMostTakenBack) {
+      field->RequestFocus();
+      return;
+    }
     Finish(/*save=*/true, /*focus_page=*/false);
   }
 
@@ -496,6 +523,8 @@ class Session : public views::TextfieldController, public views::ViewObserver {
   int left_ = 0;                  // where the row's title starts, in its coordinates
   std::u16string prefix_;
   bool finishing_ = false;
+  const base::TimeTicks began_ = base::TimeTicks::Now();
+  int taken_back_ = 0;
   base::OneShotTimer orphan_timer_;
   base::RepeatingTimer ink_timer_;
   SkColor ink_ = SK_ColorTRANSPARENT;
