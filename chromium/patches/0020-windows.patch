@@ -738,10 +738,10 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 4681fc3fde..fc3b639058 100644
+index e4701c23c3..657161e067 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -20,6 +20,7 @@
+@@ -21,6 +21,7 @@
  #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "crescent/peek.h"
@@ -749,7 +749,7 @@ index 4681fc3fde..fc3b639058 100644
  #include "crescent/plan_end_gate.h"
  #include "crescent/quick_window.h"
  #include "base/task/single_thread_task_runner.h"
-@@ -3931,9 +3932,15 @@ bool BrowserView::CanActivate() const {
+@@ -3943,9 +3944,15 @@ bool BrowserView::CanActivate() const {
  }
  
  std::u16string BrowserView::GetWindowTitle() const {
@@ -766,7 +766,7 @@ index 4681fc3fde..fc3b639058 100644
    if (crescent::IsQuickWindow(browser_.get())) {
      title.append(u" — Little Crescent");
    }
-@@ -4886,12 +4893,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4900,12 +4907,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
      return views::CloseRequestResult::kCannotClose;
    }
  
@@ -1004,10 +1004,10 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 009dd83dc7..e8bd25d326 100644
+index 86e8a52ab6..826fb9960c 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -358,6 +358,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -362,6 +362,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      return false;
    }
  
@@ -1019,7 +1019,7 @@ index 009dd83dc7..e8bd25d326 100644
    // Crescent: the Create a Space panel covers the sidebar under its header and
    // all of it takes clicks. In an empty Space the bottom container below the
    // tab list is the whole rest of the sidebar's height, and counts as window
-@@ -518,10 +523,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -542,10 +547,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
            std::max({button_size.width() + 2 * horizontal_padding,
                      tab_strip_size.width(), organizer_panel_size.width()})),
        size_bounds.height().value_or(
@@ -1032,7 +1032,7 @@ index 009dd83dc7..e8bd25d326 100644
  
    // There's a bit of padding at the bottom of the tabstrip.
    available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
-@@ -531,7 +537,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -555,7 +561,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
        {.child_view = top_button_container_.get(),
         .visible = !crescent_library_,
         .bounds = gfx::Rect(
@@ -1041,7 +1041,7 @@ index 009dd83dc7..e8bd25d326 100644
             blending_with_organizer_tray
                 ? button_size.width()
                 : std::max(0, available.width() - 2 * horizontal_padding),
-@@ -575,11 +581,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -599,11 +605,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
    // Manually position the resize area as it overlaps views handled by the flex
    // layout.
    // Crescent: on the sidebar's inner edge, which is its left edge when the
@@ -1057,7 +1057,7 @@ index 009dd83dc7..e8bd25d326 100644
    resize_area_->SetVisible(ShouldShowResizeArea());
    shadow_frame_->SetBoundsRect(GetLocalBounds());
  
-@@ -925,6 +932,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+@@ -949,6 +956,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
    InvalidateLayout(/*avoid_propagate_during_layout=*/true);
  }
  
@@ -1072,7 +1072,7 @@ index 009dd83dc7..e8bd25d326 100644
  void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
    auto* const bg = background()->AsA<CustomCornersBackground>();
    if (auto* wash = GetViewByID(crescent::kSidebarFacetWashViewId);
-@@ -983,6 +998,14 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -1007,6 +1022,14 @@ void VerticalTabStripRegionView::AddTabStripView(
      list->SetBackgroundColor(std::nullopt);
      list->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
      list->SetOverflowGradientMask(views::ScrollView::GradientDirection::kVertical);

@@ -3298,6 +3298,16 @@ void RefreshFoldersPanel(BrowserWindowInterface* browser) {
   RefreshOtherComputers(browser);
   if (auto* panel = views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID))) panel->Schedule();
 }
+base::ScopedClosureRunner HoldFolderRows(BrowserWindowInterface* browser) {
+  auto* view = browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
+  auto* panel = view ? views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID)) : nullptr;
+  if (!panel) return base::ScopedClosureRunner();
+  panel->HoldRows();
+  auto held = std::make_unique<views::ViewTracker>(panel);
+  return base::ScopedClosureRunner(base::BindOnce([](std::unique_ptr<views::ViewTracker> held) {
+    if (auto* panel = views::AsViewClass<CrescentFolderPanel>(held->view())) panel->ReleaseRows();
+  }, std::move(held)));
+}
 std::optional<int> SidebarHeaderBottomInScreen(BrowserWindowInterface* browser) {
   auto* view = BrowserView::GetBrowserViewForBrowser(browser);
   auto* panel = view ? views::AsViewClass<CrescentFolderPanel>(view->GetViewByID(kFoldersPanelID)) : nullptr;
