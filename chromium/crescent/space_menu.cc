@@ -45,6 +45,8 @@
 #include "base/task/thread_pool.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -3931,6 +3933,7 @@ struct RowMoveToProfile {
       if (auto* sync = phone_sync::PhoneSync::Get()) sync->EndSpaceMove(hold);
       hold = 0;
     }
+    keep_alive.clear();
     // Told a moment later: whoever asked then changes windows, which must not happen inside this object's end. (At shutdown there is no task runner to tell.)
     if (done && base::SingleThreadTaskRunner::HasCurrentDefault())
     {
@@ -3966,6 +3969,7 @@ struct RowMoveToProfile {
   std::vector<std::tuple<std::string, std::string, std::string>> made_folders;  // the folders this move made in the target: id, parent, Space
   int writes_left = 0;  // the writes in the other Profile that are waited for
   bool slowed = false;  // (tests: RowMoveQa)
+  std::vector<std::unique_ptr<ScopedProfileKeepAlive>> keep_alive;
   bool moved = false;
   bool leaving = false;  // it has moved, and the old Profile's session is being written (LetGoOfMovedFolder ends the move)
   bool ended = false;
@@ -4446,6 +4450,8 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
     move->keys.push_back(key);
   }
   if (auto* sync = phone_sync::PhoneSync::Get()) move->hold = sync->BeginSpaceMove();
+  // Both Profiles stay until the end: one whose last window is closed meanwhile could not be tidied up.
+  for (Profile* profile : {source, target}) move->keep_alive.push_back(ScopedProfileKeepAlive::TryAcquire(profile, ProfileKeepAliveOrigin::kProfileCreationFlow));
   move->from = from->GetWeakPtr();
   move->to = to->GetWeakPtr();
   move->notes = std::move(notes);
