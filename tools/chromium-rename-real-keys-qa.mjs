@@ -438,10 +438,12 @@ try {
     await check('windows', 'the other window in front and back by Cmd+`: the field stays and still types', async () => {
       await start('Stay '); await to(other); await to(first); await b.play(typed('here')); const now = (await b.text())?.text; await b.play([key('Escape')]); return same(now, 'Stay here'); });
     await to(first);
-    await check('windows', 'the page is given the focus while the window is in the background: the field still types on return', async () => {
-      await start('Back '); await to(other); await b.focusPage('/one'); await sleep(700); const came = (await b.state(first)).key; if (!came) await to(first);
-      await b.play(typed('again')); const now = (await b.text())?.text, page = await b.page('/one', 'keys'); await b.play([key('Return')]);
-      return same(now, 'Back again') === true && (await nameHere()).startsWith('Back again') || {field: now, page, came}; });
+    // From outside (an extension, a debugger): the page of the tab, and then another tab's, which comes up in the first window.
+    for (const [which, path] of [["the tab's page", '/one'], ["another tab's page", '/two']])
+      await check('windows', `${which} is given the focus while the window is in the background: the field still types on return`, async () => {
+        await start('Back '); await to(other); const took = (await b.state()).pageTook; await b.focusPage(path); await sleep(700); const {key: came, pageTook} = await b.state(first); if (!came) await to(first);
+        await b.play(typed('again')); const now = (await b.text())?.text, page = await b.page(path, 'keys'); await b.play([key('Return')]); const name = await nameHere(); await b.play(click(...spot, 1, {window: first}), 600);
+        return pageTook === took ? 'the page never took the keyboard' : same(now, 'Back again') === true && name.startsWith('Back again') || {field: now, page, came, took: pageTook - took}; });
     await check('windows', 'a field scrolled away under the header: a click on the header where it lies ends it', async () => {
       await b.ask({op: 'frame', rect: '{{40, 300}, {1280, 560}}'}); await sleep(700); await b.front();
       const pin = await b.point('p0005s0'); await b.play(click(...pin), 700); await b.openField(await b.point('p0005s0')); await sleep(700); await b.play(typed('Under it'), 100);
