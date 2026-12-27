@@ -181,7 +181,7 @@ async function stop(pc) {
   if (!child) return;
   pc.welcomePage = undefined;
   if (running(child) && pc.devtools) {
-    await pc.devtools.send('Browser.close').catch(() => {});
+    await Promise.race([pc.devtools.send('Browser.close').catch(() => {}), pause(20000)]);  // (a connection that is gone never answers)
     await Promise.race([pc.exited, pause(20000)]);
   }
   pc.devtools?.close();
