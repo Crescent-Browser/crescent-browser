@@ -56,6 +56,8 @@
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/test/ui_controls.h"
 #include "ui/events/event_handler.h"
+#include "ui/views/bubble/bubble_border.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget_observer.h"
@@ -158,6 +160,21 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, TheCommandBarOpensAPageAndEscGivesTheKey
   Type("blank");
   Press(ui::VKEY_RETURN);
   EXPECT_TRUE(Soon([&] { return !IsCommandBarOpen(browser()) && model()->count() == tabs + 1; })) << model()->count();
+}
+
+// A bubble that has closed, its delegate kept by its owner (as the shield's was): a change between light and dark ended the browser (#202).
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AThemeChangeAfterABubbleHasClosed) {
+  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser());
+  views::BubbleDialogDelegate delegate(view, views::BubbleBorder::TOP_RIGHT);
+  delegate.SetContentsView(std::make_unique<views::View>());
+  std::unique_ptr<views::Widget> bubble = views::BubbleDialogDelegate::CreateBubble(&delegate);
+  bubble->Show();
+  view->GetWidget()->ThemeChanged();  // an open one takes the new look
+  EXPECT_FALSE(bubble->IsClosed());
+  bubble->Close();
+  view->GetWidget()->ThemeChanged();
+  ASSERT_TRUE(Soon([&] { return !delegate.GetWidget(); }));
+  view->GetWidget()->ThemeChanged();
 }
 
 // The row's name becomes a text field, with the name selected. Home stays in the text, and the page has none of the keys.
