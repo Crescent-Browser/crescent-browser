@@ -13,7 +13,15 @@
 
 **Drags.** A Favorite, a pin, a pin in a folder, a Today tab, a folder and a snoozed pin; or the window's selected tabs together (⌘-click and ⇧-click select on the card of the Space the window shows). The refusals are the sidebar's: no folder or split view among the Favorites, no split view to another Space, no saved page (snapshot) to another Profile, nothing into Snoozed.
 
-**What differs from the sidebar, on purpose:** the footer; the hint has no "x"; a click on the Space's name shows the Space (a double click does not rename); "On your other computers" is not on the cards (its rows are another device's, and nothing can be dropped there); no hover preview or hover card over a tile (its name is the tooltip); a page cannot be dropped on another to join it in a split view; the speaker is a picture, not a mute button; more than five rows of Favorites scroll on their own.
+**What differs from the sidebar, on purpose:** the footer; the hint has no "x"; a click on the Space's name shows the Space (a double click does not rename); "On your other computers" is not on the cards (its rows are another device's, and nothing can be dropped there); no hover preview or hover card over a tile (its name is the tooltip); a page cannot be dropped on another to join it in a split view; the speaker is a picture, not a mute button; more than five rows of Favorites scroll on their own; ⌘-click and ⇧-click select only on the card of the Space its window shows.
+
+**A card scrolls.** Since the row list came (#19) a card with more rows than fit could not be scrolled: the list was as tall as what showed of it (`SidebarRowList::CalculatePreferredSize` gave a width of 0, which `views::ScrollView` takes for no size, and the scroll view was not told to use it). It is now, by the wheel and by a drag held near the top or bottom edge.
+
+**So that the two cannot drift apart:** `tools/spaces-page-parity.py <app>` starts a throwaway browser and compares the sidebar of a Space with its card: the place and size of every tile, title, row and button, and the pixels. Light and dark, a Space's own look, no, one, six and twelve Favorites, the window in front and behind (`--behind`): the same, but for the hint's "x".
+
+**Tried in the real browser, with the mouse:** each of Favorite, pin, pin in a folder and Today tab to each of Favorites, pins, a folder and Today, within a card, to another Space, to another Profile and back, to an empty card and as the last Favorite of one (72 moves; after each the cards, the lists on the disk and a restart); the 16 moves between Profiles again with the browser killed a second after the drop. Also Escape, a drop where it was, a folder (to another Profile; refused by Favorites and Today), a snoozed pin, several selected tabs, the scrolling at the edges, the tiles' keys and menu.
+
+**Known, not new:** with Keyboard navigation on in macOS, Tab does not stop at a card's rows (they are out of the accessibility tree, which has a node for each instead, and Chromium's Tab only stops at what is in it). The tiles, the title and the footer are stops.
 
 ## A tab archived where it is open, from another computer (2026-12-26, branch `desktop/archive-elsewhere`)
 

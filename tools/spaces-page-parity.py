@@ -94,7 +94,9 @@ try:
     window = next(w['bounds'] for w in call('list_windows', pid=pid)['windows'] if w['window_id'] == wid)
     side_picture = picture('sidebar')
     press('Library'); time.sleep(.8); press('Spaces')
-    card = until(lambda: (lambda n: n if want <= set(n) else None)(named(elements(), True)), 'the page shows the card'); time.sleep(.6)
+    card = until(lambda: (lambda n: n if want <= set(n) else None)(named(elements(), True)), 'the page shows the card')
+    if not o.behind: call('bring_to_front', pid=pid, window_id=wid)
+    time.sleep(.6)
     card_picture = picture('page')
     # Everything is measured from the first row; the grid's top is as far above it in both.
     zero = lambda n: (n['News'][0], n['News'][1])
