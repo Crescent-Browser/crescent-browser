@@ -1124,6 +1124,7 @@ void PageBar::BlockingSettingsChanged() {
 }
 
 void PageBar::CloseBlockingBubble() {
+  if (blocking_) blocking_->RemoveObserver(this);
   if (blocking_ && !blocking_->IsClosed()) blocking_->CloseNow();
   blocking_.reset();
   blocking_delegate_.reset();
@@ -1192,6 +1193,7 @@ void PageBar::ToggleBlockingBubble() {
   contents->SetPreferredSize(gfx::Size(320, contents->GetHeightForWidth(320)));
   blocking_delegate_->SetContentsView(std::move(contents));
   blocking_ = views::BubbleDialogDelegate::CreateBubble(blocking_delegate_.get());
+  blocking_->AddObserver(this);
   blocking_->Show();
 }
 
@@ -1235,6 +1237,12 @@ void PageBar::CloseSitePanelThen(base::OnceClosure then) {
 
 void PageBar::OnWidgetDestroying(views::Widget* widget) {
   widget->RemoveObserver(this);
+  // The shield's bubble closes by itself (a click elsewhere, Escape). Its delegate must not stay behind: it would go on hearing of the window's theme.
+  if (widget == blocking_.get()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(blocking_));
+    base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(blocking_delegate_));
+    return;
+  }
   if (after_panel_) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(after_panel_));
   // Released on a later task: the widget is still being torn down here.
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(panel_));
