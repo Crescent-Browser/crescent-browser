@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Source guards for two crashes of v0.1.5, in files that only the Chromium build compiles. A Chromium rebase or a later edit could bring either back quietly:
-// Chromium's help bubbles must not need a key for Focus Next Pane (Crescent gives it none on macOS), and an answered WebSocket ping must not be answered again.
+// Source guards for crashes of released versions, in files that only the Chromium build compiles. A Chromium rebase or a later edit could bring one back quietly:
+// Chromium's help bubbles must not need a key for Focus Next Pane (Crescent gives it none on macOS), an answered WebSocket ping must not be answered again, and
+// a change of the window's theme must not reach for the widget of a bubble that has closed.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -33,4 +34,25 @@ test('only the first answer to a WebSocket ping runs its callback', () => {
   const socket = read('chromium/crescent/hosted_watch_socket.mm');
   const handler = /sendPingWithPongReceiveHandler:\^\(NSError\* error\) \{(.*?)\n  \}\];/s.exec(socket)[1].replace(/^\s*\/\/.*$/gm, '');
   assert.match(handler, /^\s*if \(!\*completion\) return;\s*std::move\(\*completion\)\.Run\(error == nil\);\s*$/);
+});
+
+test('a theme change passes over a bubble that has closed', () => {
+  const patch = read('chromium/patches/0006-sidebar-and-window-views.patch');
+  const path = 'ui/views/bubble/bubble_dialog_delegate_view.cc';
+  const start = patch.indexOf(`diff --git a/${path} b/${path}`);
+  assert.ok(start >= 0, `${path} is not in the patch`);
+  const end = patch.indexOf('\ndiff --git ', start + 10);
+  const lines = patch.slice(start, end < 0 ? undefined : end).split('\n');
+  const added = lines.filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1)).join('\n');
+  assert.ok(lines.includes('-    owner_->GetWidget()->ThemeChanged();'), "Chromium's unchecked call is taken out");
+  assert.match(added, /Widget\* const bubble_widget = owner_->GetWidget\(\);\s*if \(bubble_widget && !bubble_widget->IsClosed\(\)\) \{\s*bubble_widget->ThemeChanged\(\);\s*\}/);
+});
+
+test("the shield's bubble leaves no delegate behind when it closes by itself", () => {
+  const bar = read('chromium/crescent/page_bar.cc');
+  const body = name => new RegExp(`^void PageBar::${name}\\([^)]*\\) \\{\\n(.*?)^\\}`, 'ms').exec(bar)[1];
+  assert.match(body('ToggleBlockingBubble'), /blocking_->AddObserver\(this\);\s*blocking_->Show\(\);/);
+  assert.match(body('OnWidgetDestroying'), /^\s*widget->RemoveObserver\(this\);[^{}]*if \(widget == blocking_\.get\(\)\) \{[^}]*DeleteSoon\(FROM_HERE, std::move\(blocking_\)\);[^}]*DeleteSoon\(FROM_HERE, std::move\(blocking_delegate_\)\);\s*return;\s*\}/);
+  // Closed by the page bar itself, it goes at once: the observer must be off before, or the widget would be taken from under CloseNow().
+  assert.match(body('CloseBlockingBubble'), /^\s*if \(blocking_\) blocking_->RemoveObserver\(this\);/);
 });
