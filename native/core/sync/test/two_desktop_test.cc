@@ -3308,6 +3308,7 @@ void MovesRandom(uint64_t seed) {
   std::set<std::string> known, told, deleted, met;                 // addresses. `met`: something happened to it on one computer before the two and the Hub agreed about it
   std::map<std::string, std::set<std::string>> edited_by;          // who has done something with it since the two and the Hub last had it alike
   std::map<std::string, std::string> put, placed;                  // where somebody put it last, and the same once the Hub had it there and the other computer had nothing of its own to say
+  std::map<std::string, std::string> out_of;                       // the folder it was put out of, when it was put just above that: where the things of a folder that is deleted go by themselves
   std::vector<std::string> touched;                                // by the edit under way
   std::map<std::string, std::set<std::string>> at_risk;            // by computer: what was only there when its preferences were put back to before
   const auto shut = [](const Mac* m, const std::string& profile) { return m->closed.count(profile) + m->listed.count(profile) > 0; };
@@ -3422,11 +3423,11 @@ void MovesRandom(uint64_t seed) {
         pin->parent = Pick(5) ? OneOf(holders) : "fav:" + home;
         say(m->tag + " puts " + pin->id + " in " + pin->parent);
         if (pin->parent == from) touched.clear();  // (it was there)
+        out_of.erase(pin->url);
+        if (IsBelow(m->snap, from, pin->parent)) out_of[pin->url] = from;
         // (And now and then the folder it was in goes, with what is left in it.)
         const PublishNode* old = Find(&m->snap, from);
         if (Pick(2) && old && old->type == "folder" && !IsBelow(m->snap, pin->parent, from)) {
-          // (Put just where the things of a folder that is deleted go by themselves: nobody can tell that somebody put it there. It goes with the old page, and the copy stays.)
-          if (IsBelow(m->snap, from, pin->parent)) touched.clear();
           for (const std::string& url : pages_below(m, from)) { touch(m, url); deleted.insert(url); }
           RemoveFrom(m, {from});
           say(m->tag + " deletes " + from + ", which it was in");
@@ -3517,6 +3518,7 @@ void MovesRandom(uint64_t seed) {
     ++g_moves.losses;
     const std::map<std::string, HubNode> hub = w.HubTree();
     for (const std::string& url : known) if (form_here(*m, url) != form_there(hub, url)) { met.insert(url); put.erase(url); placed.erase(url); }
+    for (const std::string& url : deleted) if (!told.count(url)) met.insert(url);  // (added and deleted before the Hub ever had it: the adding may still be in the queue, and what says that it was deleted is lost here)
     const size_t kind = Pick(4);
     if (kind == 0 || kind == 2) m->record.clear();
     if (kind == 1 || kind == 2) m->ended.clear();
@@ -3653,7 +3655,9 @@ void MovesRandom(uint64_t seed) {
     }
     const bool only_there = at_risk["a"].count(url) || at_risk["b"].count(url);  // (made since the old copy of the preferences, and never told)
     Check(!there.empty() || (only_there && !told.count(url)), url + " is lost");
-    if (const auto last = placed.find(url); last != placed.end() && (last->second.rfind("fav:", 0) == 0 || live.count(last->second))) {
+    // (Put just above a folder that is gone by now: nobody can tell that somebody put it there. It goes with the old page, and the copy stays.)
+    const bool as_if_rescued = out_of.count(url) && !live.count(out_of.at(url));
+    if (const auto last = placed.find(url); last != placed.end() && !as_if_rescued && (last->second.rfind("fav:", 0) == 0 || live.count(last->second))) {
       ++g_moves.placed;
       Check(std::any_of(hub.begin(), hub.end(), [&](const auto& n) { return n.second.type == "pin" && n.second.parent == last->second && S(ParseJson(n.second.content), "url") == url; }),
             url + " is not in " + last->second + ", where the last one put it");

@@ -231,6 +231,8 @@ Not taken as written:
 
 - Two accounts at once stop sync on a joined computer until one signs out. Settings says so and names the Profiles. The Hub's computer goes on for its owner's Profiles.
 - **Signing in to another account ends a Profile's link** (`crescent.profile_accounts_since_link`). Nothing is removed on the Hub, on other computers or here. Settings shows it as "Only on this computer" with Add, and only Add puts it back. A notice says so once, also on the Hub's own computer, names the Profile and points to Add. Pages that went elsewhere while the link was ended do not come back with Add.
+- When every Profile's link has ended that way (also the only one of a computer with one Profile), there is no Add: the Profile that is back in the library's account is asked, once, as one with a library of its own is (Settings > Account: add its Spaces to the Hub, or keep them here). Nothing is sent before the answer. After it the other Profiles have their Add.
+- A second account counts until its Profile is signed out or deleted. A session that has ended at the account service is only seen when that Profile is opened: until then sync stays stopped, and Settings names the Profile. Deletions are watched from the start of the browser, so that sync goes on in the same run whichever window is open (`CloudAccount::StartAtLaunch`; before 2026-12-28 only from the first Profile that was loaded or held for sync, so with two accounts not at all).
 - The account's own Profile joins like any other when another Profile was linked first, and so does a second Profile that is signed in to the same account. One of them, the account's, pairs for the computer.
 - A Profile of the Hub's computer may sign out only beside another one whose session the account service has confirmed in this run.
 
@@ -322,7 +324,7 @@ A move between Profiles is not one write: two Profiles have two Preferences file
 - A page can be in both Profiles after a kill in the middle of a move, or after a take-back whose window was closed. It is never in neither.
 - A name that a person gave the old page on another computer while it waited goes with the old page.
 - A change made elsewhere while the deletion is on its way (in the second of the send, or while either computer is offline and its queue waits) goes with the page into the Trash. The copy stays.
-- A page that somebody elsewhere takes out of its folder to the place just above, and then deletes the folder, is where such pages go by themselves. Nothing says that a person put it there, so it goes, and the copy stays.
+- When somebody elsewhere takes a page out of its folder to the place just above, and the folder is deleted later, the page is where such pages go by themselves. Nothing says that a person put it there, so it goes, and the copy stays.
 - A page that is moved to Today is a tab of this computer: the old pin is deleted at once.
 - If a new place was already told to the Hub, the sync file is then put back to before that, and the page is moved on, the place in the middle can stay as a second page.
 - At most 4,096 deletions can wait in a Profile. A move that would not fit is refused: "That is too much to move to another Profile at once. Move it in smaller parts."

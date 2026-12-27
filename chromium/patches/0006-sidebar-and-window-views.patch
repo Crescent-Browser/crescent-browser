@@ -11055,7 +11055,7 @@ index 8928f4f214..f7da86d8f9 100644
      "controls/badge.h",
      "controls/bulleted_label_list/bulleted_label_list_view.h",
 diff --git a/ui/views/bubble/bubble_dialog_delegate_view.cc b/ui/views/bubble/bubble_dialog_delegate_view.cc
-index 6a020f5987..91da97222e 100644
+index 6a020f5987..7a518a2ff4 100644
 --- a/ui/views/bubble/bubble_dialog_delegate_view.cc
 +++ b/ui/views/bubble/bubble_dialog_delegate_view.cc
 @@ -148,6 +148,11 @@ class BubbleWidget : public Widget {
@@ -11070,6 +11070,20 @@ index 6a020f5987..91da97222e 100644
      const Widget* const primary = GetPrimaryWindowWidget();
      return (primary && primary != this) ? primary->GetColorProvider()
                                          : Widget::GetColorProvider();
+@@ -355,7 +360,12 @@ class BubbleDialogDelegate::AnchorWidgetObserver : public WidgetObserver,
+   void OnWidgetThemeChanged(Widget* widget) override {
+     // TODO(dfried): Consider merging BubbleWidget with ThemeCopyingWidget
+     // instead of observing the theme here.
+-    owner_->GetWidget()->ThemeChanged();
++    // Crescent: a bubble that has closed has no widget, and its delegate may
++    // still be here to hear of the theme (Chromium has this check after 160).
++    Widget* const bubble_widget = owner_->GetWidget();
++    if (bubble_widget && !bubble_widget->IsClosed()) {
++      bubble_widget->ThemeChanged();
++    }
+   }
+ 
+ #if !BUILDFLAG(IS_MAC)
 diff --git a/ui/views/crescent_native_tooltip.h b/ui/views/crescent_native_tooltip.h
 new file mode 100644
 index 0000000000..494c3e2e15
