@@ -977,7 +977,7 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     noted.file = ledger->file();
   }
   // Every Profile of the library, listed or not (PublishSnapshot::library). One whose id cannot be told now may be any of those a moved page waits for.
-  bool id_unknown = false;
+  bool id_unknown = false, one_unread = false;
   if (auto* manager = g_browser_process->profile_manager(); manager && noted.on) {
     for (ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
       const base::FilePath path = entry->GetPath();
@@ -987,6 +987,7 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
       const std::string id = loaded ? ProfileSyncIdOf(loaded->GetPrefs()) : read != DiskReads().end() ? read->second.claimed_id : std::string();
       if (id.empty()) id_unknown = true;
       else snapshot.library.insert(id);
+      one_unread = one_unread || std::ranges::none_of(rows, [&](const Row& row) { return row.folder == path.BaseName().AsUTF8Unsafe(); });
     }
   }
   for (Row& row : rows) {
@@ -1040,6 +1041,9 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
   if (id_unknown)
     for (const auto& [thing, removal] : snapshot.removals)
       if (!removal.to_profile.empty()) snapshot.library.insert(removal.to_profile);
+  // A Profile that is not listed (between its unloading and its next reading, or a file that is damaged) may have markers that point to any of these (PublishSnapshot::awaited).
+  if (one_unread)
+    for (const auto& [thing, removal] : snapshot.removals) snapshot.awaited.insert(thing);
   if (ids) snapshot.ids_number = ids->number();
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.

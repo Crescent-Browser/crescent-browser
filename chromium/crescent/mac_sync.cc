@@ -385,6 +385,7 @@ struct MacSync::SendResult {
 struct MacSync::Round {
   using Kind = RoundReason;
   uint64_t id = 0;
+  uint64_t moves_begun = 0;  // PhoneSync::SpaceMovesBegun when it began
   uint64_t pairing = 0;   // the pairing this round was asked under (MacSync::pairing_generation_): a reply of any other is not taken
   Kind kind = Kind::kPull;
   bool pull = true;       // this round asks the Hub for what is new first
@@ -1520,6 +1521,7 @@ void MacSync::StartRound(RoundReason kind) {
   round_ = std::make_unique<Round>();
   round_->id = ++round_counter_;
   round_->pairing = pairing_generation_;
+  round_->moves_begun = phone_sync::PhoneSync::Get()->SpaceMovesBegun();
   round_->spaces_gone.at_end = [this](const mass_removal::SpacesGone& gone) { TellSpacesGone(gone); };
   round_->kind = kind;
   if (kind == RoundReason::kOwed) owed_again_ms_ = NowMs() + kOwedAgainMs;
@@ -3002,9 +3004,10 @@ void MacSync::SaveStandIns(uint64_t id) {
                                                    base::BindOnce(record, weak_.GetWeakPtr(), id, r.record, base::BindOnce(ended, weak_.GetWeakPtr(), id)))) EndRound(id, true);
 }
 
-// A Space or row is on its way to another Profile now: a round that began before it neither applies nor sends any more (NextRound starts none meanwhile). It is made again when the move is over.
+// A Space or row is on its way to another Profile now, or went since the round began: a round that began before it neither applies nor sends any more (NextRound starts none meanwhile). It is made again when the move is over.
 bool MacSync::EndedForAMove(uint64_t id) {
-  if (!phone_sync::PhoneSync::Get()->SpaceMoveUnderWay()) return false;
+  const auto* moves = phone_sync::PhoneSync::Get();
+  if (!moves->SpaceMoveUnderWay() && moves->SpaceMovesBegun() == round_->moves_begun) return false;
   requested_ = true;
   not_before_ms_ = 0;
   EndRound(id, false);

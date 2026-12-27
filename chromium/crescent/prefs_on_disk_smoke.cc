@@ -310,6 +310,20 @@ void TheLedgerSaysFinishedOnlyWhatIsOnDisk() {
   RemovalLedger::SetLoadedPrefsSource(RemovalLedger::PrefsSource());
 }
 
+// Two Profiles made by the same import can have things with the same ids, and both can be moved away at once.
+void EachMoveNamesItsOwnThings() {
+  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
+  PrefServiceFactory factory;
+  factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
+  const std::unique_ptr<PrefService> a = factory.Create(registry), b = factory.Create(registry);
+  crescent::ScopedMovedAway from_a(a.get(), {{"folder", "one"}}, "pc");
+  {
+    crescent::ScopedMovedAway from_b(b.get(), {{"folder", "two"}}, "pd");
+    Check(crescent::NewMarker("folder", "folder", a.get()).to == "one" && crescent::NewMarker("folder", "folder", b.get()).to == "two", "each says where its own went");
+  }
+  Check(crescent::NewMarker("folder", "folder", a.get()).to == "one" && crescent::NewMarker("folder", "folder", b.get()).to.empty(), "and the end of one is not the end of the other");
+}
+
 int main() {
   base::AtExitManager at_exit;
   base::SingleThreadTaskExecutor executor;
@@ -396,6 +410,7 @@ int main() {
   other.reset();
   prefs.reset();
   EveryThingGetsItsOwnMarker();
+  EachMoveNamesItsOwnThings();
   TheLedgerSaysFinishedOnlyWhatIsOnDisk();
   base::ThreadPoolInstance::Get()->Shutdown();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

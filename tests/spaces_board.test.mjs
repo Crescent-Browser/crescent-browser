@@ -299,7 +299,7 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   // What leaves is collected again in the very task that closes it, compared with what was copied, and asked once more about leaving; and what was made there has to be as it was made.
   const after = step('LetGoOfRow');
   inOrder(after, 'UntouchedCopies(move->as_made, HeldPagesIn(target, pages)) != pages', 'ReadRowNow(', 'HoldersAsTheyWere(then, HeldPagesOf(now.held))', 'RowChangedSinceCopy(move->copied, now.content)', 'PageMayAskBeforeLeaving', 'move->closing = now.closing;', 'KeepSpaceTabInFront',
-    'std::make_unique<ScopedMovedAway>(move->now_called, target_id)', 'CloseTabs(move->closing, removals::Why::kPersonDeleted);', 'WriteOldProfile(move, kMoveWrites);');
+    'std::make_unique<ScopedMovedAway>(source->GetPrefs(), move->now_called, target_id)', 'CloseTabs(move->closing, removals::Why::kPersonDeleted);', 'WriteOldProfile(move, kMoveWrites);');
   assert.match(after, /TakeBackRowMove\(move, note\)/);
   assert.doesNotMatch(across, /CLOSE_CREATE_HISTORICAL_TAB|CloseTabsIntoArchive/, 'a moved page is not archived as if closed');
   assert.match(across, /A folder with a split view can't move to another Profile yet/);
