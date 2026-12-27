@@ -172,6 +172,7 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kSyncMarksPref);
   registry->RegisterListPref(kRemovedPinsPref);
   registry->RegisterListPref(kRemovalMarkersPref);
+  registry->RegisterListPref(kMovingInPref);
   registry->RegisterDictionaryPref(kSplitWidthsPref);
   registry->RegisterListPref(kMoveRecentPref);
   registry->RegisterIntegerPref(kQuickStopsPref, 0);

@@ -204,4 +204,9 @@ struct SpaceTabSpec {
 void AddUnloadedSpaceTabs(BrowserWindowInterface* window, const std::vector<SpaceTabSpec>& tabs,
                           std::string_view space);
 
+// A move of pages or folders into this Profile from another one that an earlier run left in the middle (crescent/moving_in.h). `SettleMovesLeftOver` is called once the Profile has its windows back: what did not arrive is
+// taken away again where the old Profile's file is seen to have it still, everything else stays, and then `then` runs (at once when there is nothing). Until then the Profile is not read for sync.
+bool MovesLeftOver(Profile* profile);
+void SettleMovesLeftOver(Profile* profile, base::OnceClosure then);
+
 }  // namespace crescent

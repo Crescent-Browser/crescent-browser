@@ -69,7 +69,9 @@
 #include "crescent/profile_id_service.h"
 #include "crescent/quick_window.h"
 #include "crescent/removal_ledger.h"
+#include "crescent/moving_in.h"
 #include "crescent/removal_prefs.h"
+#include "crescent/space_menu.h"
 #include "crescent/sidebar_outline.h"
 #include "crescent/space_icon_policy.h"
 #include "crescent/window_pins.h"
@@ -295,6 +297,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   }
   out.removed_pins = RemovedProfilePins(profile);
   out.markers = ReadRemovalMarkers(prefs);
+  if (prefs->FindPreference(kMovingInPref)) out.arriving = NotArrived(ReadMovingIn(prefs->GetList(kMovingInPref)));
   for (removals::Marker& pending : PendingPinMarkers(profile)) out.markers.push_back(std::move(pending));  // (a pin removed this moment: its marker is written with the next pass of the kept pins)
   if (!read_only) CheckRemovals(prefs);
   // (A page of an import removed before it was ever a tab has its own marker, written with the removal: SetImportedLibrary. A tombstone alone is not the person's word: the apply round and the moves make them too.)
@@ -908,7 +911,7 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     if (auto* manager = g_browser_process->profile_manager()) {
       if (ProfileAttributesEntry* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath())) ephemeral = entry->IsEphemeral();
     }
-    if (!ProfileMayBePublished(profile->IsRegularProfile(), crescent::ProfileIsRestoring(profile) || SavedTabsStillToCome(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), ephemeral)) {
+    if (!ProfileMayBePublished(profile->IsRegularProfile(), crescent::ProfileIsRestoring(profile) || SavedTabsStillToCome(profile) || MovesLeftOver(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), ephemeral)) {
       return true;
     }
     if (!windows_of.contains(profile)) {
@@ -976,6 +979,19 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     noted.vault = ledger->vault();
     noted.file = ledger->file();
   }
+  // Every Profile of the library, listed or not (PublishSnapshot::library). One whose id cannot be told now may be any of those a moved page waits for.
+  bool id_unknown = false;
+  if (auto* manager = g_browser_process->profile_manager(); manager && noted.on) {
+    for (ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+      const base::FilePath path = entry->GetPath();
+      if (entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(path) || !FolderMayBeRead(only_folders, excluded_folders, path.BaseName().AsUTF8Unsafe())) continue;
+      Profile* loaded = manager->GetProfileByPath(path);
+      const auto read = DiskReads().find(path);
+      const std::string id = loaded ? ProfileSyncIdOf(loaded->GetPrefs()) : read != DiskReads().end() ? read->second.claimed_id : std::string();
+      if (id.empty()) id_unknown = true;
+      else snapshot.library.insert(id);
+    }
+  }
   for (Row& row : rows) {
     // The ids first, then the binding, then the snapshot (docs/plans/removals-without-questions.md, 7.2): the first round that reads a marker adds the vault and the Hub's id of the thing, which never
     // change after, and the preference is written before the snapshot uses the marker (the send's commit holds it). With ids that are being made again (their Hub ids are guesses), or a Profile whose
@@ -1020,6 +1036,9 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     snapshot.stamps[row.profile.id] = row.prefs ? StampFromPref(row.prefs->GetDict(kSyncMarksPref)) : row.profile.stamp;
     if (binds && row.prefs) MarkMayBeRecorded(row.prefs.get());
   }
+  if (id_unknown)
+    for (const auto& [thing, removal] : snapshot.removals)
+      if (!removal.to_profile.empty()) snapshot.library.insert(removal.to_profile);
   if (ids) snapshot.ids_number = ids->number();
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.

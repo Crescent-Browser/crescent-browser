@@ -37,6 +37,17 @@ void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>
 
 // A marker for a thing the person deleted (its id made now: a pin removed this moment gets its marker written with the next pass of the kept pins).
 removals::Marker NewMarker(const char* type, const std::string& thing);
+// While it lives, a marker that is made for one of these things says where it went: things the person moved to another Profile, by the id each has there (space_menu.cc: the last steps of a move).
+class ScopedMovedAway {
+ public:
+  ScopedMovedAway(const std::map<std::string, std::string>& to, const std::string& to_profile);
+  ScopedMovedAway(const ScopedMovedAway&) = delete;
+  ScopedMovedAway& operator=(const ScopedMovedAway&) = delete;
+  ~ScopedMovedAway();
+
+ private:
+  std::set<std::string> things_;
+};
 // Adds the markers (a thing that has one already gets no second); no commit: the caller commits with the list the things left.
 void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
 

@@ -1447,7 +1447,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
             outcome.carried_out = result.carried_out;
             outcome.carried_out.insert(result.kept.begin(), result.kept.end());
             outcome.marker_refused = result.refused;
-            for (const auto& [thing, removal] : snapshot.removals) outcome.markers_open += outcome.carried_out.contains(removal.marker) ? 0 : 1;
+            for (const auto& [thing, removal] : snapshot.removals) outcome.markers_open += outcome.carried_out.contains(removal.marker) || result.held_back.contains(removal.marker) ? 0 : 1;
             return outcome;
           },
           holder_.get(), std::move(snapshot), file, std::move(profile_of)),

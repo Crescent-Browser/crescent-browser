@@ -19,23 +19,24 @@
 
 **So that the two cannot drift apart:** `tools/spaces-page-parity.py <app>` starts a throwaway browser and compares the sidebar of a Space with its card: the place and size of the title, every tile, row and button, and the pixels, row by row. There is no allowance for "a few pixels": a missing icon is a few pixels. In its Space: pages not loaded, drawn dimmer; a pin with an unread count and one that is due (the red dot); a folder with a due pin ("1 due", "Due"), a folder in it, a shut one with an open one inside; the Snoozed section with a pin that wakes to a folder; a page that plays; a split view; long titles of every kind. Light and dark, a Space's own look, no to twelve Favorites, the page that plays in front, the window in front and behind (`--behind`).
 
-**A row on its way to another Profile.** The pages are made in the other Profile and put in their place at once; its session **and** its list of kept pins are written, and looked at on the disk; only then do the pages leave the old Profile, whose list and session are written at once too (a moved folder goes last, when that session has let its pages go). A write that fails, or takes longer than 40 seconds, takes everything back, a snoozed pin's reminder included. What is on the disk when the browser is killed at each step (`--crescent-row-move-qa=<step>:<file>` holds a move there, in a throwaway browser; each step tried with a Favorite, a pin, a pin into a folder, a Today tab and a folder):
-
-| Killed when | The old Profile has it | The other Profile has it |
-|---|---|---|
-| the pages are made and in their place, nothing is written (`staged`) | yes | no |
-| the first of the two writes is over (`first`) | yes | yes, in its place |
-| both are over (`written`) | yes | yes, in its place |
-| the pages have left, nothing of that is written (`closed`) | yes | yes, in its place |
-| the old Profile's session is written (`saved`) | no | yes, in its place |
-
-Never in neither, never out of its place. The time with both, from `first` to `saved`, was 10 to 20 ms. (To end it a small record would do, written before the pages are made and looked at by the next start: the two Profiles' folders, and for each page its old and new identity, about 100 bytes a page, in Local State. Not built.) A move within a Profile is undone or done by a kill, whole. One thing is left: when the other Profile's last window is closed in those milliseconds, the move is taken back and the page stays where it was, but the session Chromium keeps of the closed window still has the copy, which is there again when that Profile is opened.
+**A row on its way to another Profile:** the section below, and `docs/plans/all-profiles-sync.md`, section 12. A Favorite goes the same way.
 
 **Tried in the real browser, with the mouse:** each of Favorite, pin, pin in a folder and Today tab to each of Favorites, pins, a folder and Today, within a card, to another Space, to another Profile and back, to an empty card and as the last Favorite of one (after each the cards, the lists on the disk and a restart). Several selected Favorites, pins, Today tabs and mixtures of them, in every direction and dropped back where they were (`row_block.h`: they are put as one block into the list without them). More Favorites than a card shows; the card of a Space that is not shown (a drag takes the pressed tile alone); a folder with a folder in it; Escape; refusals; a snoozed pin; the scrolling at the edges; the tiles' keys and menu, also with the other Profile's window behind, hidden, minimised, full screen and closed.
 
 **Cost**, with four Profiles of 750 pins, 12 Favorites and 8 folders each (the main thread; the page as first reviewed, 21d47f793, and now; the mini, busy with other things): opening the page about 220 ms and 220 ms, the longest piece 45 to 105 ms; a page's title that changes 18.9 ms and 1.2 ms of the page's own work (each title read every row of every card, now its own rows alone); a row dragged for 3 seconds 1060 ms and 570 ms across the cards, 1410 ms and 500 ms over the Favorites, the drop included.
 
 **Known, not new:** with Keyboard navigation on in macOS, Tab does not stop at a card's rows (they are out of the accessibility tree, which has a node for each instead, and Chromium's Tab only stops at what is in it). The tiles, the title and the footer are stops.
+
+## A move between Profiles that a crash, a full disk or another computer cannot break (2026-12-27, branch `desktop/move-between-profiles`)
+
+For Move To and for rows dragged between the cards of the Spaces page. The rules, every ending and the limits: `docs/plans/all-profiles-sync.md`, section 12.
+
+- **On this computer** the order is: noted in the other Profile, made there, counted there with its places in one write, and only then gone from the old one, each step once the one before was read back from the disk (`space_menu.cc`, `moving_in.h`, `CommitAndLook` in `prefs_on_disk.h`). About 25 ms in all. A kill leaves a page in the old Profile, in the new one, or in both; never in neither. Before, a write of the old Profile's session that failed was not seen, a move that was taken back could come back with the next start or the next window, and a page somebody went on to during a slow move was closed.
+- **For other computers** the deletion of a moved page or folder waits until the Hub has its copy (`publisher.cc`: `Copy`; the marker's `to`). Before, a Profile that was not settled, or could not be read, left the page nowhere on the other computers. What somebody changed on the old page meanwhile is never thrown away: that page stays beside the copy.
+- **On a joined computer** a round that was under way when a move began goes no further (`MacSync::EndedForAMove`).
+- **Tests.** Core: `MovesBetweenProfiles` in `two_desktop_test.cc` (closed, unreadable and unsettled Profiles, twelve things somebody may do to the old page meanwhile, chains through three Profiles and back, files lost or old, copies that never come) and random histories of two computers with three Profiles (`CRESCENT_TWO_DESKTOP_MOVES=1`, `_MOVES_FROM`/`_MOVES_TO`). Each rule was taken out once and the scenarios failed. `phone_sync_collect_smoke`, `prefs_on_disk_smoke` and `sidebar_policy_smoke`: the note, the marker, the look at the file, the folder's pins. In the browser: `--crescent-row-move-qa` (not in a release) stops a move at each step.
+- **Found on the way.** A live folder stops following its feed the moment its pages leave, and its copy knows the pages made there. A pin that showed another page was named after that page in its new Profile.
+- **Not checked.** A phone in the same library, Crescent Cloud with two real computers, Windows and Linux.
 
 ## A tab archived where it is open, from another computer (2026-12-26, branch `desktop/archive-elsewhere`)
 

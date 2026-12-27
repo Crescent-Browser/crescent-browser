@@ -125,6 +125,7 @@ bool MarkerOf(const base::Value& value, removals::Marker* marker) {
   marker->type = Text(*dict, "type");
   marker->vault = Text(*dict, "vault");
   marker->hub = Text(*dict, "hub");
+  removals::SetMovedTo(marker, Text(*dict, "to"), Text(*dict, "to_profile"));
   return removals::MarkerIsWhole(*marker);
 }
 size_t g_invalid_markers = 0;
@@ -165,9 +166,30 @@ void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>
     dict.Set("type", marker.type);
     if (!marker.vault.empty()) dict.Set("vault", marker.vault);
     if (!marker.hub.empty()) dict.Set("hub", marker.hub);
+    if (!marker.to.empty()) {
+      dict.Set("to", marker.to);
+      dict.Set("to_profile", marker.to_profile);
+    }
     list.Append(std::move(dict));
   }
   prefs->SetList(kRemovalMarkersPref, std::move(list));
+}
+
+namespace {
+std::map<std::string, std::pair<std::string, std::string>>& MovedAway() {
+  static base::NoDestructor<std::map<std::string, std::pair<std::string, std::string>>> moved;
+  return *moved;
+}
+}  // namespace
+
+ScopedMovedAway::ScopedMovedAway(const std::map<std::string, std::string>& to, const std::string& to_profile) {
+  for (const auto& [thing, there] : to) {
+    MovedAway()[thing] = {there, to_profile};
+    things_.insert(thing);
+  }
+}
+ScopedMovedAway::~ScopedMovedAway() {
+  for (const std::string& thing : things_) MovedAway().erase(thing);
 }
 
 removals::Marker NewMarker(const char* type, const std::string& thing) {
@@ -175,6 +197,7 @@ removals::Marker NewMarker(const char* type, const std::string& thing) {
   marker.id = base::HexEncode(base::RandBytesAsVector(8));  // 16 characters of 0-9 and A-F
   marker.type = type;
   marker.thing = thing;
+  if (const auto moved = MovedAway().find(thing); moved != MovedAway().end()) removals::SetMovedTo(&marker, moved->second.first, moved->second.second);
   return marker;
 }
 

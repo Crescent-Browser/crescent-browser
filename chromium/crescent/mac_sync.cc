@@ -771,7 +771,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncRep
   out.carried_out = result.carried_out;
   out.carried_out.insert(result.kept.begin(), result.kept.end());
   out.marker_refused = result.refused;
-  for (const auto& [thing, removal] : snapshot.removals) out.markers_open += out.carried_out.contains(removal.marker) ? 0 : 1;
+  for (const auto& [thing, removal] : snapshot.removals) out.markers_open += out.carried_out.contains(removal.marker) || result.held_back.contains(removal.marker) ? 0 : 1;
   return out;
 }
 
@@ -3002,8 +3002,18 @@ void MacSync::SaveStandIns(uint64_t id) {
                                                    base::BindOnce(record, weak_.GetWeakPtr(), id, r.record, base::BindOnce(ended, weak_.GetWeakPtr(), id)))) EndRound(id, true);
 }
 
+// A Space or row is on its way to another Profile now: a round that began before it neither applies nor sends any more (NextRound starts none meanwhile). It is made again when the move is over.
+bool MacSync::EndedForAMove(uint64_t id) {
+  if (!phone_sync::PhoneSync::Get()->SpaceMoveUnderWay()) return false;
+  requested_ = true;
+  not_before_ms_ = 0;
+  EndRound(id, false);
+  return true;
+}
+
 void MacSync::ApplyStep(uint64_t id) {
   Round& r = *round_;
+  if (EndedForAMove(id)) return;
   const std::set<std::string> folders = SourceFolders();
   if (folders.empty()) {
     EndRound(id, false);
@@ -3398,6 +3408,7 @@ void MacSync::SendStep(uint64_t id) {
     EndRound(id, false);
     return;
   }
+  if (EndedForAMove(id)) return;
   sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true);
   phone_sync::ReadAsWithNoWindow(&snapshot, r.apply_covered);
   phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot);

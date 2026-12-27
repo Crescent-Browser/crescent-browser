@@ -1660,6 +1660,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     std::set<std::string> have;
     for (const PublishNode& n : now.nodes) have.insert(n.id);
     for (const auto& [id, removal] : now.removals) {
+      if (!removal.to.empty()) continue;  // (moved, and there again though the record has let go of it: somebody has brought it back since, and it stays)
       const std::string& marker = removal.marker;
       const std::string& profile = removal.profile;  // the Profile it was deleted from, whatever the record says and wherever it is now
       const auto node = hub->find(id);
@@ -1693,6 +1694,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
   std::set<std::string> pin_ids;            // the pins the snapshot has
   std::set<std::string> still_pinned;       // the pins an ordinary tab of the browser has the id of, without having been unpinned here
   std::set<std::string> refused;            // what the browser has and the Hub cannot be given as it is
+  std::set<std::string> unsendable;         // of those, what can never be sent as it is (its address, its text)
   for (const PublishNode& given : now.nodes) {
     if (now.open_tabs && given.type == "tab") {
       // An ordinary tab with a pin's id is the pin unpinned (SPEC 6.10) only when it was unpinned here; else it is a tab of an older session, and the pin stays as the Hub has it.
@@ -1717,6 +1719,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     Item item;
     item.node = given;
     std::string reason = Clean(&item.node);
+    if (!reason.empty() && given.type != "tab") unsendable.insert(given.id);
     if (reason.empty() && index.count(item.node.id)) reason = "DUPLICATE_ID";
     if (reason.empty()) {
       const auto old = before.entries.find(item.node.id);
@@ -2392,6 +2395,45 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     const auto known = before.entries.find(id);
     return known != before.entries.end() && !known->second.owner.empty() && now.covered.count(known->second.owner) > 0;
   };
+  // What has come of the copy of a thing that was moved to another Profile (PublishSnapshot::Removal::to), followed when the copy was moved on:
+  //   kThere: the Hub has it or is given it by this plan, or it is the person's own doing that it does not (deleted, unpinned, an address that is not sent, a Profile that is not in this library): the old thing may go.
+  //   kComes: it is here and not told yet, or in a Profile of the library that this plan cannot read: the old thing waits.
+  //   kLost: the Profile it was put in is read, and has neither it nor a marker of it (preferences from before the move): the old thing stays, and comes back here.
+  enum class Copy { kThere, kComes, kLost };
+  std::map<std::string, bool> in_nodes;  // whether as an open tab
+  if (std::any_of(now.removals.begin(), now.removals.end(), [](const auto& removal) { return !removal.second.to.empty(); }))
+    for (const PublishNode& n : now.nodes) in_nodes.emplace(n.id, n.type == "tab");
+  const auto copy_of = [&](const std::string& moved) {
+    auto removal = now.removals.find(moved);
+    for (size_t step = 0; step <= now.removals.size(); ++step) {
+      if (removal == now.removals.end() || removal->second.to.empty()) return Copy::kThere;  // (deleted where it was last)
+      const std::string& to = removal->second.to;
+      const auto told = after.entries.find(to);
+      if ((told != after.entries.end() && !told->second.gone_at) || before.entries.count(to) || unsendable.count(to)) return Copy::kThere;
+      if (const auto here = in_nodes.find(to); here != in_nodes.end()) return here->second ? Copy::kThere : Copy::kComes;
+      if (const auto next = now.removals.find(to); next != now.removals.end()) {
+        removal = next;
+        continue;
+      }
+      if (!listed_profiles.count(removal->second.to_profile)) return now.library.count(removal->second.to_profile) ? Copy::kComes : Copy::kThere;
+      return now.covered.empty() || now.covered.count(removal->second.to_profile) ? Copy::kLost : Copy::kComes;
+    }
+    return Copy::kLost;  // (a circle: nothing makes one)
+  };
+  std::set<std::string> waits;  // the things that wait for their copy, and what holds them on the Hub: gone, it would hide them
+  if (now.removals_noted) {
+    for (const auto& [id, removal] : now.removals) {
+      if (removal.to.empty() || copy_of(id) != Copy::kComes) continue;
+      std::string at = id;
+      for (size_t step = 0; at != "root" && at != "trash" && step <= before.entries.size() + (hub_parents ? hub_parents->size() : 0) + 1; ++step) {
+        waits.insert(at);
+        if (const auto marked = now.removals.find(at); marked != now.removals.end()) plan.held_back.insert(marked->second.marker);
+        std::string up;
+        if (!view.Parent(at, &up)) break;
+        at = StripFav(up);
+      }
+    }
+  }
   std::vector<std::string> dropped_now;
   std::vector<std::string> in_place;  // what the browser does not have there and nobody removed: it stays where the Hub has it
   std::set<std::string> dropped_set;
@@ -2408,6 +2450,19 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     if (held.count(id) || own_held.count(id) || !in_scope(id)) {  // (an open tab, another computer's or this one's, is not the browser's to drop or trash)
       after.entries[id] = e;
       continue;
+    }
+    if (waits.count(id)) {
+      after.entries[id] = e;
+      continue;
+    }
+    if (const auto moved = now.removals.find(id); now.removals_noted && moved != now.removals.end() && !moved->second.to.empty()) {
+      // The old thing goes only as this computer last told it: what somebody has changed there since (a name, another place) is not in the copy. It stays then, beside the copy, and comes back here.
+      const auto there = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
+      const bool changed = hub && there != hub->end() && !view.HiddenUnder(id, std::set<std::string>()) && (there->second.parent != e.parent || there->second.meta != e.meta || there->second.content != e.content);
+      if (changed || copy_of(id) == Copy::kLost) {
+        plan.released.insert(id);
+        continue;
+      }
     }
     // A Profile with no window says nothing of what it merely lacks (its read may be behind): only a removal with its own note goes, and the record keeps everything else exactly as it was.
     // Nor does one that is only listed, or left out of this send altogether, wherever the record has the thing (a page that was in a Space that has gone to another Profile since). A deleted Profile is covered, with nothing in it.
@@ -2658,12 +2713,15 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     for (const PublishNode& n : now.nodes) if (n.type != "tab") in_browser_as_page.insert(n.id);
     for (const auto& [id, removal] : now.removals) {
       const std::string& marker = removal.marker;
+      if (plan.held_back.count(marker)) continue;  // (also of a copy that was never told and has moved on: what it was made from asks for it)
       if (carried.count(id)) {
         plan.carried_out.insert(marker);
       } else if (plan.released.count(id)) {
         plan.kept.insert(marker);
       } else if (const auto known = before.entries.find(id); known != before.entries.end() && known->second.gone_at && !index.count(id)) {
         plan.carried_out.insert(marker);  // dropped by an earlier plan
+      } else if (!removal.to.empty() && known == before.entries.end() && view.known() && view.Parent(id, &ignored) && !view.HiddenUnder(id, std::set<std::string>())) {
+        plan.kept.insert(marker);  // (moved, and there though the record does not know it: it stays)
       } else if (view.known() && !in_browser_as_page.count(id) && (!view.Parent(id, &ignored) || view.HiddenUnder(id, std::set<std::string>()) || held.count(id) || own_held.count(id) || plan.opened.count(id))) {
         plan.carried_out.insert(marker);  // the thing is in the Trash or gone, or is a device's open tab (an unpinned pin): also when the record has no entry for it
       }
@@ -2957,7 +3015,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       std::set<std::string> in_browser;  // (a node of the snapshot that is not an open tab: a pin that was unpinned is a tab under its own id)
       for (const PublishNode& n : snapshot.nodes) if (n.type != "tab") in_browser.insert(n.id);
       for (const auto& [id, removal] : snapshot.removals) {
-        if (plan.refused.count(removal.marker)) continue;
+        if (plan.refused.count(removal.marker) || plan.held_back.count(removal.marker)) continue;
         switch (ConfirmedEnd(removal, id, confirmed, shown, evidence, in_browser, before.entries.count(id) > 0, snapshot.device)) {
           case MarkerEnd::kCarriedOut: result.carried_out.insert(removal.marker); break;
           case MarkerEnd::kKept: result.kept.insert(removal.marker); break;
@@ -2979,6 +3037,9 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     result.changed = result.record != record_text;
     result.waiting = plan.waiting;
     result.waiting.insert(unsettled.begin(), unsettled.end());
+    result.held_back = plan.held_back;
+    for (const auto& [id, removal] : snapshot.removals)
+      if (!removal.to.empty() && !snapshot.removals.count(removal.to) && plan.held_back.count(removal.marker)) result.waiting.insert(removal.to_profile);  // (what is to be opened)
     for (const std::string& marker : result.carried_out) result.kept.erase(marker);
     result.refused = plan.refused;
   } catch (...) {
@@ -3003,6 +3064,8 @@ PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::s
   out.now_ms = snapshot.now_ms;
   out.stamps = snapshot.stamps;
   out.ids_number = snapshot.ids_number;
+  out.library = snapshot.library;
+  for (const PublishNode& n : snapshot.nodes) if (n.type == "profile") out.library.insert(n.id);  // (one that is left out is still in the library: a copy that was put in it is not told yet)
   for (const std::string& id : snapshot.no_open_tabs) if (profiles.count(id)) out.no_open_tabs.insert(id);
   for (const std::string& id : snapshot.windowless) if (profiles.count(id)) out.windowless.insert(id);
   for (const std::string& id : snapshot.emptied) if (profiles.count(id)) out.emptied.insert(id);
@@ -3047,6 +3110,7 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
     if (profiles.size() < 2) return all;
     PublishResult total = all;  // (what the first attempt carried out before a command was refused stays: the record already says it is dropped)
     total.error.clear();
+    total.held_back.clear();  // (a copy may be told after the turn of the Profile that waits for it: the host asks again)
     std::string record = all.record;
     size_t refusals = 0;
     for (const std::string& profile : profiles) {

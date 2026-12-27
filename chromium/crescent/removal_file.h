@@ -57,6 +57,7 @@ inline bool Finish(File* file, const std::set<std::string>& ids) {
 // `hub_of` gives the Hub's id for the browser's id of a thing (the node ids as they are now).
 struct Use {
   std::map<std::string, std::string> removals;  // Hub id -> marker id
+  std::map<std::string, std::pair<std::string, std::string>> moved;  // Hub id -> the id the thing has in the Profile it was moved to, and that Profile (Marker::to, ::to_profile)
   std::set<std::string> finished;               // markers that are in the file as finished: to be dropped from the preferences
   std::set<std::string> other_vault;            // markers made for another vault: dropped after a new pairing
   std::set<std::string> contradicted;
@@ -80,6 +81,7 @@ inline Use UseMarkers(const std::vector<Marker>& markers, const std::string& vau
       continue;
     }
     use.removals[hub] = m.id;
+    if (!m.to.empty()) use.moved[hub] = {m.to, m.to_profile};
   }
   return use;
 }
