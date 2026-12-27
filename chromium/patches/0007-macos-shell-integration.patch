@@ -892,6 +892,54 @@ index 34b52a6fd0..ed9dbf2c40 100644
      gfx::Size new_size(bounds.width(), tab_widget_height_);
      browser_view_->tab_overlay_widget()->SetSize(new_size);
      browser_view_->tab_overlay_view()->SetSize(new_size);
+diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+index 95532e9a29..e3f0c40efa 100644
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -211,6 +211,12 @@ struct NSEdgeAndCornerThicknesses {
+ }
+ @end
+ 
++// Crescent: the window of the last left press, and whether a press of the click,
++// double click or triple click going on went to a view, or to another window,
++// and not to this one's title bar.
++static __weak NSWindow* g_crescent_press_window = nil;
++static BOOL g_crescent_press_taken = NO;
++
+ @implementation NativeWidgetMacNSWindow {
+  @private
+   CommandDispatcher* __strong _commandDispatcher;
+@@ -759,6 +765,16 @@ struct NSEdgeAndCornerThicknesses {
+ 
+   NSEventType type = [event type];
+ 
++  // Crescent: where the presses of a double click land, for the release below.
++  if (type == NSEventTypeLeftMouseDown) {
++    const BOOL goesOn = [event clickCount] > 1;
++    g_crescent_press_taken =
++        [[self contentView] hitTest:event.locationInWindow] != nil ||
++        (goesOn &&
++         (g_crescent_press_taken || g_crescent_press_window != self));
++    g_crescent_press_window = self;
++  }
++
+   // Handle double-click on custom draggable regions outside the native
+   // titlebar. macOS AppKit natively handles double-click-to-zoom for the
+   // native titlebar region (via _NSTitlebarContainerView), but not for custom
+@@ -772,7 +788,12 @@ struct NSEdgeAndCornerThicknesses {
+     const BOOL hitCustomDraggableArea =
+         NSPointInRect(event.locationInWindow, self.contentLayoutRect) &&
+         [[self contentView] hitTest:event.locationInWindow] == nil;
+-    if (hitCustomDraggableArea) {
++    // Crescent: a double click is one on the title bar only when both presses
++    // were on it, too: a press on a row of the sidebar can move or remove what is
++    // under the pointer before the release.
++    const BOOL crescentTaken =
++        g_crescent_press_taken && g_crescent_press_window == self;
++    if (hitCustomDraggableArea && !crescentTaken) {
+       NSString* action = [[NSUserDefaults standardUserDefaults]
+           stringForKey:@"AppleActionOnDoubleClick"];
+       if ([action isEqualToString:@"Fill"] &&
 diff --git a/ui/base/clipboard/clipboard_mac.mm b/ui/base/clipboard/clipboard_mac.mm
 index d977c5ed36..dccd8cb39a 100644
 --- a/ui/base/clipboard/clipboard_mac.mm
@@ -976,9 +1024,10 @@ diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/brows
    }
  
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 1a3cf7dee3..e4701c23c3 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -67,6 +67,9 @@
+@@ -68,6 +68,9 @@
  #include "base/task/single_thread_task_runner.h"
  #include "base/trace_event/trace_event.h"
  #include "build/build_config.h"
@@ -988,7 +1037,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/app_mode/app_mode_utils.h"
-@@ -1710,6 +1713,14 @@
+@@ -1711,6 +1714,14 @@ void BrowserView::Show() {
      return;
    }
  
@@ -1003,7 +1052,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
    if (auto* manager = InitialWebUIManager::From(browser())) {
      if (manager->RequestDeferShow(base::BindOnce(
              &BrowserView::Show, weak_ptr_factory_.GetWeakPtr()))) {
-@@ -1775,6 +1786,14 @@
+@@ -1776,6 +1787,14 @@ void BrowserView::ShowInactive() {
      return;
    }
  
@@ -1018,7 +1067,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
    if (auto* manager = InitialWebUIManager::From(browser())) {
      if (manager->RequestDeferShow(base::BindOnce(
              &BrowserView::ShowInactive, weak_ptr_factory_.GetWeakPtr()))) {
-@@ -1836,6 +1855,14 @@
+@@ -1839,6 +1858,14 @@ void BrowserView::Activate() {
      return;
    }
  
