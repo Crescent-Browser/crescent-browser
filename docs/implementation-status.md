@@ -1,5 +1,16 @@
 # Implementation status — 2026-11-13
 
+## A move between Profiles that a crash, a full disk or another computer cannot break (2026-12-27, branch `desktop/move-between-profiles`)
+
+For Move To and for rows dragged between the cards of the Spaces page. The rules, every ending and the limits: `docs/plans/all-profiles-sync.md`, section 12.
+
+- **On this computer** the order is: noted in the other Profile, made there, counted there with its places in one write, and only then gone from the old one, each step once the one before was read back from the disk (`space_menu.cc`, `moving_in.h`, `CommitAndLook` in `prefs_on_disk.h`). About 25 ms in all. A kill leaves a page in the old Profile, in the new one, or in both; never in neither. Before, a write of the old Profile's session that failed was not seen, a move that was taken back could come back with the next start or the next window, and a page somebody went on to during a slow move was closed.
+- **For other computers** the deletion of a moved page or folder waits until the Hub has its copy (`publisher.cc`: `Copy`; the marker's `to`). Before, a Profile that was not settled, or could not be read, left the page nowhere on the other computers. What somebody changed on the old page meanwhile is never thrown away: that page stays beside the copy.
+- **On a joined computer** a round that was under way when a move began goes no further (`MacSync::EndedForAMove`).
+- **Tests.** Core: `MovesBetweenProfiles` in `two_desktop_test.cc` (closed, unreadable and unsettled Profiles, twelve things somebody may do to the old page meanwhile, chains through three Profiles and back, files lost or old, copies that never come) and random histories of two computers with three Profiles (`CRESCENT_TWO_DESKTOP_MOVES=1`, `_MOVES_FROM`/`_MOVES_TO`). Each rule was taken out once and the scenarios failed. `phone_sync_collect_smoke`, `prefs_on_disk_smoke` and `sidebar_policy_smoke`: the note, the marker, the look at the file, the folder's pins. In the browser: `--crescent-row-move-qa` (not in a release) stops a move at each step.
+- **Found on the way.** A live folder stops following its feed the moment its pages leave, and its copy knows the pages made there. A pin that showed another page was named after that page in its new Profile.
+- **Not checked.** A phone in the same library, Crescent Cloud with two real computers, Windows and Linux.
+
 ## A tab archived where it is open, from another computer (2026-12-26, branch `desktop/archive-elsewhere`)
 
 The "×" on a row under "On your other computers" (`docs/plans/all-profiles-sync.md` step 8, section 11; SPEC 6.14). Off in release builds until the tests on two real computers have passed: `CrescentArchiveElsewhere`, `archive_elsewhere.cc`.
