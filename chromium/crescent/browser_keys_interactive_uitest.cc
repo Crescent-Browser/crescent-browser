@@ -58,13 +58,15 @@
 #include "crescent/workspace_registry.h"
 #include "ui/base/clipboard/test/test_clipboard.h"
 #include "ui/base/base_window.h"
-#include "ui/views/controls/textfield/textfield.h"
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/test/ui_controls.h"
+#include "ui/events/event.h"
 #include "ui/events/event_handler.h"
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/menu/menu_controller.h"
+#include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/event_monitor.h"
 #include "ui/views/metrics.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/view_utils.h"
@@ -1100,6 +1102,37 @@ class RowRenameTest : public BrowserKeysTest {
     const gfx::Rect work = display::Screen::Get()->GetPrimaryDisplay().work_area();
     browser()->GetWindow()->SetBounds({work.x() + 10, work.y() + 10, std::min(900, work.width() - 20), std::min(700, work.height() - 20)});
     ASSERT_TRUE(Soon([&] { return !browser()->GetWindow()->IsMaximized(); }));
+    monitor_ = views::EventMonitor::CreateApplicationMonitor(&heard_, browser_view().GetWidget()->GetNativeWindow(),
+                                                             {ui::EventType::kMousePressed, ui::EventType::kKeyPressed, ui::EventType::kKeyReleased});
+  }
+  void TearDownOnMainThread() override {
+    monitor_.reset();
+    BrowserKeysTest::TearDownOnMainThread();
+  }
+
+  // The presses and keys that came to the browser, and what is under the pointer: for the message of a failure.
+  struct Heard : ui::EventObserver {
+    void OnEvent(const ui::Event& event) override {
+      if (event.IsKeyEvent())
+        base::StringAppendF(&text, "%s %d%s; ", event.type() == ui::EventType::kKeyPressed ? "key" : "up", event.AsKeyEvent()->key_code(), event.AsKeyEvent()->is_repeat() ? " repeat" : "");
+      else
+        base::StringAppendF(&text, "press %s click %d; ", event.AsMouseEvent()->root_location().ToString().c_str(), event.AsMouseEvent()->GetClickCount());
+    }
+    std::string text;
+  };
+  std::string Seen() {
+    POINT pointer = {};
+    ::GetCursorPos(&pointer);
+    const HWND mine = views::HWNDForWidget(browser_view().GetWidget()), under = ::GetAncestor(::WindowFromPoint(pointer), GA_ROOT);
+    DWORD process = 0;
+    ::GetWindowThreadProcessId(under, &process);
+    views::View* const root = browser_view().GetWidget()->GetRootView();
+    gfx::Point at = display::Screen::Get()->GetCursorScreenPoint();
+    views::View::ConvertPointFromScreen(root, &at);
+    views::View* const hit = root->GetEventHandlerForPoint(at);
+    return base::StringPrintf("window %s, in front: %s; under the pointer: %s (%s process), a view named [%s]; field %d; heard: %s", window_bounds().ToString().c_str(),
+                              ::GetForegroundWindow() == mine ? "it" : "another", under == mine ? "it" : "another window", process == ::GetCurrentProcessId() ? "this" : "another",
+                              hit ? base::UTF16ToUTF8(std::u16string(hit->GetViewAccessibility().GetCachedName())).c_str() : "none", Field() != nullptr, heard_.text.c_str());
   }
 
   // A page that notes its keys and the presses on it, with a text box that has the keyboard.
@@ -1122,29 +1155,33 @@ class RowRenameTest : public BrowserKeysTest {
     EXPECT_TRUE(Soon([&] { return typed() == "ok"; })) << "the page was given: " << typed();
   }
 
-  views::View* RowView(int index) {
-    views::test::RunScheduledLayout(&browser_view());
-    auto* region = static_cast<BaseTabStripRegionView*>(browser_view().tab_strip_view());
-    return region->root_node_for_testing()->GetNodeForHandle(model()->GetTabAtIndex(index)->GetHandle())->view();
+  // (`window`: this test's own when none is named)
+  BrowserWindowInterface* Of(BrowserWindowInterface* window) { return window ? window : browser(); }
+  BrowserView& ViewOf(BrowserWindowInterface* window) { return *BrowserView::GetBrowserViewForBrowser(Of(window)); }
+  views::View* RowView(int index, BrowserWindowInterface* window = nullptr) {
+    views::test::RunScheduledLayout(&ViewOf(window));
+    auto* region = static_cast<BaseTabStripRegionView*>(ViewOf(window).tab_strip_view());
+    return region->root_node_for_testing()->GetNodeForHandle(Of(window)->GetTabStripModel()->GetTabAtIndex(index)->GetHandle())->view();
   }
   static gfx::Point TitlePoint(const gfx::Rect& row) { return {row.x() + 60, row.CenterPoint().y()}; }
-  gfx::Point RowPoint(int index) { return TitlePoint(RowBounds(index)); }
+  gfx::Point RowPoint(int index, BrowserWindowInterface* window = nullptr) { return TitlePoint(RowView(index, window)->GetBoundsInScreen()); }
   // What a press at `screen` is to the window: HTCAPTION moves and maximizes it.
-  int HitTest(gfx::Point screen) {
-    views::NonClientView* const window = browser_view().GetWidget()->non_client_view();
-    views::View::ConvertPointFromScreen(window, &screen);
-    return window->NonClientHitTest(screen);
+  int HitTest(gfx::Point screen, BrowserWindowInterface* window = nullptr) {
+    views::NonClientView* const frame = ViewOf(window).GetWidget()->non_client_view();
+    views::View::ConvertPointFromScreen(frame, &screen);
+    return frame->NonClientHitTest(screen);
   }
-  gfx::Point EmptySidebar() {
-    const gfx::Point at(browser_view().tab_strip_view()->GetBoundsInScreen().CenterPoint().x(), RowBounds(model()->count() - 1).bottom() + 60);
-    EXPECT_EQ(HitTest(at), HTCAPTION) << "not empty sidebar: " << at.ToString();
+  gfx::Point EmptySidebar(BrowserWindowInterface* window = nullptr) {
+    const int last = Of(window)->GetTabStripModel()->count() - 1;
+    const gfx::Point at(ViewOf(window).tab_strip_view()->GetBoundsInScreen().CenterPoint().x(), RowView(last, window)->GetBoundsInScreen().bottom() + 60);
+    EXPECT_EQ(HitTest(at, window), HTCAPTION) << "not empty sidebar: " << at.ToString();
     return at;
   }
-  gfx::Point Header() {
-    const gfx::Rect sidebar = browser_view().tab_strip_view()->GetBoundsInScreen();
+  gfx::Point Header(BrowserWindowInterface* window = nullptr) {
+    const gfx::Rect sidebar = ViewOf(window).tab_strip_view()->GetBoundsInScreen();
     for (int x = 12; x < sidebar.width() - 12; x += 4) {
       const gfx::Point at = sidebar.origin() + gfx::Vector2d(x, 14);
-      if (HitTest(at) == HTCAPTION) return at;
+      if (HitTest(at, window) == HTCAPTION) return at;
     }
     ADD_FAILURE() << "the header has no part that moves the window";
     return sidebar.origin() + gfx::Vector2d(40, 14);
@@ -1192,19 +1229,70 @@ class RowRenameTest : public BrowserKeysTest {
       ::SendInput(1, &input, sizeof(input));
     };
     send(MOUSEEVENTF_LEFTDOWN, start.x, start.y);
-    for (int step = 1; step <= 4; ++step) {
+    // (Chrome hands Windows a press on the title bar at the pointer's first move: the window follows from where that move went)
+    constexpr LONG kNudge = 3;
+    for (int step = 0; step <= 4; ++step) {
       base::PlatformThread::Sleep(base::Milliseconds(100));
-      send(0, start.x + (end.x - start.x) * step / 4, start.y + (end.y - start.y) * step / 4);
+      send(0, start.x + kNudge + (end.x - start.x) * step / 4, start.y + (end.y - start.y) * step / 4);
     }
     base::PlatformThread::Sleep(base::Milliseconds(100));
-    send(MOUSEEVENTF_LEFTUP, end.x, end.y);
+    send(MOUSEEVENTF_LEFTUP, end.x + kNudge, end.y);
   }
   // The window has been moved by `by` from `before`.
-  bool MovedBy(const gfx::Rect& before, gfx::Vector2d by) {
+  bool MovedBy(const gfx::Rect& before, gfx::Vector2d by, BrowserWindowInterface* window = nullptr) {
     return Soon([&] {
-      const gfx::Vector2d off = window_bounds().origin() - (before.origin() + by);
+      const gfx::Vector2d off = BoundsOfWindow(window).origin() - (before.origin() + by);
       return std::abs(off.x()) <= 2 && std::abs(off.y()) <= 2;
     });
+  }
+  gfx::Rect BoundsOfWindow(BrowserWindowInterface* window) { return ViewOf(window).GetWidget()->GetWindowBoundsInScreen(); }
+
+  // A double click and a drag on empty sidebar and on the header do to `window` what they do to a title bar, and a double click on a row nothing.
+  void ExpectTheSidebarActsAsATitleBar(BrowserWindowInterface* window) {
+    ui::BaseWindow* const frame = Of(window)->GetWindow();
+    for (const bool header : {false, true}) {
+      SCOPED_TRACE(header ? "the header" : "empty sidebar");
+      const auto at = [&] { return header ? Header(window) : EmptySidebar(window); };
+      LetClicksExpire();
+      Click(at(), 2);
+      ASSERT_TRUE(Soon([&] { return frame->IsMaximized(); })) << "a double click did not maximize";
+      Pause(base::Milliseconds(400));
+      LetClicksExpire();
+      Click(at(), 2);
+      ASSERT_TRUE(Soon([&] { return !frame->IsMaximized(); })) << "a double click did not restore";
+      Pause(base::Milliseconds(400));
+      LetClicksExpire();
+      const gfx::Rect before = BoundsOfWindow(window);
+      DragFrom(at(), {40, 30});
+      EXPECT_TRUE(MovedBy(before, {40, 30}, window)) << "a drag: " << before.ToString() << " -> " << BoundsOfWindow(window).ToString();
+      Pause(base::Milliseconds(300));
+    }
+    LetClicksExpire();
+    const gfx::Rect before = BoundsOfWindow(window);
+    Click(RowPoint(1, window), 2);
+    Pause(base::Milliseconds(400));
+    EXPECT_FALSE(frame->IsMaximized()) << "a double click on a row";
+    EXPECT_EQ(BoundsOfWindow(window), before);
+    if (Field(window)) ASSERT_TRUE(ui_test_utils::SendKeyPressSync(Of(window), ui::VKEY_ESCAPE, false, false, false, false));
+    EXPECT_TRUE(Soon([&] { return !Field(window); }));
+  }
+  // The first press closes the last of three tabs, by its close button; the second lands on what is empty sidebar by then: the window stays as it is.
+  void ExpectNoMaximizeFromACloseButton(BrowserWindowInterface* window) {
+    const gfx::Rect before = BoundsOfWindow(window);
+    LetClicksExpire();
+    MoveTo(RowPoint(2, window));
+    views::View* close = nullptr;
+    ASSERT_TRUE(Soon([&] { close = FindByName(RowView(2, window), u"Close"); return close != nullptr; }));
+    const gfx::Point at = close->GetBoundsInScreen().CenterPoint();
+    MoveTo(at);
+    Button(ui_controls::DOWN | ui_controls::UP);
+    ASSERT_TRUE(Soon([&] { return Of(window)->GetTabStripModel()->count() == 2; }));
+    views::test::RunScheduledLayout(&ViewOf(window));
+    ASSERT_EQ(HitTest(at, window), HTCAPTION) << "the second press is not on empty sidebar";
+    Button(ui_controls::DOWN | ui_controls::UP);
+    Pause(base::Milliseconds(800));
+    EXPECT_FALSE(Of(window)->GetWindow()->IsMaximized());
+    EXPECT_EQ(BoundsOfWindow(window), before);
   }
 
   // The open field of `window`, if one is on screen.
@@ -1216,9 +1304,12 @@ class RowRenameTest : public BrowserKeysTest {
   // A double click on the row of the tab at `index`, and the field that it opens.
   void Rename(int index) {
     LetClicksExpire();
+    heard_.text.clear();
     Click(RowPoint(index), 2);
-    ASSERT_TRUE(Soon([&] { return FieldOpen(index); })) << "no field on the row of tab " << index;
+    ASSERT_TRUE(Soon([&] { return FieldOpen(index); })) << "no field on the row of tab " << index << "; " << Seen();
   }
+  Heard heard_;
+  std::unique_ptr<views::EventMonitor> monitor_;
   bool Saved(content::WebContents* contents, std::u16string_view name) {
     return Soon([&] { return !Field() && PinName(contents) == name; });
   }
@@ -1230,13 +1321,15 @@ class RowRenameTest : public BrowserKeysTest {
     input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
     ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
   }
-  // A second window of the same Profile, to the left of this one or to its right, overlapping: each wide enough for a field on its rows, and the left
-  // one's sidebar clear of the right one.
+  // A second window of the same Profile, opened as a person opens one (Ctrl+N: it is given the pins and their folders), to the left of this one or
+  // to its right, overlapping: each wide enough for a field on its rows, and the left one's sidebar clear of the right one.
   BrowserWindowInterface* SecondWindow(bool on_the_left) {
+    ui_test_utils::BrowserCreatedObserver opened;
+    EXPECT_TRUE(ui_test_utils::SendKeyPressSync(browser(), ui::VKEY_N, true, false, false, false));
+    BrowserWindowInterface* const other = opened.Wait();
     const gfx::Rect work = display::Screen::Get()->GetPrimaryDisplay().work_area();
-    const int width = std::min(800, work.width() * 6 / 10), height = std::min(700, work.height() - 20);
+    const int width = std::min(900, work.width() * 7 / 10), height = std::min(700, work.height() - 20);
     const gfx::Rect left(work.x(), work.y() + 10, width, height), right(work.right() - width, work.y() + 10, width, height);
-    BrowserWindowInterface* const other = CreateBrowser(browser()->GetProfile());
     other->GetWindow()->SetBounds(on_the_left ? left : right);
     browser()->GetWindow()->SetBounds(on_the_left ? right : left);
     EXPECT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
@@ -1270,6 +1363,20 @@ class RowRenameTest : public BrowserKeysTest {
     }
     AddUnloadedSpaceTabs(browser(), pins, ActiveSpace(browser()));
     ASSERT_TRUE(Soon([&] { return PinRow(u"b") && PinRow(u"c") && PinRow(u"d"); }));
+  }
+  // The spoken names of what shows in the sidebar's width of `view`, for the message of a failure.
+  static std::string Names(views::View* view) {
+    std::string names;
+    std::vector<views::View*> views{view};
+    while (!views.empty()) {
+      views::View* const next = views.back();
+      views.pop_back();
+      if (!next->GetVisible() || next->bounds().IsEmpty()) continue;
+      const std::u16string name(next->GetViewAccessibility().GetCachedName());
+      if (!name.empty()) names += base::UTF16ToUTF8(name) + " | ";
+      for (views::View* child : next->children()) views.push_back(child);
+    }
+    return names;
   }
   views::View* PinRow(std::u16string_view name, BrowserWindowInterface* window = nullptr) {
     BrowserView* const view = BrowserView::GetBrowserViewForBrowser(window ? window : browser());
@@ -1417,7 +1524,7 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, AClickInAnotherWindowSaves) {
   OpenPage();
   content::WebContents* const contents = page();
   const gfx::Rect work = display::Screen::Get()->GetPrimaryDisplay().work_area();
-  const int width = std::min(800, work.width() * 6 / 10);
+  const int width = std::min(800, work.width() * 7 / 10);
   browser()->GetWindow()->SetBounds({work.x(), work.y() + 10, width, std::min(700, work.height() - 20)});
   BrowserWindowInterface* const other = CreateBrowser(browser()->GetProfile());
   other->GetWindow()->SetBounds({work.right() - width, work.y() + 10, width, std::min(700, work.height() - 20)});
@@ -1489,10 +1596,14 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, TheKeyThatEndedARenameStaysFromThePage) {
   contents->Focus();
   ASSERT_TRUE(content::ExecJs(contents, "i.focus()"));
   const auto log = [&] { return content::EvalJs(contents, "log.join(', ')").ExtractString(); };
+  heard_.text.clear();
   SendKey(VK_RETURN, false);
+  Pause(base::Milliseconds(200));
   SendKey(VK_RETURN, false);
+  Pause(base::Milliseconds(200));
   SendKey(VK_RETURN, true);
-  ASSERT_TRUE(Soon([&] { return content::EvalJs(contents, "sent===2 && log.includes('keydown:Enter repeated')") == true; })) << log();
+  ASSERT_TRUE(Soon([&] { return content::EvalJs(contents, "sent===2 && log.includes('keydown:Enter repeated')") == true; }))
+      << log() << "; sent " << content::EvalJs(contents, "sent").ExtractInt() << "; heard: " << heard_.text;
   for (const WORD code : {VK_RETURN, VK_TAB, VK_ESCAPE}) {
     SCOPED_TRACE(code == VK_RETURN ? "Return" : code == VK_TAB ? "Tab" : "Escape");
     ASSERT_NO_FATAL_FAILURE(Rename(0));
@@ -1609,7 +1720,7 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ALongPressOnAPinOfASortedFolderOpensThatPi
 
   // The name of d, saved by a press in the other window, takes it above c, which is what is pressed there.
   BrowserWindowInterface* const other = SecondWindow(/*on_the_left=*/true);
-  ASSERT_TRUE(Soon([&] { return PinRow(u"c", other) != nullptr; })) << "the folder does not show in the other window";
+  ASSERT_TRUE(Soon([&] { return PinRow(u"c", other) != nullptr; })) << "the folder does not show in the other window, which has: " << Names(&ViewOf(other));
   ASSERT_TRUE(Soon([&] { return PinRow(u"d") != nullptr; }));
   LetClicksExpire();
   Click(TitlePoint(PinRow(u"d")->GetBoundsInScreen()), 2);
@@ -1672,10 +1783,14 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickOnATabJustOpenedDoesNotMaximiz
     MoveTo(at);
     chrome::AddTabAt(browser(), PageURL("new"), -1, /*foreground=*/true);
     views::test::RunScheduledLayout(&browser_view());
+    // (before its first step the row has no height and there is nothing to click: the time is taken from when it shows)
+    ASSERT_TRUE(Soon([&] { return RowBounds(model()->active_index()).height() > 0; }));
     Pause(base::Milliseconds(after_ms));
-    const std::string where = base::StringPrintf("row of the new tab %s, double click at %s", RowBounds(model()->active_index()).ToString().c_str(), at.ToString().c_str());
+    const gfx::Rect row = RowBounds(model()->active_index());
+    const std::string where = base::StringPrintf("row of the new tab %s, double click at %s", row.ToString().c_str(), at.ToString().c_str());
     SCOPED_TRACE(where);
-    EXPECT_NE(HitTest(at), HTCAPTION) << "the new row's place counts as empty sidebar";
+    EXPECT_NE(HitTest(row.CenterPoint()), HTCAPTION) << "a row that shows counts as empty sidebar";
+    EXPECT_NE(HitTest(at), HTCAPTION) << "the place the new row is growing into counts as empty sidebar";
     Button(ui_controls::DOWN | ui_controls::UP);
     Button(ui_controls::DOWN | ui_controls::UP);
     Pause(base::Milliseconds(800));
@@ -1690,21 +1805,38 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickFromACloseButtonOntoEmptySideb
   OpenPage();
   AddTab(PageURL("two").spec());
   AddTab(PageURL("three").spec());
+  ExpectNoMaximizeFromACloseButton(browser());
+}
+
+// A window opened later has the same title bar.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, ASecondWindowsSidebarActsAsATitleBar) {
+  OpenPage();
+  const gfx::Rect bounds = window_bounds();
+  BrowserWindowInterface* const other = SecondWindow(/*on_the_left=*/false);
+  other->GetWindow()->SetBounds(bounds);
+  // (the blank tab a new window starts with goes away when another one is selected: it gets a page first)
+  ASSERT_TRUE(content::NavigateToURL(other->GetTabStripModel()->GetActiveWebContents(), PageURL("first")));
+  while (other->GetTabStripModel()->count() < 3) chrome::AddTabAt(other, PageURL("more"), -1, /*foreground=*/false);
+  ASSERT_EQ(other->GetTabStripModel()->count(), 3);
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(other));
+  ASSERT_NO_FATAL_FAILURE(ExpectTheSidebarActsAsATitleBar(other));
+  ExpectNoMaximizeFromACloseButton(other);
+}
+
+// And so has a window that was full screen (F11) and came back.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, AfterFullScreenTheSidebarActsAsATitleBar) {
+  OpenPage();
+  AddTab(PageURL("two").spec());
+  AddTab(PageURL("three").spec());
   const gfx::Rect before = window_bounds();
-  LetClicksExpire();
-  MoveTo(RowPoint(2));
-  views::View* close = nullptr;
-  ASSERT_TRUE(Soon([&] { close = FindByName(RowView(2), u"Close"); return close != nullptr; }));
-  const gfx::Point at = close->GetBoundsInScreen().CenterPoint();
-  MoveTo(at);
-  Button(ui_controls::DOWN | ui_controls::UP);
-  ASSERT_TRUE(Soon([&] { return model()->count() == 2; }));
-  views::test::RunScheduledLayout(&browser_view());
-  ASSERT_EQ(HitTest(at), HTCAPTION) << "the second press is not on empty sidebar";
-  Button(ui_controls::DOWN | ui_controls::UP);
-  Pause(base::Milliseconds(800));
-  EXPECT_FALSE(browser()->GetWindow()->IsMaximized());
-  EXPECT_EQ(window_bounds(), before);
+  Press(ui::VKEY_F11);
+  ASSERT_TRUE(Soon([&] { return browser()->GetWindow()->IsFullscreen(); }));
+  Pause(base::Seconds(1));
+  Press(ui::VKEY_F11);
+  ASSERT_TRUE(Soon([&] { return !browser()->GetWindow()->IsFullscreen() && window_bounds() == before; }));
+  Pause(base::Seconds(1));
+  ASSERT_NO_FATAL_FAILURE(ExpectTheSidebarActsAsATitleBar(browser()));
+  ExpectNoMaximizeFromACloseButton(browser());
 }
 
 // Empty sidebar and the header maximize and restore for a double click, as a title bar, with a name being typed too.
