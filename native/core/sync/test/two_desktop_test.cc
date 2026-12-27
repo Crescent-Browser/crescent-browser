@@ -456,6 +456,8 @@ struct Mac {
       const Published rec = Published::Parse(record);
       MatchProfileText(&out, *hub, linked, g_apply.profile_names ? &rec : nullptr);
     }
+    out.library = linked;
+    for (const std::string& id : away) out.library.erase(id);
     out.keep_profile_places = joined;  // as the browser's send does (a joined Mac never writes a Profile)
     out.removals_noted = noted;
     out.removals = OpenMarkers();
@@ -1317,7 +1319,7 @@ void Pages(Mac* m, const std::string& space, int count, const std::string& tag) 
 
 // Two computers with one Profile "pa": Spaces Home (with a folder F holding two pins, and a pin) and Work (with a pin), linked and settled.
 // `two`: a second shared Profile "pb" (Spaces pb_s1 and pb_s2, a folder, pins) next to "pa", linked on both computers.
-std::unique_ptr<Scene> RemovalScene(bool noted, bool two = false) {
+std::unique_ptr<Scene> RemovalScene(bool noted, bool two = false, bool three = false) {
   g_rng = 0x2545f4914f6cdd1dull;
   g_crypto_state = 0x243f6a8885a308d3ull ^ (g_world_seed * 0x9e3779b97f4a7c15ull);
   g_removed_by_person.clear();
@@ -1346,6 +1348,10 @@ std::unique_ptr<Scene> RemovalScene(bool noted, bool two = false) {
                                                          Pin("pb_w", "pb_s2", "https://example.com/z", "Z")})
       a.snap.nodes.push_back(n);
   }
+  if (three) {
+    a.linked.insert("pc");
+    for (const PublishNode& n : std::vector<PublishNode>{Group("pc", "profile", "root", "Third"), Group("pc_s1", "space", "pc", "Home C"), Group("pc_f", "folder", "pc_s1", "FC"), Pin("pc_x", "pc_s1", "https://example.com/c", "C")}) a.snap.nodes.push_back(n);
+  }
   FirstPublish(&w, &a);
   w.Join();
   b.linked = {"pa"};
@@ -1360,6 +1366,12 @@ std::unique_ptr<Scene> RemovalScene(bool noted, bool two = false) {
     const LinkResult second = LinkBaseline(b.record, "pb", b.View(&hub), hub);
     Check(second.error.empty(), "the second baseline is made");
     b.record = second.record;
+  }
+  if (three) {
+    b.linked.insert("pc");
+    const LinkResult third = LinkBaseline(b.record, "pc", b.View(&hub), hub);
+    Check(third.error.empty() && Ok(w.join->LinkProfile("Profile 2", "pc")), "the third Profile is linked");
+    b.record = third.record;
   }
   Check(Ok(w.join->LinkProfile("Default", "pa")), "the Profile is linked");
   if (two) Check(Ok(w.join->LinkProfile("Profile 1", "pb")), "the second Profile is linked");
@@ -2438,9 +2450,9 @@ struct Pair {  // `here` is the computer the scenario is about, `other` the one 
   std::unique_ptr<Scene> scene;
   Mac *here, *other;
   bool on_hub;
-  Pair(const std::string& what, bool on_hub_, bool two = false) : on_hub(on_hub_) {
+  Pair(const std::string& what, bool on_hub_, bool two = false, bool three = false) : on_hub(on_hub_) {
     g_scenario = what + (on_hub ? ", on the Hub's computer" : ", on the joined computer");
-    scene = RemovalScene(true, two);
+    scene = RemovalScene(true, two, three);
     here = on_hub ? &scene->hub_mac : &scene->joined;
     other = on_hub ? &scene->joined : &scene->hub_mac;
   }
@@ -2475,6 +2487,35 @@ void ASpaceMovedOutOfAClosedProfile(bool on_hub) {
   p.here->closed.clear();
   Settle(p.scene.get(), "a window opens");
   Check(CopiesOf(*p.here, "pa_s2") == 1 && p.ParentOnHub("pa_s2") == "pb" && p.w().refused == 0, "nor does a window move it back");
+}
+
+// The person moves `id` (a pin, or a folder with what is in it) into `dest`, a Space or folder of another Profile on this computer: everything is made again there under new ids, and leaves its old place with a marker
+// that says which (space_menu.cc: StartRowMove). `to_today`: the page becomes an open tab there, which is not told. Returns the new ids by the old ones.
+std::map<std::string, std::string> MoveAway(Mac* m, const std::string& id, const std::string& dest, bool to_today = false) {
+  m->RememberProfiles();
+  std::string profile = dest;
+  for (const PublishNode* n = Find(&m->snap, profile); n && n->type != "profile"; n = Find(&m->snap, profile)) profile = Strip(n->parent);
+  std::vector<PublishNode> moved;
+  for (const PublishNode& n : m->snap.nodes) if (IsBelow(m->snap, n.id, id)) moved.push_back(n);
+  std::map<std::string, std::string> given;
+  std::vector<std::string> old_ids;
+  for (const PublishNode& n : moved) {
+    given[n.id] = m->NewId(n.type == "pin" ? "mpi" : "mfo");
+    old_ids.push_back(n.id);
+  }
+  std::erase_if(m->snap.nodes, [&](const PublishNode& n) { return given.count(n.id) > 0; });
+  m->Removed(old_ids);
+  for (PublishNode& n : moved) {
+    if (!to_today) {
+      m->removals[n.id].to = given.at(n.id);
+      m->removals[n.id].to_profile = profile;
+    }
+    n.parent = n.id == id ? dest : given.at(n.parent);
+    n.id = given.at(n.id);
+    m->known_profile[n.id] = profile;
+    if (!to_today) m->snap.nodes.push_back(n);
+  }
+  return given;
 }
 
 enum class Gone { kMarked, kUnmarked, kPurged, kClosed };
@@ -2844,6 +2885,241 @@ void LostOrOldKnowledge() {
 void AHistoryWithWindowsThatClose(uint64_t i) { RemovalsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull, 60, false, i % 2 == 0, true, i % 4 > 1, i % 3 == 0); }
 
 // The Profiles with no window (docs/plans/all-profiles-sync.md, section 10).
+// ---- Pages and folders moved to another Profile (docs/plans/all-profiles-sync.md, section 12) ----
+
+// The pages with this address that are live: on the Hub, and on one computer.
+size_t LivePages(World* w, const std::string& url) {
+  size_t count = 0;
+  const std::map<std::string, HubNode> hub = w->HubTree();
+  for (const auto& [id, n] : hub) {
+    if (n.type != "pin" || S(ParseJson(n.content), "url") != url) continue;
+    std::string at = id;
+    for (size_t step = 0; step <= hub.size() && hub.count(at); ++step) at = Strip(hub.at(at).parent);
+    count += at == "root";
+  }
+  return count;
+}
+size_t PagesHere(const Mac& m, const std::string& url) { return static_cast<size_t>(std::count_if(m.snap.nodes.begin(), m.snap.nodes.end(), [&](const PublishNode& n) { return n.type == "pin" && n.url == url; })); }
+
+const char kP1[] = "https://example.com/p1", kP2[] = "https://example.com/p2", kX[] = "https://example.com/x";
+
+enum class Target { kOpen, kClosed, kUnreadable, kUnsettled };
+void Shut(Mac* m, const std::string& profile, Target how) {
+  if (how == Target::kClosed) m->closed.insert(profile);
+  if (how == Target::kUnreadable) m->listed.insert(profile);
+  if (how == Target::kUnsettled) {
+    m->closed.insert(profile);
+    m->stamps[profile] = ProfileStamp();
+    m->stamps[profile].Change("other");
+  }
+}
+void Open(Mac* m, const std::string& profile) {
+  m->closed.erase(profile);
+  m->listed.erase(profile);
+}
+
+// A folder with two pages and a page go to another Profile, which can speak for them or not. The other computers never have a moment without them, and one that cannot speak holds back nothing else.
+void AMoveToAnotherProfile(bool on_hub, Target how) {
+  Pair p(std::string("a move to another Profile that is ") + (how == Target::kOpen ? "open" : how == Target::kClosed ? "closed" : how == Target::kUnreadable ? "only listed" : "not settled"), on_hub, true);
+  const auto folder = MoveAway(p.here, "pa_f", "pb_s2");
+  const auto page = MoveAway(p.here, "pa_x", "pb_f");
+  Shut(p.here, "pb", how);
+  Find(&p.here->snap, "pa_w")->title = "Renamed while it waits";
+  p.here->snap.nodes.push_back(Pin("pa_new", "pa_s1", "https://example.com/new", "New"));
+  const bool speaks = how == Target::kOpen || how == Target::kClosed;
+  for (int i = 0; i < 4; ++i) {
+    const Counts c = p.Round(p.here);
+    Check(LivePages(&p.w(), kP1) == 1 && LivePages(&p.w(), kP2) == 1 && LivePages(&p.w(), kX) == 1, "each page is on the Hub once");
+    if (i == 3) Check(c.ops == 0, "and there is an end to what is sent");
+    p.Round(p.other);
+    Check(PagesHere(*p.other, kP1) == 1 && PagesHere(*p.other, kX) == 1, "and on the other computer");
+  }
+  Check(LiveOnHub(&p.w(), "pa_f") == !speaks && LiveOnHub(&p.w(), "pa_p1") == !speaks && LiveOnHub(&p.w(), "pa_x") == !speaks, speaks ? "the old ones are gone at once" : "the old ones wait");
+  Check(LiveOnHub(&p.w(), "pa_new") && p.w().HubTree().at("pa_w").content.find("Renamed while it waits") != std::string::npos, "everything else of the old Profile is sent");
+  Check(p.here->OpenMarkers().empty() == speaks, speaks ? "no deletion is left open" : "their deletions are open");
+  Check(PagesHere(*p.here, kP1) == 1 && !Find(&p.here->snap, "pa_p1"), "and here the page is only in its new place");
+  Open(p.here, "pb");
+  Settle(p.scene.get(), "the other Profile opens");
+  Check(p.ParentOnHub(folder.at("pa_f")) == "pb_s2" && p.ParentOnHub(folder.at("pa_p1")) == folder.at("pa_f") && p.ParentOnHub(page.at("pa_x")) == "pb_f", "everything is where it was put");
+  Check(!LiveOnHub(&p.w(), "pa_f") && !LiveOnHub(&p.w(), "pa_p1") && !LiveOnHub(&p.w(), "pa_x") && p.here->OpenMarkers().empty(), "and nowhere else");
+  for (const Mac* m : {p.here, p.other}) Check(PagesHere(*m, kP1) == 1 && PagesHere(*m, kP2) == 1 && PagesHere(*m, kX) == 1, "once on computer " + m->tag);
+  Check(p.w().refused == 0, "nothing was refused");
+}
+
+// While the old page waits, somebody works on it on the other computer.
+enum class Meanwhile { kRename, kAddress, kMove, kIntoFolder, kFavorite, kReorder, kDelete, kUnpin, kFolderRenamed, kAddedToFolder, kPageTakenOut, kSpaceDeleted, kCount };
+void TheOldPageIsChangedElsewhere(bool on_hub, Meanwhile what) {
+  static const char* const kNames[] = {"renamed", "given another address", "moved to another Space", "put in a folder", "made a Favorite", "moved in its list", "deleted", "unpinned", "in a folder that is renamed", "in a folder that a page is added to", "taken out of its folder", "in a Space that is deleted"};
+  const bool of_folder = what == Meanwhile::kFolderRenamed || what == Meanwhile::kAddedToFolder || what == Meanwhile::kPageTakenOut;
+  Pair p(std::string("the old page is ") + kNames[static_cast<int>(what)] + " elsewhere while it waits", on_hub, true);
+  const auto given = MoveAway(p.here, of_folder ? "pa_f" : what == Meanwhile::kSpaceDeleted ? "pa_w" : "pa_x", "pb_s2");
+  Shut(p.here, "pb", Target::kUnreadable);
+  p.Round(p.here);
+  p.Round(p.other);
+  PublishNode* x = Find(&p.other->snap, "pa_x");
+  switch (what) {
+    case Meanwhile::kRename: x->title = "Named elsewhere"; break;
+    case Meanwhile::kAddress: x->url = "https://example.com/other"; break;
+    case Meanwhile::kMove: x->parent = "pa_s2"; break;
+    case Meanwhile::kIntoFolder: x->parent = "pa_f"; break;
+    case Meanwhile::kFavorite: x->parent = "fav:pa"; break;
+    case Meanwhile::kReorder: { const PublishNode moved = *x; std::erase_if(p.other->snap.nodes, [](const PublishNode& n) { return n.id == "pa_x"; }); p.other->snap.nodes.insert(p.other->snap.nodes.begin(), moved); break; }
+    case Meanwhile::kDelete: RemoveFrom(p.other, {"pa_x"}); break;
+    case Meanwhile::kUnpin: {
+      Json hold = MoveOp("pa_x", "today:pa_s1", "m");
+      hold.Set("hold", true);
+      Check(p.Command(p.other, PhoneCommand({hold})), "it is unpinned elsewhere");
+      std::erase_if(p.other->snap.nodes, [](const PublishNode& n) { return n.id == "pa_x"; });
+      p.other->snap.open_tabs = true;
+      p.other->snap.device_name = p.other->tag;
+      p.other->snap.device_platform = "macos";
+      PublishNode tab = Pin("pa_x", "today:pa_s1", kX, "X");
+      tab.type = "tab";
+      p.other->snap.nodes.push_back(tab);
+      break;
+    }
+    case Meanwhile::kFolderRenamed: Find(&p.other->snap, "pa_f")->name = "Named elsewhere"; break;
+    case Meanwhile::kAddedToFolder: p.other->snap.nodes.push_back(Pin("pa_added", "pa_f", "https://example.com/added", "Added elsewhere")); break;
+    case Meanwhile::kPageTakenOut: Find(&p.other->snap, "pa_p1")->parent = "pa_s2"; break;
+    case Meanwhile::kSpaceDeleted: RemoveFrom(p.other, {"pa_s2"}); break;
+    case Meanwhile::kCount: break;
+  }
+  for (int i = 0; i < 3; ++i) { p.Round(p.other); p.Round(p.here); }
+  Open(p.here, "pb");
+  Settle(p.scene.get(), "the other Profile opens");
+  for (const auto& [old_id, new_id] : given) Check(p.ParentOnHub(new_id) != "nowhere" && p.ParentOnHub(new_id) != "trash", "the copy of " + old_id + " is on the Hub");
+  // What stays: the thing that was changed there, as it was changed, and nothing else of the old.
+  std::set<std::string> stays;
+  if (what == Meanwhile::kRename || what == Meanwhile::kAddress || what == Meanwhile::kMove || what == Meanwhile::kIntoFolder || what == Meanwhile::kFavorite) stays = {"pa_x"};
+  if (what == Meanwhile::kFolderRenamed) stays = {"pa_f"};
+  if (what == Meanwhile::kAddedToFolder) stays = {"pa_added"};
+  if (what == Meanwhile::kPageTakenOut) stays = {"pa_p1"};
+  for (const std::string& id : stays) Check(LiveOnHub(&p.w(), id) && Find(&p.here->snap, id) && Find(&p.other->snap, id), id + " stays on the Hub and on both computers");
+  for (const auto& [old_id, new_id] : given) if (!stays.count(old_id) && what != Meanwhile::kUnpin) Check(!LiveOnHub(&p.w(), old_id) && !Find(&p.here->snap, old_id) && !Find(&p.other->snap, old_id), old_id + " is gone everywhere");
+  if (what == Meanwhile::kRename) Check(Find(&p.here->snap, "pa_x") && Find(&p.here->snap, "pa_x")->title == "Named elsewhere", "with the name it was given");
+  if (what == Meanwhile::kFolderRenamed) Check(Find(&p.here->snap, "pa_f") && Find(&p.here->snap, "pa_f")->name == "Named elsewhere", "with the name it was given");
+  if (what == Meanwhile::kFavorite) Check(Find(&p.here->snap, "pa_x") && Find(&p.here->snap, "pa_x")->parent == "fav:pa", "among the Favorites");
+  if (what == Meanwhile::kMove || what == Meanwhile::kPageTakenOut) Check(Find(&p.here->snap, *stays.begin()) && Find(&p.here->snap, *stays.begin())->parent == "pa_s2", "in the Space it was moved to");
+  if (what == Meanwhile::kUnpin) Check(p.ParentOnHub("pa_x") == "today:pa_s1", "the other computer's open tab stays its own");
+  Check(p.here->OpenMarkers().empty(), "no deletion is left open");
+  Check(p.w().refused == 0, "nothing was refused");
+}
+
+// A page goes from Profile to Profile before the copies are told, with one of the three closed, and with sends in between or not; back to where it came from at the end, or not.
+void AChainOfMoves(bool on_hub, int shut, bool sends, bool back) {
+  static const char* const kProfiles[] = {"pa", "pb", "pc"};
+  Pair p(std::string("a page goes through three Profiles") + (back ? " and back" : "") + ", " + (shut < 0 ? "none" : kProfiles[shut]) + " cannot be read" + (sends ? ", sends in between" : ""), on_hub, true, true);
+  // (A Profile must be open for the moment of the move itself; it is shut again right after.)
+  const auto turn = [&](const std::string& id, const std::string& dest) {
+    const std::string now = MoveAway(p.here, id, dest).at(id);
+    if (sends) {
+      if (shut >= 0) Shut(p.here, kProfiles[shut], Target::kUnreadable);
+      for (int i = 0; i < 2; ++i) {
+        p.Round(p.here);
+        Check(LivePages(&p.w(), kX) >= 1, "the page is on the Hub");
+        p.Round(p.other);
+        Check(PagesHere(*p.other, kX) >= 1, "and on the other computer");
+      }
+      if (shut >= 0) Open(p.here, kProfiles[shut]);
+    }
+    return now;
+  };
+  std::string at = turn(turn("pa_x", "pb_s1"), "pc_s1");
+  if (back) at = turn(at, "pa_s2");
+  if (shut >= 0) Shut(p.here, kProfiles[shut], Target::kUnreadable);
+  for (int i = 0; i < 4; ++i) {
+    const Counts c = p.Round(p.here);
+    if (i == 3) Check(c.ops == 0, "there is an end to what is sent");
+    p.Round(p.other);
+    Check(LivePages(&p.w(), kX) >= 1 && PagesHere(*p.other, kX) >= 1, "the page is never nowhere");
+  }
+  if (shut >= 0) Open(p.here, kProfiles[shut]);
+  Settle(p.scene.get(), "everything is open");
+  Check(LivePages(&p.w(), kX) == 1 && PagesHere(*p.here, kX) == 1 && PagesHere(*p.other, kX) == 1 && Find(&p.other->snap, at), "the page is once everywhere, where it was put last");
+  Check(p.here->OpenMarkers().empty() && p.w().refused == 0, "no deletion is left open, and nothing was refused");
+}
+
+// The files between the move and the send: which is lost, or from before the move. Never lost; twice only where nothing can tell.
+enum class Lost { kRecord, kLedger, kBothBeforeTheMove, kSourceBeforeTheMove, kTargetBeforeTheMove, kCount };
+void AFileIsLostAfterAMove(bool on_hub, Lost what, bool waits) {
+  static const char* const kNames[] = {"published.json is lost", "removals.json is lost", "the preferences of both Profiles are from before the move", "the old Profile's preferences are from before the move", "the new Profile's preferences are from before the move"};
+  Pair p(std::string("after a move ") + kNames[static_cast<int>(what)] + (waits ? ", the copy not told yet" : ""), on_hub, true);
+  const Mac before = *p.here;
+  const auto given = MoveAway(p.here, "pa_x", "pb_s2");
+  if (waits) {
+    Shut(p.here, "pb", Target::kUnreadable);
+    p.Round(p.here);
+    p.Round(p.other);
+    Open(p.here, "pb");
+  }
+  const auto from_before = [&](const std::string& profile) {
+    std::erase_if(p.here->snap.nodes, [&](const PublishNode& n) { return (n.id == "pa_x" || n.id == given.at("pa_x")) && IsBelow(p.here->snap, n.id, profile); });
+    for (const PublishNode& n : before.snap.nodes) if (n.id == "pa_x" && profile == "pa") p.here->snap.nodes.push_back(n);
+    if (profile == "pa") p.here->removals.clear();
+    p.here->stamps[profile] = before.stamps.at(profile);
+    p.here->held[profile] = before.held.at(profile);
+  };
+  if (what == Lost::kRecord) p.here->record.clear();
+  if (what == Lost::kLedger) p.here->ended.clear();
+  if (what == Lost::kBothBeforeTheMove || what == Lost::kSourceBeforeTheMove) from_before("pa");
+  if (what == Lost::kBothBeforeTheMove || what == Lost::kTargetBeforeTheMove) from_before("pb");
+  Settle(p.scene.get(), "after the loss");
+  const size_t on_the_hub = LivePages(&p.w(), kX);
+  Check(on_the_hub >= 1 && PagesHere(*p.here, kX) == on_the_hub && PagesHere(*p.other, kX) == on_the_hub, "the page is there, and as often on both computers (" + std::to_string(on_the_hub) + ")");
+  Check(on_the_hub == (what == Lost::kSourceBeforeTheMove || what == Lost::kRecord ? 2u : 1u), "twice only when the old Profile's own word is lost (" + std::to_string(on_the_hub) + ")");
+  Check(p.here->OpenMarkers().empty(), "no deletion is left open");
+}
+
+// The copy is deleted, unpinned or renamed before it was told; its Profile leaves the library or is deleted; the pages of one folder go to two Profiles.
+void ACopyThatNeverComes(bool on_hub, int how) {
+  static const char* const kNames[] = {"deleted before it is told", "unpinned before it is told", "in a Profile that leaves the library", "in a Profile that is deleted", "given an address that is not sent", "renamed before it is told"};
+  Pair p(std::string("the copy is ") + kNames[how], on_hub, true);
+  const std::string copy = MoveAway(p.here, "pa_x", "pb_s2").at("pa_x");
+  Shut(p.here, "pb", Target::kUnreadable);
+  p.Round(p.here);
+  Check(LiveOnHub(&p.w(), "pa_x"), "the old page waits");
+  Open(p.here, "pb");
+  if (how == 0) RemoveFrom(p.here, {copy});
+  if (how == 1) MoveAway(p.here, copy, "pb_s1", /*to_today=*/true);  // (an unpin is a deletion of the pin: its marker, and an open tab that is not told)
+  if (how == 2) {
+    Check(Ok(p.w().join->UnlinkProfile("Profile 1")), "the link is undone");
+    p.here->record = ReleaseProfile(p.here->record, "pb").record;
+    p.here->away = {"pb"};
+    p.here->linked.erase("pb");
+  }
+  if (how == 3) {
+    std::erase_if(p.here->snap.nodes, [snap = p.here->snap](const PublishNode& n) { return IsBelow(snap, n.id, "pb"); });
+    p.here->linked.erase("pb");
+  }
+  if (how == 4) Find(&p.here->snap, copy)->url = "crescent://settings/";
+  if (how == 5) Find(&p.here->snap, copy)->title = "Named here";
+  for (int i = 0; i < 4; ++i) { p.Round(p.here); p.Round(p.other); }
+  Check(!LiveOnHub(&p.w(), "pa_x") && !Find(&p.other->snap, "pa_x") && p.here->OpenMarkers().empty(), "the old page goes: nothing is waited for");
+  if (how == 5) Check(p.ParentOnHub(copy) == "pb_s2" && p.w().HubTree().at(copy).content.find("Named here") != std::string::npos && Find(&p.other->snap, copy), "and the copy is told as it is now");
+  Check(p.w().refused == 0, "nothing was refused");
+}
+void PagesOfAFolderToTwoProfiles(bool on_hub) {
+  Pair p("the pages of a folder go to two Profiles", on_hub, true, true);
+  const std::string one = MoveAway(p.here, "pa_p1", "pb_s2").at("pa_p1"), two = MoveAway(p.here, "pa_p2", "pc_f").at("pa_p2");
+  Shut(p.here, "pc", Target::kUnreadable);
+  for (int i = 0; i < 2; ++i) { p.Round(p.here); p.Round(p.other); }
+  Check(!LiveOnHub(&p.w(), "pa_p1") && LiveOnHub(&p.w(), "pa_p2"), "each waits for its own copy");
+  Open(p.here, "pc");
+  Settle(p.scene.get(), "the third Profile opens");
+  Check(p.ParentOnHub(one) == "pb_s2" && p.ParentOnHub(two) == "pc_f" && LiveOnHub(&p.w(), "pa_f") && LivePages(&p.w(), kP1) == 1 && LivePages(&p.w(), kP2) == 1, "both are where they were put, and the folder stays");
+}
+
+void MovesBetweenProfiles() {
+  for (const bool on_hub : {true, false}) {
+    for (const Target how : {Target::kOpen, Target::kClosed, Target::kUnreadable, Target::kUnsettled}) AMoveToAnotherProfile(on_hub, how);
+    for (int what = 0; what < static_cast<int>(Meanwhile::kCount); ++what) TheOldPageIsChangedElsewhere(on_hub, static_cast<Meanwhile>(what));
+    for (int shut = -1; shut < 3; ++shut) for (const bool sends : {false, true}) for (const bool back : {false, true}) AChainOfMoves(on_hub, shut, sends, back);
+    for (int what = 0; what < static_cast<int>(Lost::kCount); ++what) for (const bool waits : {false, true}) AFileIsLostAfterAMove(on_hub, static_cast<Lost>(what), waits);
+    for (int how = 0; how < 6; ++how) if (how != 2 || !on_hub) ACopyThatNeverComes(on_hub, how);
+    PagesOfAFolderToTwoProfiles(on_hub);
+  }
+}
+
 void ClosedProfiles() {
   for (int i = 0; i < 8; ++i) AnAdditionInAClosedProfile((i & 1) != 0, (i & 2) != 0, (i & 4) == 0);
   for (const bool on_hub : {false, true}) {
@@ -2867,6 +3143,7 @@ void RemovalsWithoutQuestions() {
   AnAdditionToADeletedFolder(0, false);
   AnAdditionToADeletedFolder(1, false);
   ClosedProfiles();
+  MovesBetweenProfiles();
   ALostCreate(true);
   ALostCreate(false);
   ALaterDeletionStands();
@@ -4001,7 +4278,7 @@ void RefuseUnknownVariables() {
   static const char* const kKnown[] = {"CRESCENT_TWO_DESKTOP_DEBUG", "CRESCENT_TWO_DESKTOP_DEBUG_END", "CRESCENT_TWO_DESKTOP_PLAN", "CRESCENT_TWO_DESKTOP_TRACE", "CRESCENT_TWO_DESKTOP_BACK", "CRESCENT_TWO_DESKTOP_WATCH",
                                        "CRESCENT_TWO_DESKTOP_SEEDS", "CRESCENT_TWO_DESKTOP_TABS", "CRESCENT_TWO_DESKTOP_ONE", "CRESCENT_TWO_DESKTOP_ADDED", "CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE", "CRESCENT_TWO_DESKTOP_REMOVALS",
                                        "CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL2_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL_ONE",
-                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING", "CRESCENT_TWO_DESKTOP_CLOSED", "CRESCENT_TWO_DESKTOP_CLOSED_ONE"};
+                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING", "CRESCENT_TWO_DESKTOP_MOVES", "CRESCENT_TWO_DESKTOP_MOVES_ONE", "CRESCENT_TWO_DESKTOP_CLOSED", "CRESCENT_TWO_DESKTOP_CLOSED_ONE"};
   for (char** at = environ; at && *at; ++at) {
     const std::string entry = *at, name = entry.substr(0, entry.find('='));
     if (name.rfind("CRESCENT_TWO_DESKTOP_", 0) != 0) continue;
@@ -4027,6 +4304,12 @@ int main() {
   }
   if (const char* one = std::getenv("CRESCENT_TWO_DESKTOP_CLOSED_ONE")) {  // history number i of the ones with windows that close, alone (to look at a failure)
     AHistoryWithWindowsThatClose(std::strtoull(one, nullptr, 10));
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
+  // CRESCENT_TWO_DESKTOP_MOVES=1: only the moves between Profiles.
+  if (std::getenv("CRESCENT_TWO_DESKTOP_MOVES")) {
+    MovesBetweenProfiles();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
   }
