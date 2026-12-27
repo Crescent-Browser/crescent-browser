@@ -214,8 +214,9 @@ void CloseTodayRow(tabs::TabInterface* first);
 // Clear on a card's divider: the Space's Today tabs close into the Archive as the sidebar's Clear Today does (kClearTodayCommand), for any Space of `window`'s Profile. The window's own Space runs
 // that command; another Space's tabs are closed the same way, without the blank tab the window keeps for the Space it shows. False when nothing was closed.
 bool ClearSpaceToday(BrowserWindowInterface* window, const std::string& space_id);
-// A pin, a Today tab or a Favorite of `window` takes the place `slot` among the Profile's Favorites (0 first), as a drop in the sidebar's grid does. What to tell the person when it was not moved.
-std::u16string MoveTabToFavoritesAt(BrowserWindowInterface* window, tabs::TabInterface* tab, int slot);
+// Pins, Today tabs and Favorites of `window` take the place `slot` among the Profile's Favorites that are not of them (0 first), together and in their order, as a drop in the sidebar's grid does.
+// What to tell the person when nothing was moved.
+std::u16string MoveTabsToFavoritesAt(BrowserWindowInterface* window, const std::vector<tabs::TabInterface*>& tabs, int slot);
 // A Today row, a pin or a Favorite of `window` goes to Space `to_space` of its Profile and lands in Today there: before `before` or after `after` (tabs of that Space in the window that are not pinned; neither
 // at the end of a Today with no other row). A pin is unpinned and leaves its folder; the window that had it in front shows another tab of the Space it left. What to tell the person when it was
 // not moved; empty when it was.

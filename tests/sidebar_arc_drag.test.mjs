@@ -87,7 +87,7 @@ test('the grid opens a slot at the pointer, its tiles making room, and the drop 
   assert.match(handler, /crescent::FavoriteSlotIndex\(\s*pins, index, favorite_slot < 0 \? -1 : favorite_slot \+ placed\)/);
   assert.match(handler, /std::exchange\(crescent_pending_favorite_slot_, -1\)/);
   assert.match(folders, /ToggleFavorite\(browser, tab, target\.favorite_slot >= 0 \? std::optional<int>\(target\.favorite_slot\) : std::nullopt\);/);
-  assert.match(read('chromium/crescent/keyboard_parity.cc'), /const int target = slot && \*slot >= 0 \? std::min\(count, \*slot\) : count;/);
+  assert.match(read('chromium/crescent/keyboard_parity.cc'), /order = WithBlockAt\(std::move\(order\), tabs, slot && \*slot >= 0 \? static_cast<size_t>\(\*slot\) : model->count\(\)\);/);
 });
 
 test('the marks follow the rows\' laid-out places, not the places they had when the drag began', () => {

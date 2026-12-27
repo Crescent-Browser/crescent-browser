@@ -48,6 +48,7 @@
 #include "ui/views/view_tracker.h"
 #include "base/no_destructor.h"
 #include "base/containers/lru_cache.h"
+#include "crescent/row_block.h"
 #include "crescent/sidebar_row_drop.h"
 #include "base/json/json_writer.h"
 #include "crescent/sidebar_refresh_policy.h"
@@ -3296,11 +3297,14 @@ bool SpacesPage::ReleaseRow(views::View* view,const ui::MouseEvent& event) {
  EndPress();
  return spent;
 }
+// Whether `window` shows the Space of this card: only there can several be selected, and only there does a drag take the selection along. (A selection is the window's, of the tabs that show in it: a
+// Favorite is on the card of every Space, the pins that are selected with it are not.)
+bool WindowShowsSpace(BrowserWindowInterface* window,const std::string& space) { return window && ActiveSpace(window)==space; }
 // What a drag of `row` takes along: the row alone, or, when its tab is one of several that are selected in its window, all of them (a split view as one row), in the strip's order.
 std::vector<SpaceOutlineRow> SpacesPage::DraggedWith(const CardSlot& slot,const SpaceOutlineRow& row) const {
  std::vector<SpaceOutlineRow> out;
  tabs::TabInterface* lifted=row.tab.get();
- if(lifted && slot.window && lifted->IsSelected() && row.kind!=SpaceOutlineRow::Kind::kSnoozed)
+ if(lifted && WindowShowsSpace(slot.window.get(),slot.entry.space) && lifted->IsSelected() && row.kind!=SpaceOutlineRow::Kind::kSnoozed)
   for(tabs::TabInterface* tab:*slot.window->GetTabStripModel()) {
    if(!tab->IsSelected()) continue;
    if(const auto panes=SpaceRowPanes(tab);tab->IsSplit() && !panes.empty()) tab=panes.front().tab.get();
@@ -3513,10 +3517,17 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
    if(drop.kind==RowDropKind::kNone) return out;
    // Over its own row: it stays where it is.
    if(drop.kind!=RowDropKind::kEnd && same_card && std::ranges::any_of(dragged_rows,[&](const SpaceOutlineRow& other){return other.id==rows[drop.row].id;})) return out;
-   const auto place=RowDropPlace(rows,drop);
+   auto place=RowDropPlace(rows,drop);
    if(!place) return out;
-   // Just after the row before it: the slot it already holds.
-   if(same_card && dragged_rows.size()==1 && dragged.kind!=SpaceOutlineRow::Kind::kFavorite && place->list==dragged.list && place->before==dragged.id) return out;
+   // Worked out without the dragged rows: one of them is no neighbour, and a drop back where they were is none (row_block.h).
+   if(same_card) {
+    std::vector<std::string> in_list,block;
+    for(const SidebarRow& row:rows) if(row.list==place->list) in_list.push_back(row.id);
+    for(const auto& other:dragged_rows) block.push_back(other.id);
+    const auto at=PlaceForBlock(in_list,block,place->before,place->first);
+    if(!at) return out;
+    place->before=at->before;place->first=at->first;
+   }
    out.valid=true;out.card=i;out.list=place->list;out.before=place->before;out.first=place->first;
   } else {
    // Today: before the first row whose middle is below the pointer, else after the last (what the sidebar's Today does), and the line where it would land.
@@ -3704,8 +3715,8 @@ void SpacesPage::FinishRow(bool drop) {
    if(!tab || tab->GetBrowserWindowInterface()!=move.from_window.get() || move.from_window->GetTabStripModel()->GetIndexOfTab(tab)==TabStripModel::kNoTab) note=u"That tab is not there any more.";
    else dragged.push_back(tab->GetWeakPtr());
   }
-  // A snoozed row is dragged out of its section: its pin wakes (the same state change as its wake button, the function the sidebar's uses), and goes where the line showed as a pin does.
-  if(note.empty()) for(const auto& tab:dragged) if(tab && IsTabAsleep(tab.get())) WakeTab(tab.get());
+  // (A snoozed row that is dragged out of its section wakes, and goes where the line showed as a pin does: the function that moves it wakes it, once nothing can refuse the move. In another Profile
+  // the pin that is made has no reminder; the one here keeps it until it leaves.)
   bool some=false;  // (of several: one has moved)
   if(!note.empty()) {
    // (nothing is moved)
@@ -3723,16 +3734,19 @@ void SpacesPage::FinishRow(bool drop) {
    if(move.from_space==move.to_space) PlaceSpaceRow(move.from_window.get(),move.from_space,nullptr,move.row.id,move.row.list,move.list,move.before,move.first);
    else note=MoveFolderToSpaceAt(move.from_window.get(),move.row.id,move.to_space,move.list,move.before,move.first);
   } else {
-   // One after another, so that they stand together at the place: each before the same neighbour, or after the one before it.
-   int slot=move.slot;
+   // One after another, so that they stand together at the place: each before the same neighbour, or after the one before it. (The Favorites take their place as one block.)
    base::WeakPtr<tabs::TabInterface> after=move.today_after;
+   if(move.to_favorites) {
+    std::vector<tabs::TabInterface*> tabs;
+    for(const auto& tab:dragged) if(tab) tabs.push_back(tab.get());
+    note=MoveTabsToFavoritesAt(move.from_window.get(),tabs,move.slot);
+   }
    for(const size_t at:PlacementOrder(dragged.size(),move.first)) {
     tabs::TabInterface* tab=dragged[at].get();
-    if(!tab) continue;
+    if(!tab || move.to_favorites) continue;
     const bool favorite=IsFavorite(tab->GetContents());
     switch(CardMoveFor(!tab->IsPinned(),move.to_today,/*same_profile=*/true,SpaceForTab(move.from_window.get(),tab)==move.to_space,favorite,move.to_favorites)) {
      case CardMove::kToFavorites:
-      note=MoveTabToFavoritesAt(move.from_window.get(),tab,slot++);
       break;
      case CardMove::kToToday:
      case CardMove::kTodayToToday:
@@ -3815,9 +3829,9 @@ void NewTabOfCard(Window s,Window w,std::string id) {
 }
 // ⌘-click and ⇧-click on a card's row or tile select tabs, as in the sidebar: one more or one less, or all from the last one selected to this one as the card shows them. Only on the card of the
 // Space its window shows: a selection is the window's, of the tabs that show in it.
-void SelectOnCard(SpaceCard* card,Window w,const SpaceOutlineRow& row,bool range) {
+void SelectOnCard(SpaceCard* card,Window w,const std::string& space,const SpaceOutlineRow& row,bool range) {
  tabs::TabInterface* tab=row.tab.get();
- if(!w || !tab || tab->GetBrowserWindowInterface()!=w.get() || !IsTabInActiveSpace(w.get(),tab) || IsTabAsleep(tab)) return;
+ if(!WindowShowsSpace(w.get(),space) || !tab || tab->GetBrowserWindowInterface()!=w.get() || !IsTabInActiveSpace(w.get(),tab) || IsTabAsleep(tab)) return;
  auto* model=w->GetTabStripModel();
  std::vector<tabs::TabInterface*> shown;
  for(const auto& favorite:card->favorites()->favorites()) if(favorite.tab) shown.push_back(favorite.tab.get());
@@ -3963,7 +3977,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
     if(tab) ShowSidebarTabMenu(tab.get(),point,type);
    },favorite.tab,point,type));
   });
-  tiles.select=base::BindRepeating(&SelectOnCard,base::Unretained(card),window);
+  tiles.select=base::BindRepeating(&SelectOnCard,base::Unretained(card),window,id);
   auto grid_scroll=std::make_unique<BoardListScrollView>();crescent::UseSubtleScrollBars(grid_scroll.get());grid_scroll->SetBackgroundColor(std::nullopt);
   grid_scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
   grid_scroll->ClipHeightTo(0,FavoriteGridHeight(kCardFavoriteRows,1)+kFavoritesRowsGap);
@@ -4006,7 +4020,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
    if(draggable) page->Press(); else page->EndPress();
   },base::Unretained(page));
   hooks.press_ended=base::BindRepeating(&SpacesPage::EndPress,base::Unretained(page));
-  hooks.select=base::BindRepeating(&SelectOnCard,base::Unretained(card),window);
+  hooks.select=base::BindRepeating(&SelectOnCard,base::Unretained(card),window,id);
   // The "x" on a Today row closes its page into the Archive, once this press is over.
   hooks.close_row=base::BindRepeating([](const SpaceOutlineRow& row) {
    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab) {

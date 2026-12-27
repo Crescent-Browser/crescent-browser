@@ -32,6 +32,7 @@
 #include "crescent/onboarding.h"
 #include "crescent/peek.h"
 #include "crescent/quick_window.h"
+#include "crescent/row_block.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/link_copy.h"
 #include "crescent/start_page.h"
@@ -313,23 +314,25 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command) {
 }
 
 bool PlaceFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot) {
+  return PlaceFavorites(browser, {tab}, slot);
+}
+
+bool PlaceFavorites(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& tabs, std::optional<int> slot) {
   TabStripModel* model = browser->GetTabStripModel();
-  const int from = model->GetIndexOfTab(tab);
-  if (from == TabStripModel::kNoTab) return false;
-  // The other Favorites, in their order: they are first, so the tab's place among them is its slot.
-  std::vector<tabs::TabInterface*> others;
+  if (std::ranges::any_of(tabs, [model](tabs::TabInterface* tab) { return model->GetIndexOfTab(tab) == TabStripModel::kNoTab; })) return false;
+  // The Favorites in the order they are to have. They are first in the strip, so a tab's place among them is its index. (A tab that has just stopped being one is put after them.)
+  std::vector<tabs::TabInterface*> order;
   for (tabs::TabInterface* other : *model)
-    if (other != tab && other->IsPinned() && IsFavorite(other->GetContents())) others.push_back(other);
-  const int count = static_cast<int>(others.size());
-  const int target = slot && *slot >= 0 ? std::min(count, *slot) : count;
-  const auto put = [model](tabs::TabInterface* moved, int to) {
-    if (const int at = model->GetIndexOfTab(moved); at != to) model->MoveWebContentsAt(at, to, /*select_after_move=*/false);
-  };
-  put(tab, target);
-  // (they are first already, but for a strip an older build left otherwise)
-  for (int i = 0; i < count; ++i) put(others[i], i < target ? i : i + 1);
-  put(tab, target);
-  return from != target;
+    if (other->IsPinned() && IsFavorite(other->GetContents())) order.push_back(other);
+  order = WithBlockAt(std::move(order), tabs, slot && *slot >= 0 ? static_cast<size_t>(*slot) : model->count());
+  bool moved = false;
+  for (int i = 0; i < static_cast<int>(order.size()); ++i) {
+    if (const int at = model->GetIndexOfTab(order[i]); at != i) {
+      model->MoveWebContentsAt(at, i, /*select_after_move=*/false);
+      moved = true;
+    }
+  }
+  return moved;
 }
 
 bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot) {

@@ -358,15 +358,22 @@ test('the Favorites of a card: the sidebar\'s grid, tile, slot and empty card; a
 
 test('a drop on the Favorites, and a Favorite dropped anywhere, within the Profile and to another', () => {
   const done = views.slice(views.indexOf('void SpacesPage::FinishRow('), views.indexOf('std::string SpaceCardSignature('));
-  assert.match(done, /MoveTabToFavoritesAt\(move\.from_window\.get\(\),tab,slot\+\+\)/, 'several stand side by side');
+  // Where several land is row_block.h's (checked by sidebar_outline_smoke); here, that every path asks it.
+  assert.match(done, /MoveTabsToFavoritesAt\(move\.from_window\.get\(\),tabs,move\.slot\)/, 'several at once, not one after another');
+  assert.match(views, /const auto at=PlaceForBlock\(in_list,block,place->before,place->first\);\n    if\(!at\) return out;/, 'a place among the pins is worked out without the dragged rows');
+  assert.match(read('keyboard_parity.cc'), /order = WithBlockAt\(std::move\(order\), tabs,/);
+  assert.doesNotMatch(done, /WakeTab\(/, 'a move that is refused leaves the reminder of a snoozed pin');
+  assert.match(views, /if\(lifted && WindowShowsSpace\(slot\.window\.get\(\),slot\.entry\.space\) && lifted->IsSelected\(\)/, 'a selection is dragged only from the card of the Space its window shows');
+  assert.match(views, /if\(!WindowShowsSpace\(w\.get\(\),space\) \|\| !tab/, 'and made only there');
   assert.match(done, /into\.favorites=move\.to_favorites;into\.slot=move\.slot;/);
   const folders = read('folder_views.cc');
-  const into = folders.slice(folders.indexOf('std::u16string MoveTabToFavoritesAt('), folders.indexOf('std::u16string MoveTabToTodayAt('));
-  assert.match(into, /ToggleFavorite\(window, tab, slot\)/, 'as the sidebar\'s drop in its grid');
-  assert.match(into, /PlaceFavorite\(window, tab, slot\)/);
+  const into = folders.slice(folders.indexOf('std::u16string MoveTabsToFavoritesAt('), folders.indexOf('std::u16string MoveTabToTodayAt('));
+  assert.match(into, /WakeForMove\(tab\);\n    if \(!IsFavorite\(tab->GetContents\(\)\)\) ToggleFavorite\(window, tab\);/);
+  assert.match(into, /PlaceFavorites\(window, tabs, slot\)/);
+  assert.match(folders, /if \(cross \|\| favorite\)/, 'a Favorite in front that goes to a Today leaves the window a tab of the Space it shows');
   assert.match(folders, /if \(favorite\) ToggleFavorite\(window, tab\);/, 'to a Space\'s pins it leaves the grid first');
   const menu = read('space_menu.cc');
   assert.match(menu, /IsFavorite\(page->GetContents\(\)\) == move->to_favorites\) arrived\[/, 'another Profile: it arrived as what it was dropped as before anything leaves');
-  assert.match(menu, /PlaceFavorite\(to, made, slot\+\+\)/);
+  assert.match(menu, /PlaceFavorites\(to, favorites, move->slot\)/);
   assert.match(menu, /\(move_to && IsFavorite\(page->GetContents\(\)\)\)/, 'Move To in the menus keeps its rule');
 });

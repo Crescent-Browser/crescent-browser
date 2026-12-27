@@ -3017,11 +3017,13 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     }
   }
   // A folder's own pins and the folders inside it, in outline order (a folder
-  // without a place goes after the pins, as before; sidebar_outline.h).
+  // without a place goes after the pins, as before; sidebar_outline.h). The
+  // deepest folder there may be is at kMaxSidebarFolderDepth: its pins are one
+  // further in (AppendFolder adds no folder there).
   void AppendList(views::View* group, BrowserWindowInterface* browser, const SidebarFolderChildren& children,
       const FolderPins& pins, const KeptTabs& kept_tabs, const std::string& id, size_t depth,
       const std::set<int32_t>* filter) {
-    if (depth > kMaxSidebarFolderDepth) return;
+    if (depth > kMaxSidebarFolderDepth + 1) return;
     std::vector<tabs::TabInterface*> list_pins;
     if (const auto it = pins.find(id); it != pins.end()) list_pins = it->second;
     // A split view is one row; its first pane stands for it in the order.
@@ -6252,7 +6254,8 @@ void CollectFolderPins(const OutlineSource& source, const std::string& folder, s
 // (`list` by value: it is the id of a row of `out`, which grows below.) `kept`: the list is in a shut folder, which keeps these tabs in view.
 void AppendOutlineList(const OutlineSource& source, const std::string list, size_t depth, std::vector<SpaceOutlineRow>& out,
                        const std::set<int32_t>* kept = nullptr) {
-  if (depth > kMaxSidebarFolderDepth) return;
+  // (the deepest folder there may be is at kMaxSidebarFolderDepth: its pins are one further in, and it holds no folder)
+  if (depth > kMaxSidebarFolderDepth + 1) return;
   const auto keeps = [&](tabs::TabInterface* tab) { return kept && kept->contains(tab->GetHandle().raw_value()); };
   std::vector<tabs::TabInterface*> list_pins;
   if (const auto it = source.pins.find(list); it != source.pins.end()) list_pins = it->second;
@@ -6432,6 +6435,13 @@ std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterfa
   return out;
 }
 
+namespace {
+// A sleeping pin that is dragged out of the Snoozed section wakes, as with its own wake button: once nothing can refuse the move, so that one that is refused leaves its reminder.
+void WakeForMove(tabs::TabInterface* tab) {
+  if (tab && IsTabAsleep(tab)) WakeTab(tab);
+}
+}  // namespace
+
 bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, tabs::TabInterface* tab,
                    const std::string& folder, const std::string& from_list, const std::string& list,
                    const std::string& before, bool first) {
@@ -6446,6 +6456,7 @@ bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, 
   } else if (!IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), prefs->GetDict(kWorkspaceRegistryPref), folder, space_id)) {
     return false;
   }
+  WakeForMove(tab);
   return PlaceRowInSpace(window, space_id, tab, folder, from_list, RowPlace{list, before, first});
 }
 
@@ -6488,6 +6499,7 @@ std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterfa
   if (!list.empty() && !IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), spaces, list, to_space))
     return u"That folder is not there any more.";
   const std::string identity = TabArchiveIdentity(tab->GetContents());
+  WakeForMove(tab);
   // As Move to Space does it (MoveTabsTo): the pin's Space and folder are set (the person's own change, so that sync records a move, not a close and an open).
   PauseSpaceRefresh(true);
   if (favorite) ToggleFavorite(window, tab);  // out of the grid, to the head of the pins
@@ -6695,17 +6707,22 @@ bool PlaceTodayTab(BrowserWindowInterface* window, tabs::TabInterface* tab, tabs
   return true;
 }
 
-std::u16string MoveTabToFavoritesAt(BrowserWindowInterface* window, tabs::TabInterface* tab, int slot) {
+std::u16string MoveTabsToFavoritesAt(BrowserWindowInterface* window, const std::vector<tabs::TabInterface*>& tabs, int slot) {
   if (!window || !CanUseFolders(window)) return u"This Profile's Spaces can't be changed right now.";
-  if (!tab || tab->GetBrowserWindowInterface() != window || window->GetTabStripModel()->GetIndexOfTab(tab) == TabStripModel::kNoTab)
-    return u"That tab is not there any more.";
-  if (tab->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
-  if (tab->IsSplit()) return u"Split views can't be Favorites.";
-  if (!IsFavorite(tab->GetContents())) {
-    ToggleFavorite(window, tab, slot);
-  } else if (PlaceFavorite(window, tab, slot)) {
-    RefreshSpaces(window, /*follow_active=*/false);
+  // All of them or none.
+  for (tabs::TabInterface* tab : tabs) {
+    if (!tab || tab->GetBrowserWindowInterface() != window || window->GetTabStripModel()->GetIndexOfTab(tab) == TabStripModel::kNoTab) return u"That tab is not there any more.";
+    if (tab->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
+    if (tab->IsSplit()) return u"Split views can't be Favorites.";
   }
+  PauseSpaceRefresh(true);
+  for (tabs::TabInterface* tab : tabs) {
+    WakeForMove(tab);
+    if (!IsFavorite(tab->GetContents())) ToggleFavorite(window, tab);
+  }
+  PlaceFavorites(window, tabs, slot);
+  PauseSpaceRefresh(false);
+  RefreshSpaces(window, /*follow_active=*/false);
   return std::u16string();
 }
 
@@ -6718,20 +6735,23 @@ std::u16string MoveTabToTodayAt(BrowserWindowInterface* window, tabs::TabInterfa
   if (!HasRealSpaceID(spaces, to_space)) return u"That Space is not there any more.";
   const std::string from_space = SpaceForTab(window, tab);
   const bool was_pinned = tab->IsPinned();
+  const bool favorite = IsFavorite(tab->GetContents());
   const bool cross = from_space != to_space;
   // A split view moves as one row, within Today.
   if (tab->IsSplit() && (was_pinned || cross)) return u"A split view stays where it is.";
   const std::string identity = TabArchiveIdentity(tab->GetContents());
   PauseSpaceRefresh(true);
+  WakeForMove(tab);
   // As the sidebar's drop on Today does it for a pin (it leaves its folder and the pins), and as Move to Space does for another Space (the tab's own record of its Space).
-  if (IsFavorite(tab->GetContents())) ToggleFavorite(window, tab);
+  if (favorite) ToggleFavorite(window, tab);
   if (was_pinned) SetTabFolder(tab->GetContents(), "");
   if (cross) SetTabSpace(tab->GetContents(), to_space);
   if (was_pinned) model->SetTabPinned(model->GetIndexOfTab(tab), false);
   PauseSpaceRefresh(false);
   PlaceTodayTab(window, tab, before, after);
-  // A window that showed the Space the tab left, with it in front, shows another tab of that Space; the window is not moved to the other Space.
-  if (cross)
+  // A window that showed the Space the tab left, with it in front, shows another tab of that Space; the window is not moved to the other Space. (A Favorite is in front in any Space, also
+  // when it was made in the one it goes to.)
+  if (cross || favorite)
     for (auto* browser : GetAllBrowserWindowInterfaces())
       if (browser->GetProfile() == window->GetProfile() && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && CanUseSpaces(browser)) {
         tabs::TabInterface* active = browser->GetTabStripModel()->GetActiveTab();

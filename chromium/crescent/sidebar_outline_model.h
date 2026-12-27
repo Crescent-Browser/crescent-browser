@@ -72,7 +72,7 @@ inline std::vector<std::string> OutlineKeys(const std::vector<OutlineEntry>& row
 }
 
 // Which rows show when the folders in `open` (ids) are open: a row shows when every folder it is in, up to the top, is open, or when it is kept in view under
-// the shut one (its folder's own row showing). A folder's own row shows whether or not it is open itself. The Snoozed header is a folder in this respect: the snoozed rows after it (their `list` is its id) show while it is open. Rows come in outline
+// the shut one (its folder's own row showing); an open folder in a shut one shows only what is kept too. A folder's own row shows whether or not it is open itself. The Snoozed header is a folder in this respect: the snoozed rows after it (their `list` is its id) show while it is open. Rows come in outline
 // order (a folder's contents after it), so one pass is enough.
 // A row whose folder is not among the rows shows when that folder is open (the same answer spaces_board_policy.h's BoardRowsShown gives).
 inline std::vector<size_t> FlattenOutline(const std::vector<OutlineEntry>& rows, const std::set<std::string>& open) {
@@ -80,7 +80,7 @@ inline std::vector<size_t> FlattenOutline(const std::vector<OutlineEntry>& rows,
   shown.reserve(rows.size());
   struct Above {
     bool shown = false;  // the folder's own row shows
-    bool open = false;
+    bool open = false;   // and so does all it holds: it is open, and in no shut folder
   };
   std::unordered_map<std::string, Above> folders;  // by folder id
   for (size_t i = 0; i < rows.size(); ++i) {
@@ -91,7 +91,10 @@ inline std::vector<size_t> FlattenOutline(const std::vector<OutlineEntry>& rows,
       visible = parent != folders.end() ? parent->second.shown && (parent->second.open || row.kept) : open.contains(row.list);
     }
     if (visible) shown.push_back(i);
-    if (row.kind == OutlineKind::kFolder || row.kind == OutlineKind::kSnoozeHeader) folders[row.id] = {visible, open.contains(row.id)};
+    if (row.kind == OutlineKind::kFolder || row.kind == OutlineKind::kSnoozeHeader) {
+      const auto parent = folders.find(row.list);
+      folders[row.id] = {visible, open.contains(row.id) && (row.list.empty() || parent == folders.end() || parent->second.open)};
+    }
   }
   return shown;
 }

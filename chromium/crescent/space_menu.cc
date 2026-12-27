@@ -4175,15 +4175,15 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
   // The place of the row among the other Profile's: the pin beside its new neighbours, the tab among its Today's, or the folder in its list.
   if (!move->is_folder && move->placed) {
     // One after another: each before the same neighbour, or after the one before it.
-    int slot = move->slot;
     base::WeakPtr<tabs::TabInterface> after = move->today_after;
+    std::vector<tabs::TabInterface*> favorites;
     for (const size_t i : PlacementOrder(move->specs.size(), move->first && !move->to_today && !move->to_favorites)) {
       tabs::TabInterface* made = nullptr;
       for (auto* page : *to->GetTabStripModel())
         if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs[i].identity) made = page;
       if (!made) continue;
       if (move->to_favorites) {
-        PlaceFavorite(to, made, slot++);
+        favorites.push_back(made);
       } else if (move->to_today) {
         PlaceTodayTab(to, made, move->today_before.get(), after.get());
         after = made->GetWeakPtr();
@@ -4191,6 +4191,7 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
         PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
       }
     }
+    if (!favorites.empty()) PlaceFavorites(to, favorites, move->slot);
   } else if (move->is_folder) {
     PlaceSpaceRow(to, move->to_space, nullptr, move->new_root, move->list, move->list, move->before, move->first);
   }  // (the tabs of a Move To arrive in their order at the end of their list)
