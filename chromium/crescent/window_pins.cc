@@ -1021,16 +1021,6 @@ void BringBackKeptPins(Profile* profile) {
     return true;
   });
   if (windows.empty()) return;  // (the next window asks again)
-  // First what a move from another Profile left in the middle: a page of it that goes again is no kept pin to bring back.
-  static base::NoDestructor<std::set<base::FilePath>> settled;
-  if (settled->insert(profile->GetPath()).second) {
-    waiting->insert(profile->GetPath());
-    SettleMovesLeftOver(profile, base::BindOnce([](base::FilePath path, base::WeakPtr<Profile> profile) {
-                          waiting->erase(path);
-                          if (profile) BringBackKeptPins(profile.get());
-                        }, profile->GetPath(), profile->GetWeakPtr()));
-    return;
-  }
 
   const base::DictValue& registry = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
   const base::DictValue& folders = profile->GetPrefs()->GetDict(kSidebarFoldersPref);

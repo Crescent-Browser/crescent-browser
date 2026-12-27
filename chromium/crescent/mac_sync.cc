@@ -3411,6 +3411,7 @@ void MacSync::SendStep(uint64_t id) {
   if (EndedForAMove(id)) return;
   sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true);
   phone_sync::ReadAsWithNoWindow(&snapshot, r.apply_covered);
+  snapshot.library.insert(pending_remotes_.begin(), pending_remotes_.end());  // (a Profile that is being linked now: what was moved into it is told in a moment)
   phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot);
   const sync::Published sent_record = sync::Published::Parse(r.record);
   sync::MatchProfileText(&snapshot, r.hub, remotes, &sent_record);
@@ -3441,6 +3442,7 @@ void MacSync::SendStep(uint64_t id) {
   auto send = base::BindOnce(
       [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge, std::set<std::string> unwritten) {
         if (!self || !self->round_ || self->round_->id != id) return;
+        if (self->EndedForAMove(id)) return;  // (one that began while the files were written)
         if (!unwritten.empty()) LOG(WARNING) << "sync: " << unwritten.size() << " Profile(s) could not be written; nothing of theirs is sent";
         // Asked again now that the writes are done: whose a folder is may have changed.
         const std::set<std::string> never = cloud::CloudAccount::FoldersNeverSynced(/*host=*/false);

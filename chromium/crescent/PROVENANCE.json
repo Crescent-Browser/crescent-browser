@@ -1052,9 +1052,6 @@
     "move_to_policy.h": {
       "provenance": "crescent"
     },
-    "moving_in.h": {
-      "provenance": "crescent"
-    },
     "moz_lz4.cc": {
       "provenance": "crescent",
       "note": "Original decoder of the public LZ4 block format as used by Mozilla's mozlz4 files; no code of lz4 or Mozilla is copied."

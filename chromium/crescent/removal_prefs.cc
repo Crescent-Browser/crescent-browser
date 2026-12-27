@@ -234,8 +234,13 @@ void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) 
   // A marker that has ended (and waits for its write) is never taken away here: it stays until the file says it is finished. A thing deleted again after an undo gets a marker of its own beside it.
   bool changed = false;
   for (const removals::Marker& marker : added) {
-    const bool open_one_exists = std::any_of(markers.begin(), markers.end(), [&](const removals::Marker& have) { return have.thing == marker.thing && have.type == marker.type && !RemovalLedger::Get()->IsEnded(have.id); });
-    if (open_one_exists || !removals::MarkerIsWhole(marker)) continue;
+    const auto open_one = std::find_if(markers.begin(), markers.end(), [&](const removals::Marker& have) { return have.thing == marker.thing && have.type == marker.type && !RemovalLedger::Get()->IsEnded(have.id); });
+    if (open_one != markers.end() && open_one->to.empty() && !marker.to.empty()) {  // (it says where the thing went from now on)
+      open_one->to = marker.to;
+      open_one->to_profile = marker.to_profile;
+      changed = true;
+    }
+    if (open_one != markers.end() || !removals::MarkerIsWhole(marker)) continue;
     markers.push_back(marker);
     changed = true;
   }

@@ -298,13 +298,15 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   assert.match(mover, /MayRemoveSourceSpace\(not_moved\)/, 'the old folders go only when every pin moved');
   assert.ok(mover.indexOf('MayRemoveSourceSpace') < mover.indexOf('DeleteSidebarFolder(folders, registry, folder)'));
   const across = menu.slice(menu.indexOf('static std::u16string StartRowMove('), menu.indexOf('void MoveSpaceToProfile('));
-  // The order (moving_in.h): noted there, made there, counted there, and only then gone from here; each step after the one before was read back from the disk.
-  assert.match(across, /NoteMovingIn\(target, move->note\);\n\s*CommitAndLook\(target_prefs, [\s\S]*?NoteOnDisk::kNotArrived; \}, move->note\.id\), base::BindOnce\(&MakeRowCopies, move\)\);/, 'the other Profile knows of the move before anything is made');
-  const step = (name) => { const from = menu.indexOf(`void ${name}(std::shared_ptr<RowMoveToProfile> move`, menu.indexOf(`void ${name}(std::shared_ptr<RowMoveToProfile> move`)); return menu.slice(from, menu.indexOf('\n}\n', from)); };
-  assert.match(step('MakeRowCopies'), /AddUnloadedSpaceTabs\(to, move->specs, move->to_space\);\n\s*FlushSession\(target, base::BindOnce\(&CountRowCopies, move\)\);/, 'the other Profile\'s session has the pages before they count');
-  assert.ok(step('CountRowCopies').indexOf('PlaceRowCopies(move.get())') < step('CountRowCopies').indexOf('move->note.arrived = true;'), 'their places and the note are one write');
-  assert.match(step('CountRowCopies'), /NoteOnDisk::kArrived && std::ranges::includes\(KeptInFile\(preferences\), pins\) && std::ranges::includes\(FoldersInFile\(preferences\), folders\)/, 'read back from the disk');
-  assert.match(step('CountRowCopies'), /if \(!move->writes_held\) \{[\s\S]*?return;\n\s*\}\n\s*HoldRowMoveForQa\("counted"\);\n\s*LetGoOfRow\(move\);/);
+  // The order: made there and in its place, that Profile's files written and the file read back, and only then gone from here.
+  const inOrder = (text, ...parts) => { let at = -1; for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" is there, after the one before`); at = next; } };
+  const step = (name) => { const from = menu.lastIndexOf(`void ${name}(std::shared_ptr<RowMoveToProfile> move`); assert.ok(from > 0, name); return menu.slice(from, menu.indexOf('\n}\n', from)); };
+  inOrder(across, 'AddUnloadedSpaceTabs(to, specs, to_space);', 'PlaceRowCopies(move.get()', 'move->as_made.push_back(HeldPageOf(to, tab));', 'FlushPinSync();', 'CommitAndLook(target_prefs, PreferencesFile(move->target), {kKeptPinsPref, kSidebarFoldersPref},',
+    'KeptPinAsItIs(is->second) == pin.second', 'FolderAsItIs(is->second) == folder.second', 'base::BindOnce(one_done, move));', 'FlushSession(target, base::BindOnce(one_done, move));');
+  inOrder(across, 'if (!move->writes_held) {', 'TakeBackRowMove(move,', 'return;', 'LetGoOfRow(move);');
+  // Nothing in this browser takes a page away because of a move at a start, or behind a closed window; and a take-back only what is in the window and as it was made.
+  for (const gone of ['moving_in.h', 'kMovingIn', 'CalledOff', 'MovesLeftOver']) assert.ok(!menu.includes(gone) && !read('window_pins.cc').includes(gone) && !read('../patches/0004-pinned-stash-lifecycle.patch').includes(gone), gone);
+  inOrder(step('TakeBackRowMove'), 'if (!target || !move->to) {', 'EndTakeBack(move, true);', 'move->taken_pages = UntouchedCopies(move->as_made, HeldPagesIn(target, pages));', 'PinCopies(target, move->taken_pages)', 'CloseTabs(copies, removals::Why::kMoveTakenBack)');
   assert.match(menu.slice(menu.indexOf('std::string RowMoveQa(std::string_view what)')), /^std::string RowMoveQa\(std::string_view what\) \{\n#if !defined\(OFFICIAL_BUILD\)/, 'the test switch is not in a release');
   assert.match(across, /RefuseMoveForCrashAnswer\(WaitsForCrashAnswer\(target\), HasNormalWindow\(target\)\)/);
   assert.match(across, /IsProfileBeingDeleted\(target->GetPath\(\)\)/);
@@ -313,15 +315,11 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   assert.match(across, /PageMayAskBeforeLeaving\(weak\.get\(\)\)/, 'a page that may ask before it closes is refused up front');
   assert.match(read('residency.cc'), /facts\.beforeunload = PageMayAskBeforeLeaving\(contents\)/, 'by the residency rule, not by every unload handler');
   assert.match(across, /move->notes = std::move\(notes\)/, 'a take-back says why over the window the person is in');
+  // What leaves is collected again in the very task that closes it, compared with what was copied, and asked once more about leaving; and what was made there has to be as it was made.
   const after = step('LetGoOfRow');
-  assert.ok(after.indexOf('Not every page arrived') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'), 'nothing leaves before everything arrived');
-  assert.ok(after.indexOf('KeepSpaceTabInFront') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'), 'the window keeps a tab before the pins close');
+  inOrder(after, 'UntouchedCopies(move->as_made, HeldPagesIn(target, pages)) != pages', 'ReadRowNow(', 'HoldersAsTheyWere(then, HeldPagesOf(now.held))', 'RowChangedSinceCopy(move->copied, now.content)', 'PageMayAskBeforeLeaving', 'move->closing = now.closing;', 'KeepSpaceTabInFront',
+    'std::make_unique<ScopedMovedAway>(move->now_called, target_id)', 'CloseTabs(move->closing, removals::Why::kPersonDeleted);', 'WriteOldProfile(move, kMoveWrites);');
   assert.match(after, /TakeBackRowMove\(move, note\)/);
-  // What leaves is collected again in the very task that closes it, compared with what was copied, and asked once more about leaving.
-  assert.ok(after.indexOf('ReadRowNow(') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'));
-  assert.match(after, /RowChangedSinceCopy\(move->copied, now\.content\)/);
-  assert.ok(after.indexOf('PageMayAskBeforeLeaving') < after.indexOf('CloseTabs(move->closing, removals::Why::kPersonDeleted)'));
-  assert.match(after, /move->closing = now\.closing;/);
   assert.doesNotMatch(across, /CLOSE_CREATE_HISTORICAL_TAB|CloseTabsIntoArchive/, 'a moved page is not archived as if closed');
   assert.match(across, /A folder with a split view can't move to another Profile yet/);
   const pin = folders.slice(folders.indexOf('std::u16string MovePinToSpaceAt('));
@@ -379,7 +377,8 @@ test('a drop on the Favorites, and a Favorite dropped anywhere, within the Profi
   assert.match(folders, /if \(cross \|\| favorite\)/, 'a Favorite in front that goes to a Today leaves the window a tab of the Space it shows');
   assert.match(folders, /if \(favorite\) ToggleFavorite\(window, tab\);/, 'to a Space\'s pins it leaves the grid first');
   const menu = read('space_menu.cc');
-  assert.match(menu, /IsFavorite\(page->GetContents\(\)\) == move->to_favorites\) arrived\[/, 'another Profile: it arrived as what it was dropped as before anything leaves');
+  assert.match(menu, /UntouchedCopies\(move->as_made, HeldPagesIn\(target, pages\)\) != pages/, 'another Profile: all of it is there as it was made before anything leaves');
+  assert.match(menu, /const bool pinned = tab->IsPinned\(\), favorite = pinned && IsFavorite\(contents\);/, 'and a Favorite is one there too');
   assert.match(menu, /PlaceFavorites\(to, favorites, move->slot\)/);
   assert.match(menu, /\(move_to && IsFavorite\(page->GetContents\(\)\)\)/, 'Move To in the menus keeps its rule');
 });

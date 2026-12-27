@@ -1320,6 +1320,12 @@ crescent::sync::PublishSnapshot PhoneSync::BuildSnapshot(std::map<std::string, s
   if (read_any) *read_any = SomethingWasRead(snapshot);  // before the gone and deleted Profiles are covered with nothing in them
   NoteProfilesSeen(seen);
   AddGoneAndDeleted(&snapshot, seen);
+  // A Profile whose link is still being made: what was moved into it is told once it is there.
+  for (const std::string& folder : crescent::hub_link::HeldByState(hub_link_state_)) {
+    auto* manager = g_browser_process->profile_manager();
+    Profile* linking = manager ? manager->GetProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder))) : nullptr;
+    if (const std::string id = linking ? ProfileSyncIdOf(linking->GetPrefs()) : std::string(); !id.empty()) snapshot.library.insert(id);
+  }
   if (seen_out) {
     *seen_out = std::move(seen);
   }
@@ -1386,6 +1392,12 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
     }
   }
   if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) are left out (not written, or not this account's); nothing of theirs is sent";
+  if (!space_moves_.empty()) {  // (a Space or row move began while the files were written: the gate asks again)
+    PublishOutcome moving;
+    moving.error = "NOT_READY";
+    std::move(done).Run(std::move(moving));
+    return;
+  }
   if (!mass_removal::LeaveOut(&snapshot, unwritten_profiles)) {  // nothing is left to send: it waits, and the gate asks again
     PublishOutcome unwritten;
     unwritten.error = "PREFS_NOT_SAVED";

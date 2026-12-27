@@ -420,6 +420,9 @@ struct Mac {
   std::set<std::string> marks_used;                          // the Profiles whose mark a record may have by now
   std::set<std::string> ended;                               // removals.json: the markers that have come to their end, which do nothing any more
   std::map<std::string, std::string> own_move;               // where this computer's person has moved a thing that was not sent yet
+  bool binds_late = false;                                   // the marker of a Profile that is not loaded is not in the first send that finds it: its Hub id is written down first (phone_sync_collector.cc)
+  std::set<std::string> bound;                               // the markers that are
+  void Bind() { for (const auto& [id, removal] : removals) bound.insert(removal.marker); }
   std::map<std::string, PublishSnapshot::Removal> OpenMarkers() const {
     std::map<std::string, PublishSnapshot::Removal> out;
     for (const auto& [id, removal] : removals) if (!ended.count(removal.marker)) out[id] = removal;
@@ -461,6 +464,14 @@ struct Mac {
     out.keep_profile_places = joined;  // as the browser's send does (a joined Mac never writes a Profile)
     out.removals_noted = noted;
     out.removals = OpenMarkers();
+    if (binds_late) {
+      std::erase_if(out.removals, [&](const auto& removal) {
+        if (bound.count(removal.second.marker) || !(closed.count(removal.second.profile) || listed.count(removal.second.profile))) return false;
+        if (!removal.second.to.empty()) out.awaited.insert(removal.second.to);
+        out.set_aside.insert(removal.first);
+        return true;
+      });
+    }
     if (noted) for (const auto& [id, profile] : known_profile) if (id == "home-" + profile) out.bound_homes.insert(id);  // (a Space of this browser is, or was, bound to it)
     for (const PublishNode& n : snap.nodes) if (n.type == "profile") out.stamps[n.id] = stamps.count(n.id) ? stamps.at(n.id) : ProfileStamp();
     if (!closed.empty() || !listed.empty()) out.pins_kept = true;
@@ -837,6 +848,7 @@ Counts HubRound(World* w, Mac* m, bool failing) {
     }
     if (!SendMayGo(m, m->View(nullptr))) break;
     const PublishResult result = PublishNow(m->View(nullptr), m->record, std::string(), [w](const std::string& a, const std::string& b) { return w->Watched(true, a, b); });
+    m->Bind();
     if (result.error.rfind("COMMAND_REFUSED", 0) == 0) ++w->refused;
     m->record = result.record;
     Acknowledge(m);
@@ -900,6 +912,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
       if (a == "command" && answer.find("\"ok\":false") != std::string::npos) std::fprintf(stderr, "refused command: %s -> %s\n", b.c_str(), answer.c_str());
       return answer;
     });
+    m->Bind();
     if (result.error.rfind("COMMAND_REFUSED", 0) == 0) { ++w->refused; std::fprintf(stderr, "refused: %s\n", result.error.c_str()); w->last_refusal = m->record; }
     if (!result.error.empty() && std::getenv("CRESCENT_TWO_DESKTOP_DEBUG")) std::fprintf(stderr, "joined send: %s (ops %zu)\n", result.error.c_str(), result.ops);
     m->record = result.record;
@@ -2947,10 +2960,10 @@ void AMoveToAnotherProfile(bool on_hub, Target how) {
 }
 
 // While the old page waits, somebody works on it on the other computer.
-enum class Meanwhile { kRename, kAddress, kMove, kIntoFolder, kFavorite, kReorder, kDelete, kUnpin, kFolderRenamed, kAddedToFolder, kPageTakenOut, kSpaceDeleted, kPurged, kCount };
+enum class Meanwhile { kRename, kAddress, kMove, kIntoFolder, kFavorite, kReorder, kDelete, kUnpin, kFolderRenamed, kAddedToFolder, kPageTakenOut, kSpaceDeleted, kPurged, kSnooze, kFolderMoved, kInASplit, kFolderMovedByAPhone, kCount };
 void TheOldPageIsChangedElsewhere(bool on_hub, Meanwhile what) {
-  static const char* const kNames[] = {"renamed", "given another address", "moved to another Space", "put in a folder", "made a Favorite", "moved in its list", "deleted", "unpinned", "in a folder that is renamed", "in a folder that a page is added to", "taken out of its folder", "in a Space that is deleted", "deleted and purged"};
-  const bool of_folder = what == Meanwhile::kFolderRenamed || what == Meanwhile::kAddedToFolder || what == Meanwhile::kPageTakenOut;
+  static const char* const kNames[] = {"renamed", "given another address", "moved to another Space", "put in a folder", "made a Favorite", "moved in its list", "deleted", "unpinned", "in a folder that is renamed", "in a folder that a page is added to", "taken out of its folder", "in a Space that is deleted", "deleted and purged", "put to sleep", "in a folder that is put elsewhere", "put in a split view by a phone", "in a folder that a phone puts in another Space"};
+  const bool of_folder = what == Meanwhile::kFolderRenamed || what == Meanwhile::kAddedToFolder || what == Meanwhile::kPageTakenOut || what == Meanwhile::kFolderMoved || what == Meanwhile::kFolderMovedByAPhone;
   Pair p(std::string("the old page is ") + kNames[static_cast<int>(what)] + " elsewhere while it waits", on_hub, true);
   const auto given = MoveAway(p.here, of_folder ? "pa_f" : what == Meanwhile::kSpaceDeleted ? "pa_w" : "pa_x", "pb_s2");
   Shut(p.here, "pb", Target::kUnreadable);
@@ -2991,6 +3004,14 @@ void TheOldPageIsChangedElsewhere(bool on_hub, Meanwhile what) {
     case Meanwhile::kAddedToFolder: p.other->snap.nodes.push_back(Pin("pa_added", "pa_f", "https://example.com/added", "Added elsewhere")); break;
     case Meanwhile::kPageTakenOut: Find(&p.other->snap, "pa_p1")->parent = "pa_s2"; break;
     case Meanwhile::kSpaceDeleted: RemoveFrom(p.other, {"pa_s2"}); break;
+    case Meanwhile::kSnooze: x->snooze = kLater; break;
+    case Meanwhile::kFolderMoved: p.other->snap.nodes.push_back(Group("pa_g", "folder", "pa_s1", "G")); Find(&p.other->snap, "pa_f")->parent = "pa_g"; break;
+    case Meanwhile::kInASplit: {
+      Json split = ParseJson(R"({"op":"node.create","id":"split1","type":"split","parent":"pa_s1","pos":"t","layout":{"orientation":"horizontal","children":["pa_x","split1-b"],"ratios":[5000,5000],"focus":"pa_x"}})");
+      Check(p.w().Command(PhoneCommand({split, CreateOp("split1-b", "pin", "split1", "m", Content("https://example.com/b", "B")), MoveOp("pa_x", "split1", "k")})), "a phone puts it in a split view");
+      break;
+    }
+    case Meanwhile::kFolderMovedByAPhone: Check(p.w().Command(PhoneCommand({MoveOp("pa_f", "pa_s2", "m")})), "a phone puts the folder in another Space"); break;
     case Meanwhile::kCount: break;
   }
   for (int i = 0; i < 3; ++i) { p.Round(p.other); p.Round(p.here); }
@@ -2999,13 +3020,13 @@ void TheOldPageIsChangedElsewhere(bool on_hub, Meanwhile what) {
   for (const auto& [old_id, new_id] : given) Check(p.ParentOnHub(new_id) != "nowhere" && p.ParentOnHub(new_id) != "trash", "the copy of " + old_id + " is on the Hub");
   // What stays: the thing that was changed there, as it was changed, and nothing else of the old.
   std::set<std::string> stays;
-  if (what == Meanwhile::kRename || what == Meanwhile::kAddress || what == Meanwhile::kMove || what == Meanwhile::kIntoFolder || what == Meanwhile::kFavorite) stays = {"pa_x"};
+  // (A name counts for nothing: the Hub's text does not say whether somebody gave it, or the page itself, which does so at any time.)
+  if (what == Meanwhile::kAddress || what == Meanwhile::kSnooze || what == Meanwhile::kMove || what == Meanwhile::kIntoFolder || what == Meanwhile::kFavorite) stays = {"pa_x"};
   if (what == Meanwhile::kFolderRenamed) stays = {"pa_f"};
   if (what == Meanwhile::kAddedToFolder) stays = {"pa_added"};
   if (what == Meanwhile::kPageTakenOut) stays = {"pa_p1"};
   for (const std::string& id : stays) Check(LiveOnHub(&p.w(), id) && Find(&p.here->snap, id) && Find(&p.other->snap, id), id + " stays on the Hub and on both computers");
   for (const auto& [old_id, new_id] : given) if (!stays.count(old_id) && what != Meanwhile::kUnpin) Check(!LiveOnHub(&p.w(), old_id) && !Find(&p.here->snap, old_id) && !Find(&p.other->snap, old_id), old_id + " is gone everywhere");
-  if (what == Meanwhile::kRename) Check(Find(&p.here->snap, "pa_x") && Find(&p.here->snap, "pa_x")->title == "Named elsewhere", "with the name it was given");
   if (what == Meanwhile::kFolderRenamed) Check(Find(&p.here->snap, "pa_f") && Find(&p.here->snap, "pa_f")->name == "Named elsewhere", "with the name it was given");
   if (what == Meanwhile::kFavorite) Check(Find(&p.here->snap, "pa_x") && Find(&p.here->snap, "pa_x")->parent == "fav:pa", "among the Favorites");
   if (what == Meanwhile::kMove || what == Meanwhile::kPageTakenOut) Check(Find(&p.here->snap, *stays.begin()) && Find(&p.here->snap, *stays.begin())->parent == "pa_s2", "in the Space it was moved to");
@@ -3141,6 +3162,80 @@ void TheOldPlaceGoesWhileAPageWaits(bool on_hub, int how) {
   Settle(p.scene.get(), "the other Profile opens");
   Check(!LiveOnHub(&p.w(), "pa_f") && LivePages(&p.w(), kP1) == 1 && p.ParentOnHub(copy) == "pb_s2" && p.here->OpenMarkers().empty() && p.w().refused == 0, "then the page and its old place are gone together");
 }
+// The review's cases. What a send leaves out says nothing of what is over: a page goes from Profile to Profile while the computer is offline, the first Profile's window closes, and the copy is deleted (or goes on). The
+// first Profile's marker is not in the first send, as its Hub id has to be written down first.
+void ACopyIsGoneAndItsMarkerIsAlone(bool on_hub, bool goes_on, bool settled) {
+  Pair p(std::string("the copy is ") + (goes_on ? "moved on" : "deleted") + " offline, and the old Profile is " + (settled ? "closed" : "not settled"), on_hub, true, true);
+  p.here->binds_late = true;
+  const std::string copy = MoveAway(p.here, "pa_x", "pc_s1").at("pa_x");
+  Shut(p.here, "pa", settled ? Target::kClosed : Target::kUnsettled);
+  const std::string last = goes_on ? MoveAway(p.here, copy, "pb_s2").at(copy) : std::string();
+  if (!goes_on) RemoveFrom(p.here, {copy});
+  for (int i = 0; i < 4; ++i) { p.Round(p.here); p.Round(p.other); }
+  if (settled) Check(!LiveOnHub(&p.w(), "pa_x") && LivePages(&p.w(), kX) == (goes_on ? 1u : 0u), "it does not come back");
+  Open(p.here, "pa");
+  Settle(p.scene.get(), "the old Profile opens");
+  // (In a Profile that is not settled no deletion counts: section 10. The old page is there again.)
+  const size_t wanted = (goes_on ? 1u : 0u) + (settled ? 0u : 1u);
+  Check(LivePages(&p.w(), kX) == wanted && PagesHere(*p.here, kX) == wanted && PagesHere(*p.other, kX) == wanted && p.here->OpenMarkers().empty(), "and is as often everywhere as it should be (" + std::to_string(LivePages(&p.w(), kX)) + ")");
+}
+// The deletion waited in the queue of a computer whose store was put back: the record says that it was sent. It is planned again; and it ends, also when somebody has taken the page out of the Trash meanwhile.
+void ALostDeletion(bool folder) {
+  Pair p(std::string("the deletion of a moved ") + (folder ? "folder" : "page") + " was lost with the queue", false, true);
+  const std::string id = folder ? "pa_f" : "pa_x";
+  const std::string copy = MoveAway(p.here, id, "pb_s2").at(id);
+  p.w().block_posts = true;
+  const Json store = p.w().join_device.Dump();
+  p.Round(p.here);
+  p.w().join_device.Load(store);
+  p.w().Restart();
+  p.w().block_posts = false;
+  Check(LiveOnHub(&p.w(), id), "the old one is still there for the others");
+  Settle(p.scene.get(), "it is sent again");
+  Check(!LiveOnHub(&p.w(), id) && !Find(&p.other->snap, id) && p.ParentOnHub(copy) == "pb_s2" && LivePages(&p.w(), kP1) == 1 && LivePages(&p.w(), kX) == 1 && p.here->OpenMarkers().empty(), "the old one is gone, the copy is there, and nothing waits");
+}
+// A moved folder is gone from the Hub, the deletion of a page in it got lost, and the page was brought out by itself meanwhile: nobody's work.
+void AMovedPageIsRescued() {
+  Pair p("the folder of a moved page is gone, and the page was brought out of it", false, true);
+  MoveAway(p.here, "pa_f", "pb_s2");
+  Check(p.w().Command(PhoneCommand({TrashOp("pa_f"), MoveOp("pa_p1", "pa_s1", "m")})), "the folder is gone, and the page at the top of its Space");
+  Settle(p.scene.get(), "the move is sent");
+  Check(!LiveOnHub(&p.w(), "pa_p1") && LivePages(&p.w(), kP1) == 1 && LivePages(&p.w(), kP2) == 1 && p.here->OpenMarkers().empty(), "each page is there once");
+}
+// The Hub takes the command and leaves the copy out (it is full), or the copy is on the Hub and the record does not say so.
+void TheHubAndTheCopy(bool on_hub) {
+  Pair p("the Hub does not take the copy", on_hub, true);
+  const std::string copy = MoveAway(p.here, "pa_x", "pb_s2").at("pa_x");
+  bool full = true;
+  const HubCall call = [&](const std::string& action, const std::string& args) {
+    if (full && action == "command") {
+      Json given = ParseJson(args), ops = Json::MakeArray();
+      for (const Json& op : given.Get("command")->Get("ops")->items()) if (S(op, "op") != "node.create") ops.Push(op);
+      if (ops.items().empty()) return std::string("{\"ok\":true}");
+      Json command = *given.Get("command");
+      command.Set("ops", ops);
+      given.Set("command", command);
+      return on_hub ? p.w().hub->CallText(action, CanonicalJson(given)) : p.w().join->CallText(action, CanonicalJson(given));
+    }
+    return on_hub ? p.w().hub->CallText(action, args) : p.w().join->CallText(action, args);
+  };
+  Touch(p.here);
+  const std::map<std::string, HubNode> hub = p.w().HubTree();
+  PublishResult result = PublishNow(p.here->View(on_hub ? nullptr : &hub), p.here->record, std::string(), call);
+  Check(result.error == "COPY_NOT_TAKEN" && LiveOnHub(&p.w(), "pa_x"), "the old page is not trashed (" + result.error + ")");
+  full = false;
+  // Now the copy is taken, and the browser ends before the record is written; the other Profile cannot be read any more.
+  Mac before = *p.here;
+  result = PublishNow(p.here->View(on_hub ? nullptr : &hub), p.here->record, std::string(), [&](const std::string& action, const std::string& args) {
+    if (action == "command" && args.find("node.trash") != std::string::npos) return std::string("{\"ok\":false,\"error\":\"GONE\"}");
+    return call(action, args);
+  });
+  Check(p.ParentOnHub(copy) == "pb_s2" && LiveOnHub(&p.w(), "pa_x"), "both are there for a moment");
+  p.here->record = before.record;
+  Shut(p.here, "pb", Target::kUnreadable);
+  for (int i = 0; i < 3; ++i) { p.Round(p.here); p.Round(p.other); }
+  Check(!LiveOnHub(&p.w(), "pa_x") && p.ParentOnHub(copy) == "pb_s2" && p.here->OpenMarkers().empty(), "a copy that the Hub has is enough");
+}
 void PagesOfAFolderToTwoProfiles(bool on_hub) {
   Pair p("the pages of a folder go to two Profiles", on_hub, true, true);
   const std::string one = MoveAway(p.here, "pa_p1", "pb_s2").at("pa_p1"), two = MoveAway(p.here, "pa_p2", "pc_f").at("pa_p2");
@@ -3154,9 +3249,9 @@ void PagesOfAFolderToTwoProfiles(bool on_hub) {
 
 // Histories: two computers and three Profiles; pages and folders are moved between the Profiles as ordinary steps, beside the other edits, on both computers; windows close, Profiles cannot be read or are not settled
 // (some never open again until the very end), the network goes, a browser is killed between the two halves of a move, and files are lost or from before. Every page has an address of its own, which it keeps, so a page is
-// followed through all its ids. Asked: never nowhere (on the Hub, after every round, and on both computers at the end), twice only when two people's work met or a file was lost, a name somebody gave is on one of
-// the copies, and nothing that waits when nothing can come any more.
-struct MoveTotals { size_t moves = 0, folders = 0, chained = 0, kills = 0, losses = 0, met = 0, twice = 0, pages = 0, waited = 0, alone = 0; } g_moves;
+// followed through all its ids. Asked: never nowhere (on the Hub, after every round, and on both computers at the end), twice only when two people's work met or a file was lost, and nothing that waits when nothing can
+// come any more.
+struct MoveTotals { size_t moves = 0, folders = 0, chained = 0, kills = 0, losses = 0, met = 0, twice = 0, pages = 0, waited = 0, alone = 0, titles = 0, spaces = 0, stores = 0; } g_moves;
 void MovesRandom(uint64_t seed) {
   g_world_seed = seed;
   Pair p("moves between three Profiles, history " + std::to_string(seed), seed % 2 == 0, true, true);
@@ -3175,35 +3270,40 @@ void MovesRandom(uint64_t seed) {
   const auto say = [&](const std::string& line) { if (tracing) std::fprintf(stderr, "%s\n", line.c_str()); };
 
   std::set<std::string> known, told, deleted, met;                 // addresses. `met`: something happened to it on one computer before the two and the Hub agreed about it
-  std::map<std::string, std::string> named;                        // the last name a person gave a page
+  std::map<std::string, std::set<std::string>> edited_by;          // who has done something with it since the two and the Hub last had it alike
   std::map<std::string, std::set<std::string>> at_risk;            // by computer: what was only there when its preferences were put back to before
   const auto shut = [](const Mac* m, const std::string& profile) { return m->closed.count(profile) + m->listed.count(profile) > 0; };
   using Form = std::set<std::string>;
-  const auto form_here = [&](const Mac& m, const std::string& url) {
+  const auto form_here = [&](const Mac& m, const std::string& url, bool with_title = false) {
     Form out;
-    for (const PublishNode& n : m.snap.nodes) if (n.type == "pin" && n.url == url) out.insert(n.id + " in " + n.parent + " as " + n.title);
+    for (const PublishNode& n : m.snap.nodes) if (n.type == "pin" && n.url == url) out.insert(n.id + " in " + n.parent + (with_title ? " as " + n.title : ""));
     return out;
   };
-  const auto form_there = [&](const std::map<std::string, HubNode>& hub, const std::string& url) {
+  const auto form_there = [&](const std::map<std::string, HubNode>& hub, const std::string& url, bool with_title = false) {
     Form out;
     for (const auto& [id, n] : hub) {
       if (n.type != "pin" || S(ParseJson(n.content), "url") != url) continue;
       std::string at = id;
       for (size_t step = 0; step <= hub.size() && hub.count(at); ++step) at = Strip(hub.at(at).parent);
-      if (at == "root") out.insert(id + " in " + n.parent + " as " + S(ParseJson(n.content), "title"));
+      if (at == "root") out.insert(id + " in " + n.parent + (with_title ? " as " + S(ParseJson(n.content), "title") : ""));
     }
     return out;
   };
   // A person does something with this page now. (In a Profile whose files were lost and that no window has settled yet, the Hub's word stands when it is: section 10.)
+  // Two people's work met when both have done something with it before everybody had it alike; what one person does alone, however much of it is not sent yet, excuses nothing.
   // Every third history is one person's alone, on one computer, with no kill and no file lost: windows and the network still come and go. Then there is no excuse for anything (`met` stays empty).
   Mac* const alone = seed % 3 == 0 ? macs[Pick(2)] : nullptr;
+  for (Mac* m : macs) m->binds_late = true;
   std::set<std::string> unsettled;
-  const auto touch = [&](const std::string& url) {
+  const auto touch = [&](const Mac* m, const std::string& url) {
     known.insert(url);
     if (alone) return;
     if (!unsettled.empty()) met.insert(url);
     const Form there = form_there(w.HubTree(), url);
-    if (form_here(*macs[0], url) != there || form_here(*macs[1], url) != there) met.insert(url);
+    std::set<std::string>& by = edited_by[url];
+    if (form_here(*macs[0], url) == there && form_here(*macs[1], url) == there) by.clear();
+    by.insert(m->tag);
+    if (by.size() > 1) met.insert(url);
   };
   const auto pages_below = [&](const Mac* m, const std::string& id) {
     std::vector<std::string> out;
@@ -3228,7 +3328,7 @@ void MovesRandom(uint64_t seed) {
     }
     if (holders.empty()) return;
     const std::string n = std::to_string(++m->next);
-    const size_t kind = Pick(12);
+    const size_t kind = Pick(15);
     if (kind < 6 && open.size() > 1) {  // to another Profile
       const std::string other = [&] { std::string to; do to = OneOf(open); while (to == home); return to; }();
       std::vector<std::string> there;
@@ -3237,7 +3337,7 @@ void MovesRandom(uint64_t seed) {
       const std::vector<std::string>& of = whole ? folders : pins;
       if (of.empty() || there.empty()) return;
       const std::string id = OneOf(of), dest = OneOf(there);
-      for (const std::string& url : pages_below(m, id)) touch(url);
+      for (const std::string& url : pages_below(m, id)) touch(m, url);
       ++(whole ? g_moves.folders : g_moves.moves);
       for (const auto& [old_id, removal] : m->OpenMarkers()) g_moves.chained += removal.to == id;
       const bool killed = !alone && Pick(12) == 0;
@@ -3264,16 +3364,15 @@ void MovesRandom(uint64_t seed) {
       case 8: {
         if (pins.empty()) break;
         PublishNode* pin = Find(&m->snap, OneOf(pins));
-        touch(pin->url);
+        touch(m, pin->url);
         pin->title = "Named " + m->tag + n;
-        named[pin->url] = pin->title;
         say(m->tag + " names " + pin->id + " " + pin->title);
         break;
       }
       case 9: {
         if (pins.empty()) break;
         PublishNode* pin = Find(&m->snap, OneOf(pins));
-        touch(pin->url);
+        touch(m, pin->url);
         pin->parent = Pick(5) ? OneOf(holders) : "fav:" + home;
         say(m->tag + " puts " + pin->id + " in " + pin->parent);
         break;
@@ -3283,9 +3382,33 @@ void MovesRandom(uint64_t seed) {
         const std::vector<std::string>& of = whole ? folders : pins;
         if (of.empty()) break;
         const std::string id = OneOf(of);
-        for (const std::string& url : pages_below(m, id)) { touch(url); deleted.insert(url); }
+        for (const std::string& url : pages_below(m, id)) { touch(m, url); deleted.insert(url); }
         RemoveFrom(m, {id});
         say(m->tag + " deletes " + id);
+        break;
+      }
+      case 11: case 12: {  // a page gives itself another title (an inbox's count): nobody has done anything
+        if (pins.empty()) break;
+        PublishNode* pin = Find(&m->snap, OneOf(pins));
+        pin->title = "Page (" + m->tag + n + ")";
+        ++g_moves.titles;
+        say(m->tag + " shows " + pin->id + " as " + pin->title);
+        break;
+      }
+      case 13: {
+        std::vector<std::string> spaces;
+        for (const std::string& id : holders) if (Find(&m->snap, id)->type == "space" && id != home + "_s1") spaces.push_back(id);
+        if (spaces.empty()) {
+          const std::string id = m->NewId("sp");
+          m->snap.nodes.push_back(Group(id, "space", home, "Space " + m->tag + n));
+          say(m->tag + " adds the Space " + id);
+          break;
+        }
+        const std::string id = OneOf(spaces);
+        for (const std::string& url : pages_below(m, id)) { touch(m, url); deleted.insert(url); }
+        RemoveFrom(m, {id});
+        ++g_moves.spaces;
+        say(m->tag + " deletes the Space " + id);
         break;
       }
       default: {
@@ -3357,10 +3480,30 @@ void MovesRandom(uint64_t seed) {
         say(m->tag + " shuts " + profile + (how < 2 ? "" : " (cannot be read)"));
       }
     }
+    // The network: no Hub, requests with no answer, sends that the Hub took and whose answer is lost, sends that wait; and what waited is lost for good with the store that held it, though the record says it was sent.
     w.up = Pick(6) != 0;
+    w.fail_every = Pick(7) == 0 ? 3 + static_cast<int>(Pick(5)) : 0;
+    w.lose_acks = Pick(6) == 0 ? 2 + static_cast<int>(Pick(3)) : 0;
+    w.block_posts = Pick(6) == 0;
+    const bool store_put_back = w.block_posts && Pick(2);
+    Json store;
+    if (store_put_back) store = w.join_device.Dump();
     if (Pick(2)) { HubRound(&w, macs[0], false); JoinedRound(&w, macs[1], false); }
     else { JoinedRound(&w, macs[1], false); HubRound(&w, macs[0], false); }
+    if (store_put_back) {
+      // (A new place that was in the queue is lost for good: the record says that it was told, and the Hub has the page where it was. To this computer that is somebody else's work from now on, and when the page is moved to
+      // another Profile the old one stays beside the copy. The only thing such a loss excuses.)
+      const std::map<std::string, HubNode> hub = w.HubTree();
+      for (const PublishNode& n : macs[1]->snap.nodes) if (const auto there = hub.find(n.id); n.type == "pin" && there != hub.end() && there->second.parent != n.parent) met.insert(n.url);
+      w.join_device.Load(store);
+      w.Restart();
+      ++g_moves.stores;
+      say(macs[1]->tag + "'s store is put back: what waited in it is lost");
+    }
+    if (w.block_posts || w.lose_acks || w.fail_every || !w.up) say(std::string("  (") + (w.up ? "" : "no Hub ") + (w.block_posts ? "sends wait " : "") + (w.lose_acks ? "answers lost " : "") + (w.fail_every ? "requests fail" : "") + ")");
     w.up = true;
+    w.fail_every = w.lose_acks = 0;
+    w.block_posts = false;
     look("round " + std::to_string(round));
     if (watched && known.count(watched)) {
       const auto show = [&](const std::string& where, const Form& forms) { for (const std::string& form : forms) say("   on " + where + ": " + form); };
@@ -3387,13 +3530,26 @@ void MovesRandom(uint64_t seed) {
   if (never) {
     for (Mac* m : macs) for (const std::string& profile : profiles) if (!(m == never && profile == never_profile)) Open(m, profile);
     rest("with " + never_profile + " of " + never->tag + " never opened");
-    for (Mac* m : macs) for (const auto& [id, removal] : m->OpenMarkers()) Check(m == never && (removal.profile == never_profile || !removal.to.empty()), m->tag + " has the deletion of " + id + " open, and waits for nothing");
+    for (Mac* m : macs) for (const auto& [id, removal] : m->OpenMarkers()) {
+      // (One that nothing points out of may still be asked for: another marker that is open says that this is what its own thing became.)
+      const std::map<std::string, PublishSnapshot::Removal> open = m->OpenMarkers();
+      const bool asked_for = std::any_of(open.begin(), open.end(), [&, &id = id](const auto& other) { return other.second.to == id; });
+      // (Nor does a folder or Space go before a page in it that waits.)
+      const std::map<std::string, HubNode> hub = w.HubTree();
+      const bool holds_one = std::any_of(open.begin(), open.end(), [&, &id = id](const auto& other) {
+        if (other.second.to.empty()) return false;
+        std::string at = other.first;
+        for (size_t step = 0; step <= hub.size() && hub.count(at) && at != id; ++step) at = Strip(hub.at(at).parent);
+        return at == id;
+      });
+      Check(m == never && (removal.profile == never_profile || !removal.to.empty() || asked_for || holds_one), m->tag + " has the deletion of " + id + " open, and waits for nothing");
+    }
   }
   for (Mac* m : macs) for (const std::string& profile : profiles) Open(m, profile);
   rest("the end");
   const std::map<std::string, HubNode> hub = w.HubTree();
   for (const std::string& url : known) {
-    const Form there = form_there(hub, url), a = form_here(*macs[0], url), b = form_here(*macs[1], url);
+    const Form there = form_there(hub, url, true), a = form_here(*macs[0], url, true), b = form_here(*macs[1], url, true);
     Check(there == a && a == b, url + " is the same on the Hub and on both computers (" + std::to_string(there.size()) + ", " + std::to_string(a.size()) + ", " + std::to_string(b.size()) + ")");
     ++g_moves.pages;
     g_moves.met += met.count(url);
@@ -3405,8 +3561,6 @@ void MovesRandom(uint64_t seed) {
     const bool only_there = at_risk["a"].count(url) || at_risk["b"].count(url);  // (made since the old copy of the preferences, and never told)
     Check(!there.empty() || (only_there && !told.count(url)), url + " is lost");
     Check(there.size() <= 1 || met.count(url), url + " is there " + std::to_string(there.size()) + " times, and nobody can say why");
-    if (const auto name = named.find(url); name != named.end() && !there.empty() && !met.count(url))
-      Check(std::any_of(there.begin(), there.end(), [&](const std::string& form) { return form.size() > name->second.size() && form.substr(form.size() - name->second.size()) == name->second; }), url + " has lost the name " + name->second);
   }
   for (const Mac* m : macs) for (const auto& [id, removal] : m->OpenMarkers()) Check(false, m->tag + " has the deletion of " + id + " open at the end");
   if (alone) {
@@ -3433,7 +3587,12 @@ void MovesBetweenProfiles() {
     for (int how = 0; how < 6; ++how) if (how != 2 || !on_hub) ACopyThatNeverComes(on_hub, how);
     for (int how = 0; how < 3; ++how) TheOldPlaceGoesWhileAPageWaits(on_hub, how);
     PagesOfAFolderToTwoProfiles(on_hub);
+    for (const bool goes_on : {false, true}) for (const bool settled : {true, false}) ACopyIsGoneAndItsMarkerIsAlone(on_hub, goes_on, settled);
+    TheHubAndTheCopy(on_hub);
   }
+  ALostDeletion(false);
+  ALostDeletion(true);
+  AMovedPageIsRescued();
   for (uint64_t i = 1; i <= 12; ++i) MovesRandom(MoveSeed(i));
 }
 
@@ -4637,8 +4796,8 @@ int main() {
     } else {
       MovesBetweenProfiles();
     }
-    std::printf("%zu moves of pages, %zu of folders, %zu of a copy not told yet, %zu kills, %zu files lost or old; deletions that waited, by round: %zu; pages %zu, of those two things met at %zu, there twice %zu; %zu histories of one person alone\n", g_moves.moves,
-                g_moves.folders, g_moves.chained, g_moves.kills, g_moves.losses, g_moves.waited, g_moves.pages, g_moves.met, g_moves.twice, g_moves.alone);
+    std::printf("%zu moves of pages, %zu of folders, %zu of a copy not told yet, %zu kills, %zu files lost or old; deletions that waited, by round: %zu; pages %zu, of those two things met at %zu, there twice %zu; %zu histories of one person alone; %zu titles that changed by themselves, %zu Spaces deleted, %zu stores put back\n", g_moves.moves,
+                g_moves.folders, g_moves.chained, g_moves.kills, g_moves.losses, g_moves.waited, g_moves.pages, g_moves.met, g_moves.twice, g_moves.alone, g_moves.titles, g_moves.spaces, g_moves.stores);
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
   }

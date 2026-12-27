@@ -5945,6 +5945,43 @@ void MoveToPolicy() {
     now.folders["g"] = "{}";
     CHECK(crescent::RowChangedSinceCopy(copied, now));
   }
+  {
+    using crescent::HeldPage;
+    using crescent::HoldersAsTheyWere;
+    using crescent::RowPageState;
+    using crescent::UntouchedCopies;
+    CHECK(RowPageState("http://a/", true, "", "", "", "", 0, true) != RowPageState("http://a/", true, "", "", "", "", 0));  // made a Favorite
+    const std::string state = RowPageState("http://a/", true, "s", "f", "Name", "E", 0);
+    // A pin that stands between two others and shows a page further on, in two windows.
+    const HeldPage first{1, "id", state, "http://a/", "http://a/deep", "p", "q"}, second{2, "id", state, "http://a/", "http://a/", "p", "q"};
+    CHECK(HoldersAsTheyWere({first, second}, {second, first}));
+    CHECK(HoldersAsTheyWere({first}, {first}));  // (the other window was closed meanwhile: the caller leaves its tab out)
+    CHECK(!HoldersAsTheyWere({first, second}, {first}));  // it is there, and is none of them any more
+    for (HeldPage changed : {HeldPage{1, "id", state, "http://a/", "http://a/further", "p", "q"},                                              // went on to another page
+                             HeldPage{1, "id", state, "http://a/", "http://a/", "p", "q"},                                                    // went back to its own
+                             HeldPage{1, "id", state, "http://a/", "http://a/deep", "q", "r"}, HeldPage{1, "id", state, "http://a/", "http://a/deep", "p", ""},  // put elsewhere in its list
+                             HeldPage{1, "id", RowPageState("http://a/", true, "s", "f", "Name", "E", 5), "http://a/", "http://a/deep", "p", "q"}}) {
+      CHECK(!HoldersAsTheyWere({first, second}, {changed, second}));
+      CHECK(!HoldersAsTheyWere({second, first}, {second, changed}));
+    }
+    // A window opened meanwhile: its copy shows the pin's own address, or somebody has gone on in it already.
+    CHECK(HoldersAsTheyWere({first}, {first, {3, "id", state, "http://a/", "http://a/", "", ""}}));
+    CHECK(!HoldersAsTheyWere({first}, {first, {3, "id", state, "http://a/", "http://a/other", "p", "q"}}));
+
+    // What was made in the other Profile. `made`: a pin and a Today tab, between their neighbours.
+    const HeldPage one{7, "new-1", state, "http://a/", "http://a/", "x", "y"}, other{8, "new-2", RowPageState("http://b/", false, "s", "", "", "", 0), "http://b/", "http://b/", "", "z"};
+    const std::set<std::string> both = {"new-1", "new-2"}, only_today = {"new-2"};
+    CHECK(UntouchedCopies({one, other}, {other, one}) == both);
+    CHECK(UntouchedCopies({one, other}, {other, one, {9, "new-1", state, "http://a/", "http://a/", "", "y"}}) == both);  // the pin's copy in another window of that Profile
+    CHECK(UntouchedCopies({one, other}, {other, one, {9, "new-1", state, "http://a/", "http://a/used", "x", "y"}}) == only_today);  // which somebody has used
+    CHECK(UntouchedCopies({one, other}, {other, one, {9, "new-1", RowPageState("http://a/", true, "s", "f", "Named", "E", 0), "http://a/", "http://a/", "x", "y"}}) == only_today);
+    CHECK(UntouchedCopies({one, other}, {other}) == only_today);  // it is not there: nothing of it is taken away
+    CHECK(UntouchedCopies({one, other}, {}).empty());             // (its window is gone)
+    for (const HeldPage& used : {HeldPage{7, "new-1", state, "http://a/", "http://a/used", "x", "y"}, HeldPage{7, "new-1", state, "http://new/", "http://a/", "x", "y"},
+                                 HeldPage{7, "new-1", state, "http://a/", "http://a/", "y", "x"}, HeldPage{7, "new-1", RowPageState("http://a/", true, "", "", "Name", "E", 0, true), "http://a/", "http://a/", "x", "y"},
+                                 HeldPage{7, "new-1", RowPageState("http://a/", true, "s", "f", "Name", "E", 9), "http://a/", "http://a/", "x", "y"}})
+      CHECK(UntouchedCopies({one, other}, {used, other}) == only_today);
+  }
   // The command ids: a Space's row and the two fixed items are always kept, and the tab's own Profile is not starved by the others.
   {
     const auto alone = crescent::MoveSpaceIdBudget(10000, 3, 0);

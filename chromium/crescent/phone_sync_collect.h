@@ -141,8 +141,6 @@ struct CollectedProfile {
   std::set<std::string> removed_pins;
   // The deletions the person made here that sync has not finished with (crescent/removal_markers.h), those of pins not yet written included. Read for a Profile with a window or not.
   std::vector<crescent::removals::Marker> markers;
-  // What a move from another Profile was making here when the browser ended, or took back (crescent/moving_in.h): the ids of pages (as pins or as open tabs) and folders that have not arrived. Nothing is said of them.
-  std::set<std::string> arriving;
   // What its preferences say of themselves (kSyncMarksPref): whether they and the record are of one time (PublishSnapshot::stamps).
   crescent::sync::ProfileStamp stamp;
   // Read from the Profile's preferences with no window open (the folders and the kept pins), so that a send may speak for it (PublishSnapshot::windowless). Set only for a Profile with a Space, whose kept list
@@ -286,6 +284,8 @@ std::optional<std::string> ReadProfileIdClaim(std::string_view preferences);
 // `noted` (null: the snapshot does not note removals, and a thing the browser lacks is trashed as it always was): the record of deletions for this vault. With `on`, the snapshot notes removals
 // (PublishSnapshot::removals_noted), a thing that is lost is brought back and not trashed, and the markers that are unfinished and made for this vault become PublishSnapshot::removals; what the markers
 // came to is told in `noted`.
+// A marker of `profile` that this snapshot cannot use says so (PublishSnapshot::set_aside, ::awaited): what it points to must not be taken for lost, or for done.
+void SetAside(const crescent::removals::Marker& marker, const std::string& profile, const NodeIds* ids, crescent::sync::PublishSnapshot* snapshot);
 void AppendProfile(const CollectedProfile& profile, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids = nullptr, bool covered = true, crescent::removals::Noted* noted = nullptr);
 
 // ---- Sharing this computer's open tabs (docs/device-open-tabs.md) ----
