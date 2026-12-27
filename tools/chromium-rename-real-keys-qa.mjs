@@ -478,6 +478,14 @@ try {
       await hand('drag', f.x + 3, y, f.x + 40, y); got.push((await b.text())?.selected); await b.play([key('Right')]); await hand('drag', f.x + 3, y, 420, y + 30); got.push((await b.text())?.selected);
       await b.play([key('Escape')]); return got[0]?.[1] > 1 && got[1]?.[1] === 11 || got; });
     await check('pointer', 'a triple click selects the whole name', async () => { await hand('click', ...spot, 3); const {selected, text} = (await b.text()) ?? {}; await b.play([key('Escape')], 700); return text && selected[0] === 0 && selected[1] === text.length || {text, selected}; });
+    await check('pointer', 'the hidden sidebar, shown from the window\'s edge: the same', async () => {
+      await b.front(); await b.play(key('s', CMD), 1000); await hand('click', 3, 620, 1); await sleep(900);
+      try {
+        const row = await until('the row in the floating sidebar', async () => (await b.things()).find(t => t.role === 'AXRadioButton' && t.w > 40 && t.x < 60 && Math.abs(t.y + t.h / 2 - spot[1]) < 20));
+        const n = await did(() => hand('click', row.x + 80, row.y + row.h / 2, 2)); await b.play(typed('floating')); const now = (await b.text())?.text; await hand('click', 760, 760, 1);
+        return n.zooms === 0 && same(now, 'floating') === true && !(await b.field()) || {n, now};
+      } finally { if (!(await b.nameAt(spot))) await b.play(key('s', CMD), 1000); } });
+    await check('pointer', 'the name given there is saved', async () => { await b.front(); if ((await b.things()).find(t => t.name === 'Hide Sidebar') === undefined) await b.play(key('s', CMD), 1000); return same(await b.nameAt(spot), 'floating'); });
     await check('pointer', 'a click in empty sidebar saves; a double click there zooms once, and back', async () => {
       const low = [120, (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0) + 14];
       await b.openField(spot); await b.play(typed('low'), 100); await hand('click', ...low, 1); const saved = !(await b.field()) && await b.nameAt(spot) === 'low'; await sleep(700);
