@@ -1381,10 +1381,10 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);
   // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
   FlushPinSync();
-  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), hub_generation_, std::move(snapshot), std::move(done)));
+  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), hub_generation_, SpaceMovesBegun(), std::move(snapshot), std::move(done)));
 }
 
-void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles) {
+void PhoneSync::SendCommitted(uint64_t hub_generation, uint64_t moves_begun, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles) {
   // Asked again now that the writes are done: whose a folder is may have changed.
   for (const std::string& folder : cloud::CloudAccount::FoldersNeverSynced(/*host=*/true)) {
     for (const auto& [id, known] : profile_folders_) {
@@ -1392,7 +1392,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
     }
   }
   if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) are left out (not written, or not this account's); nothing of theirs is sent";
-  if (!space_moves_.empty()) {  // (a Space or row move began while the files were written: the gate asks again)
+  if (SpaceMoveUnderWay() || SpaceMovesBegun() != moves_begun) {  // (a Space or row move began while the files were written, and may be over: the gate asks again)
     PublishOutcome moving;
     moving.error = "NOT_READY";
     std::move(done).Run(std::move(moving));

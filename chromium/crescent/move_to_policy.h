@@ -162,16 +162,21 @@ inline std::string RowPageState(std::string_view url, bool pinned, std::string_v
 inline bool RowChangedSinceCopy(const RowContent& copied, const RowContent& now) { return !(copied == now); }
 
 // One open tab that holds a page of a move, in the old Profile or in the new one, as a person sees it: its state (RowPageState), the page it shows (which for a pin need not be its own address), and the tabs it stands
-// between in its list (their identities; "" at the end of it).
+// between in its list (their identities; "" at the end of it). `entry`: the navigation the tab shows, another one also when the page went on to the same address. `more`: its tab group, its split view, and whether it is
+// kept loaded. `going`: it is on its way to another page, and still shows the old address (somebody pressed a link or Back, and the answer has not come).
 struct HeldPage {
   int tab = 0;  // the tab's own handle
   std::string identity, state, saved, shown, before, after;
+  int entry = 0;
+  std::string more = std::string();
+  bool going = false;
   bool operator==(const HeldPage&) const = default;
 };
 
 // The old Profile, before anything leaves it: whether every tab that held the row is as it was when it was copied. `then`: those of the copy that are still open; `now`: every tab that holds one of the pages. One that has
 // gone on to another page, was put elsewhere or is no longer among them stops the move, and so does a tab that was not there (a window opened meanwhile) unless it shows just the pin's own address.
 inline bool HoldersAsTheyWere(const std::vector<HeldPage>& then, const std::vector<HeldPage>& now) {
+  if (std::ranges::any_of(now, &HeldPage::going)) return false;
   for (const HeldPage& was : then)
     if (std::ranges::find(now, was) == now.end()) return false;
   return std::ranges::all_of(now, [&](const HeldPage& is) { return std::ranges::find(then, is.tab, &HeldPage::tab) != then.end() || is.shown == is.saved; });
@@ -183,7 +188,7 @@ inline std::set<std::string> UntouchedCopies(const std::vector<HeldPage>& made, 
   std::set<std::string> out;
   for (const HeldPage& page : made) {
     const bool same = std::ranges::find(now, page) != now.end() && std::ranges::all_of(now, [&](const HeldPage& other) {
-      return other.identity != page.identity || other.tab == page.tab || (other.state == page.state && other.shown == other.saved);
+      return other.identity != page.identity || (!other.going && (other.tab == page.tab || (other.state == page.state && other.more == page.more && other.shown == other.saved)));
     });
     if (same) out.insert(page.identity);
   }

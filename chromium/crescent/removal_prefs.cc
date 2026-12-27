@@ -95,7 +95,7 @@ void WriteList(PrefService* prefs, const char* key, base::DictValue value, remov
   std::vector<removals::Marker> added;
   if (!dropped.empty()) {
     if (removals::WritesMarker(why)) {
-      for (const std::string& id : dropped) added.push_back(NewMarker(spaces ? removals::kSpace : removals::kFolder, id));
+      for (const std::string& id : dropped) added.push_back(NewMarker(spaces ? removals::kSpace : removals::kFolder, id, prefs));
     }
     if (CheckingRemovals()) Declared()[prefs].insert(dropped.begin(), dropped.end());  // (a marker or a named reason: the check at the next look finds nothing to say of these)
   }
@@ -176,28 +176,28 @@ void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>
 }
 
 namespace {
-std::map<std::string, std::pair<std::string, std::string>>& MovedAway() {
-  static base::NoDestructor<std::map<std::string, std::pair<std::string, std::string>>> moved;
+std::map<std::pair<const PrefService*, std::string>, std::pair<std::string, std::string>>& MovedAway() {
+  static base::NoDestructor<std::map<std::pair<const PrefService*, std::string>, std::pair<std::string, std::string>>> moved;
   return *moved;
 }
 }  // namespace
 
-ScopedMovedAway::ScopedMovedAway(const std::map<std::string, std::string>& to, const std::string& to_profile) {
+ScopedMovedAway::ScopedMovedAway(const PrefService* from, const std::map<std::string, std::string>& to, const std::string& to_profile) {
   for (const auto& [thing, there] : to) {
-    MovedAway()[thing] = {there, to_profile};
-    things_.insert(thing);
+    MovedAway()[{from, thing}] = {there, to_profile};
+    things_.emplace(from, thing);
   }
 }
 ScopedMovedAway::~ScopedMovedAway() {
-  for (const std::string& thing : things_) MovedAway().erase(thing);
+  for (const auto& thing : things_) MovedAway().erase(thing);
 }
 
-removals::Marker NewMarker(const char* type, const std::string& thing) {
+removals::Marker NewMarker(const char* type, const std::string& thing, const PrefService* of) {
   removals::Marker marker;
   marker.id = base::HexEncode(base::RandBytesAsVector(8));  // 16 characters of 0-9 and A-F
   marker.type = type;
   marker.thing = thing;
-  if (const auto moved = MovedAway().find(thing); moved != MovedAway().end()) removals::SetMovedTo(&marker, moved->second.first, moved->second.second);
+  if (const auto moved = MovedAway().find({of, thing}); moved != MovedAway().end()) removals::SetMovedTo(&marker, moved->second.first, moved->second.second);
   return marker;
 }
 
@@ -254,7 +254,7 @@ void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) 
 void SetImportedLibrary(PrefService* prefs, base::DictValue library, removals::Why why) {
   std::vector<removals::Marker> added;
   if (removals::WritesMarker(why))
-    for (const std::string& page : ImportedPinsGoneBetween(prefs->GetDict(kImportedLibraryPref), library)) added.push_back(NewMarker(removals::kPin, page));
+    for (const std::string& page : ImportedPinsGoneBetween(prefs->GetDict(kImportedLibraryPref), library)) added.push_back(NewMarker(removals::kPin, page, prefs));
   if (!added.empty()) AddMarkers(prefs, added);
   if (library.empty()) prefs->ClearPref(kImportedLibraryPref);
   else prefs->SetDict(kImportedLibraryPref, std::move(library));

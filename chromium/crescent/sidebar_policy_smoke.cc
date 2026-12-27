@@ -5957,6 +5957,12 @@ void MoveToPolicy() {
     CHECK(HoldersAsTheyWere({first, second}, {second, first}));
     CHECK(HoldersAsTheyWere({first}, {first}));  // (the other window was closed meanwhile: the caller leaves its tab out)
     CHECK(!HoldersAsTheyWere({first, second}, {first}));  // it is there, and is none of them any more
+    const auto with = [](HeldPage page, int entry, std::string more, bool going) { page.entry = entry; page.more = std::move(more); page.going = going; return page; };
+    CHECK(!HoldersAsTheyWere({first}, {with(first, 0, "", true)}));  // somebody pressed a link, and the answer has not come: it still shows the old address
+    CHECK(!HoldersAsTheyWere({with(first, 0, "", true)}, {with(first, 0, "", true)}));
+    CHECK(!HoldersAsTheyWere({first}, {with(first, 5, "", false)}));      // it went on to the same address
+    CHECK(!HoldersAsTheyWere({first}, {with(first, 0, "kept", false)}));  // a tab group, or Keep Loaded
+    CHECK(!HoldersAsTheyWere({first}, {first, with(second, 0, "", true)}));
     for (HeldPage changed : {HeldPage{1, "id", state, "http://a/", "http://a/further", "p", "q"},                                              // went on to another page
                              HeldPage{1, "id", state, "http://a/", "http://a/", "p", "q"},                                                    // went back to its own
                              HeldPage{1, "id", state, "http://a/", "http://a/deep", "q", "r"}, HeldPage{1, "id", state, "http://a/", "http://a/deep", "p", ""},  // put elsewhere in its list
@@ -5975,6 +5981,9 @@ void MoveToPolicy() {
     CHECK(UntouchedCopies({one, other}, {other, one, {9, "new-1", state, "http://a/", "http://a/", "", "y"}}) == both);  // the pin's copy in another window of that Profile
     CHECK(UntouchedCopies({one, other}, {other, one, {9, "new-1", state, "http://a/", "http://a/used", "x", "y"}}) == only_today);  // which somebody has used
     CHECK(UntouchedCopies({one, other}, {other, one, {9, "new-1", RowPageState("http://a/", true, "s", "f", "Named", "E", 0), "http://a/", "http://a/", "x", "y"}}) == only_today);
+    for (const HeldPage& used : {with(one, 0, "", true), with(one, 5, "", false), with(one, 0, "kept", false)}) CHECK(UntouchedCopies({one, other}, {used, other}) == only_today);
+    CHECK(UntouchedCopies({one, other}, {other, one, with({9, "new-1", state, "http://a/", "http://a/", "", "y"}, 0, "", true)}) == only_today);
+    CHECK(UntouchedCopies({one, other}, {other, one, with({9, "new-1", state, "http://a/", "http://a/", "", "y"}, 0, "kept", false)}) == only_today);
     CHECK(UntouchedCopies({one, other}, {other}) == only_today);  // it is not there: nothing of it is taken away
     CHECK(UntouchedCopies({one, other}, {}).empty());             // (its window is gone)
     for (const HeldPage& used : {HeldPage{7, "new-1", state, "http://a/", "http://a/used", "x", "y"}, HeldPage{7, "new-1", state, "http://new/", "http://a/", "x", "y"},
