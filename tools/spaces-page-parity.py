@@ -109,13 +109,17 @@ def check(what, ok, more=''):
     if not ok: failed.append(what)
 try:
     wid = until(lambda: next((w['window_id'] for w in call('list_windows', pid=pid).get('windows', []) if w['bounds']['width'] > 500), None), 'its window opened')
-    call('set_window_frame', pid=pid, window_id=wid, x=40, y=40, width=1300, height=900)
+    call('set_window_frame', pid=pid, window_id=wid, x=8, y=32, width=1300, height=1040)
     title = lambda site: TITLES.get(site, site.capitalize())
     rows = ['News', 'Garden', 'Recipes', 'Bread', 'Soups', 'Cakes', 'Tart', 'Trips', 'Library', 'Snoozed', 'Stews', 'Later', 'New Tab', 'Shop', 'Museum', 'Radio', 'Chat']
     want = {title(r.lower()) if r.lower() in TITLES else r for r in rows} | {title(f) for f in FAVORITES} | {'Space options: Home', 'its button'}
     # A split view: the page in front and a new one, and another page is in front again.
     until(lambda: want - {'its button'} <= set(named(elements(), False)), 'the sidebar shows the Space')
-    press_tab('Forum'); time.sleep(.8); call('invoke_menu', pid=pid, path=['Tab', 'Add Tab to New Split View']); time.sleep(1.5); press_tab('Shop'); time.sleep(1.5)
+    press_tab('Forum'); time.sleep(.8); 
+    def split():
+        if any('Right view' in n for _, n, _ in elements()): return True
+        call('invoke_menu', pid=pid, path=['Tab', 'Add Tab to New Split View']); time.sleep(1.5)
+    until(split, 'a split view was made'); press_tab('Shop'); time.sleep(1.5)
     side = until(lambda: (lambda n: n if want <= set(n) else None)(named(elements(), False)), 'the sidebar shows the Space')
     window = next(w['bounds'] for w in call('list_windows', pid=pid)['windows'] if w['window_id'] == wid)
     said = [n for _, n, _ in elements()]
