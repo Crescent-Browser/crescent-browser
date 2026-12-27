@@ -1232,12 +1232,12 @@ bool SidebarRowList::RefreshFacts(const std::set<int64_t>* only) {
     if (!differs) continue;
     entries_[i] = EntryOf(row);
     changed = true;
+    UpdateAXRow(i);
     if (SidebarRowView* view = ViewFor(i)) view->Bind(i, /*reset=*/false);
   }
   // A pin's "-" or "x" follows its page (another window may have closed or opened its copy): not only rows whose text changed.
-  bool buttons = false;
-  for (const auto& [index, view] : built_) buttons = view->RefreshButtonKind() || buttons;
-  if (changed || buttons) UpdateAX();
+  for (const auto& [index, view] : built_)
+    if (view->RefreshButtonKind()) UpdateAXRow(index);
   return changed;
 }
 
@@ -1517,8 +1517,8 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
     const int button_w = wake_all ? WakeAllWidth(line.width()) : size;
     const int button_h = wake_all ? line.height() : size;
     const int button_end = wake_all ? 0 : row.list.empty() && (row.kind == SpaceOutlineRow::Kind::kPin || row.kind == SpaceOutlineRow::Kind::kToday) ? kLooseRowButtonEnd : kFolderRowButtonEnd;
-    const int body = row.where.empty() ? line.height() : row_height_;
-    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, line.width() - button_end - button_w), line.y() + (body - button_h) / 2, button_w, button_h));
+    const int line_height = row.where.empty() ? line.height() : row_height_;
+    const gfx::Rect at = GetMirroredRect(gfx::Rect(std::max(0, line.width() - button_end - button_w), line.y() + (line_height - button_h) / 2, button_w, button_h));
     const gfx::RectF button_bounds(at);
     if (node.button_node->last_bounds != button_bounds) {
       node.button_node->last_bounds = button_bounds;
@@ -1576,6 +1576,12 @@ void SidebarRowList::SyncAX() {
     FillAXRow(*node, index, at);
   }
   UpdateActiveDescendant();
+}
+
+// The node of one row whose facts changed: where it is and how many there are has not.
+void SidebarRowList::UpdateAXRow(size_t index) {
+  if (shown_at_[index] < 0) return;
+  if (const auto found = ax_by_key_.find(keys_[index]); found != ax_by_key_.end()) FillAXRow(*found->second, index, static_cast<size_t>(shown_at_[index]));
 }
 
 void SidebarRowList::UpdateAX() {

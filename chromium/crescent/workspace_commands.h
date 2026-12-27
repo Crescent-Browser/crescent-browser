@@ -10,6 +10,7 @@
 #include "crescent/sidebar_hover_cards.h"
 #include <cstdint>
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/native_ui_types.h"
 #include <map>
 #include "base/memory/weak_ptr.h"
 #include "base/functional/callback_forward.h"
@@ -314,6 +315,9 @@ bool LibraryListsDownload(BrowserView* view, download::DownloadItem* item);
 void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source);
 // The menu a right-click on the tab's own row or tile in the sidebar opens, at `point` (screen): for a tab of any Space of its window (a Favorite's tile on a card of the Spaces page).
 void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source);
+// Where a dialog about a tab of `window` opens: over the browser window the person is in (the menu of a tile on the Spaces page is often of another Profile, whose window is hidden), else over
+// `window` itself.
+gfx::NativeWindow DialogWindowFor(BrowserWindowInterface* window);
 std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* browser);
 // "On your other computers": the collapsed section under Today with the open tabs of the other computers and phones (crescent/other_computers.h). It shows nothing until the window's
 // Space is known; RefreshOtherComputers looks again (the Space changed, or what the Hub said did).

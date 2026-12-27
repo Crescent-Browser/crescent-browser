@@ -6367,6 +6367,15 @@ std::vector<SpaceRowPane> SpaceRowPanes(tabs::TabInterface* first) {
   return out;
 }
 
+gfx::NativeWindow DialogWindowFor(BrowserWindowInterface* window) {
+  BrowserWindowInterface* over = nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&over](BrowserWindowInterface* other) {
+    if (other->GetType() == BrowserWindowInterface::TYPE_NORMAL && other->GetWindow()->IsActive()) over = other;
+    return !over;
+  });
+  return (over ? over : window)->GetWindow()->GetNativeWindow();
+}
+
 std::vector<SpaceOutlineRow> SpaceFavorites(Profile* profile, BrowserWindowInterface* window) {
   std::vector<SpaceOutlineRow> out;
   if (!profile || profile->IsOffTheRecord() || (window && window->GetProfile() != profile)) return out;

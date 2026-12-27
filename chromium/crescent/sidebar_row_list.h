@@ -290,6 +290,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   // and their order among the children is not the rows'), except while one has the keyboard.
   void SyncAX();
   void UpdateAX();
+  void UpdateAXRow(size_t index);
   void FillAXRow(SidebarRowAX& node, size_t index, size_t position);
 
   ThemeTokens tokens_;

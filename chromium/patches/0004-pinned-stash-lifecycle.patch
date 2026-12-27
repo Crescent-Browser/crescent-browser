@@ -6626,7 +6626,7 @@ index 001dffea4e..c1b7c61025 100644
 +  // Browser-modal editing is visible even for a background or unloaded pin.
 +  // It neither activates nor reloads that pin; the delegate keeps its identity.
 +  constrained_window::ShowBrowserModal(std::move(model),
-+      tab->GetBrowserWindowInterface()->GetWindow()->GetNativeWindow());
++      crescent::DialogWindowFor(tab->GetBrowserWindowInterface()));
  }
  
 +void SnoozeTabs(const std::vector<base::WeakPtr<tabs::TabInterface>>& weak, int64_t until_ms) {
