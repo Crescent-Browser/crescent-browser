@@ -80,6 +80,7 @@ function click(x, y, clicks = 1, more = {}, gap = 90, hold = 40) {
 // --- The browser -----------------------------------------------------------
 class Browser {
   async start({profile, addresses = [], seed = true, theme}) {
+    browser = this;  // (one whose start fails is ended too)
     if (profile) await rm(join(profile, 'DevToolsActivePort'), {force: true});  // (the last run's)
     this.own = await mkdtemp('/tmp/crescent-real-keys-');  // (a unix socket's path is short)
     this.profile = profile ?? join(this.own, 'profile');
