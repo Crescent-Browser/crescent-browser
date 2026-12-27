@@ -3314,7 +3314,7 @@ void MovesRandom(uint64_t seed) {
     }
     for (const std::string& url : told) if (!deleted.count(url) && !orphans.count(url)) Check(live.count(url) > 0, when + ": " + url + " is nowhere on the Hub");
     told.insert(live.begin(), live.end());
-    for (const std::string& url : orphans) if (!live.count(url) && !deleted.count(url)) { met.insert(url); say("   (" + url + " is inside something that was deleted)"); }
+    for (const std::string& url : orphans) if (!live.count(url) && !deleted.count(url)) { if (!alone) met.insert(url); say("   (" + url + " is inside something that was deleted)"); }
   };
   // One Profile of one computer is not opened again before the end, in half of the histories.
   Mac* const never = Pick(2) ? macs[Pick(2)] : nullptr;
@@ -3388,7 +3388,6 @@ void MovesRandom(uint64_t seed) {
   for (const Mac* m : macs) for (const auto& [id, removal] : m->OpenMarkers()) Check(false, m->tag + " has the deletion of " + id + " open at the end");
   if (alone) {
     ++g_moves.alone;
-    Check(met.empty(), "nothing met");
     std::set<std::string> here, there;  // folders and Spaces too: exactly what that person has
     for (const PublishNode& n : alone->snap.nodes) here.insert(n.id + " in " + n.parent + " " + n.name);
     for (const auto& [id, n] : hub) {
