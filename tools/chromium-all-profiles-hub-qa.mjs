@@ -1,30 +1,38 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// macOS only. The computer that HOSTS the Hub, with a second Profile that has no window (docs/plans/all-profiles-sync.md, section 9): the real browser against a fixture accounts service on loopback, on throwaway data.
+// macOS and Windows. The computer that HOSTS the Hub, with a second Profile that has no window (docs/plans/all-profiles-sync.md, section 9): the real browser against a fixture accounts service on loopback, on throwaway data.
 // Set up as a Hub (Welcome, Free plan) with two Profiles; then: a Profile never opened in a run is told as it is; changes found only on its disk are told and nothing it lacks is removed; its files are not
 // rewritten; a deletion made just before its last window closes is on the Hub at once; a page put in a folder that is in the Hub's Trash goes to a live place; Settings says Synced only when it is; and a Profile
 // that was signed in to another account is no longer this Hub's until the person adds it.
 // Usage: node tools/chromium-all-profiles-hub-qa.mjs <browser binary>
+// Windows: a build that is not official. The data folder is first started empty, so that the browser marks it as a test run's (sync_qa_folder.h): only then does its Hub listen on 127.0.0.1 alone, and Windows
+// Firewall has nothing to ask. A test run's trace goes to "Crescent Sync QA" inside the data folder. TEMP is where the data folders are made.
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:http';
 import {existsSync} from 'node:fs';
 import {cp, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile} from 'node:fs/promises';
 import {homedir, tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {basename, join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {findTestBrowser, ONLY_LOCAL_HOSTS} from './chromium-test-process.mjs';
+import {killTree, leftOver} from './windows-qa-processes.mjs';
 import {connectCDP} from './chromium-cdp-client.mjs';
-import {savedSession, startFakeAccounts} from './welcome-fake-accounts.mjs';
+import {savedSession, sessionName, startFakeAccounts} from './welcome-fake-accounts.mjs';
 
-if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
+const windows = process.platform === 'win32';
+if ((process.platform !== 'darwin' && !windows) || !process.argv[2]) throw Error('Run on macOS or Windows with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
 const account = {email: 'host-matrix@example.invalid', token: 'sessionTokenHostMatrix1234567', id: 'acct-host-matrix', name: 'Host Matrix'};
+let signingIn = null;  // (Windows, check 8: the other account, while its sign-in is made)
 const hub = {role: 'none', initialized: false, ready: false, relationship: randomUUID(), hosting: 'personal'};
 const server = createServer(async (q, s) => {
   const json = (b, c = 200) => { s.writeHead(c, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}); s.end(JSON.stringify(b)); };
   const path = new URL(q.url, 'http://x').pathname; const ch = []; for await (const c of q) ch.push(c); const b = ch.length ? JSON.parse(Buffer.concat(ch)) : {};
   if (path.startsWith('/page')) { s.writeHead(200, {'Content-Type': 'text/html'}); return s.end(`<title>Page ${path.slice(5)}</title>${path}`); }
   if (path === '/api/config') return json({providers: [], nativeOAuthLoopback: false});
+  // Windows: the other account of check 8 signs in here too. A saved session says at which accounts service it was made, and this build takes no other's (cloud_session_store.cc: SessionBelongsTo).
+  if (signingIn && b.email === signingIn.email) return json({token: signingIn.token, user: {id: signingIn.id, email: signingIn.email, emailVerified: true, name: signingIn.name}});
+  if (signingIn && q.headers.authorization === 'Bearer ' + signingIn.token && path === '/api/auth/get-session') return json({session: {id: 'qa'}, user: {id: signingIn.id, name: signingIn.name, email: signingIn.email, emailVerified: true}});
   if (path === '/api/auth/sign-in/email') return json({token: account.token, user: {id: account.id, email: account.email, emailVerified: true, name: account.name}});
   if (q.headers.authorization && q.headers.authorization !== 'Bearer ' + account.token) return json({}, 404);  // (a session of another account: this service knows nothing of it)
   if (path === '/api/auth/get-session') return json({session: {id: 'qa'}, user: {id: account.id, name: account.name, email: account.email, emailVerified: true}});
@@ -38,24 +46,37 @@ const server = createServer(async (q, s) => {
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 const origin = 'http://127.0.0.1:' + server.address().port;
-const dir = await mkdtemp(join(tmpdir(), 'crescent-all-profiles-hub-')), profile = join(dir, 'profile'), traceFile = join(dir, 'phone-sync.jsonl'), editsFile = join(dir, 'qa-edits.jsonl');
+const dir = await mkdtemp(join(tmpdir(), 'crescent-all-profiles-hub-')), profile = join(dir, 'profile'), editsFile = join(dir, 'qa-edits.jsonl');
+// (On Windows a sync switch's value names no file: the browser writes into the folder it marked.)
+const traceFile = windows ? join(profile, 'Crescent Sync QA', 'hub-trace.jsonl') : join(dir, 'phone-sync.jsonl');
 const SECOND = 'Profile 1';
 let cdp, sid, child, folderNow = 'Default', addresses = [];
 const args = first => ['--user-data-dir=' + profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--no-default-browser-check', '--use-mock-keychain', '--disable-features=SystemNotifications,MacAppCodeSignClone',
   '--disable-background-networking', ONLY_LOCAL_HOSTS, '--crescent-import-source-root=' + join(dir, 'sources'), '--crescent-config-dir=' + join(dir, 'config'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + traceFile, '--crescent-host-qa-edits=' + editsFile,
-  ...(first ? ['--headless=new', '--force-first-run'] : ['--no-first-run', '--headless=new', ...(folderNow ? ['--profile-directory=' + folderNow] : []), ...addresses])];
+  ...(windows ? ['--disable-component-update', '--media-router=0', '--no-proxy-server', '--crescent-safe-browsing-proxy=off', '--disable-features=SystemNotifications,MediaRouter,DialMediaRouteProvider'] : []),  // (looking for cast devices opens a listener, which the firewall asks about)
+  ...(first ? ['--headless=new', '--force-first-run'] : ['--no-first-run', '--headless=new', ...(folderNow ? ['--profile-directory=' + folderNow] : []), ...(windows ? [] : addresses)])];
 const until = async (f, what, n = 600) => { for (let i = 0; i < n; i++) { const v = await Promise.resolve().then(f).catch(() => 0); if (v) return v; await pause(100); } throw Error('timed out: ' + what); };
 const connect = async () => { const [port, path] = (await until(() => readFile(join(profile, 'DevToolsActivePort'), 'utf8'), 'port')).trim().split('\n'); cdp = await connectCDP('ws://127.0.0.1:' + port + path); };
 const targets = async () => (await cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
 const page = async e => { const r = await cdp.send('Runtime.evaluate', {expression: e, returnByValue: true, awaitPromise: true, userGesture: true}, sid); if (r.exceptionDetails) throw Error('page'); return r.result.value; };
 const step = () => page('window.crescentWelcome?.step'); const click = id => page(`document.getElementById('${id}').click()`);
+const environment = {...process.env, CRESCENT_CONFIG_DIR: join(dir, 'config')};
 const start = async () => {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
-  child = spawn('/usr/bin/env', ['-i', 'HOME=' + homedir(), 'USER=' + process.env.USER, 'PATH=/usr/bin:/bin', 'TMPDIR=' + tmpdir(), 'LANG=en_US.UTF-8', binary, ...args(false)], {stdio: 'ignore'});
+  child = windows ? spawn(binary, args(false), {stdio: 'ignore', env: environment})
+    : spawn('/usr/bin/env', ['-i', 'HOME=' + homedir(), 'USER=' + process.env.USER, 'PATH=/usr/bin:/bin', 'TMPDIR=' + tmpdir(), 'LANG=en_US.UTF-8', binary, ...args(false)], {stdio: 'ignore'});
   await connect(); await until(async () => (await targets()).length, 'a window');
+  // Windows: a web link on the command line opens in a Quick Window (Settings > Links), whose page is no tab of the Profile. It is opened as a tab of the one window there is.
+  if (windows) for (const url of addresses) await cdp.send('Target.createTarget', {url, browserContextId: (await targets())[0].browserContextId});
 };
-const stop = async () => { const c = child; const gone = new Promise(ok => c.once('exit', ok)); cdp.send('Browser.close').catch(() => {}); const timer = setTimeout(() => c.kill('SIGKILL'), 30000); await gone; clearTimeout(timer); child = null; try { cdp.close(); } catch {} await pause(1500); };  // (one that does not quit in 30 s is killed, and the row says nothing of that)
-const kill = async () => { const gone = new Promise(ok => child.once('exit', ok)); child.kill('SIGKILL'); await gone; child = null; try { cdp.close(); } catch {} await pause(1000); };
+// Windows: every quit that was asked for must end the browser by itself and leave no process of it (a Profile that is loaded with no window must not keep it running).
+const notQuit = [];
+const ended = async () => {
+  if (!windows) return;
+  const left = await leftOver(profile);
+  if (left.length) { notQuit.push(`${left.length} processes left`); for (const pid of left) try { process.kill(pid, 'SIGKILL'); } catch {} await pause(1000); }
+};
+const stop = async () => { const c = child; const gone = new Promise(ok => c.once('exit', ok)); cdp.send('Browser.close').catch(() => {}); const timer = setTimeout(() => { notQuit.push('still running 30 s after it was asked to quit'); if (windows) killTree(c, profile); else c.kill('SIGKILL'); }, 30000); await gone; clearTimeout(timer); child = null; try { cdp.close(); } catch {} await ended(); await pause(1500); };  // (one that does not quit in 30 s is killed)
 const trace = async () => (await readFile(traceFile, 'utf8').catch(() => '')).split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
 const results = [];
 const record = (what, ok, more = '') => { results.push(!!ok); console.log(`${ok ? 'OK  ' : 'FAIL'} ${what}${more ? ' (' + more + ')' : ''}`); };
@@ -69,7 +90,9 @@ const bindKeys = async () => { const f = join(profile, 'Local State'), state = a
 const press = async (command, url) => {
   const target = await until(async () => (await targets()).find(t => t.url === url), 'the page ' + url), {sessionId} = await cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
   const [, key, windowsVirtualKeyCode, nativeVirtualKeyCode] = KEYS[command];
-  for (const type of ['rawKeyDown', 'keyUp']) cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode, key, code: key}, sessionId).catch(() => {});
+  // (Windows gives a command key only to the window that is active, which one shown by a program in the background is not)
+  if (windows) { await cdp.send('Target.activateTarget', {targetId: target.targetId}).catch(() => {}); await pause(100); }
+  for (const type of ['rawKeyDown', 'keyUp']) cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode, nativeVirtualKeyCode: windows ? windowsVirtualKeyCode : nativeVirtualKeyCode, key, code: key}, sessionId).catch(() => {});
   await pause(700);
 };
 const readPrefs = async folder => (await json(prefsFile(folder))).crescent ?? {};
@@ -91,16 +114,27 @@ const home = randomUUID(), other = randomUUID(), docs = randomUUID();
 const pins = (space, path) => Array.from({length: 8}, (_, i) => ({id: randomUUID(), url: origin + `/page-${path}-${i}`, title: `${path} ${i}`, space}));
 const first = pins(home, 'first'), second = pins(other, 'second');
 try {
-  await mkdir(join(dir, 'sources'), {recursive: true}); await mkdir(join(dir, 'downloads')); await mkdir(join(profile, 'Default'), {recursive: true});
+  await mkdir(join(dir, 'sources'), {recursive: true}); await mkdir(join(dir, 'downloads'));
+  if (windows) {
+    // The browser marks an empty data folder as a test run's; a Hub in an unmarked one would listen on the network. Nothing below happens without the mark.
+    await mkdir(profile);
+    folderNow = '';
+    child = spawn(binary, args(false), {stdio: 'ignore', env: environment}); await connect();
+    await until(async () => existsSync(join(profile, 'Crescent Sync QA', 'mark')), 'the browser marked its data folder', 300);
+    await stop(); folderNow = 'Default';
+    await rm(traceFile, {force: true});
+  }
+  await mkdir(join(profile, 'Default'), {recursive: true});
   await writeFile(join(profile, 'Default/Preferences'), JSON.stringify({download: {default_directory: join(dir, 'downloads'), prompt_for_download: false}}));
-  child = spawn(binary, args(true), {stdio: 'ignore'}); await connect();
+  await rm(join(profile, 'DevToolsActivePort'), {force: true});  // (of the run that marked the folder)
+  child = spawn(binary, args(true), {stdio: 'ignore', env: environment}); await connect();
   const w = await until(async () => (await targets()).find(t => t.url === 'chrome://crescent-welcome/'), 'welcome'); ({sessionId: sid} = await cdp.send('Target.attachToTarget', {targetId: w.targetId, flatten: true}));
   await until(async () => await step() === 1 && await page("!document.getElementById('setup-signin').closest('[hidden]')"), 'email form');
   await page(`(()=>{document.getElementById('setup-email-address').value='${account.email}';document.getElementById('setup-password').value='x-synthetic-password';document.getElementById('setup-email').requestSubmit();})()`);
   await until(async () => await step() === 9, 'hub choices'); await until(() => page("!!document.getElementById('plan-go-free')&&!document.getElementById('plan-go-free').disabled"), 'free');
   await page("document.getElementById('devices-panel').hidden&&document.getElementById('use-devices').click()"); await click('plan-go-free'); await until(async () => await step() === 10, 'kit'); await until(() => page("!document.getElementById('kit-save').disabled"), 'kit ready');
   await click('kit-continue'); await until(() => hub.ready, 'hub ready');
-  await pause(2000); cdp.send('Browser.close').catch(() => {}); await new Promise(ok => child.once('exit', ok)); child = null; cdp.close();
+  await pause(2000); cdp.send('Browser.close').catch(() => {}); await new Promise(ok => child.once('exit', ok)); child = null; cdp.close(); await ended();
   await editPrefs('Default', c => { c.onboarding = {...c.onboarding, completed: true}; c.workspace_registry = {version: 1, spaces: [{id: home, name: 'Home'}]}; c.kept_pins = first; });
   await mkdir(join(profile, SECOND), {recursive: true});
   await writeFile(prefsFile(SECOND), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: other, name: 'Second'}]}, sidebar_folders: {version: 1, folders: [{id: docs, name: 'Docs', space_id: other, parent_id: ''}]}, kept_pins: second}}));
@@ -208,7 +242,7 @@ try {
 
   // ---- 7. who may sign out on the Hub's computer: a saved session of a Profile that was not opened in this run does not count ----
   {
-    const own = join(profile, 'Default', 'Crescent Cloud', 'session'), copy = join(profile, SECOND, 'Crescent Cloud', 'session');
+    const name = sessionName(join(profile, 'Default')), own = join(profile, 'Default', 'Crescent Cloud', name), copy = join(profile, SECOND, 'Crescent Cloud', name);
     await mkdir(join(profile, SECOND, 'Crescent Cloud'), {recursive: true}); await cp(own, copy);
     const f = join(profile, 'Local State'), state = await json(f);
     state.crescent.profile_accounts = {...state.crescent.profile_accounts, [SECOND]: account.id};
@@ -224,8 +258,13 @@ try {
   }
 
   // ---- 8. the second Profile is signed in to another account, something is added in it, and that account signs out ----
-  const theirs = await startFakeAccounts({account: {email: 'other-host-qa@example.invalid', password: 'synthetic-other-password', token: 'sessionTokenOtherHostQa1234567', id: 'acct-other-host-qa', name: 'Other host QA'}});
-  const saved = await savedSession(binary, await mkdtemp(join(dir, 'other-')), theirs), session = join(profile, SECOND, 'Crescent Cloud', 'session');
+  const stranger = {email: 'other-host-qa@example.invalid', password: 'synthetic-other-password', token: 'sessionTokenOtherHostQa1234567', id: 'acct-other-host-qa', name: 'Other host QA'};
+  const theirs = windows ? {origin, account: stranger, close: async () => { signingIn = null; }} : await startFakeAccounts({account: stranger});
+  if (windows) signingIn = stranger;
+  const otherData = await mkdtemp(join(dir, 'other-'));
+  // Windows seals a saved session with a key of its data folder (kept in Local State, sealed for this Windows account): the other browser is given this folder's key, so that the session opens here.
+  if (windows) await writeFile(join(otherData, 'Local State'), JSON.stringify({os_crypt: (await json(join(profile, 'Local State'))).os_crypt}));
+  const saved = await savedSession(binary, otherData, theirs, windows ? [ONLY_LOCAL_HOSTS] : []), session = join(profile, SECOND, 'Crescent Cloud', basename(saved));
   await theirs.close();
   await mkdir(join(profile, SECOND, 'Crescent Cloud'), {recursive: true}); await cp(saved, session);
   const rows = async () => ((await json(await recordFile())).tb ?? []).filter(row => String(row.c).includes('/open-in-second')).length;
@@ -258,7 +297,9 @@ try {
   record('the run went to its end', false, String(error.message ?? error).slice(0, 800));
 } finally {
   try { await cdp?.send('Browser.close'); } catch {}
-  child?.kill();
+  if (windows) { await pause(3000); if (child) await killTree(child, profile); }
+  else child?.kill();
+  if (windows) record('every quit that was asked for ended the browser by itself and left no process of it', notQuit.length === 0, notQuit.join('; '));
   await pause(2000);
   server.close(); server.closeAllConnections();
   console.log(`\n${results.filter(Boolean).length} of ${results.length} checks passed; data in ${dir}`);
