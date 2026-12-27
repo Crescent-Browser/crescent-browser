@@ -138,6 +138,7 @@
 #include "crescent/row_rename.h"
 #include "crescent/row_rename_policy.h"
 #include "crescent/sidebar_row_drop.h"
+#include "crescent/drop_mark.h"
 #include "crescent/favorite_tile.h"
 #include "crescent/sidebar_header_policy.h"
 #include "crescent/sidebar_row_metrics.h"
@@ -3904,27 +3905,8 @@ class SidebarDropIndicator : public views::View {
       PaintFull(canvas);
       return;
     }
-    if (style_ == Style::kLine) {
-      cc::PaintFlags flags;
-      flags.setAntiAlias(true);
-      flags.setColor(color_);
-      const float mid = height() / 2.f;
-      canvas->DrawRoundRect(gfx::RectF(6, mid - 1, std::max(0, width() - 8), 2), 1, flags);
-      flags.setStyle(cc::PaintFlags::kStroke_Style);
-      flags.setStrokeWidth(1.5f);
-      canvas->DrawCircle(gfx::PointF(4, mid), 2.5f, flags);
-      return;
-    }
-    gfx::RectF bounds(GetLocalBounds());
-    bounds.Inset(1);
-    cc::PaintFlags flags;
-    flags.setAntiAlias(true);
-    flags.setColor(SkColorSetA(color_, 40));
-    canvas->DrawRoundRect(bounds, 8, flags);
-    flags.setStyle(cc::PaintFlags::kStroke_Style);
-    flags.setStrokeWidth(1.5f);
-    flags.setColor(SkColorSetA(color_, 210));
-    canvas->DrawRoundRect(bounds, 8, flags);
+    if (style_ == Style::kLine) PaintDropLine(canvas, size(), color_);
+    else PaintDropOutline(canvas, size(), color_);
   }
 
  private:

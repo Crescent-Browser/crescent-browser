@@ -35,6 +35,8 @@
 #include "crescent/bulk_tabs.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/card_favorites.h"
+#include "crescent/drop_mark.h"
+#include "crescent/sidebar_row_metrics.h"
 #include "crescent/sidebar_header_policy.h"
 #include "crescent/space_title_row_policy.h"
 #include "crescent/split_row.h"
@@ -2537,7 +2539,7 @@ class SpaceRowGhost : public views::View {
 };
 BEGIN_METADATA(SpaceRowGhost)
 END_METADATA
-// Where a dragged row would land: a line between two rows, or an outline round the folder it would go into (the sidebar's own indicators, painted inside the board).
+// Where a dragged row would land: a line between two rows, or an outline round the folder it would go into (the sidebar's own marks, drop_mark.h).
 class BoardDropMark : public views::View {
  METADATA_HEADER(BoardDropMark,views::View)
  public:
@@ -2552,15 +2554,7 @@ class BoardDropMark : public views::View {
  void ShowOutline(const gfx::Rect& bounds,SkColor color) { Show(bounds,color,/*outline=*/true); }
  void Hide() { SetVisible(false); }
  void OnPaint(gfx::Canvas* canvas) override {
-  cc::PaintFlags flags;flags.setAntiAlias(true);flags.setColor(color_);
-  gfx::RectF bounds(GetLocalBounds());
-  if(outline_) {
-   flags.setStyle(cc::PaintFlags::kStroke_Style);flags.setStrokeWidth(2);
-   bounds.Inset(1.f);
-   canvas->DrawRoundRect(bounds,8,flags);
-  } else {
-   canvas->DrawRoundRect(bounds,bounds.height()/2,flags);
-  }
+  if(outline_) PaintDropOutline(canvas,size(),color_); else PaintDropLine(canvas,size(),color_);
  }
  private:
  void Show(const gfx::Rect& bounds,SkColor color,bool outline) {
@@ -3581,12 +3575,13 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   }
   if(out.today || out.favorites) return out;
   // Where it would land, as the sidebar's drop shows it: a line between rows, or an outline round the folder it goes into.
-  const auto line=[&](const gfx::Rect& row,int y,int indent) {
-   // (the indent is at the row's start: its right edge in a right-to-left window)
-   gfx::Rect rect(row.x()+(base::i18n::IsRTL()?0:indent),y-1,std::max(0,row.width()-indent),3);
+  // The line is as wide as the row it stands for (sidebar_row_metrics.h): in a folder, as far in as the folder's rows.
+  const auto line=[&](const gfx::Rect& row,int y,const SidebarRowShape& shape) {
+   gfx::Rect rect(row.x()+(base::i18n::IsRTL()?shape.end_inset:shape.start),y-1,std::max(0,row.width()-shape.start-shape.end_inset),3);
    rect.Intersect(area);
    return rect;
   };
+  const auto shape_of=[&](size_t row){return SidebarRowShapeFor(rows[row].folder,size_t(rows[row].depth));};
   switch(drop.kind) {
    case RowDropKind::kInto: {
     gfx::Rect block=blocks[drop.row];
@@ -3595,13 +3590,13 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
     break;
    }
    case RowDropKind::kBefore:
-    out.line=line(rows[drop.row].rect,rows[drop.row].rect.y()-1,0);
+    out.line=line(rows[drop.row].rect,rows[drop.row].rect.y()-1,shape_of(drop.row));
     break;
    case RowDropKind::kAfter:
-    out.line=line(rows[drop.row].rect,blocks[drop.row].bottom()+1,0);
+    out.line=line(rows[drop.row].rect,blocks[drop.row].bottom()+1,shape_of(drop.row));
     break;
    case RowDropKind::kFirstIn:
-    out.line=line(rows[drop.row].rect,rows[drop.row].rect.bottom()+1,12);
+    out.line=line(rows[drop.row].rect,rows[drop.row].rect.bottom()+1,SidebarRowShapeFor(/*folder=*/false,size_t(rows[drop.row].depth)+1));
     break;
    case RowDropKind::kEnd: {
     int bottom=area.y();
@@ -3647,8 +3642,13 @@ void SpacesPage::ShowRowTarget() {
   return SpaceDragMirror(rect,strip_->width(),base::i18n::IsRTL());
  };
  // (the Favorites show the place themselves: the slot they have opened)
- if(target.outline) mark_->ShowOutline(to_board(*target.outline),color);
- else if(target.line) mark_->ShowLine(to_board(*target.line),color);
+ if(target.outline) {
+  gfx::Rect outline=*target.outline;
+  outline.Inset(gfx::Insets::VH(0,4));
+  mark_->ShowOutline(to_board(outline),color);
+ } else if(target.line) {
+  mark_->ShowLine(to_board(gfx::Rect(target.line->x(),target.line->CenterPoint().y()-kDropLineHeight/2,target.line->width(),kDropLineHeight)),color);
+ }
  else mark_->Hide();
 }
 namespace {

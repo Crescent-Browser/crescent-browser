@@ -576,6 +576,9 @@
     "drag_source_policy.h": {
       "provenance": "crescent"
     },
+    "drop_mark.h": {
+      "provenance": "crescent"
+    },
     "extension_import_plan.cc": {
       "provenance": "crescent"
     },
