@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The main window's keys, pressed for real, in Chromium's interactive_ui_tests (--gtest_filter=BrowserKeysTest.*). keybindings_reference and command_registry_defaults_test say which key a command has;
-// this is for whether pressing it does what it says while a page has the keyboard.
+// this is for whether pressing it does what it says while a page has the keyboard. RowRenameTest (at the end) is for renaming a tab in its sidebar row.
 #include "base/files/file_util.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
@@ -41,6 +41,8 @@
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "crescent/command_bar.h"
+#include "crescent/folder_registry.h"
+#include "crescent/folder_sort_policy.h"
 #include "crescent/kept_pins.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/profile_handoff.h"
@@ -53,13 +55,16 @@
 #include "crescent/workspace_registry.h"
 #include "ui/base/clipboard/test/test_clipboard.h"
 #include "ui/base/base_window.h"
+#include "ui/views/controls/textfield/textfield.h"
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/test/ui_controls.h"
 #include "ui/events/event_handler.h"
 #include "ui/views/bubble/bubble_border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/controls/menu/menu_controller.h"
+#include "ui/views/metrics.h"
 #include "ui/views/view_tracker.h"
+#include "ui/views/view_utils.h"
 #include "ui/views/widget/widget_observer.h"
 #include "ui/views/window/non_client_view.h"
 
@@ -1078,6 +1083,582 @@ IN_PROC_BROWSER_TEST_F(ShownBehindTest, AnotherAppInUseStaysInFront) {
   EXPECT_TRUE(IsAbove(app, HandleOf(another)));
   EXPECT_EQ(::GetForegroundWindow(), app);
   ::DestroyWindow(app);
+}
+#endif
+
+#if BUILDFLAG(IS_WIN)
+// Renaming a tab in its row (crescent/row_rename.h) as a person does it, with real clicks and key presses and no call into the field (--gtest_filter=RowRenameTest.*).
+// What a click or a key does elsewhere is looked at too. The mouse is sent without waiting for its message: over the parts of the sidebar that move the window it is not the one the test helpers wait for.
+class RowRenameTest : public BrowserKeysTest {
+ protected:
+  void SetUpOnMainThread() override {
+    BrowserKeysTest::SetUpOnMainThread();
+    // Not maximized, with room beside it.
+    const gfx::Rect work = display::Screen::Get()->GetPrimaryDisplay().work_area();
+    browser()->GetWindow()->SetBounds({work.x() + 10, work.y() + 10, std::min(900, work.width() - 20), std::min(700, work.height() - 20)});
+    ASSERT_TRUE(Soon([&] { return !browser()->GetWindow()->IsMaximized(); }));
+  }
+
+  // A page that notes its keys and the presses on it, with a text box that has the keyboard.
+  static GURL PageURL(std::string_view title) {
+    return GURL(base::StrCat({"data:text/html,<title>", title, "</title><body style=\"margin:0;height:100vh\"><textarea id=t></textarea>"
+        "<script>window.log=[];window.downs=0;for(const n of ['keydown','keyup'])addEventListener(n,e=>log.push(n+':'+e.key));addEventListener('mousedown',()=>downs++);t.focus()</script>"}));
+  }
+  void OpenPage(std::string_view title = "one") {
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), PageURL(title)));
+    page()->Focus();
+    ASSERT_TRUE(content::ExecJs(page(), "t.focus()"));
+  }
+  static int Downs(content::WebContents* contents) { return content::EvalJs(contents, "downs").ExtractInt(); }
+  // Letters typed now go to `contents` and nowhere else.
+  void ExpectPageHasKeys(content::WebContents* contents, BrowserWindowInterface* window = nullptr) {
+    ASSERT_TRUE(content::ExecJs(contents, "log=[]"));
+    for (const ui::KeyboardCode key : {ui::VKEY_O, ui::VKEY_K})
+      ASSERT_TRUE(ui_test_utils::SendKeyPressSync(window ? window : browser(), key, false, false, false, false));
+    const auto typed = [&] { return content::EvalJs(contents, "log.filter(k=>k.startsWith('keydown:')).map(k=>k.slice(8)).join('')").ExtractString(); };
+    EXPECT_TRUE(Soon([&] { return typed() == "ok"; })) << "the page was given: " << typed();
+  }
+
+  views::View* RowView(int index) {
+    views::test::RunScheduledLayout(&browser_view());
+    auto* region = static_cast<BaseTabStripRegionView*>(browser_view().tab_strip_view());
+    return region->root_node_for_testing()->GetNodeForHandle(model()->GetTabAtIndex(index)->GetHandle())->view();
+  }
+  static gfx::Point TitlePoint(const gfx::Rect& row) { return {row.x() + 60, row.CenterPoint().y()}; }
+  gfx::Point RowPoint(int index) { return TitlePoint(RowBounds(index)); }
+  // What a press at `screen` is to the window: HTCAPTION moves and maximizes it.
+  int HitTest(gfx::Point screen) {
+    views::NonClientView* const window = browser_view().GetWidget()->non_client_view();
+    views::View::ConvertPointFromScreen(window, &screen);
+    return window->NonClientHitTest(screen);
+  }
+  gfx::Point EmptySidebar() {
+    const gfx::Point at(browser_view().tab_strip_view()->GetBoundsInScreen().CenterPoint().x(), RowBounds(model()->count() - 1).bottom() + 60);
+    EXPECT_EQ(HitTest(at), HTCAPTION) << "not empty sidebar: " << at.ToString();
+    return at;
+  }
+  gfx::Point Header() {
+    const gfx::Rect sidebar = browser_view().tab_strip_view()->GetBoundsInScreen();
+    for (int x = 12; x < sidebar.width() - 12; x += 4) {
+      const gfx::Point at = sidebar.origin() + gfx::Vector2d(x, 14);
+      if (HitTest(at) == HTCAPTION) return at;
+    }
+    ADD_FAILURE() << "the header has no part that moves the window";
+    return sidebar.origin() + gfx::Vector2d(40, 14);
+  }
+  static views::View* FindByPrefix(views::View* view, std::u16string_view prefix) {
+    if (view->GetVisible() && !view->bounds().IsEmpty() && view->GetViewAccessibility().GetCachedName().starts_with(prefix)) return view;
+    for (views::View* child : view->children())
+      if (child->GetVisible())
+        if (views::View* found = FindByPrefix(child, prefix)) return found;
+    return nullptr;
+  }
+
+  void MoveTo(gfx::Point at) {
+    ASSERT_TRUE(ui_controls::SendMouseMove(at.x(), at.y()));
+    ASSERT_TRUE(Soon([&] {
+      const gfx::Vector2d off = display::Screen::Get()->GetCursorScreenPoint() - at;
+      return std::abs(off.x()) <= 2 && std::abs(off.y()) <= 2;
+    }));
+    Pause(base::Milliseconds(30));
+  }
+  static void Button(int state) { ASSERT_TRUE(ui_controls::SendMouseEvents(ui_controls::LEFT, state)); }
+  // `times` clicks at `at`, one right after another.
+  void Click(gfx::Point at, int times = 1) {
+    MoveTo(at);
+    for (int i = 0; i < times; ++i) Button(ui_controls::DOWN | ui_controls::UP);
+    Pause(base::Milliseconds(100));
+  }
+  // So that the next click does not go on the ones before it.
+  void LetClicksExpire() { Pause(views::GetDoubleClickInterval() + base::Milliseconds(150)); }
+  void DragFrom(gfx::Point from, gfx::Vector2d by) {
+    MoveTo(from);
+    Button(ui_controls::DOWN);
+    ASSERT_TRUE(ui_controls::SendMouseMove(from.x() + by.x() / 2, from.y() + by.y() / 2));
+    ASSERT_TRUE(ui_controls::SendMouseMove(from.x() + by.x(), from.y() + by.y()));
+    Button(ui_controls::UP);
+  }
+
+  // The open field of `window`, if one is on screen.
+  views::Textfield* Field(BrowserWindowInterface* window = nullptr) {
+    views::View* const found = FindByName(BrowserView::GetBrowserViewForBrowser(window ? window : browser()), u"Tab name");
+    return found ? views::AsViewClass<views::Textfield>(found) : nullptr;
+  }
+  bool FieldOpen(int index) { return IsRenamingTab(model()->GetTabAtIndex(index)) && Field() && Field()->HasFocus(); }
+  // A double click on the row of the tab at `index`, and the field that it opens.
+  void Rename(int index) {
+    LetClicksExpire();
+    Click(RowPoint(index), 2);
+    ASSERT_TRUE(Soon([&] { return FieldOpen(index); })) << "no field on the row of tab " << index;
+  }
+  bool Saved(content::WebContents* contents, std::u16string_view name) {
+    return Soon([&] { return !Field() && PinName(contents) == name; });
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(RowRenameTest, TabSavesAndEscapeLeavesTheOldName) {
+  OpenPage();
+  content::WebContents* const contents = page();
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("first");
+  Press(ui::VKEY_TAB);
+  EXPECT_TRUE(Saved(contents, u"first")) << PinName(contents);
+  ExpectPageHasKeys(contents);
+  EXPECT_EQ(content::EvalJs(contents, "log.some(k=>k.endsWith(':Tab'))"), false);
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("other");
+  Press(ui::VKEY_ESCAPE);
+  EXPECT_TRUE(Saved(contents, u"first")) << PinName(contents);
+  ExpectPageHasKeys(contents);
+  EXPECT_EQ(content::EvalJs(contents, "log.some(k=>k.endsWith(':Escape'))"), false);
+}
+
+// The click that ends a rename saves and does its own work.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, AClickInThePageOrOnAnotherRowSavesAndDoesItsWork) {
+  OpenPage();
+  AddTab(PageURL("two").spec());
+  content::WebContents* const first = model()->GetWebContentsAt(0);
+  content::WebContents* const second = model()->GetWebContentsAt(1);
+  ASSERT_TRUE(content::WaitForLoadStop(second));
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("page");
+  LetClicksExpire();
+  const int downs = Downs(first);
+  Click(first->GetViewBounds().CenterPoint());
+  EXPECT_TRUE(Saved(first, u"page")) << PinName(first);
+  EXPECT_TRUE(Soon([&] { return Downs(first) == downs + 1; })) << "the page was not clicked";
+  ExpectPageHasKeys(first);
+
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("row");
+  LetClicksExpire();
+  Click(RowPoint(1));
+  EXPECT_TRUE(Saved(first, u"row")) << PinName(first);
+  EXPECT_TRUE(Soon([&] { return page() == second; })) << "the other tab did not come to the front";
+  ExpectPageHasKeys(second);
+  EXPECT_EQ(PinName(second), u"");
+}
+
+// Empty sidebar and the header's gaps move the window: a press there saves too, and still drags.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, EmptySidebarAndTheHeaderSaveAndStillMoveTheWindow) {
+  OpenPage();
+  content::WebContents* const contents = page();
+  for (const bool header : {false, true}) {
+    SCOPED_TRACE(header ? "the header" : "empty sidebar");
+    const std::u16string clicked = header ? u"clickb" : u"clicka";
+    ASSERT_NO_FATAL_FAILURE(Rename(0));
+    Type(base::UTF16ToUTF8(clicked));
+    LetClicksExpire();
+    Click(header ? Header() : EmptySidebar());
+    EXPECT_TRUE(Saved(contents, clicked)) << PinName(contents);
+    ExpectPageHasKeys(contents);
+
+    const std::u16string dragged = header ? u"dragb" : u"draga";
+    ASSERT_NO_FATAL_FAILURE(Rename(0));
+    Type(base::UTF16ToUTF8(dragged));
+    LetClicksExpire();
+    const gfx::Rect before = window_bounds();
+    DragFrom(header ? Header() : EmptySidebar(), {60, 40});
+    EXPECT_TRUE(Saved(contents, dragged)) << PinName(contents);
+    EXPECT_TRUE(Soon([&] { return window_bounds().origin() == before.origin() + gfx::Vector2d(60, 40); })) << before.ToString() << " -> " << window_bounds().ToString();
+    Pause(base::Milliseconds(300));
+    ExpectPageHasKeys(contents);
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(RowRenameTest, TheSpaceTitleAndTheAddressSaveAndStillWork) {
+  OpenPage();
+  content::WebContents* const contents = page();
+  views::View* const title = browser_view().GetViewByID(kSpaceTitleRowViewId);
+  ASSERT_TRUE(title && title->IsDrawn());
+
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("title");
+  LetClicksExpire();
+  const gfx::Rect row = title->GetBoundsInScreen();
+  Click({row.x() + 40, row.CenterPoint().y() + 2});
+  EXPECT_TRUE(Saved(contents, u"title")) << PinName(contents);
+  ExpectPageHasKeys(contents);
+
+  // The "..." at its end opens the Space's menu.
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("menu");
+  LetClicksExpire();
+  Click({row.right() - 18, row.CenterPoint().y() + 2});
+  EXPECT_TRUE(Saved(contents, u"menu")) << PinName(contents);
+  EXPECT_TRUE(Soon([] { return views::MenuController::GetActiveInstance() != nullptr; })) << "no menu of the Space";
+  Press(ui::VKEY_ESCAPE);
+  EXPECT_TRUE(Soon([] { return views::MenuController::GetActiveInstance() == nullptr; }));
+
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("address");
+  LetClicksExpire();
+  views::View* const address = FindByPrefix(&browser_view(), u"Address, ");
+  ASSERT_TRUE(address);
+  Click(address->GetBoundsInScreen().CenterPoint());
+  EXPECT_TRUE(Saved(contents, u"address")) << PinName(contents);
+  EXPECT_TRUE(Soon([&] { return IsCommandBarOpen(browser()); })) << "the address did not open the command bar";
+  Press(ui::VKEY_ESCAPE);
+  EXPECT_TRUE(Soon([&] { return !IsCommandBarOpen(browser()); }));
+  ExpectPageHasKeys(contents);
+}
+
+IN_PROC_BROWSER_TEST_F(RowRenameTest, AClickInAnotherWindowSaves) {
+  OpenPage();
+  content::WebContents* const contents = page();
+  const gfx::Rect work = display::Screen::Get()->GetPrimaryDisplay().work_area();
+  const int half = work.width() / 2;
+  browser()->GetWindow()->SetBounds({work.x(), work.y() + 10, half, std::min(700, work.height() - 20)});
+  BrowserWindowInterface* const other = CreateBrowser(browser()->GetProfile());
+  other->GetWindow()->SetBounds({work.x() + half, work.y() + 10, half, std::min(700, work.height() - 20)});
+  content::WebContents* const shown = other->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(shown, PageURL("other")));
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("away");
+  LetClicksExpire();
+  const int downs = Downs(shown);
+  Click(shown->GetViewBounds().CenterPoint());
+  EXPECT_TRUE(Saved(contents, u"away")) << PinName(contents);
+  EXPECT_TRUE(Soon([&] { return other->GetWindow()->IsActive(); }));
+  EXPECT_TRUE(Soon([&] { return Downs(shown) == downs + 1; })) << "the other window's page was not clicked";
+  ExpectPageHasKeys(shown, other);
+  // The first window was not brought forward again, and its page has the keyboard when the person returns to it.
+  Pause(base::Milliseconds(300));
+  EXPECT_TRUE(other->GetWindow()->IsActive());
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  ExpectPageHasKeys(contents);
+}
+
+// A click and a double click right after it, or a third click: the whole name stays selected, for the first letter to replace.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, TheClicksThatOpenedTheFieldLeaveTheNameSelected) {
+  OpenPage("a long enough name");
+  content::WebContents* const contents = page();
+  const gfx::Point title = RowPoint(0);
+  const gfx::Point icon(RowBounds(0).x() + 14, title.y());
+  // Return saves `letter` alone when it replaced the whole name.
+  const auto replaces = [&](std::string_view letter) {
+    Type(letter);
+    Press(ui::VKEY_RETURN);
+    EXPECT_TRUE(Saved(contents, base::UTF8ToUTF16(letter))) << PinName(contents);
+  };
+
+  LetClicksExpire();
+  Click(title);
+  Pause(base::Milliseconds(100));
+  Click(title, 2);
+  ASSERT_TRUE(Soon([&] { return FieldOpen(0); }));
+  {
+    SCOPED_TRACE("a click, then a double click");
+    replaces("x");
+  }
+  {
+    SCOPED_TRACE("a third click once the field is there");
+    ASSERT_NO_FATAL_FAILURE(Rename(0));
+    Button(ui_controls::DOWN | ui_controls::UP);
+    Pause(base::Milliseconds(100));
+    replaces("y");
+  }
+  for (const gfx::Point at : {title, icon}) {
+    SCOPED_TRACE(at == icon ? "three clicks on the icon" : "three clicks on the title");
+    LetClicksExpire();
+    Click(at, 3);
+    ASSERT_TRUE(Soon([&] { return FieldOpen(0); }));
+    Pause(base::Milliseconds(200));
+    ASSERT_TRUE(FieldOpen(0));
+    replaces(at == icon ? "w" : "z");
+  }
+}
+
+// The key that ended the rename goes on being held: the page, which has the keyboard again, gets neither its repeats nor its release.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, TheKeyThatEndedARenameStaysFromThePage) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("data:text/html,<title>form</title><form onsubmit=\"sent++;return false\"><input id=i></form>"
+      "<script>window.sent=0;window.log=[];for(const n of ['keydown','keyup'])addEventListener(n,e=>log.push(n+':'+e.key+(e.repeat?' repeated':'')));i.focus()</script>")));
+  content::WebContents* const contents = page();
+  contents->Focus();
+  ASSERT_TRUE(content::ExecJs(contents, "i.focus()"));
+  static const auto send = [](WORD code, bool up) {
+    INPUT input = {.type = INPUT_KEYBOARD};
+    input.ki.wVk = code;
+    input.ki.wScan = static_cast<WORD>(::MapVirtualKeyW(code, MAPVK_VK_TO_VSC));
+    input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+    ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
+  };
+  const auto log = [&] { return content::EvalJs(contents, "log.join(', ')").ExtractString(); };
+  for (const WORD code : {VK_RETURN, VK_TAB, VK_ESCAPE}) {
+    SCOPED_TRACE(code == VK_RETURN ? "Return" : code == VK_TAB ? "Tab" : "Escape");
+    ASSERT_NO_FATAL_FAILURE(Rename(0));
+    Type("a");
+    ASSERT_TRUE(content::ExecJs(contents, "log=[];sent=0"));
+    {
+      // (also when the test stops here: no key is left down)
+      const base::ScopedClosureRunner release(base::BindOnce([](WORD held) { send(held, true); }, code));
+      send(code, false);
+      ASSERT_TRUE(Soon([&] { return !Field(); }));
+      Pause(base::Milliseconds(100));
+      for (int repeat = 0; repeat < 5; ++repeat) {
+        send(code, false);
+        Pause(base::Milliseconds(40));
+      }
+    }
+    Pause(base::Milliseconds(400));
+    EXPECT_EQ(log(), "") << "what the page was given";
+    EXPECT_EQ(content::EvalJs(contents, "sent"), 0) << "the form was sent";
+    EXPECT_EQ(content::EvalJs(contents, "document.activeElement.id"), "i");
+  }
+  // The next press of Return is the page's.
+  ASSERT_TRUE(content::ExecJs(contents, "log=[];sent=0;i.focus()"));
+  Press(ui::VKEY_RETURN);
+  EXPECT_TRUE(Soon([&] { return content::EvalJs(contents, "sent===1 && log.includes('keyup:Enter')") == true; })) << log();
+}
+
+// A page that is still loading and takes the focus, and a pin that is not loaded, whose page takes it once the first click has loaded it: the field keeps the keyboard.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, APageThatTakesTheFocusLeavesTheFieldTheKeyboard) {
+  net::test_server::ControllableHttpResponse loading(embedded_test_server(), "/loading");
+  net::test_server::ControllableHttpResponse pin(embedded_test_server(), "/pin");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const std::string padding(4096, ' ');
+  const std::string script = "<input id=i autofocus><script>window.tries=0;window.keys='';addEventListener('keydown',e=>keys+=e.key);"
+                             "setInterval(()=>{++tries;window.focus();i.blur();i.focus()},50)</script>";
+  ui_test_utils::NavigateToURLWithDisposition(browser(), embedded_test_server()->GetURL("/loading"), WindowOpenDisposition::kCurrentTab, ui_test_utils::BROWSER_TEST_NO_WAIT);
+  loading.WaitForRequest();
+  loading.Send(net::HTTP_OK, "text/html", "<title>Loading</title>" + script + padding);
+  ASSERT_TRUE(Soon([&] { return page()->GetTitle() == u"Loading"; }));
+  content::WebContents* const first = page();
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  const int tries = content::EvalJs(first, "tries").ExtractInt();
+  for (const char letter : std::string_view("keeps")) {
+    first->Focus();  // (the page given the focus, as a navigation of its own would: a script alone does not take it from the sidebar)
+    Pause(base::Milliseconds(150));
+    Type(std::string_view(&letter, 1));
+    EXPECT_TRUE(FieldOpen(0)) << "after " << letter;
+  }
+  EXPECT_TRUE(first->IsLoading());
+  EXPECT_GT(content::EvalJs(first, "tries").ExtractInt(), tries + 5);
+  Press(ui::VKEY_RETURN);
+  EXPECT_TRUE(Saved(first, u"keeps")) << PinName(first);
+  EXPECT_EQ(content::EvalJs(first, "keys"), "");
+  loading.Done();
+
+  SpaceTabSpec spec;
+  spec.identity = "pin";
+  spec.url = embedded_test_server()->GetURL("/pin").spec();
+  spec.title = "Unloaded";
+  spec.pinned = true;
+  AddUnloadedSpaceTabs(browser(), {spec}, ActiveSpace(browser()));
+  ASSERT_TRUE(Soon([&] { return model()->IsTabPinned(0); }));
+  content::WebContents* const pinned = model()->GetWebContentsAt(0);
+  ASSERT_TRUE(IsStashed(pinned));
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  pin.WaitForRequest();  // the first click opened it
+  pin.Send(net::HTTP_OK, "text/html", "<title>Loaded</title><input id=i autofocus><script>window.keys='';addEventListener('keydown',e=>keys+=e.key)</script>" + padding);
+  pin.Done();
+  ASSERT_TRUE(Soon([&] { return !pinned->IsLoading() && pinned->GetTitle() == u"Loaded"; }));
+  Pause(base::Milliseconds(700));
+  EXPECT_TRUE(FieldOpen(0)) << "the loaded page took the keyboard";
+  Type("mine");
+  Press(ui::VKEY_RETURN);
+  EXPECT_TRUE(Saved(pinned, u"mine")) << PinName(pinned);
+  EXPECT_EQ(content::EvalJs(pinned, "keys"), "");
+}
+
+// The name just saved moves its row in a folder sorted by name: the click that ended the rename still opens the pin it was on.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, AClickOnAPinOfASortedFolderOpensThatPin) {
+  embedded_test_server()->RegisterRequestHandler(base::BindRepeating([](const net::test_server::HttpRequest& request) -> std::unique_ptr<net::test_server::HttpResponse> {
+    auto response = std::make_unique<net::test_server::BasicHttpResponse>();
+    response->set_content_type("text/html");
+    response->set_content(base::StrCat({"<title>", request.relative_url.substr(1), "</title>"}));
+    return response;
+  }));
+  ASSERT_TRUE(embedded_test_server()->Start());
+  PrefService* const prefs = browser()->GetProfile()->GetPrefs();
+  base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+  const std::optional<std::string> folder = CreateSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), ActiveSpace(browser()), u"Sorted");
+  ASSERT_TRUE(folder);
+  for (auto& value : *folders.FindList("folders"))
+    if (*value.GetDict().FindString("id") == *folder) WriteFolderSort(value.GetDict(), FolderSort::kNameAsc);
+  prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+  std::vector<SpaceTabSpec> pins;
+  for (const char* name : {"b", "c", "d"}) {
+    SpaceTabSpec spec;
+    spec.identity = name;
+    spec.url = embedded_test_server()->GetURL(base::StrCat({"/", name})).spec();
+    spec.title = name;
+    spec.folder = *folder;
+    spec.pinned = true;
+    pins.push_back(std::move(spec));
+  }
+  AddUnloadedSpaceTabs(browser(), pins, ActiveSpace(browser()));
+  const auto row = [&](std::u16string_view name) {
+    views::test::RunScheduledLayout(&browser_view());
+    return FindByName(&browser_view(), u"Open pin: " + std::u16string(name));
+  };
+  ASSERT_TRUE(Soon([&] { return row(u"b") && row(u"c") && row(u"d"); }));
+  const auto tab = [&](std::u16string_view title) -> content::WebContents* {
+    for (int i = 0; i < model()->count(); ++i)
+      if (model()->GetWebContentsAt(i)->GetTitle() == title) return model()->GetWebContentsAt(i);
+    return nullptr;
+  };
+  content::WebContents* const b = tab(u"b");
+  content::WebContents* const d = tab(u"d");
+  ASSERT_TRUE(b && d);
+  LetClicksExpire();
+  Click(TitlePoint(row(u"b")->GetBoundsInScreen()), 2);
+  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); }));
+  ASSERT_EQ(page(), b);
+  Type("z");
+  LetClicksExpire();
+  Click(TitlePoint(row(u"d")->GetBoundsInScreen()));
+  EXPECT_TRUE(Saved(b, u"z")) << PinName(b);
+  EXPECT_TRUE(Soon([&] { return page() == d; })) << "the pin clicked did not open: " << page()->GetTitle();
+  // The folder took the new order afterwards.
+  EXPECT_TRUE(Soon([&] {
+    views::View *c_row = row(u"c"), *d_row = row(u"d"), *z_row = row(u"z");
+    return c_row && d_row && z_row && c_row->GetBoundsInScreen().y() < d_row->GetBoundsInScreen().y() && d_row->GetBoundsInScreen().y() < z_row->GetBoundsInScreen().y();
+  }));
+}
+
+// Windows maximizes a window for a double click where it is moved: none on a row is one.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickOnARowDoesNotMaximize) {
+  OpenPage();
+  AddTab(PageURL("two").spec());
+  AddTab(PageURL("three").spec());
+  const gfx::Rect before = window_bounds();
+  const auto stays = [&](gfx::Point at) {
+    LetClicksExpire();
+    Click(at, 2);
+    Pause(base::Milliseconds(600));
+    EXPECT_FALSE(browser()->GetWindow()->IsMaximized()) << at.ToString();
+    EXPECT_EQ(window_bounds(), before) << at.ToString();
+    if (Field()) Press(ui::VKEY_ESCAPE);
+    EXPECT_TRUE(Soon([&] { return !Field(); }));
+  };
+  for (const int index : {0, 1, 2, 1}) {  // in front, behind, the last, and the one now in front
+    SCOPED_TRACE(index);
+    const gfx::Rect row = RowBounds(index);
+    for (const gfx::Point at : {TitlePoint(row), gfx::Point(row.x() + 14, row.CenterPoint().y()), gfx::Point(row.x() + 70, row.y() + 1), gfx::Point(row.x() + 70, row.bottom() - 2)}) stays(at);
+  }
+  model()->ActivateTabAt(0);
+  Press(ui::VKEY_D, kCtrl);
+  ASSERT_TRUE(Soon([&] { return model()->IsTabPinned(0); }));
+  stays(RowPoint(0));
+}
+
+// While the list grows for a tab just opened, its row shows before the list reaches it, over what was empty sidebar.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickOnATabJustOpenedDoesNotMaximize) {
+  gfx::Animation::SetPrefersReducedMotionForTesting(false);
+  no_animation_.reset();
+  const auto animated = gfx::AnimationTestApi::SetRichAnimationRenderMode(gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  OpenPage();
+  const gfx::Rect before = window_bounds();
+  for (const int after_ms : {0, 30, 60, 120}) {
+    SCOPED_TRACE(after_ms);
+    LetClicksExpire();
+    Pause(base::Milliseconds(500));
+    const gfx::Rect last = RowBounds(model()->count() - 1);
+    const gfx::Point at(last.x() + 60, last.bottom() + last.height() / 2);
+    ASSERT_EQ(HitTest(at), HTCAPTION);
+    MoveTo(at);
+    chrome::AddTabAt(browser(), PageURL("new"), -1, /*foreground=*/true);
+    views::test::RunScheduledLayout(&browser_view());
+    EXPECT_NE(HitTest(at), HTCAPTION) << "the new row's place counts as empty sidebar";
+    Pause(base::Milliseconds(after_ms));
+    Button(ui_controls::DOWN | ui_controls::UP);
+    Button(ui_controls::DOWN | ui_controls::UP);
+    Pause(base::Milliseconds(800));
+    EXPECT_FALSE(browser()->GetWindow()->IsMaximized());
+    EXPECT_EQ(window_bounds(), before);
+    if (Field()) Press(ui::VKEY_ESCAPE);
+  }
+}
+
+// The first press closes the last tab, by its close button; the second lands on what is empty sidebar by then.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickFromACloseButtonOntoEmptySidebarDoesNotMaximize) {
+  OpenPage();
+  AddTab(PageURL("two").spec());
+  AddTab(PageURL("three").spec());
+  const gfx::Rect before = window_bounds();
+  LetClicksExpire();
+  MoveTo(RowPoint(2));
+  views::View* close = nullptr;
+  ASSERT_TRUE(Soon([&] { close = FindByName(RowView(2), u"Close"); return close != nullptr; }));
+  const gfx::Point at = close->GetBoundsInScreen().CenterPoint();
+  MoveTo(at);
+  Button(ui_controls::DOWN | ui_controls::UP);
+  ASSERT_TRUE(Soon([&] { return model()->count() == 2; }));
+  views::test::RunScheduledLayout(&browser_view());
+  ASSERT_EQ(HitTest(at), HTCAPTION) << "the second press is not on empty sidebar";
+  Button(ui_controls::DOWN | ui_controls::UP);
+  Pause(base::Milliseconds(800));
+  EXPECT_FALSE(browser()->GetWindow()->IsMaximized());
+  EXPECT_EQ(window_bounds(), before);
+}
+
+// Empty sidebar and the header maximize and restore for a double click, as a title bar, with a name being typed too.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickOnEmptySidebarOrTheHeaderStillMaximizes) {
+  OpenPage();
+  content::WebContents* const contents = page();
+  for (const bool header : {false, true}) {
+    SCOPED_TRACE(header ? "the header" : "empty sidebar");
+    const std::u16string name = header ? u"maxb" : u"maxa";
+    ASSERT_NO_FATAL_FAILURE(Rename(0));
+    Type(base::UTF16ToUTF8(name));
+    LetClicksExpire();
+    Click(header ? Header() : EmptySidebar(), 2);
+    EXPECT_TRUE(Saved(contents, name)) << PinName(contents);
+    ASSERT_TRUE(Soon([&] { return browser()->GetWindow()->IsMaximized(); }));
+    Pause(base::Milliseconds(400));
+    LetClicksExpire();
+    Click(header ? Header() : EmptySidebar(), 2);
+    ASSERT_TRUE(Soon([&] { return !browser()->GetWindow()->IsMaximized(); }));
+    Pause(base::Milliseconds(400));
+  }
+}
+
+// A command pressed while a name is typed: the name is saved on the tab it was typed for.
+IN_PROC_BROWSER_TEST_F(RowRenameTest, ACommandSavesTheNameOnItsOwnTab) {
+  OpenPage();
+  AddTab(PageURL("two").spec());
+  content::WebContents* const first = model()->GetWebContentsAt(0);
+  content::WebContents* const second = model()->GetWebContentsAt(1);
+  ASSERT_TRUE(content::WaitForLoadStop(second));
+
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("bar");
+  Press(ui::VKEY_T, kCtrl);
+  EXPECT_TRUE(Saved(first, u"bar")) << "Ctrl+T: " << PinName(first);
+  EXPECT_TRUE(Soon([&] { return IsCommandBarOpen(browser()); }));
+  Press(ui::VKEY_ESCAPE);
+  EXPECT_TRUE(Soon([&] { return !IsCommandBarOpen(browser()); }));
+
+  const std::string space = ActiveSpace(browser());
+  const std::string another = AddSpace(u"Second");
+  ASSERT_NO_FATAL_FAILURE(Rename(0));
+  Type("space");
+  Press(ui::VKEY_2, kAlt);
+  EXPECT_TRUE(Saved(first, u"space")) << "Alt+2: " << PinName(first);
+  EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == another; }));
+  Press(ui::VKEY_1, kAlt);
+  ASSERT_TRUE(Soon([&] { return ActiveSpace(browser()) == space; }));
+  EXPECT_EQ(PinName(second), u"");
+
+  ASSERT_NO_FATAL_FAILURE(Rename(model()->GetIndexOfWebContents(second)));
+  Type("closed");
+  const int tabs = model()->count();
+  Press(ui::VKEY_W, kCtrl);
+  ASSERT_TRUE(Soon([&] { return model()->count() == tabs - 1; }));
+  EXPECT_EQ(PinName(first), u"space");
+  Press(ui::VKEY_T, kCtrl | kShift);
+  EXPECT_TRUE(Soon([&] { return model()->count() == tabs && page()->GetTitle() == u"two" && PinName(page()) == u"closed"; }))
+      << "Ctrl+W: " << page()->GetTitle() << " " << PinName(page());
+
+  const int index = model()->GetIndexOfWebContents(first);
+  model()->ActivateTabAt(index);
+  ASSERT_NO_FATAL_FAILURE(Rename(index));
+  Type("pinned");
+  Press(ui::VKEY_D, kCtrl);
+  EXPECT_TRUE(Soon([&] { return model()->IsTabPinned(model()->GetIndexOfWebContents(first)); })) << "Ctrl+D did not pin";
+  EXPECT_TRUE(Saved(first, u"pinned")) << "Ctrl+D: " << PinName(first);
 }
 #endif
 
