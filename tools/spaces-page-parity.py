@@ -8,13 +8,14 @@ pixel by pixel, what is drawn on the backdrop is the same (the backdrop is a gra
 against its own). Prints what differs and fails when something does.
 
 macOS, with cua-driver (it reads windows; nothing is clicked with the pointer) and Pillow:
-  /usr/bin/python3 tools/spaces-page-parity.py /path/CrescentQA.app [--look '{"theme":"afterglow","scheme":"light"}'] [--favorites 0..12] [--out folder]
+  /usr/bin/python3 tools/spaces-page-parity.py /path/CrescentQA.app [--look '{"theme":"afterglow","scheme":"light"}'] [--favorites 0..12] [--behind] [--out folder]
 """
 import argparse, hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, uuid
 from PIL import Image, ImageChops
 
 arg = argparse.ArgumentParser()
 arg.add_argument('app'); arg.add_argument('--look'); arg.add_argument('--favorites', type=int, default=6); arg.add_argument('--out')
+arg.add_argument('--behind', action='store_true')
 arg.add_argument('--driver', default=os.path.expanduser('~/.local/bin/cua-driver'))
 o = arg.parse_args()
 work = tempfile.mkdtemp(prefix='crescent-parity-'); out = o.out or work; os.makedirs(out, exist_ok=True)
@@ -38,7 +39,7 @@ crescent = {'onboarding': {'completed': True}, 'auto_archive_hours': 0, 'profile
             'kept_pins': [pin(s, favorite=True) for s in FAVORITES] + [pin(s) for s in ('news', 'garden')] + [pin(s, folder=OPEN) for s in ('bread', 'soups')] + [pin('library'), pin('trains', folder=SHUT)]}
 os.makedirs(work + '/data/Default'); json.dump({'crescent': crescent}, open(work + '/data/Default/Preferences', 'w'))
 subprocess.run(['/usr/bin/open', '-g', '-n', o.app, '--args', '--user-data-dir=' + work + '/data', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--test-type',
-                '--disable-features=MacAppCodeSignClone,SystemNotifications', '--host-resolver-rules=MAP *.test 127.0.0.1:%d' % web.server_port, *['http://%s.test/' % s for s in ('shop', 'forum', 'museum')]], check=True)
+                '--disable-features=MacAppCodeSignClone,SystemNotifications', '--host-resolver-rules=MAP *.test 127.0.0.1:%d, MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost' % web.server_port, *['http://%s.test/' % s for s in ('shop', 'forum', 'museum')]], check=True)
 
 def call(tool, **a):
     r = subprocess.run([o.driver, 'call', tool, json.dumps(a)], capture_output=True, text=True)
@@ -86,8 +87,9 @@ try:
     wid = until(lambda: next((w['window_id'] for w in call('list_windows', pid=pid).get('windows', []) if w['bounds']['width'] > 500), None), 'its window opened')
     call('set_window_frame', pid=pid, window_id=wid, x=40, y=40, width=1300, height=900)
     want = {'Shop', 'Forum', 'Museum', 'News', 'Library', 'Bread', 'Trips', 'New Tab', *[f.capitalize() for f in FAVORITES]}
-    # In front: a window behind others draws some of the sidebar's text in the system's grey for such windows.
-    call('bring_to_front', pid=pid, window_id=wid); time.sleep(.8)
+    # In front, or with --behind as it opened: a window behind others draws some of the sidebar's text in the system's grey for such windows.
+    if not o.behind: call('bring_to_front', pid=pid, window_id=wid)
+    time.sleep(.8)
     side = until(lambda: (lambda n: n if want <= set(n) else None)(named(elements(), False)), 'the sidebar shows the Space')
     window = next(w['bounds'] for w in call('list_windows', pid=pid)['windows'] if w['window_id'] == wid)
     side_picture = picture('sidebar')
