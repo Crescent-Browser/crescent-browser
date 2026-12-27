@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Renaming a tab in its sidebar row, with a person's key presses and clicks: NSEvents posted inside a throwaway browser by
 // tools/mac-test-real-events.m. On a Mac whose screen is free (the test browser comes to the front; use neither mouse nor keyboard meanwhile):
-//   node tools/chromium-rename-real-keys-qa.mjs --app "<ad-hoc signed test app>" [--only type,end,rows,commands,zoom] [--shots <folder>] [--out <file.json>]
+//   node tools/chromium-rename-real-keys-qa.mjs --app "<ad-hoc signed test app>" [--only type,end,rows,look,commands,zoom] [--shots <folder>] [--out <file.json>]
 // The browser starts with a new Profile that --crescent-sidebar-bench fills with Spaces, folders and pins (it only fills it: the bench waits for a
 // file nobody writes), serves its own pages, and uses a private pasteboard (tools/mac-test-pasteboard.m). It exits 1 when a check fails.
 import {execFile} from 'node:child_process';
@@ -17,7 +17,7 @@ import {connectCDP} from './chromium-cdp-client.mjs';
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const {values: options} = parseArgs({options: {
-  app: {type: 'string'}, only: {type: 'string', default: 'type,end,rows,commands,zoom'}, shots: {type: 'string'}, out: {type: 'string'},
+  app: {type: 'string'}, only: {type: 'string', default: 'type,end,rows,look,commands,zoom'}, shots: {type: 'string'}, out: {type: 'string'},
   // A program that brings a window to the front, given the process and the window, for when another app took it (a script over ssh may not).
   front: {type: 'string'}, picture: {type: 'string'},
 }});
@@ -79,11 +79,12 @@ function click(x, y, clicks = 1, more = {}, gap = 90, hold = 40) {
 
 // --- The browser -----------------------------------------------------------
 class Browser {
-  async start({profile, addresses = [], seed = true}) {
+  async start({profile, addresses = [], seed = true, theme}) {
     if (profile) await rm(join(profile, 'DevToolsActivePort'), {force: true});  // (the last run's)
     this.own = await mkdtemp('/tmp/crescent-real-keys-');  // (a unix socket's path is short)
     this.profile = profile ?? join(this.own, 'profile');
     this.socket = join(this.own, 's');
+    if (theme) { await mkdir(join(this.profile, 'Default'), {recursive: true}); await writeFile(join(this.profile, 'Default', 'Preferences'), JSON.stringify({crescent: {theme: {id: theme}}})); }
     const pins = [1, 2, 3, 4, 5, 6, 7, 8].map(n => `${origin}/pin${n}`).join(',');
     await run('/usr/bin/open', ['-n', '-a', resolve(options.app),
       '--env', `DYLD_INSERT_LIBRARIES=${library}:${pasteboard}`, '--env', `CRESCENT_TEST_EVENTS=${this.socket}`,
@@ -98,7 +99,13 @@ class Browser {
     this.pid = Number((await run('/usr/bin/pgrep', ['-f', `user-data-dir=${this.profile} `])).stdout.split('\n')[0]);
     if (seed) await until('the seeded sidebar', async () => (await this.things()).some(t => t.name.includes('Bench today')), 30000);
     else await until('a window', async () => (await this.state()).window, 30000);
-    await sleep(700);
+    // The rows come one after another: their places count once they have held still for a second.
+    let last = '', since = Date.now();
+    await until('the rows to hold still', async () => {
+      const now = JSON.stringify((await this.things()).filter(t => t.x < 230).map(t => [t.role, t.y]));
+      if (now !== last) { last = now; since = Date.now(); }
+      return Date.now() - since > 1000;
+    }, 20000);
     return this;
   }
   ask(command) {
@@ -125,12 +132,17 @@ class Browser {
   async row(text, role = 'AXRadioButton') { return (await this.things()).find(t => t.role === role && t.x < 230 && t.w > 40 && t.name.includes(text)); }
   async point(text, role) { const row = await until(`a row "${text}"`, () => this.row(text, role)); return [Math.round(row.x + Math.min(90, row.w / 2)), Math.round(row.y + row.h / 2)]; }
   // What the row at a point is called now: a check finds its row by its place, so that one that failed to name it does not fail the next.
-  async nameAt([, y]) { return (await this.things()).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.y <= y && y < t.y + t.h)?.name.replace(/ - (Memory usage|Pinned).*$/, '') ?? ''; }
+  async nameAt([, y]) { return (await this.things()).find(t => t.role === 'AXRadioButton' && t.x < 230 && t.y <= y && y < t.y + t.h)?.name.replace(/ - (Memory usage|Pinned).*$/, '').replace(/^Open pin: /, '') ?? ''; }
   async field() { return (await this.things()).find(t => t.name === 'Tab name'); }
   // What is typed in the field and what of it is selected; null when there is no field or it does not have the keyboard.
   async text() { const [field, state] = [await this.field(), await this.state()]; return field && state.text !== undefined ? state : null; }
   // `row`: a part of its name, or its place.
-  async openField(row) { await this.front(); await this.play(click(...Array.isArray(row) ? row : await this.point(row), 2), 0); await until('the name field', () => this.text()); }
+  async openField(row) {
+    await this.front();
+    if (await this.field()) await this.play([key('Escape')], 600);  // (left by a check that was interrupted)
+    await this.play(click(...Array.isArray(row) ? row : await this.point(row), 2), 0);
+    await until('the name field', () => this.text());
+  }
   async page(path, expression) {
     const target = (await (await fetch(`http://127.0.0.1:${this.port}/json/list`)).json()).find(t => t.type === 'page' && t.url.startsWith(origin + path));
     if (!target) return undefined;
@@ -154,15 +166,25 @@ class Browser {
 const results = [];
 async function check(group, name, body) {
   let pass = false, note = '';
+  const notes = [];
   const drop = async () => { try { if (await browser.field()) { await browser.front(); await browser.play([key('Escape')]); } } catch {} };
-  for (let go = 0; go < 2 && !pass; ++go) {
+  for (let go = 0; go < 4 && !pass; ++go) {
     note = '';
+    const lost = (await browser.state().catch(() => ({}))).lost ?? 0;
     try { const got = await body(); pass = got === true; if (!pass) note = typeof got === 'string' ? got : JSON.stringify(got); } catch (error) { note = error.message; }
-    // A second go only when another program took the screen in between.
-    if (!pass) { const state = await browser.state().catch(() => null); if (!state || (state.key && state.active)) break; note += ' (the window was not in front)'; await drop(); }
+    // Another go only when another program took the screen in between.
+    if (!pass) {
+      const interrupted = (await browser.ask({op: 'state'}).catch(() => ({}))).lost > lost;
+      await browser.shot(`failed-${group}-${results.length}`);
+      const rows = (await browser.things().catch(() => [])).filter(t => t.role === 'AXRadioButton' && t.x < 230).map(t => `${Math.round(t.y)} ${t.name.slice(0, 24)}`).join(' | ');
+      notes.push(note + ` [${rows}]` + (interrupted ? ' (another program came to the front)' : ''));
+      if (!interrupted) break;
+      await drop(); await sleep(1500);
+    }
   }
+  note = notes.join('; then ');
   results.push({group, name, pass, note});
-  console.log(`${pass ? 'pass' : 'FAIL'}  ${group}: ${name}${note && !pass ? '  -> ' + note : ''}`);
+  console.log(`${pass ? 'pass' : 'FAIL'}  ${group}: ${name}${note ? '  -> ' + note : ''}`);
   // Nothing of a failed check is left for the next one.
   await drop();
 }
@@ -285,15 +307,15 @@ try {
       await b.play([key('Return')]); if (await b.field() || !(await b.row(name))) return 'not saved';
       return !path || await b.pageHasKeys(path) || 'letters do not reach the page';
     };
-    const spots = {}; for (const [name, row] of Object.entries({slow: 'Page slow1', auto: 'Autofocus page', pin: 'p0002s0', folder: 'p0003s0'})) spots[name] = await b.point(row);
-    await check('rows', 'a tab not in front whose page still loads', () => rename('Page slow1', 'Slow name', '/slow1'));
-    await check('rows', 'a page with an autofocus field', () => rename('Autofocus page', 'Auto name', '/auto'));
-    await check('rows', 'a page that takes the focus by script every 100 ms', () => rename('Grabbing page', 'Grab name', '/grab'));
-    await check('rows', 'a page whose title changes every 120 ms', () => rename('Ticker page', 'Tick name', '/ticker'));
-    await check('rows', 'an unloaded Today tab', () => rename('t0000s0', 'Today name'));
-    await check('rows', 'an unloaded pin at the top level (its first click loads it)', () => rename('p0002s0', 'Pin name', '/pin3'));
+    const spots = {}; for (const [name, row] of Object.entries({slow: 'Page slow1', auto: 'Autofocus page', grab: 'Grabbing page', tick: 'Ticker page', today: 't0000s0', pin: 'p0002s0', folder: 'p0003s0'})) spots[name] = await b.point(row);
+    await check('rows', 'a tab not in front whose page still loads', () => rename(spots.slow, 'Slow name', '/slow1'));
+    await check('rows', 'a page with an autofocus field', () => rename(spots.auto, 'Auto name', '/auto'));
+    await check('rows', 'a page that takes the focus by script every 100 ms', () => rename(spots.grab, 'Grab name', '/grab'));
+    await check('rows', 'a page whose title changes every 120 ms', () => rename(spots.tick, 'Tick name', '/ticker'));
+    await check('rows', 'an unloaded Today tab', () => rename(spots.today, 'Today name'));
+    await check('rows', 'an unloaded pin at the top level (its first click loads it)', () => rename(spots.pin, 'Pin name', '/pin3'));
     await check('rows', 'the same pin, loaded', () => rename(spots.pin, 'Pin again', '/pin3'));
-    await check('rows', 'an unloaded pin in a folder', () => rename('p0003s0', 'Folder name', '/pin4'));
+    await check('rows', 'an unloaded pin in a folder', () => rename(spots.folder, 'Folder name', '/pin4'));
     await check('rows', 'the same folder pin, loaded', () => rename(spots.folder, 'Folder again', '/pin4'));
     await check('rows', "the tab menu's Rename Tab…, of a tab not in front", async () => {
       await b.front(); await b.play(click(...await b.point('Page one'))); const [x, y] = spots.auto;
@@ -301,9 +323,17 @@ try {
       const menu = await b.ask({op: 'menu', title: 'Rename Tab…'}); await sleep(700);
       if (!(await b.text())) return {menu};
       await b.play([...typed('Menu name'), ...key('Return')]); return !!(await b.row('Menu name')) && await b.pageHasKeys('/one') || 'not saved, or the page in front has no keyboard'; });
-    for (const dark of [false, true]) await check('rows', dark ? 'dark' : 'light', async () => {
-      await b.ask({op: 'dark', on: dark}); await sleep(500); await b.openField(spots.slow); await b.shot(`rows-${dark ? 'dark' : 'light'}-open`); await b.play(typed('Slow n')); await b.shot(`rows-${dark ? 'dark' : 'light'}-typed`);
-      const now = (await b.text())?.text; await b.play([...typed('ame'), ...key('Return')]); return same(now, 'Slow n'); });
+    await browser.quit();
+  }
+
+  // The same in a light and a dark theme (Lumen, Eclipse), with pictures to look at.
+  if (groups.has('look')) for (const [look, theme] of [['light', 'lumen'], ['dark', 'eclipse']]) {
+    browser = await new Browser().start({addresses: [origin + '/one'], theme});
+    const b = browser;
+    for (const [kind, row] of [['a Today tab', 'Page one'], ['a pin at the top level', 'p0002s0'], ['a pin in a folder', 'p0003s0']])
+      await check('look', `${look}: ${kind}`, async () => {
+        const spot = await b.point(row), file = `${look}-${kind.split(' ').at(-1)}`; await b.openField(spot); await b.shot(`${file}-open`);
+        await b.play(typed('New na')); await b.shot(`${file}-typed`); await b.play([...typed('me'), ...key('Return')]); return same(await b.nameAt(spot), 'New name'); });
     await browser.quit();
   }
 
@@ -357,9 +387,10 @@ try {
     await never('a folder', () => b.point('Bench folder', 'AXButton'));
     await never('the New Tab row', () => b.point('New Tab', 'AXButton')); await b.play([key('Escape'), key('Escape')]);
     await never('On your other computers', () => b.point('On your other computers', 'AXButton'));
-    await sleep(600); await b.play(click(...await b.point('On your other computers', 'AXButton')), 600);
-    await never("another computer's row", async () => { const row = await until('its row', async () => (await b.things()).find(t => t.role === 'AXButton' && t.x < 230 && t.w > 100 && t.name.includes(', on Study Mac mini'))); return [row.x + 60, row.y + row.h / 2]; });
-    await b.play(click(...await b.point('On your other computers', 'AXButton')), 600);
+    const other = async () => (await b.things()).find(t => t.role === 'AXButton' && t.x < 230 && t.w > 100 && t.name.includes(', on Study Mac mini'));
+    await sleep(600); if (!(await other())) await b.play(click(...await b.point('On your other computers', 'AXButton')), 900);
+    await never("another computer's row", async () => { const row = await until('its row', other); return [row.x + 60, row.y + row.h / 2]; });
+    if (await other()) await b.play(click(...await b.point('On your other computers', 'AXButton')), 600);
     await check('zoom', 'never: three tabs, each double clicked while its row is new', async () => {
       let n = 0;
       for (let i = 0; i < 3; ++i) {

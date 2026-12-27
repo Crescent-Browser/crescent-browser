@@ -12,6 +12,7 @@
 #import <sys/un.h>
 
 static int gZooms;                 // times a window was zoomed by its title bar
+static int gLost;                  // times another app came to the front without "away"
 static NSMenu* gMenu;              // the menu that is open
 static BOOL gInputMethod;          // the stand-in for an input method is on (InputMethodKey)
 static NSMutableString* gSpelling; // what it has marked
@@ -139,7 +140,7 @@ static NSDictionary* Do(NSDictionary* command) {
     for (NSWindow* each in NSApp.orderedWindows)
       if (each.visible && [NSStringFromClass(each.class) isEqualToString:@"BrowserNativeWidgetWindow"]) [windows addObject:@(each.windowNumber)];
     NSMutableDictionary* state = [@{@"active" : @(NSApp.active), @"key" : @(window.keyWindow), @"window" : @(window.windowNumber), @"windows" : windows,
-                                    @"frame" : NSStringFromRect(window.frame), @"zooms" : @(gZooms), @"height" : @(NSHeight(content.frame)),
+                                    @"frame" : NSStringFromRect(window.frame), @"zooms" : @(gZooms), @"lost" : @(gLost), @"height" : @(NSHeight(content.frame)),
                                     @"width" : @(NSWidth(content.frame)), @"responder" : NSStringFromClass(window.firstResponder.class)} mutableCopy];
     if (window.firstResponder == content && [content conformsToProtocol:@protocol(NSTextInputClient)]) {
       id<NSTextInputClient> client = (id)content;
@@ -189,11 +190,10 @@ static NSDictionary* Do(NSDictionary* command) {
     [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
   } else if ([op isEqualToString:@"away"]) {  // another app comes to the front, as with Cmd+Tab
+    --gLost;
     [[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.finder"].firstObject activateWithOptions:0];
   } else if ([op isEqualToString:@"frame"]) {
     [window setFrame:NSRectFromString(command[@"rect"]) display:YES];
-  } else if ([op isEqualToString:@"dark"]) {
-    NSApp.appearance = [NSAppearance appearanceNamed:[command[@"on"] boolValue] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
   } else if ([op isEqualToString:@"inputmethod"]) {
     gInputMethod = [command[@"on"] boolValue];
     [gSpelling setString:@""];
@@ -240,6 +240,7 @@ __attribute__((constructor)) static void Install(void) {
     CountZoom(NSWindow.class, NSSelectorFromString(@"_zoomFill:"));
     CountZoom(NSWindow.class, @selector(performMiniaturize:));
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification* note) { gMenu = note.object; }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification* note) { ++gLost; }];
     SEL interpret = @selector(interpretKeyEvents:);
     Method method = class_getInstanceMethod(NSView.class, interpret);
     IMP before = method_getImplementation(method);

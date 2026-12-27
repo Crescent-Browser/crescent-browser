@@ -64,7 +64,7 @@ test('the test with real key presses and clicks is kept', () => {
   const events = read('tools/mac-test-real-events.m'), qa = read('tools/chromium-rename-real-keys-qa.mjs');
   assert.match(events, /\[NSApp postEvent:\[NSEvent keyEventWithType:/);
   assert.match(events, /clickCount:\[e\[@"clicks"\] integerValue\]/);
-  for (const group of ['type', 'end', 'rows', 'commands', 'zoom']) assert.ok(qa.includes(`groups.has('${group}')`), group);
+  for (const group of ['type', 'end', 'rows', 'look', 'commands', 'zoom']) assert.ok(qa.includes(`groups.has('${group}')`), group);
 });
 
 test('a pin row of a folder renames on the second click, not in a split view, not while dragging', () => {
