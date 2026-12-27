@@ -655,7 +655,7 @@ index e94a875c47..7bcc7f1595 100644
  
  source_set("test_support") {
 diff --git a/chrome/browser/ui/toasts/toast_controller.cc b/chrome/browser/ui/toasts/toast_controller.cc
-index 3ad170662f..cf2dc536ea 100644
+index c9c5d05aa8..23eff08a5b 100644
 --- a/chrome/browser/ui/toasts/toast_controller.cc
 +++ b/chrome/browser/ui/toasts/toast_controller.cc
 @@ -57,6 +57,10 @@
@@ -669,7 +669,7 @@ index 3ad170662f..cf2dc536ea 100644
  #if BUILDFLAG(IS_MAC)
  #include "chrome/browser/ui/fullscreen_util_mac.h"
  #include "ui/views/views_features.h"
-@@ -532,6 +536,15 @@ views::View* ToastController::GetAnchorView(bool global_scope) {
+@@ -533,6 +537,15 @@ views::View* ToastController::GetAnchorView(bool global_scope) {
      bool browser_full_screen = exclusive_access_manager->context() &&
                                 exclusive_access_manager->fullscreen_controller()
                                     ->IsFullscreenForBrowser();
