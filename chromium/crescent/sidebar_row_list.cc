@@ -1354,7 +1354,8 @@ void SidebarRowList::UpdateEmptyLabel() {
 gfx::Size SidebarRowList::CalculatePreferredSize(const views::SizeBounds&) const {
   int height = geometry_.total;
   if (rows_.empty() && empty_) height = std::max(height, empty_->GetPreferredSize().height());
-  return gfx::Size(0, height);
+  // (its scroll view takes this for the size of what it scrolls, but not an empty size: the width is the viewport's then)
+  return gfx::Size(1, std::max(1, height));
 }
 
 void SidebarRowList::Layout(PassKey) {

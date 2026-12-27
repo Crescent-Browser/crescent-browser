@@ -3995,6 +3995,8 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   },source,path,id));
   for(views::View* part:{static_cast<views::View*>(title),static_cast<views::View*>(icon_button),static_cast<views::View*>(space_title),static_cast<views::View*>(title->options())}) part->set_context_menu_controller(card);
   auto items=std::make_unique<BoardListScrollView>();crescent::UseSubtleScrollBars(items.get());items->SetBackgroundColor(std::nullopt);
+  // As tall as its rows: without this the list is as tall as what shows of it, and a Space with more rows than that cannot be scrolled.
+  items->SetUseContentsPreferredSize(true);
   // The rows are as wide as the card; a long title ends in an ellipsis, never a bar.
   items->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
   // The card's rows: a list that builds views only for the rows that show (sidebar_row_list.h). A click on a row does what ActivateCardRow says; a press, a drag and a release are the page's.

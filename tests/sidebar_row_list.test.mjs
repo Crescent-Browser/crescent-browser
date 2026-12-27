@@ -73,6 +73,12 @@ test('the list builds only the rows near what shows, keeps the held ones, and gi
   assert.doesNotMatch(list, /SetLayoutManager|BoxLayout/, 'no layout manager anywhere in the list');
 });
 
+// Without both, the list is as tall as what shows of it: a Space with more rows than fit cannot be scrolled, by the wheel or by a drag at its edge.
+test('a card\'s list is as tall as its rows for its scroll view', () => {
+  assert.match(views, /items->SetUseContentsPreferredSize\(true\);/);
+  assert.match(list, /return gfx::Size\(1, std::max\(1, height\)\);/, 'an empty size (a width of 0) is not used');
+});
+
 test('a refresh compares the Space\'s rows with the card\'s list; the card is made again only when its header changed', () => {
   assert.match(list, /DiffOutline\(entries_, entries\)/);
   assert.match(list, /if \(initialized_ && diff\.empty\(\) && !open_changed\) return diff;/, 'nothing differs: nothing is built, moved or painted');
