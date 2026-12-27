@@ -6,10 +6,11 @@ import {promisify} from 'node:util';
 
 const run = promisify(execFile);
 
+// (The whole name: `…/a` does not find the browser of `…/a2`.)
 // The process ids whose command line holds `--user-data-dir=<folder>` (a browser quotes it for its own processes, and a space in the path makes node quote it too).
 export async function processesOf(folder) {
   const {stdout} = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:QA_DATA) -and $_.Name -eq $env:QA_IMAGE } | ForEach-Object { $_.ProcessId }"],
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $f = [regex]::Escape($env:QA_DATA); $q = [char]34; $a = '--user-data-dir='; $folder = $q + $a + $f + $q + '|' + $a + $q + $f + $q + '|(?<!' + $q + ')' + $a + $f + '(\\s|$)'; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -match $folder -and $_.Name -eq $env:QA_IMAGE } | ForEach-Object { $_.ProcessId }"],
     {env: {...process.env, QA_DATA: folder, QA_IMAGE: process.env.QA_IMAGE || 'chrome.exe'}, windowsHide: true});
   return stdout.split(/\s+/).filter(Boolean).map(Number);
 }
