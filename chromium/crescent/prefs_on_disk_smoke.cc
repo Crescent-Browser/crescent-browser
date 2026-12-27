@@ -18,6 +18,7 @@
 #include "base/task/single_thread_task_executor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "components/prefs/json_pref_store.h"
@@ -57,7 +58,7 @@ base::ListValue Pins(const std::vector<std::string>& ids) {
   return list;
 }
 
-std::set<base::FilePath> Missing(const std::vector<crescent::StoredPrefs>& stores, base::TimeDelta patience = crescent::kCommitPatience) {
+std::set<base::FilePath> Missing(const std::vector<crescent::StoredPrefs>& stores, base::TimeDelta patience = crescent::kCommitPatience, const std::function<void()>& meanwhile = {}) {
   std::optional<std::set<base::FilePath>> answer;
   base::RunLoop loop;
   crescent::CommitAndCheckOnDisk(stores, {kPins, kRemoved}, base::BindOnce(
@@ -66,6 +67,7 @@ std::set<base::FilePath> Missing(const std::vector<crescent::StoredPrefs>& store
         *answer = std::move(missing);
         std::move(quit).Run();
       }, &answer, loop.QuitClosure()), patience);
+  if (meanwhile) meanwhile();
   loop.Run();
   return *answer;
 }
@@ -330,7 +332,18 @@ int main() {
   Check(Commit(prefs.get(), file), "a pin written is on disk");
   // A look at a few records: whatever else changes in the same list meanwhile.
   Check(Holds(prefs.get(), file, "a") && !Holds(prefs.get(), file, "q"), "a look says what the file holds");
-  Check(Holds(prefs.get(), file, "a", [&] { prefs->SetList(kPins, Pins({"a", "z"})); prefs->CommitPendingWrite(); }), "another change of the list meanwhile is no failure");
+  // (Another pin is written before the file is looked at: nothing answers before the loop runs. The check of the whole list then says that it is not as it was.)
+  const auto another = [&] {
+    prefs->SetList(kPins, Pins({"a", "z"}));
+    prefs->CommitPendingWrite();
+    std::string bytes;
+    for (int i = 0; i < 500 && !(base::ReadFileToString(file, &bytes) && bytes.find("example.org/z") != std::string::npos); ++i) base::PlatformThread::Sleep(base::Milliseconds(10));
+    Check(bytes.find("example.org/z") != std::string::npos, "the other pin is in the file");
+  };
+  Check(Holds(prefs.get(), file, "a", another), "another change of the list meanwhile is no failure");
+  prefs->SetList(kPins, Pins({"a"}));
+  Check(Commit(prefs.get(), file), "back to one pin");
+  Check(!Missing({{prefs.get(), file}}, crescent::kCommitPatience, another).empty(), "where the whole list is compared it is one");
   Check(!Holds(prefs.get(), file, "a", {}, base::TimeDelta()), "out of patience counts as not written");
   prefs->SetList(kPins, Pins({"a"}));
 
