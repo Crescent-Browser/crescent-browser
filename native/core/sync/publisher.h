@@ -111,6 +111,10 @@ struct PublishSnapshot {
     std::string to_profile = std::string();
   };
   std::map<std::string, Removal> removals;
+  // Of the markers that are not in `removals` this time (their Profile is left out of this send, or the host could not use them yet): the copies they point to (`to`) and the things they are for, by Hub id. A copy that was
+  // never told and has gone from where it was put keeps its own marker while one of those still points to it: else nothing would say any more where the old thing went, or that the person deleted it. And a copy that is
+  // not where it was put, and has its marker among those, is not lost: what became of it is said by a later send.
+  std::set<std::string> awaited, set_aside;
   // The Profiles (their ids) that are in this library, listed in `nodes` now or not (one that cannot be read, or rests after a refusal): a copy in one of them may still come. One in any other Profile (kept on this
   // computer only, another account's, deleted) never does, and the deletion waits for nothing. Only read for a `to_profile` that is not listed.
   std::set<std::string> library;
@@ -290,6 +294,7 @@ struct PublishPlan {
   std::set<std::string> carried_out, kept;
   // The markers of moved things whose copy the Hub does not have yet (PublishSnapshot::Removal::to), and of the folders and Space that hold one on the Hub: nothing is done about them, and they stay open.
   std::set<std::string> held_back;
+  std::map<std::string, std::string> copies;  // the moved things this plan trashes whose copy this same plan makes (Hub ids): trashed in a command of their own, once the copies are seen to be there
   std::map<std::string, std::string> refused;  // marker id -> NO_HUB_TREE (a container cannot be deleted without the Hub's tree), BAD_MARKER (an id that cannot be carried) or NO_PROFILE (the Profile's Hub id is not certain)
 };
 
