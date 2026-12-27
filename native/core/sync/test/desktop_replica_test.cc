@@ -17,6 +17,7 @@
 #include "native/core/sync/desktop_transport.h"
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/icon_sync.h"
+#include "native/core/sync/archive_request.h"
 #include "native/core/sync/look_sync.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/test/icon_test_support.h"
@@ -1021,6 +1022,67 @@ void LookCommandsTravel() {
   CHECK_TEST(ReadLookRecords(mac.replica->CallText("lookRecords", "{}"), &here) && here.values.at(key) == R"({"v":1})");
 }
 
+// Archive requests (SPEC 6.14): a joined computer asks, the Hub computer answers, and the other way round; both read the same records, and the guard keeps to the shapes.
+void ArchiveRequestsTravel() {
+  OpenSslCrypto provider;
+  HubFixture host(&provider);
+  CHECK_TEST(True(host.Call("confirmKit")));
+  host.Publish({Create("p1", "profile", "root", "a", "meta", Meta("Work")), Create("s1", "space", "p1", "a", "meta", Meta("Space one"))});
+  JoinedMac mac(&provider, &host);
+  const Crypto crypto(provider.table());
+  CHECK_TEST(True(mac.replica->LinkProfile("Default", "p1")));
+  const auto of_mac = [&] { ArchiveRecords r; CHECK_TEST(ReadArchiveRecords(crypto, mac.replica->CallText("archiveRecords", "{}"), &r)); return r; };
+  const auto of_hub = [&] { ArchiveRecords r; CHECK_TEST(ReadArchiveRecords(crypto, CanonicalJson(host.Call("archiveRecords")), &r)); return r; };
+  const auto ops = [](const std::string& args) { return *ParseJson(args).Get("command")->Get("ops"); };
+  const std::string self = of_mac().self, hub = of_hub().self;
+  CHECK_TEST(!self.empty() && !hub.empty() && self != hub && of_mac().members == std::set<std::string>{hub} && of_hub().members == std::set<std::string>{self});
+  CHECK_TEST(!of_mac().vault.empty() && of_mac().vault == of_hub().vault);  // (what each remembers is kept by it: also for the computer the Hub is moved from, or to)
+  const int64_t now = 1798243200000;
+  // A tab with an id as long as real ones are, open on the Hub computer.
+  const std::string tab = "3f0c1b9e-0000-4000-8000-000000000001_3f0c1b9e-0000-4000-8000-000000000002";
+  host.Publish({Create(tab.c_str(), "tab", "today:s1", "a", "content", Page("Soup"))});
+  ArchiveRequest request = MakeArchiveRequest(crypto, tab, hub, "https://example.com/", self, now);
+  CHECK_TEST(True(mac.Command(ops(ArchivePutCommand({request}, now)))) && True(mac.Command(ops(ArchiveCanCommand(self, now)))));
+  CHECK_TEST(of_mac().requests.empty() && of_mac().queued == std::set<std::string>({request.key, ArchiveCanKey(self)}));
+  CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete"));
+  CHECK_TEST(of_hub().requests.at(request.key) == request && of_hub().can.at(self) == now && of_mac().requests == of_hub().requests && of_mac().queued.empty());
+  // (made without `hold`: it is there, and nobody's open tab)
+  CHECK_TEST(of_hub().tabs == (std::map<std::string, ArchiveRow>{{tab, {}}}) && of_mac().tabs == of_hub().tabs);
+  // Not in another's name, and not beside anything else.
+  ArchiveRequest answered = request;
+  answered.answer = "done";
+  CHECK_TEST(Str(mac.Command(ops(ArchivePutCommand({answered}, now))), "error") == "UNSAFE_OP");
+  CHECK_TEST(Str(mac.Command(ops(ArchivePutCommand({MakeArchiveRequest(crypto, "t1", self, "https://example.com/", hub, now)}, now))), "error") == "UNSAFE_OP");
+  CHECK_TEST(Str(mac.Command(ops(ArchiveCanCommand(hub, now))), "error") == "UNSAFE_OP");
+  Json beside = ops(ArchiveDeleteCommand({request.key}));
+  beside.Push(Create("x", "pin", "s1", "b", "content", Page("X")));
+  CHECK_TEST(Str(mac.Command(beside), "error") == "UNSAFE_OP");
+  // The Hub computer answers; the joined one reads it and deletes the record.
+  CHECK_TEST(True(host.Call("command", Object({{"command", *ParseJson(ArchivePutCommand({answered}, now)).Get("command")}}))) && True(mac.replica->SyncPull(), "complete"));
+  CHECK_TEST(of_mac().requests.at(request.key).answer == "done");
+  CHECK_TEST(True(mac.Command(ops(ArchiveDeleteCommand({request.key})))) && True(mac.replica->Sync(), "complete") && of_hub().requests.empty());
+  // The same request sent again after somebody took it back: made once, so it stays gone; also after a new start.
+  const ArchiveRequest once = MakeArchiveRequest(crypto, tab, hub, "https://example.com/", self, now + 1);
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", ArchiveAskCommand(once)))) && True(mac.replica->Sync(), "complete") && of_hub().requests.contains(once.key));
+  CHECK_TEST(True(host.Call("command", ParseJson(ArchiveDeleteCommand({once.key})))) && of_hub().requests.empty());
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", ArchiveAskCommand(once))), "existing") && True(mac.replica->Sync(), "complete") && of_hub().requests.empty() && of_mac().queued.empty());
+  // Taken back before it was even queued: it is never made.
+  const ArchiveRequest never = MakeArchiveRequest(crypto, tab, hub, "https://example.com/", self, now + 3);
+  CHECK_TEST(!ParseJson(mac.replica->CallText("command", ArchiveNeverCommand(never))).Has("existing") && True(ParseJson(mac.replica->CallText("command", ArchiveAskCommand(never))), "existing"));
+  CHECK_TEST(True(mac.replica->Sync(), "complete") && of_hub().requests.empty());
+  // Both on their way: the last one counts.
+  const ArchiveRequest twice = MakeArchiveRequest(crypto, tab, hub, "https://example.com/", self, now + 2);
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", ArchiveAskCommand(twice)))) && of_mac().queued.contains(twice.key) && of_mac().deleting.empty());
+  CHECK_TEST(True(ParseJson(mac.replica->CallText("command", ArchiveDeleteCommand({twice.key})))) && of_mac().deleting == std::set<std::string>{twice.key});
+  CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete") && of_hub().requests.empty() && of_mac().deleting.empty());
+  // The other way round: the joined computer has the tab.
+  ArchiveRequest back = MakeArchiveRequest(crypto, "t2", self, "https://example.com/2", hub, now);
+  CHECK_TEST(True(host.Call("command", Object({{"command", *ParseJson(ArchivePutCommand({back}, now)).Get("command")}}))) && True(mac.replica->SyncPull(), "complete"));
+  back.answer = "refused:gone";
+  CHECK_TEST(of_mac().requests.size() == 1 && True(mac.Command(ops(ArchivePutCommand({back}, now)))) && True(mac.replica->Sync(), "complete"));
+  CHECK_TEST(of_hub().requests.at(back.key).answer == "refused:gone");
+}
+
 // Site icon records (SPEC 6.12): a joined computer may send puts of exactly the shapes, checked when queued and again before sending; only the Hub computer deletes.
 void IconCommands() {
   using crescent::sync::testing::MakePng;
@@ -1724,6 +1786,7 @@ int main(int argc, char** argv) {
   ThemeCommands();
   IconCommands();
   LookCommandsTravel();
+  ArchiveRequestsTravel();
   WatchSeesTheJournal();
   QaOutboxStaysRefused();
   LegacyBindingIsOneLink();

@@ -29,13 +29,18 @@ bool ShowZoomNotice(BrowserWindowInterface* browser, content::WebContents* conte
   return true;
 }
 
-void ShowCaptureNotice(BrowserWindowInterface* browser, const std::u16string& text) {
+namespace {
+// A showing one is updated in place.
+void ShowNotice(BrowserWindowInterface* browser, ToastId id, const std::u16string& text) {
   auto* toasts = browser ? ToastController::From(browser) : nullptr;
-  if (!toasts) return;
-  if (toasts->UpdateCrescentToast(ToastId::kCrescentCapture, text)) return;
-  ToastParams params(ToastId::kCrescentCapture);
+  if (!toasts || toasts->UpdateCrescentToast(id, text)) return;
+  ToastParams params(id);
   params.body_string_override = text;
   toasts->MaybeShowToast(std::move(params));
 }
+}  // namespace
+
+void ShowCaptureNotice(BrowserWindowInterface* browser, const std::u16string& text) { ShowNotice(browser, ToastId::kCrescentCapture, text); }
+void ShowArchiveNotice(BrowserWindowInterface* browser, const std::u16string& text) { ShowNotice(browser, ToastId::kCrescentArchive, text); }
 
 }  // namespace crescent

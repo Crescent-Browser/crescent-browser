@@ -1,6 +1,6 @@
 # Every Profile, on every computer, whatever windows are open
 
-Status: plan, 2026-12-23. **Step 0 is done another way (2026-12-25, #167):** deletions carry their own marks (removals-without-questions.md), so there is no careful mode; read what follows about it as history. Step 7 is built (#135). Written against main 8f307aeb. Reviewed by Fable 5.2 against the code the same day ("go with changes"); its findings were checked and are in this version (section 8). A second review the same day passed it with changes, also in here, and let step 0 start.
+Status: plan, 2026-12-23. **Step 0 is done another way (2026-12-25, #167):** deletions carry their own marks (removals-without-questions.md), so there is no careful mode; read what follows about it as history. Step 7 is built (#135). Step 8 is built behind a switch (section 11). Written against main 8f307aeb. Reviewed by Fable 5.2 against the code the same day ("go with changes"); its findings were checked and are in this version (section 8). A second review the same day passed it with changes, also in here, and let step 0 start.
 
 **The owner's decisions (2026-12-23).** Sync runs whenever Crescent runs, from launch on, with or without a window of the Profile the account is signed in on. Every Profile on the account syncs across the person's computers on one Crescent Cloud, not only the signed-in one. The person's tabs, pins, folders and Spaces must never be lost or changed by this work.
 
@@ -239,3 +239,36 @@ Not taken as written:
 **Settings** says Synced only of a Profile a send spoke for with nothing left to send, each Profile by its own library (page titles and open tabs do not count); "Updates when you open it" for one with no window, and "Open it to finish syncing" when something in it waits; and names a fault of this computer as one. **The blocking pack** is not given to a Profile that has no window yet.
 
 **Known, not part of this:** the Today tabs of Profiles with no window that are lost after a kill (also on main; another branch).
+
+## 11. Step 8 as built (2026-12-26)
+
+The contract is SPEC 6.14 (`packages/protocol/SPEC.md`) with `vectors/archive-requests.json`. The rules are `native/core/sync/archive_request.*`; the browser's part is `chromium/crescent/archive_elsewhere.*`, and the row and the question are in `other_computers.cc`.
+
+**The switch.** The feature `CrescentArchiveElsewhere` is on in every build that is not an official one, and off in release builds. For one start: `--enable-features=CrescentArchiveElsewhere` (or `--disable-features=`). For everyone, once section 5 C has passed: make it enabled by default in `archive_elsewhere.cc` (the `OFFICIAL_BUILD` branch). A computer where it is off takes back what it said, so no other computer shows "×" for its tabs.
+
+**Where it differs from step 8 above, and why.** Each time the safer way was taken.
+- *The key is made from the request* (a hash of its members), not drawn at random. A request copied under another key, or changed under its own, is then not a request, so a handled one cannot come back under a new name.
+- *The holder acts only on what it read right after a pull that reached the end of the journal.* Without it a computer that wakes up could close a tab whose request was taken back while it slept.
+- *"Exactly one tab has both that id and that address"* is "exactly one tab of the browser has that id, and it is at that address". Two tabs with one id at different addresses are left alone too, and so are a tab and its twin in a copy of the Profile's folder, although the copy has an id of its own.
+- *It closes as the sidebar's own "×" does* (`CloseTodayRow`), not with `CloseTabsIntoArchive`, which is made for the deletion of a Space: with it the window goes when its last tab does. The page goes to the same Archive, and the checks `CloseTabsIntoArchive` makes are made first.
+- *An old request* closes no page that was used, or taken back out of the Archive, after it was made (review, 2026-12-26). The computer keeps when each tab was last used for as long as a request lives, and counts a time it does not know as a use.
+- *A page in front* is archived when nobody has touched that computer for 30 minutes with its screen on and unlocked, and never from a full-screen window; a page in the background, or one behind a locked or dark screen, after 5 minutes (coordinator, 2026-12-26; the owner may change it). Waking the computer is not a use,
+  a press in the page is. "Used" is the last time the page was in front with somebody there, not when it was shown: one read for an hour and left just now is in use, and one that came back with its window is not.
+- *Something to lose* is typed text, also in a tab that is not loaded or whose page got its text back after a start (that it would survive the Archive too is not certain); a page that may ask before it is left; a PDF somebody pressed or typed in (Chromium's viewer does not tell the browser whether a form was filled in, so one that
+  was only looked at is archived and any other kept); Keep Loaded; and what keeps the browser from unloading a page: sound up to a minute ago, a call, a Peek over it, a USB or Bluetooth device, developer tools, an extension that protects it, a download under way, a page on its way to another address (not one that loads its
+  own again, as every tab does after a start).
+- *A request whose row is gone* at two complete reads, three minutes apart, is taken back by the computer that made it, and said ("is no longer listed on …": why is not known): with no row nobody could undo it. So a Profile whose last window closes loses its requests with its rows; the other side still waits for a window if one stays.
+- *Undo holds* through any quit, kill or lost connection, on any computer (review, 2026-12-26). A request is one command, by an id made from its key, so sending it again after a quit never brings back one that was taken back; an Undo is remembered on disk, for another computer's request too, and deletes again until the record is gone; and it takes the
+  command id of a request that was never queued. `UndoHolds` in `archive_request_test.cc` plays it in random order. What is left: a press followed within milliseconds by a kill, before anything is on the disk.
+- *After a crash* a Profile whose saved tabs are still to come back is one whose tabs cannot be looked at: the request waits, so nothing is called closed that is about to return.
+- *With section 10 (2026-12-27):* what a computer remembers of requests is kept by the library's id, whichever computer hosts it, so moving the Hub loses nothing. A tab's id is known only once the first round of a run has read `ids.json` (it waits for the closed Profiles), and not while that file is lost: until then a request waits, or a tab
+  with an id from elsewhere would be called gone. A Profile that must be settled first says nothing, so its rows stay and a request waits; one whose link ended by another sign-in is no longer looked in, its rows go and the request is taken back; nothing of a request is listed or shown in a Profile of another account. A computer that
+  was removed and is back is another device, for which nothing old waits. An archived tab ends as this computer's own row, which is never taken for a pin that was unpinned (`AnArchivedTabAndAPin` in `two_desktop_test.cc`).
+- *Two clocks:* the vault gives no time both computers share, and its order says when a request arrived, not when the person asked. So a use up to ten minutes before the request counts as after it (each computer is at most five minutes from the Hub's clock, or it cannot sync). A tab used on one computer is therefore kept when it is archived from another within ten minutes.
+- *A disk that takes nothing:* nothing is closed, and it is tried again after a minute, doubling up to an hour.
+- *The computer that loses the tab* shows one quiet notice, "Archived from <name>: <title>", one for several, and its Archive entry says the same (coordinator, 2026-12-26). The page listed on the computer that asked says "Archived on <name>".
+- *Left-over records* of removed computers, and broken ones, are deleted by any computer that does this, after 30 days.
+- *With the feature off* nothing runs and nothing is kept; what an earlier start told the others is taken back once.
+- *The memory of handled requests is damaged:* what is open then is answered with "kept", never acted on.
+- *Undo a moment too late:* the page is closed already. The answer is written all the same, and the person is told.
+- *More answers in words* than the plan's one, each saying only what is known: another page, pinned, in a split view, busy, set to Keep Loaded, used recently, closed already, no answer in 7 days. The row says it for a day; a notice says it once, and several at once in one. "When <name> is online" is said only while nothing was heard from it since.

@@ -5,6 +5,8 @@ namespace crescent {
 // browsing credential and is never sent to a Hub or Cloud by this feature.
 inline constexpr char kArchiveReasonKey[] = "crescent.archive_reason.v1";
 inline constexpr char kArchiveTabIdentityKey[] = "crescent.tab_identity.v1";
+// What the computer is called that asked for a page to be archived here (crescent/archive_elsewhere.h), in the closed tab's data.
+inline constexpr char kArchivedFromKey[] = "crescent.archived_from.v1";
 // The address a pin given to the Archive is recorded at: its saved one (read by
 // components/sessions, tab_restore_service_helper.cc, which spells it out).
 inline constexpr char kArchiveAtKey[] = "crescent.archive_at.v1";

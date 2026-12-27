@@ -110,6 +110,15 @@
     "arc_import.h": {
       "provenance": "crescent"
     },
+    "archive_elsewhere.cc": {
+      "provenance": "crescent"
+    },
+    "archive_elsewhere.h": {
+      "provenance": "crescent"
+    },
+    "archive_elsewhere_text.h": {
+      "provenance": "crescent"
+    },
     "archive_expiry_history.h": {
       "provenance": "crescent"
     },
@@ -2219,6 +2228,15 @@
       "provenance": "crescent"
     },
     "tab_switcher_policy.h": {
+      "provenance": "crescent"
+    },
+    "tab_use.cc": {
+      "provenance": "crescent"
+    },
+    "tab_use.h": {
+      "provenance": "crescent"
+    },
+    "tab_use_policy.h": {
       "provenance": "crescent"
     },
     "tabs_left_tip.cc": {
