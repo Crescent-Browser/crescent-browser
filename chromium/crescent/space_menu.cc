@@ -1589,7 +1589,8 @@ std::optional<SpaceTabSpec> CarriedPin(tabs::TabInterface* tab) {
   SpaceTabSpec spec;
   spec.identity = TabArchiveIdentity(contents);
   spec.url = DisplaySpec(url);
-  spec.title = base::UTF16ToUTF8(contents->GetTitle());
+  // (One that has gone on to another page shows that page's title: its copy opens at the pin's own address, and takes the title that page gives when it loads.)
+  if (!saved.is_valid() || contents->GetVisibleURL() == saved) spec.title = base::UTF16ToUTF8(contents->GetTitle());
   spec.pinned = true;
   spec.name = PinName(contents);
   spec.emoji = PinEmoji(contents);
@@ -4212,11 +4213,15 @@ std::set<std::string> FoldersInFile(const base::DictValue& preferences) {
 }
 
 // A note that was taken back has done its work once no session of the Profile has its pages: when one was written with a window open. Until then it stays, for the next start.
-void DropNoteOnceSaved(base::WeakPtr<Profile> target, const std::string& id) {
-  if (!target || !HasNormalWindow(target.get()) || WaitsForCrashAnswer(target.get())) return;
-  FlushSession(target.get(), base::BindOnce([](base::WeakPtr<Profile> target, std::string id, bool written) {
+void DropNoteOnceSaved(base::WeakPtr<Profile> target, const std::string& id, base::OnceClosure then) {
+  if (!target || !HasNormalWindow(target.get()) || WaitsForCrashAnswer(target.get())) {
+    std::move(then).Run();
+    return;
+  }
+  FlushSession(target.get(), base::BindOnce([](base::WeakPtr<Profile> target, std::string id, base::OnceClosure then, bool written) {
     if (target && written && HasNormalWindow(target.get())) NoteMovingIn(target.get(), MovingIn{id, {}, false, {}, {}});
-  }, target, id));
+    std::move(then).Run();
+  }, target, id, std::move(then)));
 }
 
 // For the kill tests, in a throwaway browser: `--crescent-row-move-qa=<step>:<file>` stands still at that step with the file written, until the file is gone, the browser is killed or a minute is over; `time:<file>` goes
@@ -4304,10 +4309,13 @@ void CommitTakeBack(std::shared_ptr<RowMoveToProfile> move, std::u16string note,
                         return;
                       }
                       if (!held) LOG(WARNING) << "a row move was taken back, and the receiving Profile's preferences could not be written";
-                      HoldRowMoveForQa("back");
-                      if (Profile* target = LoadedProfile(move->target)) DropNoteOnceSaved(target->GetWeakPtr(), move->note.id);
-                      NoteRowNotMoved(*move, note);
-                      move->Finish(false);
+                      // Its session too, so that a Today tab (which is in no list) is gone from there as well; with no window it has none that could be written.
+                      Profile* target = LoadedProfile(move->target);
+                      DropNoteOnceSaved(target ? target->GetWeakPtr() : nullptr, move->note.id, base::BindOnce([](std::shared_ptr<RowMoveToProfile> move, std::u16string note) {
+                                          HoldRowMoveForQa("back");
+                                          NoteRowNotMoved(*move, note);
+                                          move->Finish(false);
+                                        }, move, std::move(note)));
                     },
                     move, std::move(note), tries),
                 base::Seconds(5));
@@ -4651,7 +4659,7 @@ void SettleLeftOver(base::WeakPtr<Profile> weak, std::map<std::string, std::opti
     std::erase_if(note.pages, [&](const auto& page) { return !goes.pages.contains(page.first); });
     note.folders.clear();
     NoteMovingIn(profile, note);
-    DropNoteOnceSaved(weak, note.id);
+    DropNoteOnceSaved(weak, note.id, base::DoNothing());
   }
   FlushPinSync();
   profile->GetPrefs()->CommitPendingWrite();
