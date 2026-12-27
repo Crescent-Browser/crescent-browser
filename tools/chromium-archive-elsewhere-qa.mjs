@@ -825,14 +825,14 @@ const scenarios = {
 };
 
 // ---- computer B, which asks: a browser in a window ----
-// (Windows: processes are found by their folder's name on the command line, and "profile" is the start of "profileB": quitting A would end B)
+// (Windows: A's processes are found by its folder on their command lines, so B's must not have it there: not as the start of its own folder's name, and not in a switch's value, which names nothing there)
 const profileB = join(dir, WINDOWS ? 'asker' : 'profileB');
 let B;
 async function startB() {
   const scheme = flag('--scheme') ?? 'light';
   if (!B) {
     B = new AskingWindow({binary, profile: profileB, other: 'Study Mac', cua: flag('--cua'), pictures, scheme,
-      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl'), '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-clock-seconds=0']});
+      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', WINDOWS ? '--crescent-join-hub-qa-pair' : '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl'), '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-clock-seconds=0']});
     if (WINDOWS) await markDataFolder(binary, profileB, ['--crescent-join-hub-qa', '--crescent-mac-sync-qa']);  // (B's code and trace then have their places inside its folder)
     await mkdir(join(profileB, 'Default'), {recursive: true, mode: 0o700});
     await writeFile(join(profileB, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, theme: {id: 'afterglow', defaults_version: 2, options: {afterglow: {custom1: '#CDDA7F', custom2: '#82A2DC', scheme}}},

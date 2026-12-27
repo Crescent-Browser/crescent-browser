@@ -200,7 +200,7 @@ class WindowsAskingWindow extends MacAskingWindow {
   }
   async press(name, id = this.id, more = {}) {
     const role = more.role?.replace(/^AX/, '');
-    if (id !== this.id) await pause(800);  // (a question just shown takes no press for half a second, so that none is made unawares: views' input protection)
+    if (id !== this.id && role !== 'MenuItem') await pause(800);  // (a question just shown takes no press for half a second, so that none is made unawares: views' input protection)
     await until(() => this.uia.ask({do: 'invoke', window: id, name, role}).then(() => true, error => { this.refused = error.message; return false; }), `“${name}” can be pressed`, 3000).catch(error => { throw Error(`${error.message}: ${this.refused}`); });
   }
   picture() {}  // No pictures: Windows draws nothing of a headless browser's hidden window (PrintWindow gives black).
@@ -211,9 +211,7 @@ class WindowsAskingWindow extends MacAskingWindow {
     const row = `${title}, on ${this.other}`;
     for (let attempt = 0; ; attempt++) {
       await this.waitFor(row);
-      if (process.env.UIA_DEBUG) console.log('UIA before focus', JSON.stringify((await this.windows()).map(w => w.title)));
       await this.uia.ask({do: 'focus', window: this.id, name: row}).catch(() => {});
-      if (process.env.UIA_DEBUG) { await pause(500); console.log('UIA after focus', JSON.stringify((await this.windows()).map(w => w.title))); }
       try { return await until(() => this.seen(this.cross(title)), 'the × is there', 3000, 200); } catch (error) { if (attempt >= 3) throw error; await this.uia.ask({do: 'focus', window: this.id, name: 'Library'}).catch(() => {}); }
     }
   }
@@ -222,28 +220,41 @@ class WindowsAskingWindow extends MacAskingWindow {
     const all = await this.windows();
     let found = null;
     for (const w of [...all.filter(w => w.window_id !== this.id), ...all.filter(w => w.window_id === this.id)]) if (await this.seen('Archiving it closes', w.window_id)) { found = w; break; }
-    if (process.env.UIA_DEBUG) {
-      const say = JSON.stringify({windows: all.map(w => [w.window_id, w.title, w.bounds.width, w.bounds.height]), found: found?.window_id ?? null, main: this.id,
-        in: found ? (await this.elements('', found.window_id)).filter(e => e.label && /Archiv|Cancel|closes|open on/.test(e.label)).map(e => [e.role, e.label, e.focused]) : [], focused: (await this.elements('')).filter(e => e.focused).map(e => [e.role, e.label])});
-      if (say !== this.said) console.log('UIA', this.said = say);
-    }
     return found;
   }
   async menuOf(title) {
     const row = `${title}, on ${this.other}`;
     await this.waitFor(row);
+    // (the click is a message with a place in the window: a row past the end of what the list shows is scrolled to first, as the keyboard going to it does)
+    await this.uia.ask({do: 'focus', window: this.id, name: row}).catch(() => {});
+    await pause(300);
     await this.uia.ask({do: 'rightclick', window: this.id, name: row});
     return until(async () => {
       for (const w of await this.windows()) {
         if (w.window_id === this.id) continue;
         const items = (await this.elements('', w.window_id)).filter(e => e.role === 'MenuItem').map(e => e.label);
-        if (items.length) { this.menu = w.window_id; return items; }
+        if (items.length) {
+          this.menu = w.window_id;
+          this.items = items;
+          return items;
+        }
       }
       return null;
     }, 'the menu is open', 10000);
   }
-  async scrollList(title, notches) {
-    await this.uia.ask({do: 'wheel', window: this.id, name: `${title}, on ${this.other}`, notches});
+  async choose(item, button) {
+    try { await super.choose(item, button); } catch (error) {
+      // (a menu left open would take the next right click for itself)
+      if ((await this.windows()).some(w => w.window_id === this.menu)) for (const window of [this.menu, this.id]) await this.uia.ask({do: 'key', window, vk: KEYS.escape}).catch(() => {});
+      throw Error(`${error.message} (the menu had: ${this.items?.join(', ')})`);
+    }
+  }
+  // (A wheel message posted to a hidden window scrolls nothing: the list is scrolled by the keyboard going to its last row, and the keyboard is then taken off it, so that nothing holds the list there.)
+  async scrollList() {
+    const last = (await this.elements(`, on ${this.other}`)).filter(e => e.frame).sort((a, b) => b.frame.y - a.frame.y)[0];
+    await this.uia.ask({do: 'focus', window: this.id, name: last.label});
+    await pause(600);
+    await this.uia.ask({do: 'focus', window: this.id, name: 'Library'});
     await pause(1200);
   }
 }

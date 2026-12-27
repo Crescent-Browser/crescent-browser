@@ -1,6 +1,6 @@
 # Copyright 2026 Crescent Authors. MIT License.
 # Windows only. What cua-driver is to chromium-archive-elsewhere-window.mjs on macOS: it reads and acts on the windows of a test browser through UI Automation. The browser runs --headless=new, so its windows are
-# never shown: nothing here moves the pointer, takes the keyboard, or brings a window to the front. Keys, clicks and the wheel are messages posted to the window itself.
+# never shown: nothing here moves the pointer, takes the keyboard, or brings a window to the front. Keys and clicks are messages posted to the window itself.
 # One JSON request per line on stdin, one JSON answer per line on stdout.
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
@@ -106,13 +106,6 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         [void][Win]::PostMessage($h, 0x200, [IntPtr]0, (New-LParam $p.X $p.Y))
         [void][Win]::PostMessage($h, 0x204, [IntPtr]2, (New-LParam $p.X $p.Y))
         [void][Win]::PostMessage($h, 0x205, [IntPtr]0, (New-LParam $p.X $p.Y))
-        $value = $true
-      }
-      'wheel' {
-        $part = Find-Part $q.window $q.name $q.role
-        if ($null -eq $part) { throw "nothing is called '$($q.name)'" }
-        $p = Get-Spot $h $part  # (a wheel message names a point of the screen)
-        for ($i = 0; $i -lt [int]$q.notches; $i++) { [void][Win]::PostMessage($h, 0x20A, [IntPtr][long](-120 * 65536), (New-LParam $p.X $p.Y)); Start-Sleep -Milliseconds 40 }
         $value = $true
       }
       default { throw "unknown request $($q.do)" }
