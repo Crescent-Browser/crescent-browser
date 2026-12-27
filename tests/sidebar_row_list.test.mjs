@@ -79,6 +79,14 @@ test('a card\'s list is as tall as its rows for its scroll view', () => {
   assert.match(list, /return gfx::Size\(1, std::max\(1, height\)\);/, 'an empty size (a width of 0) is not used');
 });
 
+// The pointer leaves a view that was given back too (a drop took its row away under the pointer): its row's number may be past the end by then, and asking for it stops the browser.
+test('a row\'s view that was given back is not asked for its row', () => {
+  const drawn = list.slice(list.indexOf('bool SidebarRowView::ButtonDrawn() const {'));
+  const none = drawn.indexOf('if (button_ == PinRowButton::kNone) return false;');
+  assert.ok(none > 0 && none < drawn.indexOf('row()'), 'no button is asked about before the row');
+  assert.match(list.slice(list.indexOf('void SidebarRowView::Park() {')), /^[\s\S]{0,160}button_ = PinRowButton::kNone;\s+end_ = EndButton::kNone;/);
+});
+
 test('a refresh compares the Space\'s rows with the card\'s list; the card is made again only when its header changed', () => {
   assert.match(list, /DiffOutline\(entries_, entries\)/);
   assert.match(list, /if \(initialized_ && diff\.empty\(\) && !open_changed\) return diff;/, 'nothing differs: nothing is built, moved or painted');

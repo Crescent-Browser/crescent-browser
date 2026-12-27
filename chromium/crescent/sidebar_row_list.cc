@@ -601,8 +601,10 @@ gfx::Rect SidebarRowView::ButtonRect() const {
 bool SidebarRowView::ButtonDrawn() const {
   const bool hot = hot_ || pressed_ || HasFocus() || (button_view_ && button_view_->HasFocus());
   if (end_ != EndButton::kNone) return hot;
+  // (a view that was given back has no button, and no row to ask: the pointer's leaving still comes to it)
+  if (button_ == PinRowButton::kNone) return false;
   // The tab in front shows its close button all the time, as in the sidebar; so does a pin its "-".
-  if (row().kind == SpaceOutlineRow::Kind::kToday && row().active) return button_ != PinRowButton::kNone;
+  if (row().kind == SpaceOutlineRow::Kind::kToday && row().active) return true;
   return PinRowButtonDrawn(button_, row().active, hot, /*collapsed=*/false);
 }
 
