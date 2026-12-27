@@ -841,6 +841,7 @@ void EraseDroppedProfiles(Published* record) {
   }
   for (const std::string& id : dropped) EraseProfile(record, id, {}, /*dropped_only=*/true);
 }
+std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
 // In the Trash, or under something that is.
 bool HiddenIn(const std::map<std::string, HubNode>& hub, const std::string& id) {
   std::string at = id;
@@ -854,8 +855,8 @@ bool HiddenIn(const std::map<std::string, HubNode>& hub, const std::string& id) 
 }
 // Whether somebody has changed a thing on the Hub since this computer told it, so that the person's work there would go with it when it is trashed because it was moved here. A pin: its address, its snooze, its place. Not its
 // title: a page gives itself another one at any time (an inbox's count), every computer that shows it sends that, and the Hub's text cannot say whether it is a name somebody gave. Its place is the one a browser can
-// show: a split view that only the Hub has is no place, what holds the split is; and nobody need have put it elsewhere when what held it is gone (removals.h: RescueOrphans brings it out). A folder or Space: its name and looks; where it is says nothing about the pages in it, which are looked at one by one.
-bool ChangedElsewhere(const Published::Entry& told, const HubNode& there, const std::map<std::string, HubNode>& hub) {
+// show: a split view that only the Hub has is no place, what holds the split is; and when what held it is gone, nobody need have put it into `brought_out` (where RescueOrphans takes what was in it). A folder or Space: its name and looks; where it is says nothing about the pages in it, which are looked at one by one.
+bool ChangedElsewhere(const Published::Entry& told, const HubNode& there, const std::map<std::string, HubNode>& hub, const std::string& brought_out) {
   if (told.type != "pin") return there.meta != told.meta;
   std::string parent = there.parent;
   for (auto up = hub.find(parent); up != hub.end() && up->second.type == "split"; up = hub.find(parent)) parent = up->second.parent;
@@ -866,8 +867,8 @@ bool ChangedElsewhere(const Published::Entry& told, const HubNode& there, const 
     return CanonicalJson(out);
   };
   const auto held = hub.find(StripFav(told.parent));
-  const bool put_elsewhere = parent != told.parent && held != hub.end() && !HiddenIn(hub, held->first);
-  return put_elsewhere || without_title(there.content) != without_title(told.content);
+  const bool gone = held == hub.end() || HiddenIn(hub, held->first);
+  return (parent != told.parent && !(gone && parent == brought_out)) || without_title(there.content) != without_title(told.content);
 }
 }  // namespace
 
@@ -2490,7 +2491,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     if (const auto moved = now.removals.find(id); now.removals_noted && moved != now.removals.end() && !moved->second.to.empty()) {
       // The old thing goes only as this computer last told it: what somebody has changed there since (a name, another place) is not in the copy. It stays then, beside the copy, and comes back here.
       const auto there = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
-      const bool changed = hub && there != hub->end() && !view.HiddenUnder(id, std::set<std::string>()) && ChangedElsewhere(e, there->second, *hub);
+      const bool changed = hub && there != hub->end() && !view.HiddenUnder(id, std::set<std::string>()) && ChangedElsewhere(e, there->second, *hub, places ? places->Above(before, StripFav(e.parent), e.owner) : std::string());
       std::string made;
       if (changed || copy_of(id, &made) == Copy::kLost) {
         plan.released.insert(id);
@@ -2773,6 +2774,15 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     if (!imports.count(i)) order.push_back(i);
   }
   order.insert(order.end(), imports.begin(), imports.end());
+  // What waits for a look at the Hub (PublishNow: `copies`) goes last, with the containers it is in, so that nothing else waits with it.
+  if (!plan.copies.empty()) {
+    std::set<std::string> with_copies;
+    for (const auto& [id, copy] : plan.copies) {
+      std::string at = id;
+      while (with_copies.insert(at).second && view.Parent(at, &at)) at = StripFav(at);
+    }
+    std::stable_partition(order.begin(), order.end(), [&](size_t i) { return StringOf(ops[i], "op") != "node.trash" || !with_copies.count(StringOf(ops[i], "id")); });
+  }
   plan.ops = ops.size();
   const size_t budget = kMaxCommandBytes - 4096;
   Json list = Json::MakeArray();
@@ -2877,7 +2887,6 @@ std::set<std::string> Tombstones(const Json& tree) {
   return out;
 }
 
-std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
 
 // Where a command the Hub has accepted put things: the tree read for a send, with the send's own earlier commands on it.
 void Follow(std::map<std::string, HubNode>* at, const Json& command) {
@@ -2997,7 +3006,8 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       // full.) The next send tries again.
       const auto trashes_moved = [&](const Json& op) { return StringOf(op, "op") == "node.trash" && plan.copies.count(StringOf(op, "id")) > 0; };
       if (const auto& planned_ops = planned.Get("ops")->items(); !copies_seen && std::any_of(planned_ops.begin(), planned_ops.end(), trashes_moved)) {
-        const Json view_now = AnswerOf(call("tree", "{}"));
+        call("sync", "{}");
+        const Json view_now = AnswerOf(call("confirmedTree", "{}"));  // (what the Hub has: on a joined computer the tree also shows what is still in its own queue)
         const std::map<std::string, HubNode> now_there = view_now.is_null() ? std::map<std::string, HubNode>() : HubNodes(view_now);
         copies_seen = std::all_of(plan.copies.begin(), plan.copies.end(), [&](const auto& copy) { return now_there.count(copy.second) > 0; });
         if (!copies_seen) {
