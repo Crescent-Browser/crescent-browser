@@ -10,7 +10,7 @@ against its own). There is no allowance for a few pixels: an icon that is missin
 plays a sound, the red dot, pages that are not loaded drawn dimmer, a split view, a pin with an unread count.
 
 macOS, with cua-driver (it reads windows; nothing is clicked with the pointer) and Pillow:
-  /usr/bin/python3 tools/spaces-page-parity.py /path/CrescentQA.app [--look '{"theme":"afterglow","scheme":"light"}'] [--favorites 0..12] [--behind] [--out folder]
+  /usr/bin/python3 tools/spaces-page-parity.py /path/CrescentQA.app [--look '{"theme":"afterglow","scheme":"light"}'] [--favorites 0..12] [--front Shop|Radio] [--behind] [--out folder]
 """
 import argparse, hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, uuid
 from PIL import Image, ImageChops
@@ -18,12 +18,15 @@ from PIL import Image, ImageChops
 arg = argparse.ArgumentParser()
 arg.add_argument('app'); arg.add_argument('--look'); arg.add_argument('--favorites', type=int, default=6); arg.add_argument('--out')
 arg.add_argument('--behind', action='store_true')
+arg.add_argument('--front', default='Shop', help='the page in front: Shop, or Radio, which plays')
 arg.add_argument('--driver', default=os.path.expanduser('~/.local/bin/cua-driver'))
 o = arg.parse_args()
 work = tempfile.mkdtemp(prefix='crescent-parity-'); out = o.out or work; os.makedirs(out, exist_ok=True)
 uid = lambda s: str(uuid.UUID(hashlib.sha256(s.encode()).hexdigest()[:32], version=4))
 
-TITLES = {'mail': '(2) Mail', 'news': '(3) News', 'chat': '(4) Chat'}
+TITLES = {'mail': '(2) Mail', 'news': '(3) News', 'chat': '(4) Chat', 'garden': 'Garden and greenhouse notes for the spring', 'museum': 'Museum of the invented history of everything',
+          'bread': 'Bread with seeds and a very long name', 'stews': 'Stews that have to wait for the winter'}
+CAKES = 'Cakes and other sweet things to bake'
 class Site(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -42,7 +45,7 @@ folder = lambda id, name, shut, before, slot, parent='': {'id': id, 'name': name
 crescent = {'onboarding': {'completed': True}, 'auto_archive_hours': 0, 'profile_emoji': '🏠',
             'workspace_registry': {'version': 1, 'spaces': [{'id': SPACE, 'name': 'Home', 'icon': '🏠', **({'look': json.loads(o.look)} if o.look else {})}]},
             'appearance': {'dim_unloaded': True},
-            'sidebar_folders': {'version': 1, 'folders': [folder(OPEN, 'Recipes', False, 'library', 2), folder(INNER, 'Cakes', False, '', 3, OPEN), folder(SHUT, 'Trips', True, '', 3), folder(DEEP, 'Coast', False, '', 1, SHUT)]},
+            'sidebar_folders': {'version': 1, 'folders': [folder(OPEN, 'Recipes', False, 'library', 2), folder(INNER, CAKES, False, '', 3, OPEN), folder(SHUT, 'Trips', True, '', 3), folder(DEEP, 'Coast', False, '', 1, SHUT)]},
             'kept_pins': [pin(s, favorite=True) for s in FAVORITES] + [pin(s) for s in ('news', 'garden')] + [pin('bread', folder=OPEN), pin('soups', folder=OPEN, snooze=PAST), pin('stews', folder=OPEN, snooze=LATER), pin('tart', folder=INNER),
                           pin('library', snooze=PAST), pin('later', snooze=str(int(LATER) + 3600000)), pin('trains', folder=SHUT), pin('beach', folder=DEEP)]}
 os.makedirs(work + '/data/Default'); json.dump({'crescent': crescent}, open(work + '/data/Default/Preferences', 'w'))
@@ -50,16 +53,18 @@ subprocess.run(['/usr/bin/open', '-g', '-n', o.app, '--args', '--user-data-dir='
                 '--disable-features=MacAppCodeSignClone,SystemNotifications', '--host-resolver-rules=MAP *.test 127.0.0.1:%d, MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost' % web.server_port, '--autoplay-policy=no-user-gesture-required', *['http://%s.test/' % s for s in ('shop', 'forum', 'museum', 'radio', 'chat')]], check=True)
 
 def call(tool, **a):
+    # (what one call read can be pressed by another only in the same session)
+    if tool in ('get_window_state', 'click', 'run_steps', 'invoke_menu', 'bring_to_front'): a.setdefault('session', 'crescent-parity-%d' % os.getpid())
     r = subprocess.run([o.driver, 'call', tool, json.dumps(a)], capture_output=True, text=True)
     try: return json.loads(r.stdout)
     except ValueError: return {}
-def until(f, why, seconds=20):
+def until(f, why, seconds=60):
     end = time.time() + seconds
     while time.time() < end:
         v = f()
         if v: return v
         time.sleep(.3)
-    raise SystemExit('timed out: ' + why)
+    raise SystemExit('timed out: ' + (why() if callable(why) else why))
 def browser():
     for p in subprocess.run(['pgrep', '-f', 'user-data-dir=' + work + '/data'], capture_output=True, text=True).stdout.split():
         c = subprocess.run(['ps', '-o', 'command=', '-p', p], capture_output=True, text=True).stdout
@@ -85,7 +90,7 @@ def press_tab(site):
     r = call('get_window_state', pid=pid, window_id=wid, full_output=True, include_screenshot=False, max_elements=900, timeout_ms=6000)
     token = next((e['element_token'] for e in r.get('elements') or [] if e.get('role') == 'AXRadioButton' and (e.get('label') or e.get('title') or '').split(' - ')[0] == site), None)
     if not token: raise SystemExit('no tab ' + site)
-    call('click', pid=pid, window_id=wid, element_token=token)
+    if 'refusal' in call('click', pid=pid, window_id=wid, element_token=token): raise SystemExit('the driver did not press ' + site)
 box = lambda f: (f['x'], f['y'], f['w'], f['h'])
 
 # What each element is called in the sidebar and on the card, by one name for both. (A tab's name goes on with its state: "Radio - Audio playing", "Soups, due".)
@@ -102,7 +107,7 @@ def named(all, card):
         if key: got.setdefault(key, box(f))
     return got
 
-INSIDE = ('Bread', 'Soups', 'Tart', 'Cakes', 'Recipes', 'Trips', 'Snoozed', 'Stews', 'Later')
+INSIDE = (TITLES['bread'], 'Soups', 'Tart', CAKES, 'Recipes', 'Trips', 'Snoozed', TITLES['stews'], 'Later')
 failed = []
 def check(what, ok, more=''):
     print(('OK   ' if ok else 'FAIL ') + what + (': ' + more if more else ''))
@@ -111,15 +116,15 @@ try:
     wid = until(lambda: next((w['window_id'] for w in call('list_windows', pid=pid).get('windows', []) if w['bounds']['width'] > 500), None), 'its window opened')
     call('set_window_frame', pid=pid, window_id=wid, x=8, y=32, width=1300, height=1040)
     title = lambda site: TITLES.get(site, site.capitalize())
-    rows = ['News', 'Garden', 'Recipes', 'Bread', 'Soups', 'Cakes', 'Tart', 'Trips', 'Library', 'Snoozed', 'Stews', 'Later', 'New Tab', 'Shop', 'Museum', 'Radio', 'Chat']
+    rows = ['News', 'Garden', 'Recipes', 'Bread', 'Soups', CAKES, 'Tart', 'Trips', 'Library', 'Snoozed', 'Stews', 'Later', 'New Tab', 'Shop', 'Museum', 'Radio', 'Chat']
     want = {title(r.lower()) if r.lower() in TITLES else r for r in rows} | {title(f) for f in FAVORITES} | {'Space options: Home', 'its button'}
     # A split view: the page in front and a new one, and another page is in front again.
-    until(lambda: want - {'its button'} <= set(named(elements(), False)), 'the sidebar shows the Space')
+    until(lambda: want - {'its button'} <= set(named(elements(), False)), lambda: 'the sidebar shows the Space, but for %s; it has %s' % (sorted(want - {'its button'} - set(named(elements(), False))), sorted(set(named(elements(), False)))))
     press_tab('Forum'); time.sleep(.8); 
     def split():
         if any('Right view' in n for _, n, _ in elements()): return True
         call('invoke_menu', pid=pid, path=['Tab', 'Add Tab to New Split View']); time.sleep(1.5)
-    until(split, 'a split view was made'); press_tab('Shop'); time.sleep(1.5)
+    until(split, 'a split view was made'); press_tab(o.front); time.sleep(1.5)
     side = until(lambda: (lambda n: n if want <= set(n) else None)(named(elements(), False)), 'the sidebar shows the Space')
     window = next(w['bounds'] for w in call('list_windows', pid=pid)['windows'] if w['window_id'] == wid)
     said = [n for _, n, _ in elements()]
