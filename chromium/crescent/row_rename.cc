@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "base/functional/bind.h"
-#include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/canvas.h"
@@ -17,16 +16,20 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/functional/callback_helpers.h"
 #include "base/scoped_multi_source_observation.h"
+#include "base/scoped_observation.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ui/browser_ui_controller/browser_ui_controller.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/row_rename_policy.h"
@@ -35,7 +38,7 @@
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/events/event.h"
-#include "ui/events/event_constants.h"
+#include "ui/events/event_observer.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/insets.h"
@@ -46,11 +49,18 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/event_monitor.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
+#include "ui/views/metrics.h"
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
 #include "ui/views/view_tracker.h"
+#include "ui/views/view_utils.h"
+#include "ui/views/widget/native_widget_private.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
 
 namespace crescent {
 namespace {
@@ -61,6 +71,8 @@ constexpr int kMinFieldWidth = 40;
 constexpr base::TimeDelta kWaitForRow = base::Milliseconds(800);
 constexpr base::TimeDelta kRetryAttach = base::Milliseconds(40);
 constexpr int kAttachTries = 20;
+// How often a field takes the keyboard back from the page (a guard against two that never give in).
+constexpr int kMostTakenBack = 20;
 // How far the field's faint fill reaches beyond its text.
 constexpr int kPadX = 4;
 constexpr int kPadY = 3;
@@ -94,9 +106,20 @@ class RenameField : public views::Textfield {
     views::Textfield::OnThemeChanged();
     ApplyLook();
   }
-  // Tab is the field's own key: it moves no focus.
+  // Tab is the field's own key: it ends the rename (Session::HandleKeyEvent) and moves no focus.
   bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
     return event.key_code() == ui::VKEY_TAB || views::Textfield::SkipDefaultKeyEventProcessing(event);
+  }
+  // The presses until `time` belong to the clicks that opened the field (a triple click, or a click and a double click right after it): they put
+  // no caret into the name, which stays selected for the first letter to replace.
+  void IgnorePressesUntil(base::TimeTicks time) { ignore_until_ = time; }
+  bool OnMousePressed(const ui::MouseEvent& event) override {
+    ignored_ = event.IsOnlyLeftMouseButton() && base::TimeTicks::Now() < ignore_until_;
+    return ignored_ || views::Textfield::OnMousePressed(event);
+  }
+  bool OnMouseDragged(const ui::MouseEvent& event) override { return ignored_ || views::Textfield::OnMouseDragged(event); }
+  void OnMouseReleased(const ui::MouseEvent& event) override {
+    if (!ignored_) views::Textfield::OnMouseReleased(event);
   }
   void OnBlur() override {
     views::Textfield::OnBlur();
@@ -113,6 +136,8 @@ class RenameField : public views::Textfield {
     SchedulePaint();
   }
   base::RepeatingClosure blurred_;
+  base::TimeTicks ignore_until_;
+  bool ignored_ = false;  // the press going on is one of those
   SkColor ink_ = SK_ColorTRANSPARENT;
 };
 BEGIN_METADATA(RenameField)
@@ -120,8 +145,10 @@ END_METADATA
 
 // The field's parent in the row. A key the field does not use goes up to its parent, and the rows and lists above would act on it (Space
 // opens the row, arrows select another one): this takes every key that is left, so nothing reaches the list while the field is there.
-// Off the Mac, all but the keys that type: there the input method puts in a key's letters (more than one on some layouts) only when no view
-// took the key, and the character of Alt and digits when Alt is let go.
+//
+// A typed letter is such a key: the input method sends it round as a key first and puts it into the field after that, when nobody has used
+// it. On macOS "used" is any handled event, so the letter is put into the field here; on Windows and Linux only an event whose propagation
+// was stopped (what OnKeyPressed returning true does) counts, so it is marked handled, which ends its way up and lets the letter in.
 class RenameHost : public views::View {
   METADATA_HEADER(RenameHost, views::View)
 
@@ -144,42 +171,11 @@ class RenameHost : public views::View {
     flags.setColor(SkColorSetA(ink_, 0x24));
     canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), 4.5f, flags);
   }
-  bool OnKeyPressed(const ui::KeyEvent& event) override {
+  void OnKeyEvent(ui::KeyEvent* event) override {
 #if BUILDFLAG(IS_MAC)
-    return true;
-#else
-    if ((event.flags() & (ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN)) && !(event.flags() & ui::EF_ALTGR_DOWN)) return true;
-    switch (event.key_code()) {
-      case ui::VKEY_SPACE:
-        field_->InsertChar(event);  // the one key that types and that the row acts on
-        return true;
-      case ui::VKEY_RETURN:
-      case ui::VKEY_ESCAPE:
-      case ui::VKEY_TAB:
-      case ui::VKEY_BACK:
-      case ui::VKEY_DELETE:
-      case ui::VKEY_INSERT:
-      case ui::VKEY_HOME:
-      case ui::VKEY_END:
-      case ui::VKEY_PRIOR:
-      case ui::VKEY_NEXT:
-      case ui::VKEY_LEFT:
-      case ui::VKEY_RIGHT:
-      case ui::VKEY_UP:
-      case ui::VKEY_DOWN:
-      case ui::VKEY_APPS:
-        return true;
-      default:
-        return event.key_code() >= ui::VKEY_F1 && event.key_code() <= ui::VKEY_F24;
-    }
+    if (event->is_char()) field_->InsertChar(*event);
 #endif
-  }
-  bool OnKeyReleased(const ui::KeyEvent& event) override {
-#if BUILDFLAG(IS_MAC)
-    return true;
-#else
-    return event.key_code() != ui::VKEY_MENU;
-#endif
+    event->SetHandled();
   }
 
  private:
@@ -189,14 +185,118 @@ class RenameHost : public views::View {
 BEGIN_METADATA(RenameHost)
 END_METADATA
 
+// Gives `browser`'s page in front the keyboard: now when its window is the active one, else when the person comes back to it. (Focusing a page of a
+// window that is not active would bring that window to the front.)
+void GiveKeyboardToPage(BrowserWindowInterface* browser) {
+  BrowserView* const view = browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
+  if (!view || !view->GetWidget()) return;
+  if (view->GetWidget()->IsActive()) {
+    if (content::WebContents* page = view->GetActiveWebContents()) page->Focus();
+  } else {
+    view->GetFocusManager()->SetStoredFocusView(view->GetActiveContentsWebView());
+  }
+}
+
+// The key that ended the last rename, until it is let go (EndedRename in row_rename.h).
+ui::KeyboardCode& EndKey() {
+  static ui::KeyboardCode key = ui::VKEY_UNKNOWN;
+  return key;
+}
+
+// Keeps the folders' rows as they are from a press of the mouse until its release has done its work: the name just saved has the rows of a folder with a
+// sort rule made again, and a click on one of them would lose the row it began on. It ends itself.
+class RowsHeldForClick : public ui::EventObserver {
+ public:
+  static void Begin(BrowserWindowInterface* browser, views::Widget* widget) {
+    Current() = std::make_unique<RowsHeldForClick>(browser, widget);
+  }
+  RowsHeldForClick(BrowserWindowInterface* browser, views::Widget* widget)
+      : widget_(widget->GetWeakPtr()), release_(HoldFolderRows(browser)),
+        monitor_(views::EventMonitor::CreateApplicationMonitor(this, widget->GetNativeWindow(), {ui::EventType::kMouseReleased, ui::EventType::kTouchReleased})) {
+    // (a release the app is not told of, as after a drag of the window)
+    look_.Start(FROM_HERE, base::Milliseconds(500), base::BindRepeating(&RowsHeldForClick::Look, base::Unretained(this)));
+  }
+  void OnEvent(const ui::Event& event) override {
+    // This is told before the release does its work: after it.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&RowsHeldForClick::End, weak_.GetWeakPtr()));
+  }
+
+ private:
+  static std::unique_ptr<RowsHeldForClick>& Current() {
+    static base::NoDestructor<std::unique_ptr<RowsHeldForClick>> current;
+    return *current;
+  }
+  void Look() {
+    if (!widget_ || !widget_->native_widget_private()->IsMouseButtonDown()) End();
+  }
+  void End() { Current().reset(); }
+
+  const base::WeakPtr<views::Widget> widget_;
+  const base::ScopedClosureRunner release_;
+  const std::unique_ptr<views::EventMonitor> monitor_;
+  base::RepeatingTimer look_;
+  base::WeakPtrFactory<RowsHeldForClick> weak_{this};
+};
+
 class Session;
 std::unique_ptr<Session>& CurrentSession() {
   static base::NoDestructor<std::unique_ptr<Session>> session;
   return *session;
 }
 
+// Tells about every press of the mouse or a finger in one window (`where` in the window's coordinates, and which click of a double or triple click it
+// is) and in the app's other windows, before the press does its own work. Most of the sidebar, the page bar and the window's title bar take no keyboard focus, so a click
+// there takes none from the field, and a page that has the keyboard already tells nobody of a click in it: the focus cannot say that
+// the person went elsewhere.
+class PressWatch {
+ public:
+  PressWatch(views::Widget* widget, base::RepeatingCallback<void(const gfx::Point&, int)> here, base::RepeatingClosure elsewhere)
+      : here_(std::move(here)), elsewhere_(std::move(elsewhere)),
+        window_(this), app_(this),
+        window_monitor_(views::EventMonitor::CreateWindowMonitor(&window_, widget->GetNativeWindow(), kPresses)),
+        app_monitor_(views::EventMonitor::CreateApplicationMonitor(&app_, widget->GetNativeWindow(), kPresses)) {}
+
+ private:
+  static constexpr ui::EventTypeSet kPresses = {ui::EventType::kMousePressed, ui::EventType::kTouchPressed};
+
+  class InWindow : public ui::EventObserver {
+   public:
+    explicit InWindow(PressWatch* watch) : watch_(watch) {}
+    void OnEvent(const ui::Event& event) override {
+      ++watch_->here_count_;
+      watch_->here_.Run(event.AsLocatedEvent()->root_location(), event.IsMouseEvent() ? event.AsMouseEvent()->GetClickCount() : 1);
+    }
+
+   private:
+    const raw_ptr<PressWatch> watch_;
+  };
+  // Every press in the app, those of the window too (before or after it is told of them): one the window did not have is elsewhere.
+  class InApp : public ui::EventObserver {
+   public:
+    explicit InApp(PressWatch* watch) : watch_(watch) {}
+    void OnEvent(const ui::Event& event) override {
+      ++watch_->app_count_;
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PressWatch::Compare, watch_->weak_.GetWeakPtr()));
+    }
+
+   private:
+    const raw_ptr<PressWatch> watch_;
+  };
+  void Compare() {
+    if (app_count_ != here_count_) elsewhere_.Run();
+  }
+
+  const base::RepeatingCallback<void(const gfx::Point&, int)> here_;
+  const base::RepeatingClosure elsewhere_;
+  int here_count_ = 0, app_count_ = 0;
+  InWindow window_;
+  InApp app_;
+  std::unique_ptr<views::EventMonitor> window_monitor_, app_monitor_;
+  base::WeakPtrFactory<PressWatch> weak_{this};
+};
+
 // One rename: the tab, the text so far, and the row the field is on now (none for a moment while the row is made again).
-class Session : public views::TextfieldController, public views::ViewObserver {
+class Session : public views::TextfieldController, public views::ViewObserver, public views::WidgetObserver {
  public:
   explicit Session(tabs::TabInterface* tab) : tab_(tab->GetWeakPtr()), initial_(ShownName(tab)), draft_(initial_) {
     selection_ = gfx::Range(0, static_cast<uint32_t>(draft_.size()));
@@ -241,6 +341,7 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     field->set_blurred(base::BindRepeating(&Session::Blurred, weak_.GetWeakPtr()));
     field->SetText(draft_);
     field->SetSelectedRange(selection_);
+    field->IgnorePressesUntil(began_ + views::GetDoubleClickInterval());
     RenameHost* raw_host = view->AddChildView(std::move(host));
     field_.SetView(raw_host);
     ink_ = SK_ColorTRANSPARENT;
@@ -249,6 +350,11 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     observations_.AddObservation(label);
     Layout();
     field->RequestFocus();
+    window_observation_.Reset();
+    window_observation_.Observe(view->GetWidget());
+    DropPressWatch();
+    presses_ = std::make_unique<PressWatch>(view->GetWidget(), base::BindRepeating(&Session::PressedHere, weak_.GetWeakPtr()),
+                                            base::BindRepeating(&Session::PressedElsewhere, weak_.GetWeakPtr()));
     return true;
   }
 
@@ -279,12 +385,14 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     if (finishing_) return;
     finishing_ = true;
     orphan_timer_.Stop();
+    DropPressWatch();
     const std::u16string typed = Field() ? std::u16string(Field()->GetText()) : draft_;
     base::WeakPtr<tabs::TabInterface> tab = tab_;
     RemoveField();
     std::unique_ptr<Session> self = std::move(CurrentSession());
     if (tab && save) Apply(tab.get(), typed);
-    if (tab && focus_page && tab->IsActivated() && tab->GetContents()) tab->GetContents()->Focus();
+    // (the page in front may be another tab's than the one renamed: Rename Tab… in the menu of any row)
+    if (tab && focus_page) GiveKeyboardToPage(tab->GetBrowserWindowInterface());
   }
 
   // views::TextfieldController:
@@ -295,16 +403,20 @@ class Session : public views::TextfieldController, public views::ViewObserver {
   }
   bool HandleKeyEvent(views::Textfield* sender, const ui::KeyEvent& event) override {
     if (event.type() != ui::EventType::kKeyPressed || finishing_) return false;
-    if (event.key_code() == ui::VKEY_RETURN) {
-      Finish(/*save=*/true, /*focus_page=*/true);
-      return true;
-    }
-    if (event.key_code() == ui::VKEY_ESCAPE) {
-      Finish(/*save=*/false, /*focus_page=*/true);
-      return true;
-    }
-    return false;
+    // (A key an input method uses, to choose among its words, does not come here: BridgedContentView -keyDown: on macOS, the input method on Windows and Linux.)
+    const bool save = event.key_code() == ui::VKEY_RETURN || event.key_code() == ui::VKEY_TAB;
+    if (!save && event.key_code() != ui::VKEY_ESCAPE) return false;
+    EndKey() = event.key_code();
+    Finish(save, /*focus_page=*/true);
+    return true;
   }
+
+  // views::WidgetObserver:
+  void OnWidgetActivationChanged(views::Widget*, bool active) override {
+    // While the window was in the background the page may have been given the focus, which nobody told the field: it is looked at now.
+    if (active) Blurred();
+  }
+  void OnWidgetDestroying(views::Widget*) override { window_observation_.Reset(); }
 
   // views::ViewObserver:
   void OnViewBoundsChanged(views::View*) override { Layout(); }
@@ -416,7 +528,29 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     if (tries > 0) TryAttachLater(tries - 1);
   }
 
-  // The focus left the field. A click elsewhere saves; the window going to the background, or the row going away, does not end it.
+  // A press in the field's window: anywhere but on the field it ends the rename and saves, and then does what it does. The page gets the
+  // keyboard first; a press on something that takes it (the address bar) takes it from there.
+  void PressedHere(const gfx::Point& where, int click) {
+    RenameHost* host = Host();
+    if (finishing_ || !host) return;
+    // What the press goes to, not whose bounds it is in: a field that was scrolled away lies under the Favorites and the Space title.
+    views::Widget* const widget = host->GetWidget();
+    views::View* const pressed = widget->GetRootView()->GetEventHandlerForPoint(where);
+    if (host->Contains(pressed)) return;
+    // A press that goes on the clicks that opened the field (a triple click on the row's icon) does not close it.
+    if (click > 1 && row_ && row_->RenameView()->Contains(pressed)) return;
+    if (tabs::TabInterface* tab = tab_.get()) RowsHeldForClick::Begin(tab->GetBrowserWindowInterface(), widget);
+    Finish(/*save=*/true, /*focus_page=*/true);
+  }
+  void PressedElsewhere() { Finish(/*save=*/true, /*focus_page=*/true); }
+  // (A watch can be the one that is telling now: it goes a moment later.)
+  void DropPressWatch() {
+    if (presses_) base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(presses_));
+  }
+
+  // The focus left the field without a press. The page in front takes it by itself when it has loaded (a pin that was not open yet): the field
+  // takes it back. Anything else is the person's doing (a key, a screen reader): that saves too. The window going to the background, or the row
+  // going away, does not end it.
   void Blurred() {
     if (finishing_) return;
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&Session::CheckBlurred, weak_.GetWeakPtr()));
@@ -425,6 +559,11 @@ class Session : public views::TextfieldController, public views::ViewObserver {
     RenameField* field = Field();
     if (finishing_ || !field || !field->GetWidget()) return;
     if (!field->GetWidget()->IsActive() || field->HasFocus()) return;
+    views::View* const focused = field->GetFocusManager()->GetFocusedView();
+    if ((!focused || views::IsViewClass<views::WebView>(focused)) && ++taken_back_ <= kMostTakenBack) {
+      field->RequestFocus();
+      return;
+    }
     Finish(/*save=*/true, /*focus_page=*/false);
   }
 
@@ -447,14 +586,18 @@ class Session : public views::TextfieldController, public views::ViewObserver {
   raw_ptr<RenameRow, DanglingUntriaged> row_ = nullptr;
   raw_ptr<views::View, DanglingUntriaged> row_view_ = nullptr;  // only compared, never used: the row may be gone
   views::ViewTracker field_;
+  std::unique_ptr<PressWatch> presses_;
   int left_ = 0;                  // where the row's title starts, in its coordinates
   std::u16string prefix_;
   bool finishing_ = false;
+  const base::TimeTicks began_ = base::TimeTicks::Now();
+  int taken_back_ = 0;
   base::OneShotTimer orphan_timer_;
   base::RepeatingTimer ink_timer_;
   SkColor ink_ = SK_ColorTRANSPARENT;
   int text_id_ = 0;
   base::ScopedMultiSourceObservation<views::View, views::ViewObserver> observations_{this};
+  base::ScopedObservation<views::Widget, views::WidgetObserver> window_observation_{this};
   base::WeakPtrFactory<Session> weak_{this};
 };
 
@@ -513,7 +656,14 @@ void CommitRowRenameForCommand(int command) {
     case IDC_PASTE:
       return;
   }
-  CommitRowRename();
+  if (Session* session = CurrentSession().get()) session->Finish(/*save=*/true, /*focus_page=*/true);
+}
+
+bool EndedRename(int key_code, bool pressed, bool repeat) {
+  ui::KeyboardCode& key = EndKey();
+  if (key == ui::VKEY_UNKNOWN || key != key_code) return false;
+  if (!pressed || !repeat) key = ui::VKEY_UNKNOWN;
+  return !pressed || repeat;
 }
 
 bool IsRenamingTab(const tabs::TabInterface* tab) {
