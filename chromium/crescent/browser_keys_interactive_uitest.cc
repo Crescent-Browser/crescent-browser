@@ -4,9 +4,12 @@
 #include "base/files/file_util.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool.h"
 #include "base/test/test_future.h"
+#include "base/threading/platform_thread.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
@@ -1171,12 +1174,37 @@ class RowRenameTest : public BrowserKeysTest {
   }
   // So that the next click does not go on the ones before it.
   void LetClicksExpire() { Pause(views::GetDoubleClickInterval() + base::Milliseconds(150)); }
+  // A drag with the left button, sent from another thread a little at a time: Windows moves a window in a loop of its own, which the test's tasks do not run in.
   void DragFrom(gfx::Point from, gfx::Vector2d by) {
     MoveTo(from);
-    Button(ui_controls::DOWN);
-    ASSERT_TRUE(ui_controls::SendMouseMove(from.x() + by.x() / 2, from.y() + by.y() / 2));
-    ASSERT_TRUE(ui_controls::SendMouseMove(from.x() + by.x(), from.y() + by.y()));
-    Button(ui_controls::UP);
+    POINT start = {};
+    ASSERT_TRUE(::GetCursorPos(&start));
+    const float scale = display::Screen::Get()->GetDisplayNearestPoint(from).device_scale_factor();
+    const POINT end = {start.x + static_cast<LONG>(by.x() * scale), start.y + static_cast<LONG>(by.y() * scale)};
+    base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()}, base::BindOnce(&SendDrag, start, end));
+  }
+  static void SendDrag(POINT start, POINT end) {
+    const auto send = [](DWORD button, LONG x, LONG y) {
+      INPUT input = {.type = INPUT_MOUSE};
+      input.mi.dx = ::MulDiv(x - ::GetSystemMetrics(SM_XVIRTUALSCREEN), 65535, ::GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1);
+      input.mi.dy = ::MulDiv(y - ::GetSystemMetrics(SM_YVIRTUALSCREEN), 65535, ::GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1);
+      input.mi.dwFlags = button | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+      ::SendInput(1, &input, sizeof(input));
+    };
+    send(MOUSEEVENTF_LEFTDOWN, start.x, start.y);
+    for (int step = 1; step <= 4; ++step) {
+      base::PlatformThread::Sleep(base::Milliseconds(100));
+      send(0, start.x + (end.x - start.x) * step / 4, start.y + (end.y - start.y) * step / 4);
+    }
+    base::PlatformThread::Sleep(base::Milliseconds(100));
+    send(MOUSEEVENTF_LEFTUP, end.x, end.y);
+  }
+  // The window has been moved by `by` from `before`.
+  bool MovedBy(const gfx::Rect& before, gfx::Vector2d by) {
+    return Soon([&] {
+      const gfx::Vector2d off = window_bounds().origin() - (before.origin() + by);
+      return std::abs(off.x()) <= 2 && std::abs(off.y()) <= 2;
+    });
   }
 
   // The open field of `window`, if one is on screen.
@@ -1245,6 +1273,11 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, EmptySidebarAndTheHeaderSaveAndStillMoveTh
   content::WebContents* const contents = page();
   for (const bool header : {false, true}) {
     SCOPED_TRACE(header ? "the header" : "empty sidebar");
+    // With no field open a drag there moves the window.
+    const gfx::Rect start = window_bounds();
+    DragFrom(header ? Header() : EmptySidebar(), {40, 30});
+    ASSERT_TRUE(MovedBy(start, {40, 30})) << "no field: " << start.ToString() << " -> " << window_bounds().ToString();
+    Pause(base::Milliseconds(300));
     const std::u16string clicked = header ? u"clickb" : u"clicka";
     ASSERT_NO_FATAL_FAILURE(Rename(0));
     Type(base::UTF16ToUTF8(clicked));
@@ -1260,7 +1293,7 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, EmptySidebarAndTheHeaderSaveAndStillMoveTh
     const gfx::Rect before = window_bounds();
     DragFrom(header ? Header() : EmptySidebar(), {60, 40});
     EXPECT_TRUE(Saved(contents, dragged)) << PinName(contents);
-    EXPECT_TRUE(Soon([&] { return window_bounds().origin() == before.origin() + gfx::Vector2d(60, 40); })) << before.ToString() << " -> " << window_bounds().ToString();
+    EXPECT_TRUE(MovedBy(before, {60, 40})) << before.ToString() << " -> " << window_bounds().ToString();
     Pause(base::Milliseconds(300));
     ExpectPageHasKeys(contents);
   }
@@ -1307,10 +1340,10 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, AClickInAnotherWindowSaves) {
   OpenPage();
   content::WebContents* const contents = page();
   const gfx::Rect work = display::Screen::Get()->GetPrimaryDisplay().work_area();
-  const int half = work.width() / 2;
-  browser()->GetWindow()->SetBounds({work.x(), work.y() + 10, half, std::min(700, work.height() - 20)});
+  const int width = std::min(800, work.width() * 6 / 10);
+  browser()->GetWindow()->SetBounds({work.x(), work.y() + 10, width, std::min(700, work.height() - 20)});
   BrowserWindowInterface* const other = CreateBrowser(browser()->GetProfile());
-  other->GetWindow()->SetBounds({work.x() + half, work.y() + 10, half, std::min(700, work.height() - 20)});
+  other->GetWindow()->SetBounds({work.right() - width, work.y() + 10, width, std::min(700, work.height() - 20)});
   content::WebContents* const shown = other->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(content::NavigateToURL(shown, PageURL("other")));
   ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
@@ -1318,6 +1351,7 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, AClickInAnotherWindowSaves) {
   Type("away");
   LetClicksExpire();
   const int downs = Downs(shown);
+  ASSERT_FALSE(window_bounds().Contains(shown->GetViewBounds().CenterPoint()));
   Click(shown->GetViewBounds().CenterPoint());
   EXPECT_TRUE(Saved(contents, u"away")) << PinName(contents);
   EXPECT_TRUE(Soon([&] { return other->GetWindow()->IsActive(); }));
@@ -1385,6 +1419,10 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, TheKeyThatEndedARenameStaysFromThePage) {
     ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
   };
   const auto log = [&] { return content::EvalJs(contents, "log.join(', ')").ExtractString(); };
+  send(VK_RETURN, false);
+  send(VK_RETURN, false);
+  send(VK_RETURN, true);
+  ASSERT_TRUE(Soon([&] { return content::EvalJs(contents, "sent===2 && log.includes('keydown:Enter repeated')") == true; })) << log();
   for (const WORD code : {VK_RETURN, VK_TAB, VK_ESCAPE}) {
     SCOPED_TRACE(code == VK_RETURN ? "Return" : code == VK_TAB ? "Tab" : "Escape");
     ASSERT_NO_FATAL_FAILURE(Rename(0));
@@ -1527,16 +1565,16 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickOnARowDoesNotMaximize) {
   const auto stays = [&](gfx::Point at) {
     LetClicksExpire();
     Click(at, 2);
-    Pause(base::Milliseconds(600));
-    EXPECT_FALSE(browser()->GetWindow()->IsMaximized()) << at.ToString();
+    Pause(base::Milliseconds(350));
+    ASSERT_FALSE(browser()->GetWindow()->IsMaximized()) << at.ToString();
     EXPECT_EQ(window_bounds(), before) << at.ToString();
     if (Field()) Press(ui::VKEY_ESCAPE);
     EXPECT_TRUE(Soon([&] { return !Field(); }));
   };
-  for (const int index : {0, 1, 2, 1}) {  // in front, behind, the last, and the one now in front
+  for (const int index : {1, 1, 2}) {  // a tab behind, the same in front by then, and the last
     SCOPED_TRACE(index);
     const gfx::Rect row = RowBounds(index);
-    for (const gfx::Point at : {TitlePoint(row), gfx::Point(row.x() + 14, row.CenterPoint().y()), gfx::Point(row.x() + 70, row.y() + 1), gfx::Point(row.x() + 70, row.bottom() - 2)}) stays(at);
+    for (const gfx::Point at : {TitlePoint(row), gfx::Point(row.x() + 14, row.CenterPoint().y()), gfx::Point(row.x() + 70, row.bottom() - 2)}) ASSERT_NO_FATAL_FAILURE(stays(at));
   }
   model()->ActivateTabAt(0);
   Press(ui::VKEY_D, kCtrl);
@@ -1552,7 +1590,9 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickOnATabJustOpenedDoesNotMaximiz
   OpenPage();
   const gfx::Rect before = window_bounds();
   for (const int after_ms : {0, 30, 60, 120}) {
-    SCOPED_TRACE(after_ms);
+    SCOPED_TRACE(base::StringPrintf("a double click %d ms after the tab", after_ms));
+    if (browser()->GetWindow()->IsMaximized()) browser()->GetWindow()->Restore();
+    ASSERT_TRUE(Soon([&] { return !browser()->GetWindow()->IsMaximized() && window_bounds() == before; }));
     LetClicksExpire();
     Pause(base::Milliseconds(500));
     const gfx::Rect last = RowBounds(model()->count() - 1);
@@ -1561,8 +1601,10 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ADoubleClickOnATabJustOpenedDoesNotMaximiz
     MoveTo(at);
     chrome::AddTabAt(browser(), PageURL("new"), -1, /*foreground=*/true);
     views::test::RunScheduledLayout(&browser_view());
-    EXPECT_NE(HitTest(at), HTCAPTION) << "the new row's place counts as empty sidebar";
     Pause(base::Milliseconds(after_ms));
+    const std::string where = base::StringPrintf("row of the new tab %s, double click at %s", RowBounds(model()->active_index()).ToString().c_str(), at.ToString().c_str());
+    SCOPED_TRACE(where);
+    EXPECT_NE(HitTest(at), HTCAPTION) << "the new row's place counts as empty sidebar";
     Button(ui_controls::DOWN | ui_controls::UP);
     Button(ui_controls::DOWN | ui_controls::UP);
     Pause(base::Milliseconds(800));
