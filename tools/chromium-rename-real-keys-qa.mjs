@@ -71,9 +71,9 @@ function key(name, modifiers = 0, after = 30) {
   return [{type: 'keydown', after, ...event}, {type: 'keyup', after: 12, ...event}];
 }
 const typed = (text, after = 30) => [...text].flatMap(letter => key(letter, 0, after));
-function click(x, y, clicks = 1, more = {}) {
+function click(x, y, clicks = 1, more = {}, gap = 90, hold = 40) {
   const events = [];
-  for (let n = 1; n <= clicks; ++n) events.push({type: 'down', x, y, clicks: n, after: n === 1 ? 0 : 90, ...more}, {type: 'up', x, y, clicks: n, after: 40, ...more});
+  for (let n = 1; n <= clicks; ++n) events.push({type: 'down', x, y, clicks: n, after: n === 1 ? 0 : gap, ...more}, {type: 'up', x, y, clicks: n, after: hold, ...more});
   return events;
 }
 
@@ -154,16 +154,17 @@ class Browser {
 const results = [];
 async function check(group, name, body) {
   let pass = false, note = '';
+  const drop = async () => { try { if (await browser.field()) { await browser.front(); await browser.play([key('Escape')]); } } catch {} };
   for (let go = 0; go < 2 && !pass; ++go) {
     note = '';
     try { const got = await body(); pass = got === true; if (!pass) note = typeof got === 'string' ? got : JSON.stringify(got); } catch (error) { note = error.message; }
     // A second go only when another program took the screen in between.
-    if (!pass) { const state = await browser.state().catch(() => null); if (!state || (state.key && state.active)) break; note += ' (the window was not in front)'; }
+    if (!pass) { const state = await browser.state().catch(() => null); if (!state || (state.key && state.active)) break; note += ' (the window was not in front)'; await drop(); }
   }
   results.push({group, name, pass, note});
   console.log(`${pass ? 'pass' : 'FAIL'}  ${group}: ${name}${note && !pass ? '  -> ' + note : ''}`);
   // Nothing of a failed check is left for the next one.
-  try { if (await browser.field()) { await browser.front(); await browser.play([key('Escape')]); } } catch {}
+  await drop();
 }
 const same = (got, want) => got === want || `got ${JSON.stringify(got)}, not ${JSON.stringify(want)}`;
 const groups = new Set(options.only.split(','));
@@ -341,6 +342,10 @@ try {
     const never = (name, point) => check('zoom', `never: ${name}`, async () => { const n = await zooms(click(...await point(), 2)); if (await b.field()) await b.play([key('Escape')]); return n === 0 || `zoomed ${n} times`; });
     for (const [name, point] of [['empty sidebar', async () => [120, (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0) + 14]], ['the header beside the window buttons', async () => [170, 26]]])
       await check('zoom', `still: ${name}`, async () => { const n = await zooms(click(...await point(), 2), 900); await zooms(click(...await point(), 2), 900); return n === 1 || `zoomed ${n} times`; });
+    await check('zoom', "never: a double click on the last tab's close button, whose first click takes the row away", async () => {
+      await b.front(); await b.play(click(...await b.point('t0002s0')), 700);
+      const row = await b.row('t0002s0'), n = await zooms(click(212, row.y + row.h / 2, 2, {}, 260));
+      return (await b.row('t0002s0')) ? 'the tab did not close' : n === 0 || `zoomed ${n} times`; });
     await b.play([...click(...await b.point('Page two')), ...key('E', CMD)], 1200);  // a split view
     const split = (await b.things()).find(t => t.name.includes('Left view') && t.x < 230);
     await never('a Today tab', () => b.point('Page one'));
@@ -352,20 +357,17 @@ try {
     await never('a folder', () => b.point('Bench folder', 'AXButton'));
     await never('the New Tab row', () => b.point('New Tab', 'AXButton')); await b.play([key('Escape'), key('Escape')]);
     await never('On your other computers', () => b.point('On your other computers', 'AXButton'));
-    await b.play(click(...await b.point('On your other computers', 'AXButton')), 600);
-    await never("another computer's row", async () => { const row = (await b.things()).find(t => t.role === 'AXButton' && t.x < 230 && t.w > 100 && t.name.includes(', on Study Mac mini')); return [row.x + 60, row.y + row.h / 2]; });
+    await sleep(600); await b.play(click(...await b.point('On your other computers', 'AXButton')), 600);
+    await never("another computer's row", async () => { const row = await until('its row', async () => (await b.things()).find(t => t.role === 'AXButton' && t.x < 230 && t.w > 100 && t.name.includes(', on Study Mac mini'))); return [row.x + 60, row.y + row.h / 2]; });
     await b.play(click(...await b.point('On your other computers', 'AXButton')), 600);
     await check('zoom', 'never: three tabs, each double clicked while its row is new', async () => {
       let n = 0;
       for (let i = 0; i < 3; ++i) {
         const last = (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0);
-        await b.newTab(`${origin}/new${i}`); n += await zooms(click(90, last + 19, 2), 300);
+        await b.newTab(`${origin}/new${i}`); n += await zooms(click(90, last + 19, 2, {}, 25, 15), 300);
         if (await b.field()) await b.play([key('Escape')]);
       }
       return n === 0 || `zoomed ${n} times`; });
-    await check('zoom', "never: a double click on the last tab's close button, which closes it at the first", async () => {
-      await b.front(); await b.play(click(...await b.point('Page new2')));
-      const row = await b.row('Page new2'), n = await zooms(click(212, row.y + row.h / 2, 2)); return n === 0 || `zoomed ${n} times`; });
     await browser.quit();
   }
 } finally {

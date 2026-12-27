@@ -3619,7 +3619,7 @@ index 7ad0e2b5aa..dd361fbbfe 100644
      // For the bottom tab of a stacked split, have the dialog overlap half of
      // the resize handle.
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 6aab2644ff..83ce1c41f2 100644
+index 6aab2644ff..0f7dea6ed5 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -3,6 +3,15 @@
@@ -3723,7 +3723,7 @@ index 6aab2644ff..83ce1c41f2 100644
    for (const auto& lock : hover_locks_) {
      lock->ClearRegionViewOnDestruction();
    }
-@@ -314,15 +356,51 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -314,15 +356,50 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      return false;
    }
  
@@ -3753,11 +3753,10 @@ index 6aab2644ff..83ce1c41f2 100644
  
 -  if (content_area_view_->GetVisible() &&
 -      IsHitInView(bottom_button_container_, point)) {
-+  // Crescent: while the list grows to a new height (a tab was just added, the
-+  // window just opened) its new rows are drawn before its own height reaches
-+  // them, and the empty space below it lies over them: a double click on such a
-+  // row was taken for one on the title bar and zoomed the window. The list is
-+  // as tall as it will be.
++  // Crescent: while the list grows for a tab that was just added, the new row
++  // shows before the list is tall enough to reach it, and the empty space below
++  // the list lies over it: a double click there zoomed the window. The list
++  // counts as tall as it is going to be.
 +  if (tab_strip_view() && tab_strip_view()->IsDrawn()) {
 +    if (const views::ScrollView* const list =
 +            crescent::SidebarListScrollOf(tab_strip_view())) {
@@ -3778,7 +3777,7 @@ index 6aab2644ff..83ce1c41f2 100644
      gfx::Point point_in_child = point;
      views::View::ConvertPointToTarget(this, bottom_button_container_,
                                        &point_in_child);
-@@ -347,6 +425,8 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -347,6 +424,8 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      if (!child->GetVisible()) {
        continue;
      }
@@ -3787,7 +3786,7 @@ index 6aab2644ff..83ce1c41f2 100644
      if (child == content_area_view_) {
        for (views::View* grandchild : child->children()) {
          if (grandchild->GetVisible() && IsHitInView(grandchild, point)) {
-@@ -468,14 +548,14 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -468,14 +547,14 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
    // Lay out the top button container.
    layout.child_layouts.push_back(
        {.child_view = top_button_container_.get(),
@@ -3804,7 +3803,7 @@ index 6aab2644ff..83ce1c41f2 100644
  
    // Just so that there's never a zero-size tabstrip.
    available.set_height(std::max(1, available.height()));
-@@ -487,8 +567,12 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -487,8 +566,12 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
    }
    layout.child_layouts.push_back(
        {.child_view = content_area_view_.get(),
@@ -3818,7 +3817,7 @@ index 6aab2644ff..83ce1c41f2 100644
    if (organizer_panel_view_) {
      gfx::Rect organizer_bounds = available;
      constexpr int kOrganizerPanelSlideDistance = 24;
-@@ -509,7 +593,10 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -509,7 +592,10 @@ void VerticalTabStripRegionView::Layout(PassKey) {
  
    // Manually position the resize area as it overlaps views handled by the flex
    // layout.
@@ -3830,7 +3829,7 @@ index 6aab2644ff..83ce1c41f2 100644
                                          0, resize_area_width_,
                                          bounds().height()));
    resize_area_->SetVisible(ShouldShowResizeArea());
-@@ -524,6 +611,11 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -524,6 +610,11 @@ void VerticalTabStripRegionView::Layout(PassKey) {
  
  gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
    auto min_size = BaseTabStripRegionView::GetMinimumSize();
@@ -3842,7 +3841,7 @@ index 6aab2644ff..83ce1c41f2 100644
    min_size.set_width((state_controller_->IsCollapsed() || IsAnimatingSize())
                           ? tabs::kVerticalTabStripCollapsedWidth
                           : tabs::kVerticalTabStripUncollapsedMinWidth);
-@@ -533,6 +625,7 @@ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
+@@ -533,6 +624,7 @@ gfx::Size VerticalTabStripRegionView::GetMinimumSize() const {
  gfx::Size VerticalTabStripRegionView::CalculatePreferredSize(
      const views::SizeBounds& available_size) const {
    auto size = BaseTabStripRegionView::CalculatePreferredSize(available_size);
@@ -3850,7 +3849,7 @@ index 6aab2644ff..83ce1c41f2 100644
    const auto* controller =
        BrowserAnimationController::From(browser_view()->browser());
    const auto motion =
-@@ -602,6 +695,17 @@ void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
+@@ -602,6 +694,17 @@ void VerticalTabStripRegionView::OnMouseExited(const ui::MouseEvent& event) {
    HandleMouseExited();
  }
  
@@ -3868,7 +3867,7 @@ index 6aab2644ff..83ce1c41f2 100644
  void VerticalTabStripRegionView::SetOrganizerPanelView(
      std::unique_ptr<views::View> panel_view) {
    CHECK(!organizer_panel_view_);
-@@ -740,6 +844,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
+@@ -740,6 +843,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
      state_controller_->SetIsResizing(true);
    }
    bool previously_collapsed = target_collapse_state_.collapsed;
@@ -3878,7 +3877,7 @@ index 6aab2644ff..83ce1c41f2 100644
    const int proposed_width = starting_width_on_resize_.value() + resize_amount;
    if (done_resizing) {
      starting_width_on_resize_ = std::nullopt;
-@@ -838,8 +945,12 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+@@ -838,8 +944,12 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
  }
  
  void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
@@ -3892,7 +3891,7 @@ index 6aab2644ff..83ce1c41f2 100644
      bg->ClipViewToBackground(organizer_panel_view_);
      organizer_panel_view_->layer()->SetOpacity(organizer_panel_show_percent_);
    }
-@@ -857,27 +968,108 @@ void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
+@@ -857,27 +967,108 @@ void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
        (focused_now && region_view_->Contains(focused_now))) {
      region_view_->UpdateExpandOnHoverState();
    }
@@ -4013,7 +4012,7 @@ index 6aab2644ff..83ce1c41f2 100644
  
    // Pre-set the animation values to the appropriate state.
    auto* const animation_controller =
-@@ -903,6 +1095,7 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -903,6 +1094,7 @@ void VerticalTabStripRegionView::AddTabStripView(
  
  std::unique_ptr<views::View> VerticalTabStripRegionView::RemoveTabStripView(
      views::View* view) {
@@ -4021,7 +4020,7 @@ index 6aab2644ff..83ce1c41f2 100644
    on_animation_update_subscription_.reset();
    expand_on_hover_enabled_changed_subscription_.reset();
    omnibox_tab_helper_observation_.Reset();
-@@ -959,13 +1152,28 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
+@@ -959,13 +1151,28 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
    // Tabs should be draggable from the top of the tab strip to the bottom of the
    // tab strip's max size, saving space for the bottom button container and
    // padding.
@@ -4051,7 +4050,7 @@ index 6aab2644ff..83ce1c41f2 100644
    return tab_strip_draggable_bounds;
  }
  
-@@ -1003,6 +1211,20 @@ void VerticalTabStripRegionView::HandlePaintAsActiveChanged() {
+@@ -1003,6 +1210,20 @@ void VerticalTabStripRegionView::HandlePaintAsActiveChanged() {
  
  void VerticalTabStripRegionView::UpdateExpandOnHoverState(
      std::optional<bool> hovered) {
@@ -4072,7 +4071,7 @@ index 6aab2644ff..83ce1c41f2 100644
    // If not collapsed, then we shouldn't be in or entering the expand on hover
    // state.
    if (!state_controller_->ShouldDisplayVerticalTabs() ||
-@@ -1234,6 +1456,16 @@ void VerticalTabStripRegionView::UnregisterExpandOnHoverLock(
+@@ -1234,6 +1455,16 @@ void VerticalTabStripRegionView::UnregisterExpandOnHoverLock(
    }
  }
  

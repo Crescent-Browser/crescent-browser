@@ -96,7 +96,7 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
      "//crescent:content_blocking_mirror",
      "//crescent:content_blocking_policy",
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 83ce1c41f2..d046e0bfc4 100644
+index 0f7dea6ed5..86e8a52ab6 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -12,6 +12,7 @@
