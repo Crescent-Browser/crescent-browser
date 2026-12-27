@@ -138,6 +138,8 @@ class SidebarRowView : public views::View {
   PinRowButton button_kind() const { return button_; }
   void PressButton(const ui::Event& event);
   // The button the page has now (another window may have closed its copy, a pin may have been unpinned), drawn, and reachable by the keyboard only while it is drawn.
+  // The pages' icons looked up again.
+  void RefreshIcons();
   bool RefreshButtonKind();  // true when it is another one now
   void UpdateButton();
   // Pressed and not yet released (or dragged): such a row is never given back to the pool.
@@ -290,6 +292,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   // The accessibility tree: one virtual child for every row that shows, in the rows' order, with a child for a pin's button. The row views are not in it (they come and go
   // and their order among the children is not the rows'), except while one has the keyboard.
   void SyncAX();
+  void IndexHandles();
   void UpdateAX();
   void UpdateAXRow(size_t index);
   void FillAXRow(SidebarRowAX& node, size_t index, size_t position);
@@ -319,6 +322,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   std::vector<raw_ptr<SidebarRowView>> free_pins_, free_folders_;  // built and parked: children with no size
   std::string hold_key_;
   bool kept_stale_ = false;
+  std::map<int64_t, size_t> by_handle_;  // a tab's row
   std::optional<size_t> focus_hint_;
   std::map<std::string, raw_ptr<SidebarRowAX>> ax_by_key_;
   int ax_width_ = 0;

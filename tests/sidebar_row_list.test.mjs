@@ -117,7 +117,7 @@ test('changes that only change what a row says repaint rows; changes of structur
   assert.match(views, /DirtyBuildsRows\(kind\)\) \{RebuildLibrarySpaces\(window_\.get\(\)\);return;\}/);
   assert.match(views, /list->RefreshFacts\(only\);/, 'a title or the page in front repaints the row');
   const feed = views.slice(views.indexOf('class SpacesTabFeed'), views.indexOf('// The lifted card is about 3% larger'));
-  assert.match(feed, /type==TabChangeType::kLoadingOnly \|\| !tab\) return;/, 'a page loading changes no row; a pin\'s and a Today tab\'s title repaint theirs');
+  assert.match(feed, /if\(!tab \|\| \(type==TabChangeType::kLoadingOnly && \(!tab->IsPinned\(\) \|\| TabFolder\(tab->GetContents\(\)\)\.empty\(\)\)\)\) return;/, 'a page loading changes no row, but for what a shut folder keeps in view; a pin\'s and a Today tab\'s title repaint theirs');
   assert.match(feed, /OnTabStripModelDestroyed\(TabStripModel\* model\) override \{ observed_\.erase\(model\); \}/, 'a closed window is let go of');
   assert.doesNotMatch(feed, /ScopedMultiSourceObservation|ScopedObservation/, 'Chromium forbids a scoped observation of a tab strip');
   assert.doesNotMatch(feed, /Queue\(\)|RebuildLibrarySpaces/, 'the feed never builds the page');

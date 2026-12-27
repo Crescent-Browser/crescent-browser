@@ -584,6 +584,12 @@ ui::ImageModel SidebarRowView::IconModel() const {
   return icons_.empty() ? ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, SkColor(tokens.tab_text), kIconSize) : icons_.front()->Model(SkColor(tokens.tab_text));
 }
 
+void SidebarRowView::RefreshIcons() {
+  if (icons_.empty()) return;
+  LoadIcons();
+  SchedulePaint();
+}
+
 // The icon of each page of the row.
 void SidebarRowView::LoadIcons() {
   const SpaceOutlineRow& data = row();
@@ -1173,6 +1179,16 @@ SidebarRowView* SidebarRowList::ViewFor(size_t index) const {
   return found == built_.end() ? nullptr : found->second.get();
 }
 
+// Where each tab's row is: a split view's by each of its pages.
+void SidebarRowList::IndexHandles() {
+  by_handle_.clear();
+  for (size_t i = 0; i < rows_.size(); ++i) {
+    if (rows_[i].handle) by_handle_.emplace(rows_[i].handle, i);
+    for (const SpaceRowPane& pane : rows_[i].panes)
+      if (pane.tab) by_handle_.emplace(pane.tab->GetHandle().raw_value(), i);
+  }
+}
+
 // Which rows show with the folders open as they are, and where each is.
 void SidebarRowList::Reflatten() {
   shown_ = FlattenOutline(entries_, open_);
@@ -1202,6 +1218,7 @@ OutlineDiff SidebarRowList::SetRows(std::vector<SpaceOutlineRow> rows, const std
   if (!first && !diff.structural() && !open_changed) {
     rows_ = std::move(rows);
     entries_ = std::move(entries);
+    IndexHandles();
     for (const OutlineOp& op : diff.ops)
       if (SidebarRowView* view = ViewFor(op.to)) view->Bind(op.to, /*reset=*/false);
     UpdateAX();
@@ -1216,6 +1233,7 @@ OutlineDiff SidebarRowList::SetRows(std::vector<SpaceOutlineRow> rows, const std
   const int viewport = scroll_ ? scroll_->GetVisibleRect().height() : 0;
   rows_ = std::move(rows);
   entries_ = std::move(entries);
+  IndexHandles();
   keys_ = OutlineKeys(entries_);
   key_index_.clear();
   for (size_t i = 0; i < keys_.size(); ++i) key_index_.emplace(keys_[i], i);
@@ -1253,16 +1271,25 @@ void SidebarRowList::SetOpenFolders(const std::set<std::string>& open) {
 bool SidebarRowList::RefreshFacts(const std::set<int64_t>* only) {
   TRACE_EVENT0("views", "Crescent.SidebarRowList.RefreshFacts");
   bool changed = false;
-  const auto spoke = [only](const SpaceOutlineRow& row) {
-    return !only || only->contains(row.handle) || std::ranges::any_of(row.panes, [only](const SpaceRowPane& pane) { return pane.tab && only->contains(pane.tab->GetHandle().raw_value()); });
-  };
-  for (size_t i = 0; i < rows_.size(); ++i) {
+  // The rows of those tabs, or all.
+  std::set<size_t> which;
+  if (only) {
+    for (const int64_t handle : *only)
+      if (const auto found = by_handle_.find(handle); found != by_handle_.end()) which.insert(found->second);
+  } else {
+    for (size_t i = 0; i < rows_.size(); ++i) which.insert(which.end(), i);
+  }
+  for (const size_t i : which) {
     SpaceOutlineRow& row = rows_[i];
-    if ((row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday && row.kind != SpaceOutlineRow::Kind::kSnoozed) || !spoke(row)) continue;
+    if (row.kind != SpaceOutlineRow::Kind::kPin && row.kind != SpaceOutlineRow::Kind::kToday && row.kind != SpaceOutlineRow::Kind::kSnoozed) continue;
     const bool was_active = row.active, was_loaded = row.loaded;
     const bool differs = RefreshOutlinePin(row);
     if (row.kind == SpaceOutlineRow::Kind::kPin && !row.list.empty() && (row.active != was_active || row.loaded != was_loaded) && (shown_at_[i] < 0 || row.kept)) kept_stale_ = true;
-    if (!differs) continue;
+    if (!differs) {
+      // (its icon may be another picture, with the same title at the same address)
+      if (SidebarRowView* view = only ? ViewFor(i) : nullptr) view->RefreshIcons();
+      continue;
+    }
     entries_[i] = EntryOf(row);
     changed = true;
     UpdateAXRow(i);

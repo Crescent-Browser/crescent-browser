@@ -79,7 +79,11 @@ bool CardFavorites::SetFavorites(std::vector<SpaceOutlineRow> favorites, int col
 
 void CardFavorites::RefreshFacts(const std::set<int64_t>& only) {
   for (size_t i = 0; i < favorites_.size(); ++i)
-    if (only.contains(favorites_[i].handle) && RefreshOutlinePin(favorites_[i])) tiles_[i]->Bind(i);
+    if (only.contains(favorites_[i].handle)) {
+      // (also when it says what it did: its icon may be another picture)
+      RefreshOutlinePin(favorites_[i]);
+      tiles_[i]->Bind(i);
+    }
 }
 
 void CardFavorites::SetTokens(const ThemeTokens& tokens) {

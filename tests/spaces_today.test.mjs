@@ -64,7 +64,7 @@ test('a Today row is a pin row\'s look: icon and title, an "x" while the pointer
   assert.match(close, /CloseSplitView\(first, SplitClose::kArchive\)/, 'a split view goes to the Archive as one');
   assert.match(close, /CLOSE_USER_GESTURE \| TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB/);
   assert.match(views, /case SpaceOutlineRow::Kind::kPin:\n  case SpaceOutlineRow::Kind::kToday:\n  case SpaceOutlineRow::Kind::kSnoozed:\n   \/\/ [^\n]*\n   ShowPinOfCard\(s,w,row\.tab,id\);/, 'a click shows the Space and the tab, as a pin\'s does');
-  assert.match(rowList, /\(row\.kind != SpaceOutlineRow::Kind::kPin && row\.kind != SpaceOutlineRow::Kind::kToday && row\.kind != SpaceOutlineRow::Kind::kSnoozed\) \|\| !spoke\(row\)\) continue;[\s\S]{0,140}RefreshOutlinePin\(row\);/, 'a Today tab\'s title repaints its row');
+  assert.match(rowList, /if \(row\.kind != SpaceOutlineRow::Kind::kPin && row\.kind != SpaceOutlineRow::Kind::kToday && row\.kind != SpaceOutlineRow::Kind::kSnoozed\) continue;[\s\S]{0,140}RefreshOutlinePin\(row\);/, 'a Today tab\'s title repaints its row');
 });
 
 test('the card scrolls pinned rows and Today together: one list, rows of their own heights', () => {

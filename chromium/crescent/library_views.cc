@@ -2628,7 +2628,8 @@ class SpacesTabFeed : public TabStripModelObserver {
   }
   void OnTabChangedAt(tabs::TabInterface* tab,TabChangeType type) override {
    // A page loading changes nothing a row says. A pin's or a Today tab's title and icon repaint its row (the rows are not built again).
-   if(type==TabChangeType::kLoadingOnly || !tab) return;
+   // (but whether a pin in a folder is loaded, which decides whether the folder keeps it in view while it is shut)
+   if(!tab || (type==TabChangeType::kLoadingOnly && (!tab->IsPinned() || TabFolder(tab->GetContents()).empty()))) return;
    spoke_.Run(tab);
   }
   void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
@@ -3332,7 +3333,15 @@ bool SpacesPage::ReleaseRow(views::View* view,const ui::MouseEvent& event) {
 // Whether `window` shows the Space of this card: only there can several be selected, and only there does a drag take the selection along. (A selection is the window's, of the tabs that show in it: a
 // Favorite is on the card of every Space, the pins that are selected with it are not.)
 bool WindowShowsSpace(BrowserWindowInterface* window,const std::string& space) { return window && ActiveSpace(window)==space; }
-// What a drag of `row` takes along: the row alone, or, when its tab is one of several that are selected in its window, all of them (a split view as one row), in the strip's order.
+// The tabs of a card in the order it shows them (a folder a rule sorts is not in the strip's): the order a range is selected in, and the one a selection keeps where it is dropped.
+std::vector<tabs::TabInterface*> TabsAsShown(SpaceCard* card) {
+ std::vector<tabs::TabInterface*> shown;
+ for(const auto& favorite:card->favorites()->favorites()) if(favorite.tab) shown.push_back(favorite.tab.get());
+ if(auto* list=card->row_list())
+  for(const auto& at:list->ShownRows()) if(const auto& listed=list->rows()[at.index];listed.tab && listed.kind!=SpaceOutlineRow::Kind::kSnoozed) shown.push_back(listed.tab.get());
+ return shown;
+}
+// What a drag of `row` takes along: the row alone, or, when its tab is one of several that are selected in its window, all of them (a split view as one row), in the order the card shows them (those it does not show after them).
 std::vector<SpaceOutlineRow> SpacesPage::DraggedWith(const CardSlot& slot,const SpaceOutlineRow& row) const {
  std::vector<SpaceOutlineRow> out;
  tabs::TabInterface* lifted=row.tab.get();
@@ -3350,6 +3359,8 @@ std::vector<SpaceOutlineRow> SpacesPage::DraggedWith(const CardSlot& slot,const 
    out.push_back(std::move(other));
   }
  if(out.size()<2) return {row};
+ const auto shown=TabsAsShown(slot.card);
+ std::ranges::stable_sort(out,{},[&](const SpaceOutlineRow& other){return std::ranges::find(shown,other.tab.get())-shown.begin();});
  return out;
 }
 // Lifts the row or tile pressed at `press` (screen): it stays in its place, faded, and a copy of it follows the pointer.
@@ -3878,7 +3889,7 @@ void ShowFavoriteOfClosedProfile(Window s,base::FilePath path,std::string space,
  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,base::FilePath path,std::string space,std::string id){
   if(!s) return;
   CloseLibrary(s.get());
-  HandOffToProfile(s.get(),path,space,base::BindOnce([](std::string id,BrowserWindowInterface* window){ if(window) OpenFavoriteWhenBack(window->GetWeakPtr(),std::move(id),/*looks=*/50); },id));
+  HandOffToProfile(s.get(),path,space,base::BindOnce([](std::string id,BrowserWindowInterface* window){ if(window) OpenFavoriteWhenBack(window->GetWeakPtr(),std::move(id),/*looks=*/150); },id));
  },s,path,space,id));
 }
 // "New Tab" on a card: the card's Space is shown in its window, and the Command Bar opens there, as the sidebar's own row does.
@@ -3897,10 +3908,7 @@ void SelectOnCard(SpaceCard* card,Window w,const std::string& space,const SpaceO
  tabs::TabInterface* tab=row.tab.get();
  if(!WindowShowsSpace(w.get(),space) || !tab || tab->GetBrowserWindowInterface()!=w.get() || !IsTabInActiveSpace(w.get(),tab) || IsTabAsleep(tab)) return;
  auto* model=w->GetTabStripModel();
- std::vector<tabs::TabInterface*> shown;
- for(const auto& favorite:card->favorites()->favorites()) if(favorite.tab) shown.push_back(favorite.tab.get());
- if(auto* list=card->row_list())
-  for(const auto& at:list->ShownRows()) if(const auto& listed=list->rows()[at.index];listed.tab && listed.kind!=SpaceOutlineRow::Kind::kSnoozed) shown.push_back(listed.tab.get());
+ const auto shown=TabsAsShown(card);
  const auto from=std::ranges::find(shown,model->selection_model().anchor_tab()),to=std::ranges::find(shown,tab);
  if(!range || from==shown.end() || to==shown.end()) {
   SelectPinRow(w.get(),tab,/*range=*/false,/*toggle=*/true);
