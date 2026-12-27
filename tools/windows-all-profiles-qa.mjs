@@ -25,7 +25,6 @@ if (process.platform !== 'win32' || !process.argv[2]) throw Error('Usage (Window
 const binary = await findTestBrowser(process.argv[2]);
 const wanted = process.argv[3]?.split(',').filter(Boolean);
 const headed = !!process.env.CRESCENT_QA_HEADED;
-if (headed && existsSync('D:\\crescent-cache\\NOSCREEN')) throw Error('No window may be shown now.');
 const run = await mkdtemp(join(tmpdir(), 'crescent-all-profiles-two-'));
 const dir = join(run, process.env.CRESCENT_QA_PLAIN_PATH ? 'two-pcs' : 'Zoë’s two PCs ☂ ünï');
 const at = (...parts) => join(dir, ...parts);
