@@ -7,6 +7,7 @@
 #include <functional>
 #include <utility>
 
+#include "native/core/sync/archive_request.h"
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/hosting_transfer.h"
@@ -1569,8 +1570,9 @@ std::string HolderOf(const State& view, const std::string& id) {
 }  // namespace
 
 std::string DesktopReplica::GeneralRefusal(const Json& ops, bool at_send) const {
-  // The one collection a joined computer writes: theme records (SPEC 6.11), site icon puts (6.12) and look puts (6.13). A command with any collection op is a theme command through and through,
-  // or an icon command through and through (puts only: the Hub computer alone deletes), or a look command through and through, or it is refused; it touches no node, so the rule is the same at both moments.
+  // The one collection a joined computer writes: theme records (SPEC 6.11), site icon puts (6.12), look puts (6.13) and archive requests (6.14). A command with any collection op is a theme command
+  // through and through, or an icon command through and through (puts only: the Hub computer alone deletes), or a look or an archive request command through and through, or it is refused; it touches no
+  // node, so the rule is the same at both moments.
   // A later build may only widen this rule. A queued command it refuses at send time holds back every later one, and cannot simply be dropped: the Hub takes this
   // device's commands with consecutive numbers (SPEC 3.1), and one it may already have accepted cannot be given other bytes.
   // The open tabs of this computer (SPEC 6.10, docs/device-open-tabs.md) are the other thing it writes, and only its own: a device's label under its own key (`devices`), the closing of
@@ -1580,7 +1582,9 @@ std::string DesktopReplica::GeneralRefusal(const Json& ops, bool at_send) const 
   for (const Json& op : ops.items()) {
     const std::string name = Str(op, "op");
     if (name.rfind("collection.", 0) != 0) continue;
-    if (Str(op, "collection") != "devices") return ThemeOpsAllowed(ops) || LookOpsAllowed(ops) || (crypto_ && IconOpsAllowed(*crypto_, ops)) ? std::string() : "UNSAFE_OP";
+    if (Str(op, "collection") != "devices") {
+      return ThemeOpsAllowed(ops) || LookOpsAllowed(ops) || (crypto_ && (IconOpsAllowed(*crypto_, ops) || ArchiveOpsAllowed(*crypto_, ops, self))) ? std::string() : "UNSAFE_OP";
+    }
     if ((name != "collection.put" && name != "collection.delete") || self.empty() || Str(op, "key") != self) return "UNSAFE_OP";  // another device's label is its own to write
   }
   // The op kinds are the same at every moment; the rest of the rule needs the state as it was when the command was queued, which the view no longer shows for what the command
@@ -1812,6 +1816,10 @@ std::string DesktopReplica::CallText(const std::string& action, const std::strin
     if (action == "lookRecords") {
       if (!Ready() || !core_->replica_) return refuse("NOT_READY");
       return CanonicalJson(LookRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending()));
+    }
+    if (action == "archiveRecords") {
+      if (!Ready() || !core_->replica_) return refuse("NOT_READY");
+      return CanonicalJson(ArchiveRecordsAnswer(core_->replica_->confirmed(), core_->replica_->pending(), core_->vault(), core_->device_id(), ActiveMembers(core_->chain_records())));
     }
     if (action == "sync") return CanonicalJson(Sync());
     if (action == "command") {

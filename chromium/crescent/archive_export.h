@@ -51,6 +51,7 @@ struct ArchiveRecord {
   std::string id, url, title, space, reason;
   int64_t closed_ms = 0;  // milliseconds since the Unix epoch; 0 when unknown
   bool quick_window = false;
+  std::string archived_on;  // the other computer the page was open on when it was archived from here (crescent/archive_elsewhere.h); "" for any other
 
   bool operator==(const ArchiveRecord&) const = default;
 };
@@ -81,6 +82,7 @@ inline std::optional<ArchiveRecord> ArchiveRecordFromDict(const base::DictValue&
   record.space = text("space");
   record.reason = text("reason");
   record.quick_window = dict.FindBool("quickWindow").value_or(false);
+  if (std::string on = text("archivedOn"); on.size() <= 64) record.archived_on = std::move(on);
   GURL url(record.url);
   const auto closed = dict.FindDouble("closedMs");
   if (!base::Uuid::ParseLowercase(record.id).is_valid() || record.url.size() > kMaxArchiveURLBytes ||
@@ -112,6 +114,7 @@ inline base::DictValue ArchiveRecordToDict(const ArchiveRecord& record) {
   dict.Set("closedMs", static_cast<double>(record.closed_ms));
   // Written only when true, so an export of pages that no Quick Window closed reads as it always did.
   if (record.quick_window) dict.Set("quickWindow", true);
+  if (!record.archived_on.empty()) dict.Set("archivedOn", record.archived_on);
   return dict;
 }
 

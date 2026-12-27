@@ -21,7 +21,8 @@ The desktop runs the Hub; the owner also uses phones.
      closes anything on another device.
   2. A tab opened from a pin, or from a Today row that came from the Hub: closing it on the phone only unloads it there. The pin (or the row) stays for the
      other devices. Closing a tab never removes a pin.
-  3. The other devices' open tabs are shown only as a list. There is no remote control of another device's tabs.
+  3. The other devices' open tabs are shown only as a list. There is no remote control of another device's tabs. (Owner, 2026-12-23, for one act: a person may **ask** that a tab be archived on the computer that has it,
+     and that computer decides. SPEC 6.14, `docs/plans/all-profiles-sync.md` step 8.)
 
 ## 2. The conflict, and how it is resolved
 
@@ -74,7 +75,7 @@ Why this one:
 | **The reducer drops a revoked device's rows when it sees the `member.revoke` record** | Membership entries change no state (SPEC 7.2). Coupling the reducer to the membership chain would touch every port and the snapshot + tail = replay rule. An explicit `tab.forget`, sent by the device that signed the revocation, does the same job. |
 | **A presence channel beside the journal** (the Hub keeps each device's latest sealed list, outside the journal) | New Hub calls, storage and transport for every Hub (in-browser C++, Node, Cloud), more for an offline phone to reconcile. Not needed at the expected rate (section 5). Kept as a later option if churn proves high. |
 | **The device name from pairing or the membership record** | Membership records are plaintext to the Hub (and later to Crescent Cloud). A name the person sees belongs in the sealed tree, so it lives in the `devices` collection. |
-| **Let any device close another's row** | That is remote control of the list (rule 3). Only `tab.forget` crosses devices, and only for cleanup (section 6). |
+| **Let any device close another's row** | That is remote control of the list (rule 3). Only `tab.forget` crosses devices, and only for cleanup (section 6). An archive request (SPEC 6.14) writes no row: the holder closes its own tab. |
 
 ## 4. Rules in short
 

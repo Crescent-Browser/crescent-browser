@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/mac_sync.h"
 #include "crescent/space_menu.h"
+#include "crescent/archive_elsewhere.h"
 #include "crescent/look_sync_browser.h"
 #include "crescent/site_icon_sync.h"
 
@@ -1094,8 +1095,14 @@ void MacSync::OnHostedWatchPrepared(
     StopHostedWatch();
     return;
   }
-  // (On a Mac a test browser opens no watch, and pulls by the clock: its connection does not follow Chromium's host rules, so it would leave the computer. On Windows it is Chromium's own.)
-  if (!request || origin.is_empty() || (BUILDFLAG(IS_MAC) && QaOn())) {
+#if BUILDFLAG(IS_MAC)
+  // (A test browser opens no watch, and pulls by the clock: its connection does not follow Chromium's host rules, so it would leave the computer. On Windows it is Chromium's own, which does.)
+  if (QaOn()) {
+    RetryHostedWatch(generation);
+    return;
+  }
+#endif
+  if (!request || origin.is_empty()) {
     RetryHostedWatch(generation);
     return;
   }
@@ -3587,6 +3594,7 @@ void MacSync::SendStep(uint64_t id) {
   // none, and icons this Mac has that the vault lacks are written (crescent/site_icon_sync.h). It looks later, on its own turn, so it does not hold this round.
   SiteIconSyncRoundApplied();
   LookSyncRoundApplied();
+  ArchiveElsewhereRoundApplied();
   if (folders.empty() && r.reached && OwnTabsOwed(id, {})) return;
   if (!MaySend(r.reached, /*record_readable=*/true, /*ids_readable=*/true, r.actions_left > 0, wanted) || folders.empty()) {
     SetPhase(r.reached ? View::Phase::kUpToDate : view_.phase);
