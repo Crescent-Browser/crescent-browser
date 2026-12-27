@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// macOS only. A tab archived from another computer (SPEC 6.14, docs/plans/all-profiles-sync.md step 8), on the side of the computer that has the tab: one packaged build as a JOINED computer (A) against the headless
+// macOS and Windows. A tab archived from another computer (SPEC 6.14, docs/plans/all-profiles-sync.md step 8), on the side of the computer that has the tab: one packaged build as a JOINED computer (A) against the headless
 // dev Hub (native/core/sync/tools/dev_hub.cc) on this computer's private address; throwaway data only, no account. The Hub's own commands stand for the computer that asks, so a request can be
 // late, damaged, repeated or taken back at will; the asking side, with its row and its question, is played by a second browser in a window (--ui).
 // Every safety rule is tried twice: as built, where the tab must stay, and with that one rule taken out (--crescent-archive-elsewhere-qa-without, test builds only), where it must not. A case that ends the same both
@@ -7,9 +7,12 @@
 // Usage: node tools/chromium-archive-elsewhere-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--only name,name] [--out file.json]
 //   --ui <folder for pictures> [--cua <cua-driver>] [--scheme light|dark]: the asking side: a second browser (B) in a window of its own, driven through its real row, question and Undo. It moves the pointer: run it
 //   alone. --binary-a <path>: A runs another build (the released one): B must offer nothing.
+// Windows: node tools/chromium-archive-elsewhere-qa.mjs <chrome.exe> [the same, without --dev-hub]. The dev Hub cannot be built there: the Hub is the same browser, headless, on 127.0.0.1, and a member of the
+// JavaScript protocol paired with it stands for the computer that asks (windows-archive-elsewhere-hub.mjs). A build that is not official; TEMP is where the data folders are made. With --ui, B runs headless too and is
+// driven through UI Automation: nothing moves the pointer, and a row's "×" is brought by the keyboard instead.
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
-import {cp, mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises';
+import {cp, mkdtemp, mkdir, readFile, readdir, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import {createServer as createHttpServer} from 'node:http';
 import {networkInterfaces, tmpdir} from 'node:os';
@@ -18,20 +21,25 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {AskingWindow} from './chromium-archive-elsewhere-window.mjs';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
+import {inRun, markDataFolder, oneFeatureList, WindowsHub, WINDOWS_OFFLINE} from './windows-archive-elsewhere-hub.mjs';
+import {killTree, leftOver} from './windows-qa-processes.mjs';
 
-if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
+const WINDOWS = process.platform === 'win32';
+if ((process.platform !== 'darwin' && !WINDOWS) || !process.argv[2]) throw Error('Run on macOS or Windows with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
 const flag = name => { const i = process.argv.indexOf(name); return i === -1 ? undefined : process.argv[i + 1]; };
 const devHub = flag('--dev-hub');
-if (!devHub) throw Error('Give --dev-hub <crescent_dev_hub binary>.');
+if (!devHub && !WINDOWS) throw Error('Give --dev-hub <crescent_dev_hub binary>.');
 const only = flag('--only')?.split(','), outFile = flag('--out'), pictures = flag('--ui');
 const binaryA = flag('--binary-a') ? await findTestBrowser(flag('--binary-a')) : binary;
-const lan = Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(a.address));
+const lan = WINDOWS ? {address: '127.0.0.1'} : Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(a.address));
 if (!lan) throw Error('This test needs a private IPv4 address on this computer.');
 const freePort = () => new Promise(done => { const s = createServer().listen(0, '127.0.0.1', () => { const {port} = s.address(); s.close(() => done(port)); }); });
 const dir = await mkdtemp(join(tmpdir(), 'crescent-archive-elsewhere-'));
-const files = {code: join(dir, 'code.txt'), trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json')};
 const profileDir = join(dir, 'profile'), extension = join(dir, 'driver');
+// (On Windows a sync switch's value names no file: the browser reads and writes its own names inside the data folder it marked.)
+const files = WINDOWS ? {code: inRun(profileDir, 'join-code.txt'), trace: inRun(profileDir, 'client-trace.jsonl'), edits: inRun(profileDir, 'client-edits.json')}
+  : {code: join(dir, 'code.txt'), trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json')};
 const SHARE = ['Crescent Share', 'share.json'];
 const DAY = 86400000, HOUR = 3600000;
 const results = [];
@@ -68,23 +76,29 @@ let pageCount = 0;
 const page = (kind = 'page') => `${origin}/${kind}/${++pageCount}`;
 
 // ---- the Hub, which is also the computer that asks ----
-const PROFILE = randomUUID(), SPACE = `${PROFILE}_${randomUUID()}`;
+// (On Windows the Hub's own Profile and Space, read from the library.)
+let PROFILE = randomUUID(), SPACE = `${PROFILE}_${randomUUID()}`;
 let hub, hubPort, hubOut = '', hubDevice, hubVault = '';
+let pc;  // Windows: the Hub and the member that asks
 function startHub(port = hubPort) {
+  // Windows: the Hub is not started anew. Another port is one the joined computers do not know: they stay cut off until the old one is back.
+  if (pc) return port === hubPort ? pc.back() : undefined;
   hub = spawn(devHub, ['--state', join(dir, 'hub'), '--host', lan.address, '--port', String(port), '--auto-approve', '--no-bonjour', '--hub-mac-profile', PROFILE, '--hub-mac-name', 'Hub Mini', '--code-file', files.code], {stdio: ['pipe', 'pipe', 'pipe']});
   hub.stdout.on('data', d => { hubOut += d; }); hub.stderr.on('data', d => { hubOut += d; });
 }
-const stopHub = async () => { const gone = new Promise(r => hub.once('exit', r)); hubSay('quit'); await Promise.race([gone, pause(5000)]); hub.kill('SIGTERM'); };
+const stopHub = async () => { if (pc) return pc.cut(); const gone = new Promise(r => hub.once('exit', r)); hubSay('quit'); await Promise.race([gone, pause(5000)]); hub.kill('SIGTERM'); };
 const hubSay = line => hub.stdin.write(line + '\n');
+const revoke = device => pc ? pc.revoke(device) : hubSay('revoke ' + device);
 let dumps = 0;
 async function vault() {
+  if (pc) return pc.vault();
   const file = join(dir, `tree-${++dumps}.json`);
   hubSay('dump ' + file);
   const {state} = await until(async () => { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; } }, 'the Hub wrote its tree', 20000, 60);
   await rm(file, {force: true});
   return {nodes: state.nodes, settings: Object.fromEntries(Object.entries(state.collections?.settings ?? {}).map(([k, r]) => [k, r.value]))};
 }
-const command = ops => hubSay('command ' + JSON.stringify({actor: {type: 'user', name: 'archive-request'}, ops}));
+const command = ops => pc ? void pc.command(ops) : hubSay('command ' + JSON.stringify({actor: {type: 'user', name: 'archive-request'}, ops}));
 const put = (key, value) => command([{op: 'collection.put', collection: 'settings', key, scope: 'all', value}]);
 const del = key => command([{op: 'collection.delete', collection: 'settings', key}]);
 const sha = text => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -98,11 +112,13 @@ const unanswered = async key => { const value = (await vault()).settings[key]; r
 // ---- computer A ----
 let browser, driver, session;
 const usual = {used: 2};
+// Windows: nothing leaves this computer, nothing makes the firewall ask, and one list of features that are off.
+const forThisSystem = args => WINDOWS ? oneFeatureList([...args, ...WINDOWS_OFFLINE]) : args;
 // (`clock`: how much two clocks may differ, in seconds; null: the ten minutes of the rule, which every tab made for a test would fall into)
 async function startBrowser({without = '', used = usual.used, front, idle = 9999, screen = 'on', clock = 0, args = []} = {}) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
-  browser = launchTestBrowser(binaryA, profileDir, extension, 'Default', ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
-    `--crescent-archive-elsewhere-qa-used-seconds=${used}`, `--crescent-archive-elsewhere-qa-idle-seconds=${idle}`, `--crescent-archive-elsewhere-qa-screen=${screen}`, ...(clock === null ? [] : [`--crescent-archive-elsewhere-qa-clock-seconds=${clock}`]), ...(front === undefined ? [] : [`--crescent-archive-elsewhere-qa-front-seconds=${front}`]), ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]);
+  browser = launchTestBrowser(binaryA, profileDir, extension, 'Default', forThisSystem(['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
+    `--crescent-archive-elsewhere-qa-used-seconds=${used}`, `--crescent-archive-elsewhere-qa-idle-seconds=${idle}`, `--crescent-archive-elsewhere-qa-screen=${screen}`, ...(clock === null ? [] : [`--crescent-archive-elsewhere-qa-clock-seconds=${clock}`]), ...(front === undefined ? [] : [`--crescent-archive-elsewhere-qa-front-seconds=${front}`]), ...(without ? ['--crescent-archive-elsewhere-qa-without=' + without] : []), '--headless=new', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch', ...args]));
   await connect();
   await until(async () => (await events('state')).length > seenStates, 'A synced after its start', 90000);
   running = true;
@@ -127,6 +143,8 @@ async function stopBrowser(how = 'stop') {
   }
   try { driver?.close(); } catch {}
   await browser[how]();
+  // Windows: its other processes let go of the folder a moment later.
+  if (WINDOWS && (await leftOver(profileDir, 10000)).length) await killTree({pid: browser.pid, exitCode: 0, signalCode: null}, profileDir);
   seenStates = (await events('state')).length;
   await pause(500);
 }
@@ -160,7 +178,7 @@ async function pageSession(url) {
   const target = await until(async () => (await driver.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === url), 'the page is there');
   return (await driver.send('Target.attachToTarget', {targetId: target.targetId, flatten: true})).sessionId;
 }
-async function operation(op) { await until(async () => !(await stat(files.edits).catch(() => null)), 'the last operation was read'); await writeFile(files.edits, JSON.stringify([op])); }
+async function operation(op) { await until(async () => !(await stat(files.edits).catch(() => null)), 'the last operation was read'); await writeFile(files.edits + '.tmp', JSON.stringify([op])); await rename(files.edits + '.tmp', files.edits); }
 const localFolder = async () => { for (const name of await readdir(profileDir)) { const prefs = JSON.parse(await readFile(join(profileDir, name, 'Preferences'), 'utf8').catch(() => '{}')); if (prefs?.crescent?.profile_id === PROFILE) return name; } return 'Default'; };
 async function closeWindows() {
   const seen = (await events('qa-closed-windows')).length;
@@ -169,30 +187,52 @@ async function closeWindows() {
 }
 const inArchive = async (text, root = profileDir) => { for (const name of await readdir(join(root, 'Default', 'Sessions')).catch(() => [])) if (name.startsWith('Tabs_') && (await readFile(join(root, 'Default', 'Sessions', name))).includes(text)) return true; return false; };
 const reopenArchived = () => inBrowser('chrome.sessions.restore().then(s => s.tab ? (s.tab.url || s.tab.pendingUrl) : null)', {once: true});
+// After a new start the entry last closed is another one (the window that was quit): the archived page is picked by its address.
+const reopenArchivedPage = url => inBrowser(`chrome.sessions.getRecentlyClosed().then(l => { const tab = l.flatMap(s => s.tab ? [s.tab] : s.window?.tabs ?? []).find(t => t.url === ${JSON.stringify(url)}); return tab ? chrome.sessions.restore(tab.sessionId).then(() => tab.url) : null; })`, {once: true});
 
 async function callIt(folder, name) {  // what a computer is called, as Settings keeps it
   await mkdir(join(folder, SHARE[0]), {recursive: true, mode: 0o700});
   await writeFile(join(folder, ...SHARE), JSON.stringify({open_tabs: true, name}));
 }
 async function setup() {
+  if (WINDOWS) await markDataFolder(binaryA, profileDir, ['--crescent-join-hub-qa', '--crescent-mac-sync-qa']);
   await mkdir(join(profileDir, 'Default'), {recursive: true, mode: 0o700});
-  await writeFile(join(profileDir, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
+  await writeFile(join(profileDir, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Home'}]}}}));
   await mkdir(extension);
   await writeFile(join(extension, 'manifest.json'), JSON.stringify({manifest_version: 3, name: 'driver', version: '1', permissions: ['tabs', 'sessions'], background: {service_worker: 'driver.js'}}));
   await writeFile(join(extension, 'driver.js'), 'chrome.runtime.onInstalled.addListener(() => {});');
   await callIt(profileDir, 'Study Mac');
-  hubPort = await freePort();
-  startHub();
-  await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);
-  command([{op: 'node.create', id: PROFILE, type: 'profile', parent: 'root', pos: 'a', meta: {name: 'Work'}}, {op: 'node.create', id: SPACE, type: 'space', parent: PROFILE, pos: 'a', meta: {name: 'Garden'}},
-    {op: 'node.create', id: `${PROFILE}_${randomUUID()}`, type: 'pin', parent: SPACE, pos: 'a', content: {url: 'https://example.com/pin', title: 'Pin'}}]);
-  hubSay('status');
-  hubDevice = await until(() => /device ([A-Za-z0-9_-]{22}), vault/.exec(hubOut)?.[1], 'the Hub said who it is', 20000);
-  hubVault = /vault ([A-Za-z0-9_-]+)/.exec(hubOut.slice(hubOut.indexOf('device ' + hubDevice)))[1];
-  command([{op: 'collection.put', collection: 'devices', key: hubDevice, value: {name: 'Kitchen Mac', platform: 'macos'}}]);
+  if (WINDOWS) await setupHubHere();
+  else {
+    hubPort = await freePort();
+    startHub();
+    await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);
+    command([{op: 'node.create', id: PROFILE, type: 'profile', parent: 'root', pos: 'a', meta: {name: 'Work'}}, {op: 'node.create', id: SPACE, type: 'space', parent: PROFILE, pos: 'a', meta: {name: 'Garden'}},
+      {op: 'node.create', id: `${PROFILE}_${randomUUID()}`, type: 'pin', parent: SPACE, pos: 'a', content: {url: 'https://example.com/pin', title: 'Pin'}}]);
+    hubSay('status');
+    hubDevice = await until(() => /device ([A-Za-z0-9_-]{22}), vault/.exec(hubOut)?.[1], 'the Hub said who it is', 20000);
+    hubVault = /vault ([A-Za-z0-9_-]+)/.exec(hubOut.slice(hubOut.indexOf('device ' + hubDevice)))[1];
+    command([{op: 'collection.put', collection: 'devices', key: hubDevice, value: {name: 'Kitchen Mac', platform: 'macos'}}]);
+  }
   await startBrowser();
   const can = await until(async () => Object.keys((await vault()).settings).find(k => k.startsWith('closetab.can.')), 'A said that it can archive a tab when asked', 60000).catch(() => null);
   if (binaryA === binary) record('setup', 'A joined, and said that it can archive a tab when asked', !!can);
+}
+
+// Windows: the Hub, the member that asks (`hubDevice`: who the requests are from), and a code for A.
+async function setupHubHere() {
+  pc = new WindowsHub({binary, dir});
+  await pc.start();
+  hubPort = pc.hubPort;
+  hubDevice = pc.device;
+  hubVault = pc.vaultId;
+  const own = await until(async () => { const {nodes} = await vault(); const space = nodes.find(n => n.type === 'space' && n.meta?.name === 'Garden'); return space && {profile: space.parent, space: space.id}; }, 'the library of the Hub has its Profile and Space', 90000);
+  PROFILE = own.profile;
+  SPACE = own.space;
+  command([{op: 'node.create', id: `${PROFILE}_${randomUUID()}`, type: 'pin', parent: SPACE, pos: 'a', content: {url: 'https://example.com/pin', title: 'Pin'}},
+    {op: 'collection.put', collection: 'devices', key: hubDevice, value: {name: 'Kitchen Mac', platform: 'macos'}}]);
+  await vault();
+  await pc.codeFor(profileDir);
 }
 
 // ---- cases where the tab must stay, each with the rule that keeps it ----
@@ -347,12 +387,24 @@ async function keep(name) {
         else record(name, 'without the rule: the tab is closed', !open, `open ${open}, ${said}`);
       }
       if (t.offline) {  // the Hub is back where it was: still nothing
-        await stopHub(); startHub(); await pause(15000);
+        await stopHub(); await startHub(); await pause(15000);
         if (!without) record(name, 'as built: and it stays open once A reaches the Hub again', await isOpen(t.url));
       }
       del(t.key);
-    } catch (error) { record(name, `${label}: looked at`, false, String(error.message).slice(0, 200)); if (t.offline) { await stopHub().catch(() => {}); startHub(); } }
+    } catch (error) { record(name, `${label}: looked at`, false, String(error.message).slice(0, 200)); if (t.offline) { await stopHub().catch(() => {}); await startHub(); } }
   }
+}
+
+// Until the function returned is called, `file` cannot be written: by its flag on a Mac; on Windows another program holds it, letting it be read and nothing else, so no file takes its place.
+async function takeNothing(file) {
+  if (!WINDOWS) {
+    execFileSync('/usr/bin/chflags', ['uchg', file]);
+    return () => execFileSync('/usr/bin/chflags', ['nouchg', file]);
+  }
+  const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    "$f = [IO.File]::Open($env:QA_HELD, 'Open', 'Read', 'Read'); [Console]::Out.WriteLine('held'); [Console]::In.ReadLine() | Out-Null; $f.Close()"], {env: {...process.env, QA_HELD: file}, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true});
+  await new Promise((done, fail) => { holder.stdout.on('data', data => { if (String(data).includes('held')) done(); }); holder.once('exit', () => fail(Error('could not hold ' + file))); });
+  return async () => { const gone = new Promise(done => holder.once('exit', done)); holder.stdin.end('\n'); await gone; };
 }
 
 // ---- the other scenarios ----
@@ -366,9 +418,12 @@ const scenarios = {
     record('plain', 'the other tab stays', await isOpen(other.url));
     record('plain', 'its row is gone from the vault', !!await until(async () => !(await rowOf(t.url)), 'the row went', 30000).catch(() => false));
     del(r.key);
+    // Windows: a running browser keeps its session files closed to every other program (command_storage_backend.cc), so they are read with A quit, and what follows is then from the Archive after a new start.
+    if (WINDOWS) await stopBrowser();
     record('plain', 'it is in the Archive of that computer, with who asked', await until(async () => await inArchive(t.url) && await inArchive('crescent.archived_from.v1') && await inArchive('Kitchen Mac'), 'the Archive has it', 20000).catch(() => false));
+    if (WINDOWS) await startBrowser();
     // Taken out of the Archive, it stays: now, and after a new start.
-    record('plain', 'it comes back from the Archive', await reopenArchived() === t.url);
+    record('plain', 'it comes back from the Archive', await (WINDOWS ? reopenArchivedPage(t.url) : reopenArchived()) === t.url);
     await pause(12000);
     record('plain', 'and stays open', await isOpen(t.url));
     await restart();
@@ -532,7 +587,7 @@ const scenarios = {
     const t = await listed(page()), file = join(profileDir, 'Local State'), tries = async () => (await events('archive-close')).length;
     await pause(12000);
     const before = await tries();
-    execFileSync('/usr/bin/chflags', ['uchg', file]);
+    const letGo = await takeNothing(file);
     let r, early, later;
     try {
       r = ask(t.row);
@@ -544,7 +599,7 @@ const scenarios = {
       await until(async () => (await tries()) - before > 1, 'it was tried again', 60000).catch(() => {});
       later = (await tries()) - before;
       record('disk', 'but again after a minute', later === 2, `${later} tries`);
-    } finally { execFileSync('/usr/bin/chflags', ['nouchg', file]); }
+    } finally { await letGo(); }
     record('disk', 'carried out once the disk takes it', await answered(r.key, 180000) === 'done' && !(await isOpen(t.url)));
     del(r.key);
   },
@@ -739,7 +794,7 @@ const scenarios = {
     await mkdir(join(alone, 'Default'), {recursive: true, mode: 0o700});
     await writeFile(join(alone, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}}}));
     await callIt(alone, 'Attic');
-    const third = launchTestBrowser(binaryA, alone, extension, 'Default', ['--headless=new', '--crescent-archive-elsewhere-qa-idle-seconds=0', '--crescent-archive-elsewhere-qa-screen=on', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch']);
+    const third = launchTestBrowser(binaryA, alone, extension, 'Default', forThisSystem(['--headless=new', '--crescent-archive-elsewhere-qa-idle-seconds=0', '--crescent-archive-elsewhere-qa-screen=on', '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch']));
     const address = await until(async () => { const text = await readFile(join(alone, 'DevToolsActivePort'), 'utf8').catch(() => ''); return text.includes('\n') && text.trim().split('\n'); }, 'the third browser is there', 60000);
     const cdp = await until(() => connectCDP(`ws://127.0.0.1:${address[0]}${address[1]}`).catch(() => null), 'it answers');
     await pause(15000);
@@ -770,21 +825,26 @@ const scenarios = {
 };
 
 // ---- computer B, which asks: a browser in a window ----
-const profileB = join(dir, 'profileB');
+// (Windows: A's processes are found by its folder on their command lines, so B's must not have it there: not as the start of its own folder's name, and not in a switch's value, which names nothing there)
+const profileB = join(dir, WINDOWS ? 'asker' : 'profileB');
 let B;
 async function startB() {
   const scheme = flag('--scheme') ?? 'light';
   if (!B) {
     B = new AskingWindow({binary, profile: profileB, other: 'Study Mac', cua: flag('--cua'), pictures, scheme,
-      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl'), '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-clock-seconds=0']});
+      args: [`--crescent-config-dir=${join(dir, 'configB')}`, '--crescent-join-hub-qa', WINDOWS ? '--crescent-join-hub-qa-pair' : '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + join(dir, 'traceB.jsonl'), '--crescent-archive-elsewhere-qa-used-seconds=2', '--crescent-archive-elsewhere-qa-clock-seconds=0']});
+    if (WINDOWS) await markDataFolder(binary, profileB, ['--crescent-join-hub-qa', '--crescent-mac-sync-qa']);  // (B's code and trace then have their places inside its folder)
     await mkdir(join(profileB, 'Default'), {recursive: true, mode: 0o700});
     await writeFile(join(profileB, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, theme: {id: 'afterglow', defaults_version: 2, options: {afterglow: {custom1: '#CDDA7F', custom2: '#82A2DC', scheme}}},
-      workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
+      workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Home'}]}}}));
     await writeFile(join(profileB, 'Local State'), JSON.stringify({browser: {confirm_to_quit: false}}));
     await callIt(profileB, 'Kitchen Mac');
-    const old = await readFile(files.code, 'utf8');
-    hubSay('pair');
-    await until(async () => (await readFile(files.code, 'utf8').catch(() => old)) !== old, 'the Hub made another pairing code', 20000);
+    if (WINDOWS) await pc.codeFor(profileB);
+    else {
+      const old = await readFile(files.code, 'utf8');
+      hubSay('pair');
+      await until(async () => (await readFile(files.code, 'utf8').catch(() => old)) !== old, 'the Hub made another pairing code', 20000);
+    }
   }
   await B.start(`${origin}/called/Start`);
 }
@@ -821,7 +881,7 @@ const uiScenarios = {
       return;
     }
     record('look', 'no “×” at rest', !(await B.seen('Archive “Tomato soup” on Study Mac')));
-    record('look', 'the “×” is there under the pointer', !!await B.hover('Tomato soup'));
+    record('look', WINDOWS ? 'the “×” is there with the keyboard on the row (Windows: the pointer is not moved)' : 'the “×” is there under the pointer', !!await B.hover('Tomato soup'));
     await pause(500);
     await B.screen('2-hovered');
   },
@@ -1025,11 +1085,13 @@ const uiScenarios = {
     await B.archive();
     // (what the entries say is in the picture; the driver reads their names only)
     record('taken', 'they are in the Archive here', (await Promise.all(mine.map(title => B.waitFor('Restore: ' + title, 10000).then(() => true, () => false)))).every(Boolean));
-    record('taken', 'with who asked', !!await until(() => inArchive('Kitchen Mac', profileB), 'it is on the disk', 20000).catch(() => false));
+    const withWho = async () => record('taken', 'with who asked', !!await until(() => inArchive('Kitchen Mac', profileB), 'it is on the disk', 20000).catch(() => false));
+    if (!WINDOWS) await withWho();  // (Windows: at the end, with B quit: its session files are closed to others while it runs)
     const elsewhere = await B.listedInArchive();
     record('taken', 'and each page archived elsewhere with where it was', elsewhere.length > 0 && elsewhere.every(r => r.archivedOn === 'Study Mac'), `${elsewhere.length} entries`);
     await pause(800);
     await B.picture('8-archive');
+    if (WINDOWS) { await B.stop(); await withWho(); await startB(); }
   },
   async removed() {
     // The computer with the tab is removed from the library while a request waits for it (last: it does not come back here).
@@ -1041,7 +1103,7 @@ const uiScenarios = {
     await stopBrowser();
     await askFromMenu('Old lamp');
     const row = await rowOf(called('Old lamp')), [key] = await until(async () => (await requests()).find(([, r]) => r.tab === row.id), 'the request is in the vault', 20000);
-    hubSay('revoke ' + row.held.device);
+    await revoke(row.held.device);
     await pause(5000);
     record('removed', '(its rows are still in the vault)', !!(await rowOf(called('Old lamp'))));
     record('removed', 'the request for it is taken back within minutes', !!await until(async () => !(await requests()).some(([k]) => k === key), 'it is gone', 480000).catch(() => false));
@@ -1068,7 +1130,7 @@ try {
   }
 } catch (error) {
   console.log('STOPPED: ' + (error.stack ?? error));
-  console.log('Hub said: ' + hubOut.slice(-2000));
+  if (!WINDOWS) console.log('Hub said: ' + hubOut.slice(-2000));
   results.push({scenario: 'setup', what: 'ran', ok: false, more: String(error.message ?? error)});
 } finally {
   const failed = results.filter(r => !r.ok);
@@ -1077,6 +1139,7 @@ try {
   try { await browser?.stop(); } catch {}
   try { await B?.stop(); } catch {}
   site.close();
-  try { hubSay('quit'); await pause(500); hub?.kill('SIGTERM'); } catch {}
+  if (WINDOWS) await pc?.quit().catch(() => {});
+  else try { hubSay('quit'); await pause(500); hub?.kill('SIGTERM'); } catch {}
   process.exit(failed.length ? 1 : 0);
 }
