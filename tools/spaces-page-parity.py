@@ -61,7 +61,17 @@ def elements():
     r = call('get_window_state', pid=pid, window_id=wid, full_output=True, include_screenshot=False, max_elements=900, timeout_ms=6000)
     return [(e.get('role'), e.get('label') or e.get('title') or '', e.get('frame') or {}) for e in r.get('elements') or []]
 def picture(name):
-    path = '%s/%s.png' % (out, name); call('get_window_state', pid=pid, window_id=wid, include_accessibility_tree=False, screenshot_out_file=path); return Image.open(path).convert('RGB')
+    # In front, or with --behind as it opened: a window behind others draws some of the sidebar's text in the system's grey for such windows. (Another app may take the front at any time: the red
+    # button at the window's corner says how it is in the picture.)
+    path = '%s/%s.png' % (out, name)
+    for _ in range(12):
+        if not o.behind: call('bring_to_front', pid=pid, window_id=wid)
+        time.sleep(.6)
+        call('get_window_state', pid=pid, window_id=wid, include_accessibility_tree=False, screenshot_out_file=path); im = Image.open(path).convert('RGB')
+        k = im.size[0] / next(w['bounds']['width'] for w in call('list_windows', pid=pid)['windows'] if w['window_id'] == wid)
+        front = any(r > 200 and g < 130 for r, g, _ in im.crop([round(v * k) for v in (10, 14, 34, 38)]).getdata())
+        if front != o.behind: return im
+    raise SystemExit('the window was not %s for the picture' % ('behind' if o.behind else 'in front'))
 def press(name): return call('run_steps', pid=pid, window_id=wid, steps=[{'click': {'role': 'button', 'name': name}}])
 box = lambda f: (f['x'], f['y'], f['w'], f['h'])
 
@@ -87,16 +97,11 @@ try:
     wid = until(lambda: next((w['window_id'] for w in call('list_windows', pid=pid).get('windows', []) if w['bounds']['width'] > 500), None), 'its window opened')
     call('set_window_frame', pid=pid, window_id=wid, x=40, y=40, width=1300, height=900)
     want = {'Shop', 'Forum', 'Museum', 'News', 'Library', 'Bread', 'Trips', 'New Tab', *[f.capitalize() for f in FAVORITES]}
-    # In front, or with --behind as it opened: a window behind others draws some of the sidebar's text in the system's grey for such windows.
-    if not o.behind: call('bring_to_front', pid=pid, window_id=wid)
-    time.sleep(.8)
     side = until(lambda: (lambda n: n if want <= set(n) else None)(named(elements(), False)), 'the sidebar shows the Space')
     window = next(w['bounds'] for w in call('list_windows', pid=pid)['windows'] if w['window_id'] == wid)
     side_picture = picture('sidebar')
     press('Library'); time.sleep(.8); press('Spaces')
     card = until(lambda: (lambda n: n if want <= set(n) else None)(named(elements(), True)), 'the page shows the card')
-    if not o.behind: call('bring_to_front', pid=pid, window_id=wid)
-    time.sleep(.6)
     card_picture = picture('page')
     # Everything is measured from the first row; the grid's top is as far above it in both.
     zero = lambda n: (n['News'][0], n['News'][1])
