@@ -2,7 +2,7 @@
 // What a Profile with no window must never do (docs/plans/all-profiles-sync.md, section 9): send over newer data, speak for another account, use a read that is out of date, write the Profile's lists,
 // or duplicate things whose ids were lost; and that sync goes on, or stops, with the right account. Starts as chromium-account-launch-qa.mjs does: a signed-in computer joined to its account's Hub, two Profiles.
 // macOS only, throwaway data. With --look <program> the browser has real windows, and at each state of Settings > Account worth a picture the program is run with that state's name and the browser's process id.
-// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--look <program>] [--backwards] [--only readonly,ids,gone-elsewhere,pin-and-close,files-of-yesterday,ids-old,deleted-place,own-form,imported,marker,crash,crash-tabs,stale-record,takes-over,cache,pack,account,left-account,dead-session,delete-account-profile]
+// Usage: node tools/chromium-all-profiles-risk-qa.mjs <browser binary> --dev-hub <crescent_dev_hub binary> [--look <program>] [--backwards] [--only readonly,ids,gone-elsewhere,pin-and-close,files-of-yesterday,ids-old,deleted-place,own-form,imported,marker,crash,crash-tabs,stale-record,takes-over,cache,pack,account,left-account,all-ended,other-account-ends,dead-session,delete-account-profile]
 // Every scenario starts from the same copy of the computer and the Hub, so they may run in any order: as in this file, --backwards, or as --only names them.
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, generateKeyPairSync, randomUUID, sign} from 'node:crypto';
@@ -755,11 +755,79 @@ try {
     await quit();
     await theirs.close();
   });
+  // One more Profile, never signed in, with no tour to finish.
+  const newProfile = async folder => { await start(folder); await pause(8000); await quit(); await writePrefs(folder, c => { c.onboarding = {...c.onboarding, completed: true}; }); };
+
+  scenario(['all-ended'], async () => {
+    // Every Profile was signed in to another account for a while, and the first is signed in to its own again: no link is left that an Add row could stand beside. Nothing is sent, the person is asked once
+    // (Settings > Account: add what is here to the Hub, or keep it here), and with that answer and one Add all of it syncs again, with nothing lost on either side.
+    const theirs = await startFakeAccounts({account: OTHER});
+    const mine = await readFile(session('Default')), was = await shape();
+    for (const folder of ['Default', second]) await signInOnDisk(folder, theirs);
+    await run('Default', 20);
+    await run(second, 20);
+    for (const folder of ['Default', second]) { await rm(session(folder), {force: true}); await recorded(folder, null); }
+    await writeFile(session('Default'), mine);
+    await recorded('Default', accounts.account.id);
+    const url = k => `https://example.com/made-while-ended/${k}`, folders = ['Default', second], fromHub = 'https://example.com/on-the-hub-while-ended';
+    for (const [k, folder] of folders.entries()) await writePrefs(folder, c => { c.kept_pins.push(pinOnDisk(url(k), {space: c.workspace_registry.spaces[0].id})); });
+    command([create(`${H[0]}_${randomUUID()}`, 'pin', lib[0].space, 'n', {url: fromHub, title: 'from the Hub'})]);
+    await rm(files.trace, {force: true});
+    await start('Default');
+    const CHOOSE = 3;  // (mac_sync.h: View::Phase::kChoose)
+    const asked = await waited(async () => (await settingsSays('Default')).phase === CHOOSE, 90000);
+    await pause(20000);
+    let diff = changes(was, await shape()).filter(d => !d.includes(fromHub));
+    record('[all-ended] signed in to its own account again, the person is asked, and until then nothing is sent', asked !== null && diff.length === 0, `${took(asked)} ${diff.slice(0, 3).join(' | ')} ${JSON.stringify(await settingsSays('Default'))}`);
+    await edit([{op: 'choose', choice: 'merge'}]);
+    const first = await waited(async () => await hubHasUrl(url(0)) && JSON.stringify((await lastState())?.nodes ?? []).includes(fromHub), 90000);
+    record('[all-ended] the answer puts the first Profile in the library again: both changes arrive', first !== null, took(first));
+    const offered = await waited(async () => (await settingsSays(second)).add === true, 60000);
+    record('[all-ended] and the other Profile has its Add, with nothing of it sent', offered !== null && !await hubHasUrl(url(1)), JSON.stringify(await settingsSays(second)));
+    await edit([{op: 'add-profile-back', profile: second}]);
+    await pause(3000);
+    await edit([{op: 'open-window', profile: second}]);
+    const both = await waited(() => hubHasUrl(url(1)), 90000);
+    record('[all-ended] after Add it syncs too', both !== null, took(both));
+    await pause(20000);
+    diff = changes(was, await shape()).filter(d => !d.includes(fromHub) && !d.includes('/made-while-ended/') && !d.includes('Page 0-') && !d.includes('Page 1-'));  // (a page that a window shows gets its own title)
+    record('[all-ended] and nothing the library had is changed, gone or there twice', diff.length === 0, diff.slice(0, 4).join(' | '));
+    await quit();
+    await theirs.close();
+  });
+  scenario(['other-account-ends'], async () => {
+    // The second Profile, which has no window, is signed in to another account: sync stops here as a whole. It goes on in the same run when the Profile is opened and its session turns out to
+    // have ended, and when the Profile is deleted: then with only a third Profile's window open, so that nothing but the deletion can have the account's Profile loaded.
+    const third = 'Profile 8';
+    await newProfile(third);
+    const theirs = await startFakeAccounts({account: OTHER});
+    for (const how of ['ended', 'deleted']) {
+      await signInOnDisk(second, theirs);
+      if (how === 'ended') accounts.ended.add(OTHER.token); else accounts.ended.clear();  // (the browser asks its own account service, whoever is signed in)
+      const url = `https://example.com/while-two-accounts-are-here/${how}`;
+      await writePrefs('Default', c => { c.kept_pins.push(pinOnDisk(url, {space: c.workspace_registry.spaces[0].id})); });
+      await rm(files.trace, {force: true});
+      await start(how === 'ended' ? 'Default' : third);
+      if (how === 'ended') {
+        const said = await waited(async () => (await settingsSays('Default')).differ.includes('different accounts'), 60000);
+        record('[other-account-ends] the session has ended, which nobody has seen yet: Settings says that sync is stopped, and why', said !== null, took(said));
+      }
+      await pause(20000);
+      record('[other-account-ends] nothing is sent', !await hubHasUrl(url));
+      if (how === 'ended') { await quit(); await rm(files.trace, {force: true}); await start(second); }
+      else await writeFile(files.deletions, JSON.stringify({folder: second, how: 'settings'}) + '\n');
+      const sentNow = await waited(() => hubHasUrl(url), 90000);
+      record(`[other-account-ends] ${how === 'ended' ? 'the Profile is opened and its session has ended' : 'the Profile is deleted'}: sync goes on`, sentNow !== null && (await settingsSays('Default')).differ === '', took(sentNow));
+      await quit();
+      const {profile_accounts: now, profile_accounts_since_link: since} = (await local()).crescent;
+      record(`[other-account-ends] and no record of a sign-in is left${how === 'ended' ? '' : ', nor of which accounts it had'}`, !now?.[second] && (how === 'ended' ? since?.[second]?.includes(OTHER.id) : !since?.[second]), JSON.stringify([now, since]));
+    }
+    await theirs.close();
+  });
   scenario(['dead-session'], async () => {
     // Local State says that a third Profile is signed in to another account, and its saved session cannot be opened any more (the Keychain was reset): it counts for nothing, and which account it was stays known.
     const dead = 'Profile 8';
-    await start(dead); await pause(8000); await quit();
-    await writePrefs(dead, c => { c.onboarding = {...c.onboarding, completed: true}; });
+    await newProfile(dead);
     await mkdir(join(profileDir, dead, 'Crescent Cloud'), {recursive: true, mode: 0o700});
     await writeFile(join(profileDir, dead, 'Crescent Cloud', 'session'), Buffer.from('v10' + 'not a session of this key'.repeat(8)), {mode: 0o600});
     const state = await local();
