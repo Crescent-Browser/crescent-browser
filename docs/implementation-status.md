@@ -1,5 +1,20 @@
 # Implementation status — 2026-11-13
 
+## The cards of the Spaces page are the sidebar's column, Favorites included, and anything can be dropped anywhere (2026-12-27, branch `desktop/spaces-page-favorites`)
+
+**A card, top to bottom, is the Space's sidebar:** the Favorites (`card_favorites.{h,cc}`), the Space's title (`CardTitleRow`), folders and pins, Snoozed, the line, "New Tab", Today. What only the page has (the drag handle, the Profile chip, the theme button, "⋯") is in the card's footer. A card with room is as wide as the sidebar starts out (240).
+
+- **One drawing for both.** The tile, the dashed slot, the tile under the pointer, the attention dot and the "Drag to add Favorites" card are `favorite_tile.{h,cc}`; the insertion line and the outline are `drop_mark.h`; where things are in a row is `sidebar_row_metrics.h`; the title's sizes are `space_title_row_policy.h`; the grid's places and the behaviour of the area under a drag are `sidebar_header_policy.h`, as before. The sidebar uses all of them.
+- **The empty card** is on every card whose Profile has no Favorite, with no "x": the "x" in the sidebar gives its room back to the rows there (`kFavoritesHintDismissedPref`), and must not take away the place to drop on here.
+- **Folders** are open or shut as in the sidebar, and a click on one opens or shuts it in both (`ToggleSpaceFolder`). A shut folder keeps the same tabs in view (`CrescentFolderPanel::KeptInView`).
+- **Rows** show what the sidebar's rows show: dimmed when not loaded (if the Profile asks for it), the attention dot, a speaker, "Due", a split view's pages side by side, the selected tabs.
+
+**Favorites are the Profile's, not a Space's** (one list on the Hub, `fav:<profile>`). So the cards of one Profile show the same Favorites; a Favorite dropped in the grid of another card of its Profile takes that place in the one grid, and one dropped among a Space's pins, in a folder or in a Today leaves the grid of all of them. Dropped on a card of another Profile it is made again there and leaves here (`StartRowMove`, now also from and to the Favorites, and for several tabs at once with a place).
+
+**Drags.** A Favorite, a pin, a pin in a folder, a Today tab, a folder and a snoozed pin; or the window's selected tabs together (⌘-click and ⇧-click select on the card of the Space the window shows). The refusals are the sidebar's: no folder or split view among the Favorites, no split view to another Space, no saved page (snapshot) to another Profile, nothing into Snoozed.
+
+**What differs from the sidebar, on purpose:** the footer; the hint has no "x"; a click on the Space's name shows the Space (a double click does not rename); "On your other computers" is not on the cards (its rows are another device's, and nothing can be dropped there); no hover preview or hover card over a tile (its name is the tooltip); a page cannot be dropped on another to join it in a split view; the speaker is a picture, not a mute button; more than five rows of Favorites scroll on their own.
+
 ## A tab archived where it is open, from another computer (2026-12-26, branch `desktop/archive-elsewhere`)
 
 The "×" on a row under "On your other computers" (`docs/plans/all-profiles-sync.md` step 8, section 11; SPEC 6.14). Off in release builds until the tests on two real computers have passed: `CrescentArchiveElsewhere`, `archive_elsewhere.cc`.
