@@ -80,7 +80,8 @@ constexpr int kButtonSize = 24;   // the "-" or "x" at the end
 constexpr int kRowRadius = kFolderRowRadius;
 constexpr int kDividerHeight = 13;  // the line between the pinned rows and Today, as far from them as in the sidebar
 constexpr int kNewTabIcon = 18;     // the plus of "New Tab", in a page icon's place
-constexpr int kPaneGap = 4;         // between two pages of a split view's row, and
+constexpr int kPaneGap = 4;         // between two pages of a split view's row in a folder,
+constexpr int kTabPaneGap = 2;      // and of one among the tabs (kSplitViewGap), and
 constexpr int kPaneLine = 16;       // the line there
 constexpr int kTabGap = 4;          // before the button, the alert and the end of a tab's title
 constexpr char16_t kClearLabel[] = u"\u2193 Clear";
@@ -799,13 +800,13 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     PaintPage(canvas, 0, shape.icon, text_end - (tab_row ? kTabGap : 0), ink);
   } else {
     // A split view is its pages side by side, each with its icon and title, and a thin line between two (SplitTabView, FolderSplitRow). The row's button takes its room after them all.
-    const int from = tab_row ? 0 : shape.icon;
-    const int room = std::max(0, (button ? ButtonRect().x() - kPaneGap : width()) - from);
-    const int cell = std::max(0, (room - kPaneGap * (panes - 1)) / panes);
+    const int from = tab_row ? 0 : shape.icon, gap = tab_row ? kTabPaneGap : kPaneGap;
+    const int room = std::max(0, (button ? ButtonRect().x() - gap : width()) - from);
+    const int cell = std::max(0, (room - gap * (panes - 1)) / panes);
     for (int i = 0; i < panes; ++i) {
-      const int x = from + i * (cell + kPaneGap), end = i + 1 < panes ? x + cell : from + room;
+      const int x = from + i * (cell + gap), end = i + 1 < panes ? x + cell : from + room;
       PaintPage(canvas, static_cast<size_t>(i), x + (tab_row ? kLead : 0), tab_row ? std::min(end - kLead, text_end) - kTabGap : end, ink);
-      if (i) canvas->FillRect(GetMirroredRect(gfx::Rect(x - kPaneGap / 2, (local.height() - kPaneLine) / 2, 1, kPaneLine)), SkColorSetA(ink, tokens.increase_contrast ? 0xB0 : 0x4D));
+      if (i) canvas->FillRect(GetMirroredRect(gfx::Rect(x - gap / 2, (local.height() - kPaneLine) / 2, 1, kPaneLine)), SkColorSetA(ink, tokens.increase_contrast ? 0xB0 : 0x4D));
     }
   }
   if (!data.where.empty()) {
