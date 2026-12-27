@@ -191,7 +191,7 @@ class PageBar : public views::AccessiblePaneView,
   bool IsCommandIdEnabled(int command) const override;
   void ExecuteCommand(int command, int event_flags) override;
 
-  // views::WidgetObserver (the site panel):
+  // views::WidgetObserver (the site panel and the shield's bubble):
   void OnWidgetDestroying(views::Widget* widget) override;
 
  private:
