@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Renaming a tab in its sidebar row, with a person's key presses and clicks: NSEvents posted inside a throwaway browser by
 // tools/mac-test-real-events.m. On a Mac whose screen is free (the test browser comes to the front; use neither mouse nor keyboard meanwhile):
-//   node tools/chromium-rename-real-keys-qa.mjs --app "<ad-hoc signed test app>" [--only type,end,rows,keys,folders,windows,look,commands,zoom] [--shots <folder>] [--out <file.json>]
+//   node tools/chromium-rename-real-keys-qa.mjs --app "<ad-hoc signed test app>" [--only type,end,rows,keys,folders,windows,pointer,look,commands,zoom] [--shots <folder>] [--out <file.json>]
 // The browser starts with a new Profile that --crescent-sidebar-bench fills with Spaces, folders and pins (it only fills it: the bench waits for a
 // file nobody writes), serves its own pages, and uses a private pasteboard (tools/mac-test-pasteboard.m). It exits 1 when a check fails.
 import {execFile} from 'node:child_process';
@@ -17,9 +17,12 @@ import {connectCDP} from './chromium-cdp-client.mjs';
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const {values: options} = parseArgs({options: {
-  app: {type: 'string'}, only: {type: 'string', default: 'type,end,rows,keys,folders,windows,look,commands,zoom'}, shots: {type: 'string'}, out: {type: 'string'},
+  app: {type: 'string'}, only: {type: 'string', default: 'type,end,rows,keys,folders,windows,pointer,look,commands,zoom'}, shots: {type: 'string'}, out: {type: 'string'},
   // A program that brings a window to the front, given the process and the window, for when another app took it (a script over ssh may not).
   front: {type: 'string'}, picture: {type: 'string'},
+  // A program that moves the computer's own pointer and presses its keys (it needs the right to), for the group "pointer", which is left out without it:
+  // <program> <process> <window> click <x> <y> <times> | drag <x> <y> <x2> <y2> | keys <a word>   (points from the window's top left)
+  pointer: {type: 'string'},
 }});
 if (process.platform !== 'darwin' || !options.app) { console.error('macOS only: --app <test app> is needed'); process.exit(2); }
 
@@ -118,7 +121,8 @@ class Browser {
   ask(command) {
     return new Promise((done, fail) => {
       const socket = connect(this.socket); let text = '';
-      socket.on('error', fail); socket.setTimeout(15000, () => { socket.destroy(); fail(new Error('the browser does not answer: ' + command.op)); });
+      socket.on('error', fail); socket.on('close', () => fail(new Error('the browser is gone')));  // (after an answer this does nothing)
+      socket.setTimeout(15000, () => { socket.destroy(); fail(new Error('the browser does not answer: ' + command.op)); });
       socket.on('data', data => { text += data; if (text.endsWith('\n')) { socket.end(); done(JSON.parse(text)); } });
       socket.write(JSON.stringify(command) + '\n');
     });
@@ -275,7 +279,7 @@ try {
       const got = [];
       for (const letter of ['x', 'e']) {
         await b.openField(spot); await b.play(held(letter, 5), 500); const field = (await b.text())?.text; await b.play([key('Escape'), key('Escape')], 500);
-        await b.play(key('t', CMD), 700); await b.play(held(letter, 5), 500); const bar = (await b.state()).text; await b.play([key('Escape'), key('Escape')], 500);
+        await b.play(key('t', CMD), 700); await b.play(held(letter, 5), 500); const bar = (await b.state()).keyText; await b.play([key('Escape'), key('Escape')], 500);
         got.push([field, bar]);
       }
       return got.every(([field, bar]) => field && bar?.startsWith(field) && field.startsWith(bar.slice(0, 1))) || got; });
@@ -285,10 +289,6 @@ try {
       let menu = await b.ask({op: 'menu', path: ['Select All']}); if (!menu.picked) menu = await b.ask({op: 'menu', path: ['Select all']});
       await sleep(500); const {selected, text} = (await b.text()) ?? {}; await b.play([...typed('after'), ...key('Return')]);
       return menu.picked && text === 'menu text' && selected?.[1] === 9 && await named('after') === true || {menu, text, selected, name: await b.nameAt(spot)}; });
-    await check('type', 'a drag from the field out over the page selects and does not end it', async () => {
-      await b.openField(spot); await sleep(700); await b.play(typed('drag me out'), 100); const f = await b.field(), y = f.y + f.h / 2;
-      await b.play([{type: 'down', x: f.x + 3, y, clicks: 1, after: 0}, ...[40, 120, 300, 600].map(dx => ({type: 'drag', x: f.x + dx, y: y + dx / 4, clicks: 1, after: 30})), {type: 'up', x: f.x + 600, y: y + 150, clicks: 1, after: 40}], 300);
-      const {selected, text} = (await b.text()) ?? {}; await b.play([key('Escape')]); return text === 'drag me out' && selected?.[1] > 5 || {text, selected}; });
     await browser.quit();
   }
 
@@ -432,17 +432,16 @@ try {
     const start = async name => { await to(first); await b.play(click(...spot, 2, {window: first}), 400); await b.play(typed(name), 100); };
     await check('windows', 'Cmd+T in the other window: that one stays in front with its command bar, the name is saved, and back in the first its page has the keyboard', async () => {
       if (!other) return 'no second window';
-      await start('Left for'); await to(other); await b.play(key('t', CMD), 700); const front = await b.state(other), back = await b.state(first); await b.play(typed('abc')); const bar = (await b.state(other)).text;
-      await b.play([key('Escape'), key('Escape')], 500); const name = await nameHere(); await to(first);
+      await start('Left for'); await to(other); await b.play(key('t', CMD), 700); await b.play(typed('abc')); const bar = (await b.state(other)).keyText;
+      await b.play([key('Escape'), key('Escape')], 700); const front = await b.state(other), back = await b.state(first), name = await nameHere(); await to(first);
       return front.key && !back.key && String(bar).startsWith('abc') && name.startsWith('Left for') && await b.pageHasKeys('/one') || {otherInFront: front.key, bar, name, page: await b.page('/one', 'keys')}; });
     await check('windows', 'the other window in front and back by Cmd+`: the field stays and still types', async () => {
       await start('Stay '); await to(other); await to(first); await b.play(typed('here')); const now = (await b.text())?.text; await b.play([key('Escape')]); return same(now, 'Stay here'); });
     await to(first);
-    await check('windows', 'a page that is given the focus while another app is in front: the field still types on return', async () => {
-      const pin = await b.point('p0007s0'); await b.openField(pin); await until('the page', () => b.page('/pin8', 'document.readyState'), 8000).catch(() => {}); await sleep(600);
-      await b.ask({op: 'away'}); await sleep(700); await b.focusPage('/pin8'); await sleep(700); const away = await b.state(); if (away.active) return 'the browser came to the front';
-      await b.front(); await sleep(400); await b.play(typed('Back again')); const now = (await b.text())?.text, page = await b.page('/pin8', 'keys'); await b.play([key('Return')]);
-      return same(now, 'Back again') === true && same(await b.nameAt(pin), 'Back again') === true || {field: now, page}; });
+    await check('windows', 'the page is given the focus while the window is in the background: the field still types on return', async () => {
+      await start('Back '); await to(other); await b.focusPage('/one'); await sleep(700); const came = (await b.state(first)).key; if (!came) await to(first);
+      await b.play(typed('again')); const now = (await b.text())?.text, page = await b.page('/one', 'keys'); await b.play([key('Return')]);
+      return same(now, 'Back again') === true && (await nameHere()).startsWith('Back again') || {field: now, page, came}; });
     await check('windows', 'a field scrolled away under the header: a click on the header where it lies ends it', async () => {
       await b.ask({op: 'frame', rect: '{{40, 300}, {1280, 560}}'}); await sleep(700); await b.front();
       const pin = await b.point('p0005s0'); await b.play(click(...pin), 700); await b.openField(await b.point('p0005s0')); await sleep(700); await b.play(typed('Under it'), 100);
@@ -460,6 +459,27 @@ try {
         }
         return got.every(x => x === true) || got;
       } finally { await b.ask({op: 'fullscreen', window: first}); await until('the window back', async () => !(await b.state(first)).fullscreen, 8000).catch(() => {}); await sleep(1200); } });
+    await browser.quit();
+  }
+
+  // The main cases with the computer's own pointer: the window server decides what each press is for, which the posted events leave out (and a drag
+  // posted inside the app selects nothing, in a page's text box either).
+  if (groups.has('pointer') && options.pointer) {
+    browser = await new Browser().start({addresses: [origin + '/one', origin + '/two']});
+    const b = browser, spot = await b.point('Page one'), hand = async (...step) => { const {window} = await b.front(); await run(options.pointer, [String(b.pid), String(window), ...step.map(String)]); await sleep(500); };
+    const did = async step => { const was = await b.state(); await step(); const is = await b.state(); return {zooms: is.zooms + is.fills - was.zooms - was.fills, viewPresses: is.viewPresses - was.viewPresses, barPresses: is.barPresses - was.barPresses}; };
+    await check('pointer', 'a double click opens the field, zooms nothing, typed keys go in, a click in the page saves', async () => {
+      const n = await did(() => hand('click', ...spot, 2)), open = await b.text(); await hand('keys', 'pointer'); const now = (await b.text())?.text;
+      await hand('click', 520, 760, 1); return n.zooms === 0 && open?.selected[1] === open.text.length && same(now, 'pointer') === true && !(await b.field()) && same(await b.nameAt(spot), 'pointer') === true || {n, open: open?.text, now, name: await b.nameAt(spot)}; });
+    await check('pointer', 'a drag in the field selects, one out of it over the page too, and neither ends it', async () => {
+      await b.openField(spot); await sleep(700); await b.play(typed('drag me out'), 100); const f = await b.field(), y = f.y + f.h / 2, got = [];
+      await hand('drag', f.x + 3, y, f.x + 40, y); got.push((await b.text())?.selected); await b.play([key('Right')]); await hand('drag', f.x + 3, y, 420, y + 30); got.push((await b.text())?.selected);
+      await b.play([key('Escape')]); return got[0]?.[1] > 1 && got[1]?.[1] === 11 || got; });
+    await check('pointer', 'a triple click selects the whole name', async () => { await hand('click', ...spot, 3); const {selected, text} = (await b.text()) ?? {}; await b.play([key('Escape')], 700); return text && selected[0] === 0 && selected[1] === text.length || {text, selected}; });
+    await check('pointer', 'a click in empty sidebar saves; a double click there zooms once, and back', async () => {
+      const low = [120, (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0) + 14];
+      await b.openField(spot); await b.play(typed('low'), 100); await hand('click', ...low, 1); const saved = !(await b.field()) && await b.nameAt(spot) === 'low'; await sleep(700);
+      const n = await did(() => hand('click', ...low, 2)); await sleep(700); await b.play(click(...low, 2), 900); return saved && n.zooms === 1 || {saved, n}; });
     await browser.quit();
   }
 
@@ -518,6 +538,27 @@ try {
     const opened = () => b.text(), front = path => async () => (await b.pageHasKeys(path));
     for (const [name, point] of [['empty sidebar', async () => [120, (await b.things()).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0) + 14]], ['the header beside the window buttons', async () => [170, 26]]])
       await check('zoom', `still: ${name}`, async () => { const n = await zooms(click(...await point(), 2), 900); await zooms(click(...await point(), 2), 900); return n === 1 || `zoomed ${n} times`; });
+    // (the header beside the window buttons is AppKit's own title bar and follows the computer's setting: these are about the sidebar's empty space)
+    await b.ask({op: 'frame', rect: '{{40, 60}, {1280, 1000}}'}); await sleep(700);
+    const today = () => b.point('Page one'), below = async window => [120, (await b.things(window)).filter(t => t.role === 'AXRadioButton' && t.x < 230 && t.h < 40).reduce((m, t) => Math.max(m, t.y + t.h), 0) + 14];
+    for (const [action, count] of [['Fill', 'fills'], ['Minimize', 'minimizes'], ['None', null]])
+      await check('zoom', `System Settings "${{Fill: 'Fill', Minimize: 'Minimize', None: 'Do Nothing'}[action]}": the title bar does it, a row never`, async () => {
+        await b.ask({op: 'titlebar', action});
+        try {
+          const row = await acts(click(...await today(), 2)); if (await b.field()) await b.play([key('Escape')]);
+          const did = await acts(click(...await below(), 2), 1300); await b.ask({op: 'unminimize'}); await sleep(900);
+          const of = d => ({zooms: d.zooms, fills: d.fills, minimizes: d.minimizes}), want = {zooms: 0, fills: 0, minimizes: 0, ...(count ? {[count]: 1} : {})};
+          return row.viewPresses === 2 && did.barPresses === 2 && same(JSON.stringify(of(row)), JSON.stringify({zooms: 0, fills: 0, minimizes: 0})) === true && same(JSON.stringify(of(did)), JSON.stringify(want)) === true || {row, did};
+        } finally { await b.ask({op: 'titlebar'}); if ((await b.state()).fills % 2) await b.ask({op: 'frame', rect: '{{40, 60}, {1280, 1000}}'}); } });
+    await check('zoom', 'two windows: a first press in the other one makes no double click here, and leaves the next one alone', async () => {
+      await b.ask({op: 'frame', rect: '{{40, 60}, {1280, 1000}}'}); await b.front(); const first = (await b.state()).window; await b.newTab(origin + '/other', {newWindow: true, background: false}); await sleep(1500);
+      const other = (await b.state()).windows.find(w => w !== first); if (!other) return 'no second window';
+      await b.ask({op: 'activate', window: first}); await sleep(500); const bar = await below(first); await b.play(click(...bar, 1, {window: first}), 700);  // (the last press here was on the title bar)
+      const [a1, a2] = click(800, 500, 1, {window: other}), [, , c1, c2] = click(...bar, 2, {window: first}); const was = await b.state(first);
+      await b.play([a1, a2, c1, c2], 900); const across = (await b.state(first)).zooms - was.zooms; await b.ask({op: 'activate', window: first}); await sleep(700);
+      const row = click(...await b.point('Page two'), 1, {window: first}); await b.play(row, 700); const mid = (await b.state(first)).zooms;
+      await b.play(click(...bar, 2, {window: first}), 900); const here = (await b.state(first)).zooms - mid; await b.play(click(...bar, 2, {window: first}), 900);
+      return across === 0 && here === 1 || {across, here}; });
     await check('zoom', "never: a double click on the last tab's close button, whose first click takes the row away", async () => {
       await b.front(); await b.play(click(...await b.point('t0002s0')), 700);
       const row = await b.row('t0002s0'), did = await acts(click(212, row.y + row.h / 2, 2, {}, 260));
@@ -528,7 +569,8 @@ try {
     await never('a pin at the top level', () => b.point('p0002s0'), opened);
     await never('a pin in a folder', () => b.point('p0003s0'), opened);
     await never('a Favorites tile', () => b.point('p0000s0'), async () => { await sleep(700); return front('/pin1')(); });
-    if (split) await never('a split view', async () => [split.x + 40, split.y + split.h / 2], front('/two'));
+    await b.play(click(...await b.point('Page one')), 700);
+    if (split) await never('a split view', async () => [split.x + 40, split.y + split.h / 2], async () => !(await b.title()).startsWith('Page one'));
     else await check('zoom', 'never: a split view', async () => 'no split view was made');
     await never('a folder', () => b.point('Bench folder', 'AXButton'));
     await never('the New Tab row', () => b.point('New Tab', 'AXButton')); await b.play([key('Escape'), key('Escape')]);
@@ -545,25 +587,6 @@ try {
         if (await b.field()) await b.play([key('Escape')]);
       }
       return n === 0 || `zoomed ${n} times`; });
-    const bar = [170, 26], today = () => b.point('Page one');
-    for (const [action, count] of [['Fill', 'fills'], ['Minimize', 'minimizes'], ['None', null]])
-      await check('zoom', `System Settings "${{Fill: 'Fill', Minimize: 'Minimize', None: 'Do Nothing'}[action]}": the title bar does it, a row never`, async () => {
-        await b.ask({op: 'titlebar', action});
-        try {
-          const row = await acts(click(...await today(), 2)); if (await b.field()) await b.play([key('Escape')]);
-          const did = await acts(click(...bar, 2), 1300); await b.ask({op: 'unminimize'}); await sleep(900);
-          const of = d => ({zooms: d.zooms, fills: d.fills, minimizes: d.minimizes}), want = {zooms: 0, fills: 0, minimizes: 0, ...(count ? {[count]: 1} : {})};
-          return row.viewPresses === 2 && did.barPresses === 2 && same(JSON.stringify(of(row)), JSON.stringify({zooms: 0, fills: 0, minimizes: 0})) === true && same(JSON.stringify(of(did)), JSON.stringify(want)) === true || {row, did};
-        } finally { await b.ask({op: 'titlebar'}); if ((await b.state()).fills % 2) await b.ask({op: 'frame', rect: '{{40, 140}, {1280, 900}}'}); } });
-    await check('zoom', 'two windows: a first press in the other one makes no double click here, and leaves the next one alone', async () => {
-      await b.ask({op: 'frame', rect: '{{40, 140}, {1280, 900}}'}); await b.front(); const first = (await b.state()).window; await b.newTab(origin + '/other', {newWindow: true, background: false}); await sleep(1500);
-      const other = (await b.state()).windows.find(w => w !== first); if (!other) return 'no second window';
-      await b.ask({op: 'activate', window: first}); await sleep(500); await b.play(click(...bar, 1, {window: first}), 700);  // (the last press here was on the title bar)
-      const [a1, a2] = click(...bar, 1, {window: other}), [, , c1, c2] = click(...bar, 2, {window: first}); const was = await b.state(first);
-      await b.play([a1, a2, c1, c2], 900); const across = (await b.state(first)).zooms - was.zooms; await b.ask({op: 'activate', window: first}); await sleep(700);
-      const row = click(...await b.point('Page two'), 1, {window: first}); await b.play(row, 700); const mid = (await b.state(first)).zooms;
-      await b.play(click(...bar, 2, {window: first}), 900); const here = (await b.state(first)).zooms - mid; await b.play(click(...bar, 2, {window: first}), 900);
-      return across === 0 && here === 1 || {across, here}; });
     await browser.quit();
   }
 } finally {

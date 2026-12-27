@@ -84,7 +84,7 @@ static NSWindow* Window(NSDictionary* command) {
   if (number) return [NSApp windowWithWindowNumber:number];
   for (NSWindow* window in NSApp.orderedWindows)
     if (window.visible && [NSStringFromClass(window.class) isEqualToString:@"BrowserNativeWidgetWindow"]) return window;
-  return NSApp.mainWindow;
+  return NSApp.mainWindow ?: NSApp.windows.firstObject;
 }
 
 // Every accessible thing of the window's own views with a name: what it is, its name, its value and where (x, y, w, h from the content's top left).
@@ -140,8 +140,7 @@ static void PostMouse(NSDictionary* e, NSEventType type) {
 static void Post(NSDictionary* e) {
   NSDictionary* keys = @{@"keydown" : @(NSEventTypeKeyDown), @"keyup" : @(NSEventTypeKeyUp)};
   NSDictionary* mouse = @{@"down" : @(NSEventTypeLeftMouseDown), @"up" : @(NSEventTypeLeftMouseUp), @"rightdown" : @(NSEventTypeRightMouseDown),
-                          @"rightup" : @(NSEventTypeRightMouseUp), @"move" : @(NSEventTypeMouseMoved),
-                          @"drag" : @(NSEventTypeLeftMouseDragged)};
+                          @"rightup" : @(NSEventTypeRightMouseUp), @"move" : @(NSEventTypeMouseMoved)};
   NSString* type = e[@"type"];
   if (keys[type]) PostKey(e, [keys[type] unsignedIntegerValue]);
   if (mouse[type]) PostMouse(e, [mouse[type] unsignedIntegerValue]);
@@ -164,7 +163,7 @@ static NSDictionary* Do(NSDictionary* command) {
                                     @"frame" : NSStringFromRect(window.frame), @"zooms" : @(gZooms), @"fills" : @(gFills), @"minimizes" : @(gMinimizes),
                                     @"viewPresses" : @(gViewPresses), @"barPresses" : @(gBarPresses), @"pageTook" : @(gPageTook),
                                     @"fullscreen" : @((window.styleMask & NSWindowStyleMaskFullScreen) != 0), @"lost" : @(gLost), @"height" : @(NSHeight(content.frame)),
-                                    @"width" : @(NSWidth(content.frame)), @"responder" : NSStringFromClass(window.firstResponder.class)} mutableCopy];
+                                    @"width" : @(NSWidth(content.frame)), @"responder" : NSStringFromClass(window.firstResponder.class) ?: @""} mutableCopy];
     // The text in whatever has the keyboard (the command bar has a window of its own).
     id<NSTextInputClient> typing = (id)NSApp.keyWindow.firstResponder;
     if ([typing isKindOfClass:NSClassFromString(@"BridgedContentView")])

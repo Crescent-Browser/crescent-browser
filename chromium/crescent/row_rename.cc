@@ -244,13 +244,13 @@ std::unique_ptr<Session>& CurrentSession() {
   return *session;
 }
 
-// Tells about every press of the mouse or a finger in one window (`where` in the window's coordinates) and in the app's other windows,
-// before the press does its own work. Most of the sidebar, the page bar and the window's title bar take no keyboard focus, so a click
+// Tells about every press of the mouse or a finger in one window (`where` in the window's coordinates, and which click of a double or triple click it
+// is) and in the app's other windows, before the press does its own work. Most of the sidebar, the page bar and the window's title bar take no keyboard focus, so a click
 // there takes none from the field, and a page that has the keyboard already tells nobody of a click in it: the focus cannot say that
 // the person went elsewhere.
 class PressWatch {
  public:
-  PressWatch(views::Widget* widget, base::RepeatingCallback<void(const gfx::Point&)> here, base::RepeatingClosure elsewhere)
+  PressWatch(views::Widget* widget, base::RepeatingCallback<void(const gfx::Point&, int)> here, base::RepeatingClosure elsewhere)
       : here_(std::move(here)), elsewhere_(std::move(elsewhere)),
         window_(this), app_(this),
         window_monitor_(views::EventMonitor::CreateWindowMonitor(&window_, widget->GetNativeWindow(), kPresses)),
@@ -264,7 +264,7 @@ class PressWatch {
     explicit InWindow(PressWatch* watch) : watch_(watch) {}
     void OnEvent(const ui::Event& event) override {
       ++watch_->here_count_;
-      watch_->here_.Run(event.AsLocatedEvent()->root_location());
+      watch_->here_.Run(event.AsLocatedEvent()->root_location(), event.IsMouseEvent() ? event.AsMouseEvent()->GetClickCount() : 1);
     }
 
    private:
@@ -286,7 +286,7 @@ class PressWatch {
     if (app_count_ != here_count_) elsewhere_.Run();
   }
 
-  const base::RepeatingCallback<void(const gfx::Point&)> here_;
+  const base::RepeatingCallback<void(const gfx::Point&, int)> here_;
   const base::RepeatingClosure elsewhere_;
   int here_count_ = 0, app_count_ = 0;
   InWindow window_;
@@ -530,19 +530,18 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
 
   // A press in the field's window: anywhere but on the field it ends the rename and saves, and then does what it does. The page gets the
   // keyboard first; a press on something that takes it (the address bar) takes it from there.
-  void PressedHere(const gfx::Point& where) {
+  void PressedHere(const gfx::Point& where, int click) {
     RenameHost* host = Host();
     if (finishing_ || !host) return;
     // What the press goes to, not whose bounds it is in: a field that was scrolled away lies under the Favorites and the Space title.
     views::Widget* const widget = host->GetWidget();
     views::View* const pressed = widget->GetRootView()->GetEventHandlerForPoint(where);
     if (host->Contains(pressed)) return;
-    // The clicks that opened the field are still going on (a triple click on the row's icon): they do not close it.
-    if (InOpeningClicks() && row_ && row_->RenameView()->Contains(pressed)) return;
+    // A press that goes on the clicks that opened the field (a triple click on the row's icon) does not close it.
+    if (click > 1 && row_ && row_->RenameView()->Contains(pressed)) return;
     if (tabs::TabInterface* tab = tab_.get()) RowsHeldForClick::Begin(tab->GetBrowserWindowInterface(), widget);
     Finish(/*save=*/true, /*focus_page=*/true);
   }
-  bool InOpeningClicks() const { return base::TimeTicks::Now() < began_ + views::GetDoubleClickInterval(); }
   void PressedElsewhere() { Finish(/*save=*/true, /*focus_page=*/true); }
   // (A watch can be the one that is telling now: it goes a moment later.)
   void DropPressWatch() {
