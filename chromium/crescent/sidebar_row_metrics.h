@@ -19,7 +19,9 @@ inline constexpr int kFolderPinLead = 12;          // a pin's icon from the star
 inline constexpr int kFolderRowsEndInset = 4;      // the first level's rows end this much earlier
 // A folder's own row, and the Snoozed section's, end this much further than the rows of tabs (whose end the rows in a folder have): the pinned container keeps its padding for the tabs alone.
 inline constexpr int kFolderRowOverhang = 4;
-inline constexpr int kDuePillHeight = 22;  // "2 due" on a folder's row, with room of 8 above and below it: the row is as tall as that
+inline constexpr int kSmallLabelHeight = 20;                   // a line of the small print
+inline constexpr int kDuePillHeight = kSmallLabelHeight + 2;  // "2 due" on a folder's row, with room of 8 above and below it: the row is as tall as that
+inline constexpr int kDueChipHeight = kSmallLabelHeight + 4;  // "Due" on a pin's row in a folder
 inline constexpr int kSnoozedHeaderHeight = 28;
 inline constexpr int kFolderIndentLevels = 8;      // deeper rows are not indented further
 inline constexpr int kFolderRowRadius = 6;         // the corners of a folder's row, and of a pin's row in a folder

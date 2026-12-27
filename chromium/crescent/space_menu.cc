@@ -3939,7 +3939,7 @@ struct RowMoveToProfile {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), ok, std::move(made)));
     }
   }
-  ~RowMoveToProfile() { Finish(false); }  // only a fallback
+  ~RowMoveToProfile() { Finish(moved); }  // only a fallback
   base::WeakPtr<BrowserWindowInterface> from, to;
   base::WeakPtr<BrowserWindowInterface> notes;  // the window the person is looking at (the Library's): where a take-back says why
   base::FilePath source, target;
@@ -3966,6 +3966,7 @@ struct RowMoveToProfile {
   std::vector<std::tuple<std::string, std::string, std::string>> made_folders;  // the folders this move made in the target: id, parent, Space
   int writes_left = 0;  // the writes in the other Profile that are waited for
   bool moved = false;
+  bool leaving = false;  // it has moved, and the old Profile's session is being written (LetGoOfMovedFolder ends the move)
   bool ended = false;
   uint64_t hold = 0;
   bool finished = false;
@@ -4131,7 +4132,7 @@ void PlaceRowCopies(RowMoveToProfile* move) {
 
 // For the kill tests, in a throwaway browser: `--crescent-row-move-qa=<step>:<file>` stands still at that step of a move with the file written, until the file is gone, the browser is killed or a
 // minute is over; `time:<file>` goes on and adds a line for each step, with the time in microseconds. The steps: "staged" (the pages are made and in their place, nothing is written), "first" (one of the two writes is over), "written" (the other Profile's session and its kept list
-// are on disk), "closed" (the pages have left this Profile, nothing of that is written) and "saved" (it is).
+// are on disk), "closed" (the pages have left this Profile, nothing of that is written) and "saved" (its session is).
 void HoldRowMoveForQa(std::string_view step) {
   const auto* command_line = base::CommandLine::ForCurrentProcess();
   if (!command_line->HasSwitch("use-mock-keychain") || !command_line->HasSwitch("crescent-row-move-qa")) return;
@@ -4152,6 +4153,18 @@ void HoldRowMoveForQa(std::string_view step) {
     if (!still) return;
     fclose(still);
   }
+}
+
+// The old Profile's session no longer holds the pages: a folder that was moved is empty, and goes. (Before that, a kill would bring its pages back with no folder to be in.)
+void LetGoOfMovedFolder(std::shared_ptr<RowMoveToProfile> move, bool) {
+  if (Profile* source = LoadedProfile(move->source); source && move->is_folder) {
+    auto* prefs = source->GetPrefs();
+    auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+    if (DeleteSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), move->folder)) SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);
+    RefreshAll();
+  }
+  HoldRowMoveForQa("saved");
+  move->Finish(true);
 }
 
 // The other Profile's session and its kept list hold the pages (or they do not): the row leaves this Profile only now.
@@ -4242,8 +4255,7 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
   CloseTabs(move->closing, removals::Why::kPersonDeleted);
   auto* source_prefs = source->GetPrefs();
   if (move->is_folder) {
-    auto folders = source_prefs->GetDict(kSidebarFoldersPref).Clone();
-    if (DeleteSidebarFolder(folders, source_prefs->GetDict(kWorkspaceRegistryPref), move->folder)) SetSidebarFolders(source_prefs, std::move(folders), removals::Why::kPersonDeleted);
+    // (the folder itself goes last, once this Profile's session has let its pages go: LetGoOfMovedFolder)
     ForgetRetainedPins(source, "", move->source_folders_gone, removals::Why::kPersonDeleted);
     if (!move->forgotten.empty()) {
       auto library = source_prefs->GetDict(kImportedLibraryPref).Clone();
@@ -4259,8 +4271,9 @@ void AfterRowSessionWrittenNow(std::shared_ptr<RowMoveToProfile> move, bool writ
   HoldRowMoveForQa("closed");
   // Written now as well, not with the next lazy write: until it is, a kill leaves the pages in both Profiles (never in none).
   FlushPinSync();
-  source_prefs->CommitPendingWrite(base::BindOnce([] { HoldRowMoveForQa("saved"); }));
-  FlushSession(source, base::DoNothing());
+  source_prefs->CommitPendingWrite();
+  move->leaving = true;
+  FlushSession(source, base::BindOnce(&LetGoOfMovedFolder, move));
   RefreshAll();
 }
 
@@ -4273,7 +4286,7 @@ void AfterRowWrite(std::shared_ptr<RowMoveToProfile> move, bool written) {
   }
   if (written) HoldRowMoveForQa("written");
   AfterRowSessionWrittenNow(move, written);
-  move->Finish(move->moved);
+  if (!move->leaving) move->Finish(move->moved);
 }
 }  // namespace
 

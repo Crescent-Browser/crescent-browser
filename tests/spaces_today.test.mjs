@@ -167,7 +167,7 @@ test('review 3: a page moved to another Profile is made there under an identity 
   assert.doesNotMatch(start, /already in that Profile/, 'the same identity was refused; a new one cannot clash');
   assert.match(start, /move->old_identities\.push_back\(spec\.identity\);\n    spec\.identity = base::Uuid::GenerateRandomV4\(\)\.AsLowercaseString\(\);/, 'every page made in the target has a new identity');
   assert.ok(start.indexOf('old_identities.push_back') < start.indexOf('AddUnloadedSpaceTabs(to, specs, to_space)'), 'renamed before anything is made');
-  const take = menu.slice(menu.indexOf('void TakeBackRowCopies('), menu.indexOf('void AfterRowSessionWrittenNow('));
+  const take = menu.slice(menu.indexOf('void TakeBackRowCopies('), menu.indexOf('void PlaceRowCopies('));
   assert.match(take, /CloseTabs\(copies, removals::Why::kMoveTakenBack\)/);
   assert.match(take, /ForgetRetainedPin\(target, identity, removals::Why::kMoveTakenBack\)/);
   assert.doesNotMatch(take, /kPersonDeleted/, 'a take-back deletes nothing the person made: it writes no marker');

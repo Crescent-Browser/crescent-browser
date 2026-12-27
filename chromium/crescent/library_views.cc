@@ -4058,7 +4058,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   auto* title=card->AddChildView(std::make_unique<CardTitleRow>(icon.empty()?u"●":icon,name,
     base::BindRepeating([](Window w,std::string id){if(w) ShowSpaceIconPicker(w.get(),id);},window,id),show_space,
     base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* button){if(s) ShowSpaceMenu(s.get(),path,id,button,gfx::Point(),/*context_menu=*/false);},source,path,id),tokens));
-  title->SetProperty(views::kMarginsKey,gfx::Insets::TLBR(kSpaceTitleMarginV,kSpaceTitleMarginH,kSpaceTitleMarginV,kSpaceTitleMarginH)+column);
+  title->SetProperty(views::kMarginsKey,gfx::Insets::TLBR(kSpaceTitleMarginV,kSpaceTitleMarginH,kSpaceTitleMarginV,0));  // (it ends where a folder's row does)
   auto* icon_button=title->icon();
   icon_button->SetEnabled(target!=nullptr);
   icon_button->GetViewAccessibility().SetName(u"Choose Space Icon: "+name);

@@ -703,11 +703,10 @@ void SidebarRowView::PaintSnoozeIndicator(gfx::Canvas* canvas, int* text_end) {
   const int start = std::max(0, Highlight().right() - kTail - pad - w);
   const SkColor ink = SkColor(tokens.tab_text);
   if (due) {
-    const int h = std::max(kClockSize, small->GetHeight()) + 4;
     cc::PaintFlags ground;
     ground.setAntiAlias(true);
     ground.setColor(list_->colors().due_chip);
-    canvas->DrawRoundRect(gfx::RectF(GetMirroredRect(gfx::Rect(start - pad, (BodyHeight() - h) / 2, w + 2 * pad, h))), 6, ground);
+    canvas->DrawRoundRect(gfx::RectF(GetMirroredRect(gfx::Rect(start - pad, (BodyHeight() - kDueChipHeight) / 2, w + 2 * pad, kDueChipHeight))), 6, ground);
   }
   gfx::Rect clock = GetMirroredRect(gfx::Rect(start, (BodyHeight() - kClockSize) / 2, kClockSize, kClockSize));
   {
@@ -794,7 +793,7 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   if (!data.where.empty()) {
     // The folder it wakes to, in the small print of the sidebar's own label under the row.
     static const base::NoDestructor<gfx::FontList> small(gfx::FontList().DeriveWithSizeDelta(-2));
-    const gfx::Rect at(kSnoozedWhereStart, BodyHeight() + list_->RowGap(), std::max(0, width() - kSnoozedWhereStart), small->GetHeight());
+    const gfx::Rect at(kSnoozedWhereStart, BodyHeight() + list_->RowGap(), std::max(0, width() - kSnoozedWhereStart), kSmallLabelHeight);
     canvas->DrawStringRectWithFlags(gfx::ElideText(data.where, *small, static_cast<float>(at.width()), gfx::ELIDE_TAIL), *small, SkColor(tokens.tab_text), GetMirroredRect(at),
                                     gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
   }
@@ -1284,7 +1283,7 @@ int SidebarRowList::HeightOf(const SpaceOutlineRow& row, bool no_loose_pins) con
     case SpaceOutlineRow::Kind::kFolder:
       return row.due_count ? std::max(row_height_, kDuePillHeight + 16) : row_height_;
     case SpaceOutlineRow::Kind::kSnoozed:
-      return row_height_ + (row.where.empty() ? 0 : row_gap_ + gfx::FontList().DeriveWithSizeDelta(-2).GetHeight() + 2);
+      return row_height_ + (row.where.empty() ? 0 : row_gap_ + kSmallLabelHeight + 2);
     default:
       return row_height_;
   }
