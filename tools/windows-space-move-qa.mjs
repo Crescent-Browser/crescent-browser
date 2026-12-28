@@ -462,17 +462,18 @@ async function usedCopy(label, kind, use) {
   return left ? `the used page is in Workside/${space}; files of Workside: ${kept}; note: ${note.text}` : `nothing stays in Workside; note: ${note?.text ?? 'none'}`;
 }
 
-// The session write of the other Profile fails and nobody has used a copy: the move is taken back. What is said, if anything, is told.
+// The session write of the other Profile fails and nobody has used a copy: the move is taken back, and the person is told.
 async function failedWrite(label) {
   const b = await ready(label, {'space-fail': 1, time: true});
   await b.setProfile('Workside');
   await b.stepped('space-written');
   await pause(3000);
   const note = await until(() => notes(b), 'nothing', 8000).catch(() => null);
-  if (note) await b.answer('OK', 'OK').catch(() => {});
+  assert.ok(note, 'the person is told nothing');
+  await b.answer('OK', 'OK').catch(() => {});
   await check(b, 'A', 'after the take-back');
   await againAndFiles(b, 'A');
-  return note ? 'said: ' + note.text : 'the person is told nothing';
+  return 'said: ' + note.text;
 }
 
 // A Profile's Preferences are held by another program while the Space moves. `share`: with no sharing (held: it can be neither read nor written) or so that it can be read only (held-read).
@@ -485,6 +486,7 @@ async function unwritable(label, side, share, {kill = false} = {}) {
     await b.setProfile('Workside');
     const note = await until(() => notes(b), 'nothing', 40000).catch(() => null);
     await pause(3000);
+    assert.ok(note, 'the person is told nothing');
     if (side === 'B' || share === 'None') {
       await check(b, 'A', 'with a Profile not writable');
       await release();

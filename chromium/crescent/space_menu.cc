@@ -2575,6 +2575,10 @@ void CompleteMove(std::shared_ptr<Settlement> s, bool ok) {
         if (!ok && s->a_copy_stays && !s->keep_journal) {
           s->note = (s->note.empty() ? u"It could not be saved in " + ProfileShownName(s->target) + u"." : s->note) + u" A page you used there stays open in " + ProfileShownName(s->target) + u".";
         }
+        // A move that stopped with no word of its own (a file that could not be written) is said all the same: the person asked for it. Not while the browser quits.
+        if (!ok && s->note.empty() && !s->done && !g_browser_process->IsShuttingDown()) {
+          s->note = u"Something stopped the move, so the Space stays where it is. Try again. If it happens again, make sure the disk is not full.";
+        }
         // The person who asked from a menu is told why (who waits for an answer is given it, and says it).
         // A move left for the next start is not taken back: the person stays where the Space is now, and is told there.
         const Window& at = s->keep_journal && s->shown ? s->shown : s->from;
