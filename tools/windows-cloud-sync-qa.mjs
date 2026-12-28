@@ -14,6 +14,7 @@
 //
 // Before: the driver is built (ninja -C out/Crescent crescent_hosted_replica), and a folder has the packages the Workers need:
 //   npm install --prefix <deps> miniflare@4.20260730.0 esbuild@0.28.2 better-auth@1.7.14
+// CRESCENT_QA_HEADLESS=1: no window is shown, for a run beside a person at the computer.
 // Usage: node tools/windows-cloud-sync-qa.mjs <chrome.exe | --servers-only> <scratch folder> <crescent_hosted_replica.exe> <crescent-cloud apps/accounts folder> <deps>
 // With --servers-only no browser is started: the services, the founding and a join by a second driver are checked. The run's folder is left in the scratch folder.
 import assert from 'node:assert/strict';
@@ -151,7 +152,7 @@ async function seed(pc) {
 }
 
 const switches = pc => [
-  '--user-data-dir=' + pc.data, '--use-mock-keychain', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
+  ...(process.env.CRESCENT_QA_HEADLESS ? ['--headless=new'] : []), '--user-data-dir=' + pc.data, '--use-mock-keychain', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
   '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider',  // (looking for cast devices opens a listener, which the firewall asks about)
   '--no-proxy-server', '--crescent-safe-browsing-proxy=off', '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
   '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr', '--crescent-import-source-root=' + at('no-other-browsers'),

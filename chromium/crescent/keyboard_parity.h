@@ -2,6 +2,7 @@
 #pragma once
 #include <optional>
 #include <string>
+#include <vector>
 #include "base/files/file_path.h"
 #include "crescent/sidebar_commands.h"
 #include "url/gurl.h"
@@ -18,6 +19,12 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command);
 // first among pinned tabs (in their order), so Cmd+1…9 and the grid agree.
 // `slot`: the place in the grid a new Favorite takes (0 first), else it joins the end.
 bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot = std::nullopt);
+// Puts a tab that is a Favorite at `slot` among the others (0 first; past them, or none: at the end). False when it is there already.
+bool PlaceFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot);
+// Several together, in the order of `tabs`: as one block at `slot`, counted among the Favorites that are not of them.
+// `tab` becomes a Favorite (pinned, in no folder), with no place in the grid yet: PlaceFavorites gives it one. False when it is one, or cannot be.
+bool MakeFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+bool PlaceFavorites(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& tabs, std::optional<int> slot);
 // Shows the "Copied Current URL" confirmation after a successful URL copy.
 void ShowCopiedURLToast(BrowserWindowInterface* browser);
 // "This page has no link to copy", for a copy of a page whose CopyableAddress is empty.
