@@ -380,6 +380,7 @@ bool g_launch_load_running = false;
 
 // static
 void CloudAccount::StartAtLaunch() {
+  DeletedProfiles::Watch();  // (from the start: while two accounts are signed in here no Profile is the account's, and the deletion of one of them is what lets sync go on)
   static bool records_checked = false;
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
@@ -481,7 +482,6 @@ void CloudAccount::OnAccountProfileLoaded(std::string folder, Profile* profile) 
   phone_sync::TraceHomeEvent(base::DictValue().Set("event", "account-launch").Set("folder", folder));  // (the QA traces only)
   CloudAccount* account = ForProfile(profile);
   if (!account) return;
-  DeletedProfiles::Watch();
   account->loaded_at_launch_ = true;  // (Chromium keeps it loaded until it has a window, or until HoldProfileForSync has it: OnSessionFileRead lets go of one that turns out to be signed out)
   account->StartLinking();
   account->Refresh();
