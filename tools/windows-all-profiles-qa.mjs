@@ -66,6 +66,8 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/api/link' && req.method === 'POST') { linkAsks.push(body.platform); return json({error: 'invalid_request'}, 400); }  // (a PC is given the code by the person)
     if (path === '/api/link') return json({requests: []});
+    // (the page of a pin made on disk has the pin's own name: a page with another one names its pin anew when it is loaded, at any moment of a case)
+    if (path.startsWith('/page/')) return res.writeHead(200, {'content-type': 'text/html'}).end('<!doctype html><title>Made here</title>');
     return json({}, 404);
   } catch (error) { serviceFailure = error; json({}, 500); }
 });
@@ -87,7 +89,8 @@ const switches = c => ['--user-data-dir=' + c.data, '--use-mock-keychain', '--no
   '--crescent-import-source-root=' + at('no other browsers'), '--crescent-accounts-origin=' + origin, ...(headed ? [] : ['--headless=new']),
   '--crescent-allow-welcome-tab',
   '--crescent-hub-move-qa',  // (nothing is moved here: with it a joined computer may go to a Hub on 127.0.0.1, sync_qa_run.h: SyncQaLoopbackMove)
-  ...(c.role === 'hub' ? ['--crescent-phone-sync-qa', '--crescent-phone-sync-qa-secrets', '--crescent-phone-sync-qa-edits', '--crescent-phone-sync-qa-state', '--crescent-join-prompt-qa=allow', '--crescent-profile-deletion-qa=' + c.deletion]
+  '--crescent-profile-deletion-qa=' + c.deletion,
+  ...(c.role === 'hub' ? ['--crescent-phone-sync-qa', '--crescent-phone-sync-qa-secrets', '--crescent-phone-sync-qa-edits', '--crescent-phone-sync-qa-state', '--crescent-join-prompt-qa=allow']
     : ['--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits'])];
 
 const lines = async file => (await readFile(file, 'utf8').catch(() => '')).split('\n').slice(0, -1).filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return {}; } });  // (the last line may be half written)
@@ -724,6 +727,51 @@ async function twoAccounts() {
   record('... and both computers are in step, with nothing removed or made twice', [fromA.url, fromAFirst.url, mine, ...(line?.add || await onA(theirs) ? [theirs] : [])].every(url => all.filter(n => n.url === url).length === 1));
 }
 
+// A third Profile of B is signed in to another account, which stops sync there. It is deleted in Settings while B shows only its second Profile, so that nothing else can have loaded the
+// Profile of the account that stays: sync goes on in the same run, and keeps on after a start.
+async function otherAccountDeleted() {
+  await ready();
+  const known = new Set((await nodesOf(a)).filter(n => n.type === 'profile').map(n => n.id));
+  await ask(a, [{op: 'new-profile'}]);
+  const three = await until(async () => { const have = await nodesOf(a); const p = have?.find(n => n.type === 'profile' && !known.has(n.id)); return p && have.some(n => n.type === 'space' && n.parent === p.id) && {id: p.id, space: have.find(n => n.type === 'space' && n.parent === p.id)}; }, 'A made no third Profile');
+  expected.set(three.space.id, three.space);
+  await agree('the third Profile did not arrive at B', {ms: 240000});
+  const onB = await until(() => folderHolding(b, three.id), 'B has no folder of the third Profile'), skip = [three.id];
+  await stop(b);
+  const otherData = await mkdtemp(at('other-'));
+  await writeFile(join(otherData, 'Local State'), JSON.stringify({os_crypt: (await json(localStateFile(b))).os_crypt}));
+  const saved = await savedSession(binary, otherData, {origin, account: stranger}, [ONLY_LOCAL_HOSTS, '--no-proxy-server', '--crescent-safe-browsing-proxy=off']);
+  await mkdir(join(b.data, onB, 'Crescent Cloud'), {recursive: true});
+  await cp(saved, join(b.data, onB, 'Crescent Cloud', basename(saved)));
+  await change(localStateFile(b), state => { state.crescent.profile_accounts = {...state.crescent.profile_accounts, [onB]: stranger.id}; });
+  const mine = origin + '/page/' + mark('b-while-a-third-has-another-account'), onA = async url => (await nodesOf(a)).some(n => n.url === url);
+  await pinOnDisk(b, b.second, mine);
+  await start(b, {open: [b.second]});
+  await hasWindows(b, [b.second]);
+  const fromA = pin(second, secondHome, mark('while-a-third-has-another-account'), 'While a third Profile of B has another account');
+  await make(a, [fromA]);
+  await pause(45000);
+  record('a third Profile of B with another account: nothing arrives, either way', await notHere(fromA.url) && !await onA(mine));
+  await writeFile(b.deletion, JSON.stringify({folder: onB, how: 'settings'}) + '\n');
+  const from = Date.now();
+  await until(async () => await onA(mine) && !await notHere(fromA.url), 'B did not go on after the Profile with the other account was deleted', 120000);
+  record('... that Profile deleted in Settings, with no window of the account\'s own Profile: sync goes on in the same run, both ways', true, `${Math.round((Date.now() - from) / 1000)} s`);
+  const {profile_accounts: now, profile_accounts_since_link: since} = (await json(localStateFile(b))).crescent;
+  record('... and nothing is left of which accounts it had', !now?.[onB] && !since?.[onB], JSON.stringify([now, since]));
+  expected = new Map((await nodesOf(a)).filter(n => n.type !== 'profile' && !n.id.startsWith(three.id)).map(n => [n.id, n]));
+  await stop(b);
+  await start(b, {open: b.all});
+  await hasWindows(b, b.all);
+  await make(a, [pin(first, home, mark('after-the-other-account-was-deleted'), 'After the other account was deleted')]);
+  await agree('after the Profile with the other account was deleted', {skip, stay: 20000});
+  // (that Profile no longer synced, so its deletion was B's alone)
+  record('... after a start both computers are in step, and A keeps the Profile that B deleted', (await nodesOf(a)).some(n => n.id === three.id));
+  // The next case starts from two Profiles.
+  await writeFile(a.deletion, JSON.stringify({folder: await folderHolding(a, three.id), how: 'dialog'}) + '\n');
+  await until(async () => !(await nodesOf(a))?.some(n => n.id === three.id), 'A did not delete the third Profile', 90000);
+  await agree('after A deleted the third Profile too', {stay: 8000});
+}
+
 // A third Profile, deleted on the Hub's computer while B has no window of it: the other two keep everything.
 async function profileDeleted() {
   await ready();
@@ -769,6 +817,7 @@ const cases = {
   'space-moved:joined': () => spaceMoved(b),
   'profile-deleted': profileDeleted,
   'two-profiles:one-account': oneAccount,
+  'two-profiles:other-account-deleted': otherAccountDeleted,
   'two-profiles:two-accounts': twoAccounts,  // (last: what it leaves behind after a failure stops sync)
 };
 // (a name may be given up to any colon: "close" runs every close case)
