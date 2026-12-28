@@ -360,6 +360,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void SaveStandIns(uint64_t round);
   bool HeldByAnother(const phone_sync::NodeIds& ids, const std::string& folder, const std::string& space) const;
   first_pull::TargetFacts PullTarget(const std::string& remote) const;
+  bool EndedForAMove(uint64_t round);
   void ApplyStep(uint64_t round);
   void NoteUnplaced(const sync::ApplyPlan& plan, const sync::PublishSnapshot& snapshot, const std::map<std::string, sync::HubNode>& hub);
   void AfterApplyWrites(uint64_t round, bool wrote_ids, bool changed_browser);

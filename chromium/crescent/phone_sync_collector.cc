@@ -973,6 +973,20 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     noted.vault = ledger->vault();
     noted.file = ledger->file();
   }
+  // Every Profile of the library, listed or not (PublishSnapshot::library). One whose id cannot be told now may be any of those a moved page waits for.
+  bool id_unknown = false, one_unread = false;
+  if (auto* manager = g_browser_process->profile_manager(); manager && noted.on) {
+    for (ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+      const base::FilePath path = entry->GetPath();
+      if (entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(path) || !FolderMayBeRead(only_folders, excluded_folders, path.BaseName().AsUTF8Unsafe())) continue;
+      Profile* loaded = manager->GetProfileByPath(path);
+      const auto read = DiskReads().find(path);
+      const std::string id = loaded ? ProfileSyncIdOf(loaded->GetPrefs()) : read != DiskReads().end() ? read->second.claimed_id : std::string();
+      if (id.empty()) id_unknown = true;
+      else snapshot.library.insert(id);
+      one_unread = one_unread || std::ranges::none_of(rows, [&](const Row& row) { return row.folder == path.BaseName().AsUTF8Unsafe(); });
+    }
+  }
   for (Row& row : rows) {
     // The ids first, then the binding, then the snapshot (docs/plans/removals-without-questions.md, 7.2): the first round that reads a marker adds the vault and the Hub's id of the thing, which never
     // change after, and the preference is written before the snapshot uses the marker (the send's commit holds it). With ids that are being made again (their Hub ids are guesses), or a Profile whose
@@ -1009,7 +1023,11 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
         if (!keep.empty()) ledger->KeepBindings(keep);
       }
       // What the snapshot is made of: the markers as bound now, the ones not written yet included (a pin removed this moment: its marker comes with the next pass of the kept pins, bound the same way); the rest waits.
+      const std::vector<crescent::removals::Marker> all = row.profile.markers;
       crescent::removals::BindOrWait(&row.profile.markers, can_bind && row.prefs, noted.vault, hub_of);
+      for (const crescent::removals::Marker& marker : all) {
+        if (!noted.file.IsFinished(marker.id) && std::ranges::none_of(row.profile.markers, [&](const auto& used) { return used.id == marker.id; })) SetAside(marker, row.profile.id, ids, &snapshot);
+      }
     }
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
     if (!windowless) row.profile.windowless_read = false;
@@ -1017,6 +1035,12 @@ crescent::sync::PublishSnapshot CollectSnapshot(std::map<std::string, std::strin
     snapshot.stamps[row.profile.id] = row.prefs ? StampFromPref(row.prefs->GetDict(kSyncMarksPref)) : row.profile.stamp;
     if (binds && row.prefs) MarkMayBeRecorded(row.prefs.get());
   }
+  if (id_unknown)
+    for (const auto& [thing, removal] : snapshot.removals)
+      if (!removal.to_profile.empty()) snapshot.library.insert(removal.to_profile);
+  // A Profile that is not listed (between its unloading and its next reading, or a file that is damaged) may have markers that point to any of these (PublishSnapshot::awaited).
+  if (one_unread)
+    for (const auto& [thing, removal] : snapshot.removals) snapshot.awaited.insert(thing);
   if (ids) snapshot.ids_number = ids->number();
   if (noted.on) {
     // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.
