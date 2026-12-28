@@ -1129,7 +1129,7 @@ index eaab09bd42..1a3cf7dee3 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6590,754 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6590,755 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1590,7 +1590,8 @@ index eaab09bd42..1a3cf7dee3 100644
 +void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source, views::View* over) {
 +  if (!tab || !tab->GetBrowserWindowInterface()) return;
 +  auto* state = WindowSpaces(tab->GetBrowserWindowInterface());
-+  if (!state || !state->root) return;
++  const auto* orientation = tabs::VerticalTabStripStateController::From(tab->GetBrowserWindowInterface());
++  if (!state || !state->root || !orientation || !orientation->ShouldDisplayVerticalTabs()) return;
 +  if (auto* node = state->root->GetNodeForHandle(tab->GetHandle()))
 +    state->root->GetController()->ShowTabContextMenu(node, point, source, over ? over->GetWidget() : nullptr);
 +}
