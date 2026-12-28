@@ -283,7 +283,9 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   const inOrder = (text, ...parts) => { let at = -1; for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" is there, after the one before`); at = next; } };
   const step = (name) => { const from = menu.lastIndexOf(`void ${name}(std::shared_ptr<RowMoveToProfile> move`); assert.ok(from > 0, name); return menu.slice(from, menu.indexOf('\n}\n', from)); };
   inOrder(across, 'AddUnloadedSpaceTabs(to, specs, to_space);', 'PlaceRowCopies(move.get()', 'move->as_made.push_back(HeldPageOf(to, tab));', 'FlushPinSync();', 'CommitAndLook(target_prefs, PreferencesFile(move->target), {kKeptPinsPref, kSidebarFoldersPref},',
-    'KeptPinAsItIs(is->second) == pin.second', 'FolderAsItIs(is->second) == folder.second', 'base::BindOnce(one_done, move));', 'FlushSession(target, base::BindOnce(one_done, move));');
+    'KeptPinAsItIs(is->second) == pin.second', 'FolderAsItIs(is->second) == folder.second', 'one_done(move, held.value_or(false));', 'FlushSession(target, base::BindOnce(one_done, move));');
+  // What somebody typed does not go with a page: asked before anything is made or held, with Cancel as the default.
+  inOrder(across, 'HoldersAsTheyWere(*agreed, move->held)', 'MayHaveTypedText(tab.get())', 'AskAboutTypedText(', 'OverrideDefaultButton(ui::mojom::DialogButton::kCancel)', 'MovesInProgress().Begin(key)', 'AddUnloadedSpaceTabs(to, specs, to_space);');
   inOrder(across, 'if (!move->writes_held) {', 'TakeBackRowMove(move,', 'return;', 'LetGoOfRow(move);');
   // Nothing in this browser takes a page away because of a move at a start, or behind a closed window; and a take-back only what is in the window and as it was made.
   for (const gone of ['moving_in.h', 'kMovingIn', 'CalledOff', 'MovesLeftOver']) assert.ok(!menu.includes(gone) && !read('window_pins.cc').includes(gone) && !read('../patches/0004-pinned-stash-lifecycle.patch').includes(gone), gone);

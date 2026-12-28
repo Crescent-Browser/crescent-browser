@@ -5938,6 +5938,19 @@ void MoveToPolicy() {
     CHECK(HoldersAsTheyWere({first, second}, {second, first}));
     CHECK(HoldersAsTheyWere({first}, {first}));  // (the other window was closed meanwhile: the caller leaves its tab out)
     CHECK(!HoldersAsTheyWere({first, second}, {first}));  // it is there, and is none of them any more
+    HeldPage opened_since{3, "id", state, "http://a/", "http://a/", "", ""};  // (in a window opened meanwhile)
+    CHECK(HoldersAsTheyWere({first}, {first, opened_since}));
+    opened_since.more = "kept";  // and set to Keep Loaded there, or typed into
+    CHECK(!HoldersAsTheyWere({first}, {first, opened_since}));
+    {
+      using crescent::AskAboutTypedText;
+      const auto one = AskAboutTypedText(u"Tickets", 1, 1, 1, u"Work");
+      CHECK(one.title == u"Move “Tickets” to Work?" && one.text == u"It may have text you typed that isn't sent or saved. The page opens anew in Work, without that text.");
+      const auto folder = AskAboutTypedText(u"Recipes", 0, 5, 1, u"Work");
+      CHECK(folder.title == u"Move “Recipes” to Work?" && folder.text == u"One of these pages may have text you typed that isn't sent or saved. It opens anew in Work, without that text.");
+      const auto tabs = AskAboutTypedText(u"", 4, 4, 3, u"Work");
+      CHECK(tabs.title == u"Move 4 tabs to Work?" && tabs.text == u"3 of these pages may have text you typed that isn't sent or saved. They open anew in Work, without that text.");
+    }
     const auto with = [](HeldPage page, int entry, std::string more, bool going) { page.entry = entry; page.more = std::move(more); page.going = going; return page; };
     CHECK(!HoldersAsTheyWere({first}, {with(first, 0, "", true)}));  // somebody pressed a link, and the answer has not come: it still shows the old address
     CHECK(!HoldersAsTheyWere({with(first, 0, "", true)}, {with(first, 0, "", true)}));

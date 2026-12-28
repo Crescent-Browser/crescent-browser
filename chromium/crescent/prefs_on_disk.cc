@@ -110,20 +110,20 @@ void CommitAndCheckOnDisk(const std::vector<StoredPrefs>& stores, const std::vec
   }
 }
 
-void CommitAndLook(PrefService* prefs, const base::FilePath& file, const std::vector<std::string>& keys, base::OnceCallback<bool(const base::DictValue& preferences)> look, base::OnceCallback<void(bool)> then,
+void CommitAndLook(PrefService* prefs, const base::FilePath& file, const std::vector<std::string>& keys, base::OnceCallback<bool(const base::DictValue& preferences)> look, base::OnceCallback<void(std::optional<bool>)> then,
                    base::TimeDelta patience) {
   for (const std::string& key : keys) MarkForWriting(prefs, key);
   auto once = base::SplitOnceCallback(std::move(then));
   // Whichever is first answers: the look at the file, or the end of the wait.
   auto answered = std::make_shared<bool>(false);
-  const auto answer = [](std::shared_ptr<bool> answered, base::OnceCallback<void(bool)> then, bool held) {
+  const auto answer = [](std::shared_ptr<bool> answered, base::OnceCallback<void(std::optional<bool>)> then, std::optional<bool> held) {
     if (*answered) return;
     *answered = true;
     std::move(then).Run(held);
   };
-  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(answer, answered, std::move(once.first), false), patience);
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(answer, answered, std::move(once.first), std::nullopt), patience);
   prefs->CommitPendingWrite(base::BindOnce(
-      [](base::FilePath file, base::OnceCallback<bool(const base::DictValue&)> look, base::OnceCallback<void(bool)> then) {
+      [](base::FilePath file, base::OnceCallback<bool(const base::DictValue&)> look, base::OnceCallback<void(std::optional<bool>)> then) {
         base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
                                                      base::BindOnce(
                                                          [](base::FilePath file, base::OnceCallback<bool(const base::DictValue&)> look) {
@@ -133,7 +133,7 @@ void CommitAndLook(PrefService* prefs, const base::FilePath& file, const std::ve
                                                            return preferences && std::move(look).Run(*preferences);
                                                          },
                                                          std::move(file), std::move(look)),
-                                                     std::move(then));
+                                                     base::BindOnce([](base::OnceCallback<void(std::optional<bool>)> then, bool held) { std::move(then).Run(held); }, std::move(then)));
       },
       file, std::move(look), base::BindOnce(answer, answered, std::move(once.second))));
 }
