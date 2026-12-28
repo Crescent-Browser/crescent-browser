@@ -310,7 +310,7 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   // Nothing in this browser takes a page away because of a move at a start, or behind a closed window; and a take-back only what is in the window and as it was made.
   for (const gone of ['moving_in.h', 'kMovingIn', 'CalledOff', 'MovesLeftOver']) assert.ok(!menu.includes(gone) && !read('window_pins.cc').includes(gone) && !read('../patches/0004-pinned-stash-lifecycle.patch').includes(gone), gone);
   inOrder(step('TakeBackRowMove'), 'if (!target || !move->to) {', 'EndTakeBack(move, true);', 'move->taken_pages = UntouchedCopies(move->as_made, HeldPagesIn(target, pages));', 'PinCopies(target, move->taken_pages)', 'CloseTabs(copies, removals::Why::kMoveTakenBack)');
-  assert.match(menu.slice(menu.indexOf('std::string RowMoveQa(std::string_view what)')), /^std::string RowMoveQa\(std::string_view what\) \{\n#if !defined\(OFFICIAL_BUILD\)/, 'the test switch is not in a release');
+  assert.match(menu.slice(menu.indexOf('std::string RowMoveQa(std::string_view what) {')), /^std::string RowMoveQa\(std::string_view what\) \{\n#if !defined\(OFFICIAL_BUILD\)/, 'the test switch is not in a release');
   assert.match(across, /RefuseMoveForCrashAnswer\(WaitsForCrashAnswer\(target\), HasNormalWindow\(target\)\)/);
   assert.match(across, /IsProfileBeingDeleted\(target->GetPath\(\)\)/);
   assert.match(across, /SpaceMovesNow\(/);

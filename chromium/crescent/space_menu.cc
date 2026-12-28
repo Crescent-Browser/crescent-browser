@@ -2666,6 +2666,8 @@ void TakeBackAddedTabs(Profile* receiving, const std::string& space, const Space
 }
 
 void CommitOldProfile(std::shared_ptr<SpaceMove> move, int attempt);
+std::string RowMoveQa(std::string_view what);
+void HoldRowMoveForQa(std::string_view step);
 // The Hub ids go with the Space, and the entry is cleared only when the ids file has been read back and holds them (before phone sync's hold on snapshots is let go): if they cannot be saved the move
 // stops here with the entry kept, and the next start moves them (the Space's saved pages stay under the Space on the Hub).
 void TransferHubIdsOfMove(std::shared_ptr<SpaceMove> move) {
@@ -2696,6 +2698,7 @@ void FinishMoveRowOnSuccess(const SpaceMove& move) {
 void OldProfileCommitted(std::shared_ptr<SpaceMove> move, int attempt, bool held) {
   if (held) {
     move->writes.Take(MoveStep::kOldCommitted);
+    HoldRowMoveForQa("space-saved");
     FinishMoveRowOnSuccess(*move);
     // The move is final. The Hub ids go with the Space now, and the entry is cleared only when the ids file has been read back and holds them (before phone sync's hold on snapshots is let go): if
     // they cannot be saved the move stops here with the entry kept, and the next start moves them (the Space's saved pages stay under the Space on the Hub).
@@ -2763,6 +2766,8 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
     TakeBackAddedTabs(receiving, adopted.space_id, *move);
     move->Finish(false);
   };
+  HoldRowMoveForQa("space-written");
+  if (!RowMoveQa("space-fail").empty()) written = false;
   if (!written) {
     // A session that does not save until "Restore pages?" is answered is told to the person; any other failure is only logged.
     if (const auto note = NoteForFailedSessionWrite(written, WaitsForCrashAnswer(receiving))) move->note = *note;
@@ -2811,6 +2816,7 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
   // they keep a tab.
   for (auto* browser : showing) SwitchSpace(browser, first);
   CloseTabs(move->closing, removals::Why::kSameIdElsewhere);
+  HoldRowMoveForQa("space-closed");
   RetireImportedSpace(source, move->space_id, {}, removals::Why::kSameIdElsewhere);
   // Pins the Profile keeps for it that no window holds now (their window closed) leave with it too.
   ForgetRetainedPins(source, move->space_id, {}, removals::Why::kSameIdElsewhere);
@@ -2873,7 +2879,17 @@ void FinishMove(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, BrowserWi
     }
   }
   // The pins are in the receiving Profile's tab strip; its session is written now, and only then does the old Profile lose the Space (AfterSessionWritten).
-  FlushSession(receiving, base::BindOnce(&AfterSessionWritten, move, adopted, shown->GetWeakPtr()));
+  HoldRowMoveForQa("space-made");
+  auto write = base::BindOnce(
+      [](std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, base::WeakPtr<BrowserWindowInterface> shown) {
+        Profile* receiving = LoadedProfile(move->target);
+        if (receiving && !move->finished) FlushSession(receiving, base::BindOnce(&AfterSessionWritten, move, adopted, shown));
+        else move->Finish(false);
+      },
+      move, adopted, shown->GetWeakPtr());
+  int slow = 0;
+  if (base::StringToInt(RowMoveQa("space-slow"), &slow)) base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, std::move(write), base::Milliseconds(slow));
+  else std::move(write).Run();
 }
 
 // After the receiving Profile's disk has the Space: the ids the Hub has for it stay, the window hands over, and the old Profile loses it (FinishMove).
@@ -2890,6 +2906,7 @@ void AfterReceivingCommitted(Window from, std::shared_ptr<SpaceMove> move, Adopt
     move->Finish(false);
     return;
   }
+  HoldRowMoveForQa("space-registry");
   PrefService* prefs = target->GetPrefs();
   // A Profile without its own emoji shows the Space's icon in the switcher.
   if (const auto* icon = move->record.FindString("icon");
@@ -4278,7 +4295,8 @@ std::map<std::string, OutlinePlacement> FolderPlaces(Profile* profile) {
 // For the kill tests, in a throwaway browser: `--crescent-row-move-qa=<step>:<file>` stands still at that step with the file written, until the file is gone, the browser is killed or a minute is over; `time:<file>` goes
 // on and adds a line for each step, with the time in microseconds; `slow:<milliseconds>` goes on for that long before the pages leave the old Profile, for the tests of what may happen meanwhile. The steps: "made" (the
 // pages are in the other Profile's window, nothing is written), "counted" (its files have them), "closed" (the old Profile's preferences let go of them), "saved" (and its session) and "back" (a move was taken back, and
-// that is written). More than one of these can be given, with commas between. Gives what stands after `what`.
+// that is written). A whole Space's move: "space-registry" (the other Profile's file has the Space), "space-made" (its pages are there), "space-written" (and its session), "space-closed" (the old Profile let go) and
+// "space-saved" (and its file); `space-slow:<milliseconds>` waits between "space-made" and the writing, and `space-fail:1` takes that write for a failed one. More than one of these can be given, with commas between. Gives what stands after `what`.
 std::string RowMoveQa(std::string_view what) {
 #if !defined(OFFICIAL_BUILD)
   const auto* command_line = base::CommandLine::ForCurrentProcess();
