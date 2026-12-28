@@ -6,7 +6,8 @@
 // - "before_pin": the stable identity (TabArchiveIdentity) of the pin it sits
 //   before, or "" to sit after every pin of its list;
 // - "slot": how many of the list's pins came before it when it was placed,
-//   used while that pin is missing (not restored yet, unpinned, moved away).
+//   used while that pin is missing (not restored yet, unpinned, moved away;
+//   one that only sleeps is not missing: AnchorToShownPins).
 // A folder with neither keeps Crescent's older order: at the top of the
 // Space's list, after a folder's own pins inside a folder.
 // Pure (no prefs are written while the sidebar is drawn), unit-tested in
@@ -86,6 +87,18 @@ inline std::vector<size_t> PlaceFolders(const std::vector<std::string>& pins,
     out.push_back(at);
   }
   return out;
+}
+
+// A folder may sit before a pin that is not in the list drawn (it sleeps). It is then before the next pin that is, or after them all, and not at a count, which another pin above it makes wrong. `all`: the
+// list's pins with the sleeping ones, in order; `shown`: those drawn. For reading only: what is stored stays the sleeping pin.
+inline void AnchorToShownPins(std::vector<OutlinePlacement>& folders, const std::vector<std::string>& all, const std::vector<std::string>& shown) {
+  for (OutlinePlacement& folder : folders) {
+    if (!folder.before_pin || folder.before_pin->empty() || std::ranges::contains(shown, *folder.before_pin)) continue;
+    auto next = std::ranges::find(all, *folder.before_pin);
+    if (next == all.end()) continue;  // (missing: the slot says where)
+    while (next != all.end() && !std::ranges::contains(shown, *next)) ++next;
+    folder.before_pin = next == all.end() ? std::string() : *next;
+  }
 }
 
 struct OutlineItem {

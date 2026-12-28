@@ -2124,6 +2124,16 @@ void WakeAllSnoozed(base::WeakPtr<BrowserWindowInterface> window) {
   RefreshSpaces(window.get(), false);
 }
 
+// The places of a list's folders as it is drawn, without its sleeping pins (AnchorToShownPins). `list`: "" for the top of the Space, else a folder; `shown`: the pins drawn.
+void AnchorAwake(BrowserWindowInterface* browser, const std::string& space, const std::string& list, const std::vector<std::string>& shown, std::vector<OutlinePlacement>& folders) {
+  if (std::ranges::all_of(folders, [&](const OutlinePlacement& folder) { return !folder.before_pin || folder.before_pin->empty() || std::ranges::contains(shown, *folder.before_pin); })) return;
+  std::vector<std::string> all;
+  for (auto* tab : *browser->GetTabStripModel()) {
+    if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && SpaceForTab(browser, tab) == space && TabFolder(tab->GetContents()) == list) all.push_back(TabArchiveIdentity(tab->GetContents()));
+  }
+  AnchorToShownPins(folders, all, shown);
+}
+
 class CrescentFolderPanel : public views::View, public views::ViewObserver, public TabStripModelObserver {
   METADATA_HEADER(CrescentFolderPanel, views::View)
   using FolderPins = std::map<std::string, std::vector<tabs::TabInterface*>>;
@@ -2356,6 +2366,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       placements.push_back(it->second.placement);
       views.push_back(it->second.view.view());
     }
+    if (window_) AnchorAwake(window_.get(), ActiveSpace(window_.get()), "", rows, placements);
     const auto at = PlaceFolders(rows, placements, /*unplaced_first=*/true);
     std::vector<std::vector<views::View*>> out(rows.size() + 1);
     for (size_t i = 0; i < views.size(); ++i) {
@@ -3062,6 +3073,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         list_folders.push_back(record);
         placements.push_back(ReadOutlinePlacement(*record));
       }
+    AnchorAwake(browser, ActiveSpace(browser), id, identities, placements);
     std::vector<OutlineItem> outline = OrderOutlineList(identities, placements, /*unplaced_first=*/false);
     // A rule shows the folder in its order, and leaves the order underneath as it is.
     if (const auto* own = FindSidebarFolder(browser->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref), id);
@@ -5085,6 +5097,7 @@ std::vector<SourceItem> OutlineOrder(BrowserWindowInterface* browser, const base
       folder_ids.push_back(*record->FindString("id"));
       placements.push_back(ReadOutlinePlacement(*record));
     }
+  AnchorAwake(browser, active, list, identities, placements);
   std::vector<SourceItem> order;
   for (const auto& item : OrderOutlineList(identities, placements, /*unplaced_first=*/list.empty()))
     order.push_back(item.folder ? SourceItem{folder_ids[item.index], true} : SourceItem{identities[item.index], false});
@@ -5186,6 +5199,7 @@ void KeepFolderOrder(BrowserWindowInterface* browser, const std::string& folder)
   for (auto* tab : *browser->GetTabStripModel())
     if (tab->IsPinned() && !IsFavorite(tab->GetContents()) && SpaceForTab(browser, tab) == active && !IsTabAsleep(tab))
       pins[TabFolder(tab->GetContents())].push_back(tab);
+  AnchorAwake(browser, active, folder, identities, placements);
   const auto shown = SortedOutlineFor(*own, OrderOutlineList(identities, placements, /*unplaced_first=*/false),
                                              row_tabs, list_folders, children, pins);
   std::vector<SourceItem> order;
@@ -6268,6 +6282,7 @@ struct OutlineSource {
   SortPins pins;  // by list ("" the top level), in the strip's order
   std::map<std::string, std::vector<PendingSpaceRow>> pending;  // by list
   std::map<std::string, std::vector<RetainedPin>> saved;        // by list: the pins the Profile keeps, when it has no window to hold them
+  std::map<std::string, std::vector<std::string>> all;          // by list: every pin, the sleeping ones too
   KeptTabs kept;  // by folder: what it keeps in view while it is shut
   bool folders_valid = false;
 };
@@ -6318,6 +6333,7 @@ void AppendOutlineList(const OutlineSource& source, const std::string list, size
       placements.push_back(ReadOutlinePlacement(*record));
     }
   // The top level places an unplaced folder first, a folder's own list after its pins (OutlineOrder, AppendList).
+  if (const auto it = source.all.find(list); it != source.all.end()) AnchorToShownPins(placements, it->second, identities);
   std::vector<OutlineItem> outline = OrderOutlineList(identities, placements, /*unplaced_first=*/list.empty());
   // A rule shows the folder in its order, and leaves the order underneath as it is.
   if (const auto* own = list.empty() ? nullptr : FindSidebarFolder(*source.data, list);
@@ -6493,16 +6509,20 @@ std::vector<SpaceOutlineRow> SpaceOutline(Profile* profile, BrowserWindowInterfa
   const auto known = IndexSidebarFolderIDs(*source.data, space_id);
   if (window) for (auto* tab : *window->GetTabStripModel()) {
     // The sidebar lists no Favorite and no sleeping pin in the Space's outline.
-    if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || SpaceForTab(window, tab) != space_id || IsTabAsleep(tab)) continue;
+    if (!tab->IsPinned() || IsFavorite(tab->GetContents()) || SpaceForTab(window, tab) != space_id) continue;
     std::string list = TabFolder(tab->GetContents());
     if (!list.empty() && (!source.folders_valid || !known.contains(list))) list.clear();
+    source.all[list].push_back(TabArchiveIdentity(tab->GetContents()));
+    if (IsTabAsleep(tab)) continue;
     source.pins[list].push_back(tab);
   }
   // (With no window: the pins the Profile keeps for its next, but for the sleeping ones.)
   if (!window)
     for (RetainedPin& pin : DecodeKeptPins(prefs->GetList(kKeptPinsPref))) {
-      if (pin.favorite || pin.space != space_id || SnoozeStateAt(pin.snooze_until_ms, NowMs()) == SnoozeState::kAsleep) continue;
+      if (pin.favorite || pin.space != space_id) continue;
       const std::string list = source.folders_valid && known.contains(pin.folder) ? pin.folder : std::string();
+      source.all[list].push_back(pin.identity);
+      if (SnoozeStateAt(pin.snooze_until_ms, NowMs()) == SnoozeState::kAsleep) continue;
       source.saved[list].push_back(std::move(pin));
     }
   for (const PendingSpaceRow& row : PendingRowsOfSpace(profile, space_id))
