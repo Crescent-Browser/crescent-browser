@@ -42,6 +42,7 @@
 #include "crescent/all_snoozed_policy.h"
 #include "crescent/pinned_divider_policy.h"
 #include "ui/views/controls/separator.h"
+#include "ui/views/style/platform_style.h"
 #include "crescent/snooze_row_indicator.h"
 #include "ui/views/controls/button/image_button.h"
 #include "base/timer/timer.h"
@@ -958,7 +959,7 @@ class PinRowButtonView : public views::ImageButton {
     // Not a stop for Tab while it is not drawn. One that has the keyboard when it goes gives it back to its row first (making a view that has
     // the focus unfocusable passes the focus on to whatever comes next).
     if (!drawn && HasFocus() && parent()) parent()->RequestFocus();
-    SetFocusBehavior(drawn ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+    SetFocusBehavior(drawn ? views::PlatformStyle::kDefaultFocusBehavior : FocusBehavior::NEVER);
     SchedulePaint();
   }
   void PaintButtonContents(gfx::Canvas* canvas) override {
