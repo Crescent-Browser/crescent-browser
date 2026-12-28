@@ -5753,7 +5753,7 @@ A user's report of v0.1.3 (macOS 26.5.2): `EXC_BAD_ACCESS` at 0x350 on the main 
 
 **Checked:** `tests/crash_guards.test.mjs` (source guards). The hunk is made from the pinned upstream file.
 
-**Not checked:** a Chromium build (no checkout on the computer this was written on), and the crash was not reproduced. To try in a build: press the shield, click in the page so that the bubble closes, then change System Settings > Appearance between Light and Dark, also with the browser in the background. Without the change this may crash (it follows from the code and has not been tried); with it the browser should stay and take the new look. Then press the shield again: its bubble opens as before.
+**When it was written** it had not been built, and the crash had not been reproduced. Tried since: "The three crash fixes, tried in a built browser" below.
 
 
 ## Two crashes of v0.1.5: a tutorial tip without its key, and a ping answered twice (2026-12-26, branch `fix/tutorial-ping-copy-crashes`)
@@ -5766,9 +5766,7 @@ Both are a Chromium `CHECK` that ends the whole browser (`EXC_BREAKPOINT`). The 
 
 **Checked:** `tests/crash_guards.test.mjs` (source guards). The patch hunk applies to the pinned upstream file. The real `hosted_watch_socket.mm`, compiled with small stand-ins for Chromium's base classes and run against a local WebSocket server that drops connections around the pong (macOS 27.2.1, 20 seconds a case), counting runs of a used callback, each of which ends the browser: 48, 377 and 126 before (connection closed right after the pong, reset at the second ping, reset at the first), 0, 0 and 0 after, with every ping answered once in both.
 
-**Not checked:** a Chromium build (no checkout on the computer this was written on), so neither change has been compiled into or seen in the browser.
-
-**For the move to Chromium 162:** `exclusive_access_bubble_views.cc` has the same kind of check for the Full Screen key, `CHECK(got_accelerator, base::NotFatalUntil::M162)`. From 162 on it ends the browser for a person who cleared that key.
+**When it was written** neither change had been built. Tried since: "The three crash fixes, tried in a built browser" below.
 
 ### Shift+Cmd+C in v0.1.5, tried with real key presses (2026-12-26)
 
@@ -5848,3 +5846,31 @@ In v0.1.5, Shift+Cmd+C in a new empty tab put `chrome://crescent-start/?blank` o
 One way was left: **More > Cast, save, and share > Copy link**, Chromium's own `CopyURL` (patch 0004), wrote the visible address of any page. It now asks `CopyableAddress` first and says the same on a page with no link. So it also leaves out tracking parameters, as the key does.
 
 **Checked:** read route by route in the code; `tests/row_rename.test.mjs` (source guards); the patch section for `browser_commands.cc` was made again from the pinned upstream file, to which it applies. **Not checked:** a Chromium build (no checkout on the computer this was written on), so the change to `CopyURL` has not been compiled or seen in the browser, and whether that menu item is offered on the empty page was not looked at.
+
+
+## The three crash fixes, tried in a built browser (2026-12-28, branch `desktop/crash-fix-proof`)
+
+#195 and #202 were merged by reading. Each crash was made to happen in a QA build of v0.1.5 (`slv015`) and tried the same way in a QA build of `main` with this branch's fixes (macOS 27.0.1, throwaway data).
+
+| Crash | How it was made to happen | v0.1.5 | With the fixes |
+| --- | --- | --- | --- |
+| tutorial tip | two tabs, going to and fro between them (Chromium's waiting times for tips switched off, nothing else) | ends at the 4th switch, `browser_help_bubble.cc:272` | goes on after 12 switches; as shipped the tip is off |
+| tutorial tip | every tip and tutorial (99 and 9) from `chrome://user-education-internals`, all features on; 10 can show in an ordinary window | the split view and the vertical tabs tips end it; with a screen reader's mode on, 9 of the 10 do (all but the toast) | all 10 show, with and without that mode |
+| ping answered twice | the browser founds a Crescent Cloud library on the real sync Worker (Miniflare) and keeps its watch open; the connection closes as each ping goes out | ends at the first ping, which macOS answered twice, `callback.h:146` | goes on; macOS answered 6 of 17 pings twice |
+| closed bubble and the appearance | the shield's bubble, closed by a click in the page or by Escape, then the test process's own appearance changed | ends at the first change, `SIGSEGV` at 0x4b8 | goes on, after every way of closing it, while it is open, and for the page controls panel |
+
+`--no-first-run`, which the QA scripts start browsers with, switches every Chromium tip off: a test of tips must leave it out (and put an empty `First Run` file in the data folder). How often macOS answers twice was measured on its own first: about one ping in five when the server closes at the moment the ping goes out, almost never at any other.
+
+**More of the same kind, fixed here:**
+- **Close Tab with several pins selected** (`browser_commands.cc`, patch 0004). Chromium's notice "Press ⌘W again to close the pinned tabs" needs the command's key, with a `CHECK` that ends a release too. A person can clear that key. The File menu's item is then greyed, but a key given to it in System Settings > Keyboard > App Shortcuts brings it back, and v0.1.5 ends there. The notice now says "Choose this again to close the pinned tabs".
+- **Full screen without its key** (`exclusive_access_bubble_views.cc`, patch 0006). `CHECK(got_accelerator, base::NotFatalUntil::M162)`: a release writes a crash report today and would end from Chromium 162 on. QA builds treat such checks as fatal already, and v0.1.5's did end when a page went full screen with the key cleared.
+
+**The rest of the family, looked through** (checks about a key, a menu item, an anchor or a view, in Chromium's UI code):
+- *Tried:* every browser command sent to a window with every default key cleared, but for those that quit, print, or open another program or a system dialog; 42 panels, menus and bubbles (side panels, tab search, app menu, Profile menu, find, downloads, reading mode, zoom, bookmark, split view), with and without keys, each followed by a change of appearance. No other lookup of a key ended the browser. What did end it are commands Chromium sends itself while something waits (saving a card, an address or an IBAN, offers, card sign-in, a password bubble) and two that nothing offers here: Google sign-in (not allowed in Crescent, and its check is in test builds only) and Chrome Labs (its button shows only with experiments).
+- *Read, and safe:* the Profile picker's and app windows' own key tables; the cast window (Full Screen has a default key); the Share menu's mail key (Email Page Address has one); the tab menu's pair of "New Tab Below" items; the split view, New Tab and app menus, which look up items they have just added; the bubble anchors of downloads, permissions, page information and extensions. Crescent hides the toolbar but keeps its views, so none of them is missing.
+- *Bubbles whose delegate outlives them:* the page controls panel, "Link copied", the site and folder previews, shortcut tooltips, the snoozed card, the Library and the theme editor. All are covered by the check in Chromium's code; every other use of the widget there already looks first.
+- *Callbacks given to macOS:* opening another browser for sign-in may be answered any number of times. `SetDefaultHttpHandler` (`default_browser_trial_mac.mm`) would run a used callback if macOS answered one of its two requests twice; nothing says that it does, so it is left as it is.
+
+**Not tried:** the computer's own appearance setting and VoiceOver itself (both were set inside the test process); a release build; and, with the fix, Close Tab through the App Shortcut (the same command was sent to the window directly: the notice, nothing closed, and closed at the second time).
+
+**Again:** the scripts are in `~/crescent-qa/crsh/tools` on the build computer (`natural.py`, `tips.py`, `ping.mjs`, `look.py`, `closekey.py`, `full.py`, `cmds.py`, `ui.py`, each with the name of a QA app and a port).
