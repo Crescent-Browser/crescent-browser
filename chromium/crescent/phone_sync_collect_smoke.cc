@@ -2367,10 +2367,53 @@ void LostIdsAreMatchedByIdAlone() {
   }
 }
 
+// A deletion that says where the thing went (removal_markers.h: Marker::to) gets to the publisher with the Hub's ids, from the preferences of an open Profile and of a closed one.
+void AMovedThingSaysWhereItWent() {
+  using crescent::removals::Marker;
+  CollectedProfile p = Full();
+  Marker marker;
+  marker.id = "AB12";
+  marker.type = crescent::removals::kPin;
+  marker.thing = "gone";
+  crescent::removals::SetMovedTo(&marker, "copy", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb");
+  p.markers = {marker};
+  crescent::removals::Noted noted;
+  noted.on = true;
+  noted.vault = "v";
+  NodeIds ids;
+  ids.Keep("bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb", "copy", "a-phone's-own");
+  PublishSnapshot s;
+  AppendProfile(p, &s, &ids, true, &noted);
+  const auto removal = s.removals.find(p.id + "_gone");
+  Check(removal != s.removals.end() && removal->second.marker == "AB12" && removal->second.to == "a-phone's-own" && removal->second.to_profile == "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb", "with the id the Hub has for it");
+  Check(s.awaited.empty() && s.set_aside.empty(), "and nothing is set aside");
+  {
+    // The ids no longer give the Hub's id the marker was made with: it is not used, and what it points to is neither lost nor over.
+    CollectedProfile q = p;
+    q.markers[0].vault = "v";
+    q.markers[0].hub = "another";
+    PublishSnapshot left_out;
+    AppendProfile(q, &left_out, &ids, true, &noted);
+    Check(left_out.removals.empty() && left_out.awaited == std::set<std::string>({"a-phone's-own"}) && left_out.set_aside == std::set<std::string>({p.id + "_gone"}), "a marker that cannot be used says so");
+  }
+  s.library = {"bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"};
+  PublishSnapshot out_of_it = s;
+  out_of_it.library.clear();
+  Check(SnapshotKey(s, true, true) != SnapshotKey(out_of_it, true, true), "a Profile that leaves the library is something to send: nothing is waited for any more");
+  Marker half = marker;
+  half.to = half.to_profile = "";
+  crescent::removals::SetMovedTo(&half, "copy", "");
+  crescent::removals::SetMovedTo(&half, "gone", "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb");
+  Check(half.to.empty() && half.to_profile.empty(), "half of it, or the thing itself, says nothing");
+  const auto closed = ParseWindowlessProfile(R"({"crescent":{"profile_id":"aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa","removal_markers":[{"id":"AB12","thing":"gone","type":"pin","to":"copy","to_profile":"p"},{"id":"AB13","thing":"other","type":"pin"}]}})", "Closed");
+  Check(closed && closed->markers.size() == 2 && closed->markers[0].to == "copy" && closed->markers[0].to_profile == "p" && closed->markers[1].to.empty(), "a closed Profile's file says it too");
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
   Mapping();
+  AMovedThingSaysWhereItWent();
   LostIdsAreMatchedByIdAlone();
   LocalWelcome();
   Fallbacks();

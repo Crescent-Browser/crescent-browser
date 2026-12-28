@@ -346,7 +346,7 @@ void SaveKeptPins(Profile* profile) {
       if (!left.contains(identity)) due.push_back(std::move(marker));
     RemovalsDue().erase(found);
   }
-  for (const std::string& identity : unpinned) due.push_back(NewMarker(removals::kPin, identity));
+  for (const std::string& identity : unpinned) due.push_back(NewMarker(removals::kPin, identity, profile->GetPrefs()));
   std::set<std::string> dropped;  // the pins that left the list since it was last written
   for (const RetainedPin& pin : DecodeKeptPins(saved))
     if (!left.contains(pin.identity)) dropped.insert(pin.identity);
@@ -555,7 +555,7 @@ void SnapshotRemove(Profile* profile, const std::string& identity, removals::Why
   std::erase_if(CarriedPins(profile), [&](const RetainedPin& pin) { return pin.identity == identity; });
   if (!identity.empty() && !profile->IsOffTheRecord()) {  // (a private window's directory is the Profile's own)
     if (removals::WritesMarker(why)) {
-      RemovalsDue()[profile->GetPath()].emplace(identity, NewMarker(removals::kPin, identity));
+      RemovalsDue()[profile->GetPath()].emplace(identity, NewMarker(removals::kPin, identity, profile->GetPrefs()));
     } else {
       DeclareDropped(profile->GetPrefs(), {identity});
     }

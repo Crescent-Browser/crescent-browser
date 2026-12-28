@@ -18,6 +18,7 @@
 #include "base/functional/function_ref.h"
 #include "base/values.h"
 #include "crescent/folder_registry.h"
+#include "crescent/live_folders.h"
 #include "crescent/sidebar_outline.h"
 
 namespace crescent {
@@ -171,6 +172,21 @@ inline std::optional<FolderSubtreeCopy> CopyFolderSubtree(const base::DictValue&
   }
   out.root = out.renamed.at(std::string(root));
   return out;
+}
+
+// A copied folder's record names pins by their identities: the one it stands before (sidebar_outline.h) and, in a live folder, the pages it made of its feed's items (live_folders.h). The pins that were
+// made again under other identities are named by those: `renamed`, old to new. (A live folder that named the old ones would make every item once more.)
+inline void RenamePinsInFolderRecord(base::DictValue& record, const std::map<std::string, std::string>& renamed) {
+  const auto rename = [&](std::string* id) {
+    if (!id) return;
+    if (const auto found = renamed.find(*id); found != renamed.end()) *id = found->second;
+  };
+  rename(record.FindString(kFolderBeforePinKey));
+  if (base::ListValue* items = record.FindList(kLiveItemsKey))
+    for (base::Value& item : *items) {
+      if (item.is_string()) rename(&item.GetString());
+      else if (item.is_dict()) rename(item.GetDict().FindString("id"));
+    }
 }
 
 // --------------------------------------------------- what a drop may do --
