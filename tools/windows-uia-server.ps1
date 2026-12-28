@@ -108,6 +108,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         [void][Win]::PostMessage($h, 0x205, [IntPtr]0, (New-LParam $p.X $p.Y))
         $value = $true
       }
+      'open' {
+        # A menu item's submenu: there is nothing to invoke on it, it is expanded.
+        $part = Find-Part $q.window $q.name $q.role
+        if ($null -eq $part) { throw "nothing is called '$($q.name)'" }
+        $part.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        $value = $true
+      }
       default { throw "unknown request $($q.do)" }
     }
     $answer = @{id = $q.id; value = $value}
