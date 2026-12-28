@@ -2457,6 +2457,9 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     views::View::AddedToWidget();
     WatchScroll();
     ScheduleBand();
+#if BUILDFLAG(IS_WIN)
+    KeepDoubleClicksToTitleBar(GetWidget());  // (the window has a sidebar: crescent/row_rename.h)
+#endif
   }
   void ViewHierarchyChanged(const views::ViewHierarchyChangedDetails& details) override {
     views::View::ViewHierarchyChanged(details);
