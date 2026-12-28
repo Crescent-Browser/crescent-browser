@@ -3696,7 +3696,7 @@ void ConfirmDeleteFolder(BrowserWindowInterface* window, const std::string& fold
                                 ui::DialogModel::Button::Params().SetLabel(u"Delete Folder"))
                    .AddCancelButton(base::DoNothing())
                    .Build();
-  constrained_window::ShowBrowserModal(std::move(model), window->GetWindow()->GetNativeWindow());
+  constrained_window::ShowBrowserModal(std::move(model), DialogWindowFor(window));
 }
 
 void RemoveSpaceNow(BrowserWindowInterface* window, const std::string& space_id, removals::Why why, bool only_if_empty, const std::string& into) {
@@ -5031,7 +5031,7 @@ std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::v
                                       const std::string& to_space, const std::string& list, bool pin, int64_t snooze_until_ms, base::OnceCallback<void(bool, std::vector<std::string>)> done) {
   TodayPlace into_today;
   into_today.today = !pin;
-  return StartRowMove(from, /*is_folder=*/false, std::string(), tabs, to, to_space, list, std::string(), /*first=*/false, from ? from->GetWeakPtr() : base::WeakPtr<BrowserWindowInterface>(),
+  return StartRowMove(from, /*is_folder=*/false, std::string(), tabs, to, to_space, list, std::string(), /*first=*/false, from ? DialogBrowserFor(from)->GetWeakPtr() : base::WeakPtr<BrowserWindowInterface>(),
                       into_today, /*move_to=*/true, snooze_until_ms, std::move(done));
 }
 
