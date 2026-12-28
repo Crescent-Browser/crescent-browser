@@ -6599,7 +6599,7 @@ index 001dffea4e..c1b7c61025 100644
 +      .AddOkButton(base::BindRepeating(&CrescentSpaceMoveDelegate::Accept, base::Unretained(ptr)),
 +                   ui::DialogModel::Button::Params().SetLabel(u"Move"))
 +      .AddCancelButton(base::DoNothing()).Build();
-+  constrained_window::ShowBrowserModal(std::move(model), tab->GetBrowserWindowInterface()->GetWindow()->GetNativeWindow());
++  constrained_window::ShowBrowserModal(std::move(model), crescent::DialogWindowFor(tab->GetBrowserWindowInterface()));
 +}
 +
 +enum class CrescentPinField { kName, kEmoji };
@@ -6751,7 +6751,7 @@ index 001dffea4e..c1b7c61025 100644
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kAddANoteTabMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kSplitTabsMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kArrangeSplitTabsMenuItem);
-@@ -342,7 +610,21 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -342,7 +610,23 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
    }
    SetElementIdentifierAt(GetItemCount() - 1, kAddNewTabAdjacentMenuItem);
  
@@ -6768,13 +6768,15 @@ index 001dffea4e..c1b7c61025 100644
 +      crescent::CanAddTabToActiveSplit(tab_interface_.get())) {
 +    AddItem(kAddToSplitCommand, u"Add to Split View");
 +  }
-+  if (!context_tab_ptr->IsSplit() && crescent_active_split_size > 2) {
-+    // Nothing to swap with.
++  if (!context_tab_ptr->IsSplit() &&
++      (crescent_active_split_size > 2 ||
++       !crescent::IsTabInActiveSpace(tab_strip_->delegate()->GetBrowserWindowInterface(), context_tab_ptr))) {
++    // Nothing to swap with, or the page in front is of another Space.
 +  } else if (!context_tab_ptr->IsSplit()) {
      if (tab_strip_->GetActiveTab()->IsSplit()) {
        swap_with_split_submenu_ =
            std::make_unique<SplitTabSwapMenuModel>(tab_strip_, context_tab);
-@@ -370,6 +652,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -370,6 +654,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        SetEnabledAt(add_to_split_index, num_tabs == 1 || num_tabs == 2);
        SetElementIdentifierAt(add_to_split_index, kSplitTabsMenuItem);
      }
@@ -6799,7 +6801,7 @@ index 001dffea4e..c1b7c61025 100644
    } else {
      arrange_split_view_submenu_ = std::make_unique<SplitTabMenuModel>(
          tab_strip_, SplitTabMenuModel::MenuSource::kTabContextMenu,
-@@ -535,6 +835,107 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -535,6 +837,107 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
              ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
    }
  
@@ -6907,7 +6909,7 @@ index 001dffea4e..c1b7c61025 100644
    // When the menu targets a single split, "Mute sites" opens a submenu that can
    // also mute the site in just one of the views.
    const std::optional<split_tabs::SplitTabId> split =
-@@ -554,7 +955,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -554,7 +957,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        will_mute ? IDS_TAB_CXMENU_SOUND_MUTE_SITE
                  : IDS_TAB_CXMENU_SOUND_UNMUTE_SITE,
        num_mute_tabs);
@@ -6918,7 +6920,7 @@ index 001dffea4e..c1b7c61025 100644
      split_mute_submenu_ = std::make_unique<SplitTabMuteMenuModel>(
          tab_strip_, context_tab, *split);
      AddSubMenu(TabStripModel::CommandToggleSiteMuted, mute_label,
-@@ -683,11 +1086,30 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -683,11 +1088,30 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
  
    // Separator Close Tab items
    AddSeparator(ui::NORMAL_SEPARATOR);
@@ -6953,7 +6955,7 @@ index 001dffea4e..c1b7c61025 100644
      AddItemWithStringId(TabStripModel::CommandCloseTabsToRight,
                          IDS_TAB_CXMENU_CLOSETABSBELOW);
    } else {
-@@ -717,7 +1139,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
+@@ -717,7 +1141,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
  
  // Overridden to check if the checked status of the item
  // should be evaluated by the extension matcher instead of the simple model.
@@ -6986,7 +6988,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdChecked(GetCommandIdAt(index));
-@@ -729,6 +1176,60 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
+@@ -729,6 +1178,60 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
  // Overridden to check if the enabled status of the item
  // should be evaluated by the extension matcher instead of the simple model.
  bool TabMenuModel::IsEnabledAt(size_t index) const {
@@ -7047,7 +7049,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
-@@ -755,6 +1256,136 @@ void TabMenuModel::ActivatedAt(size_t index) {
+@@ -755,6 +1258,139 @@ void TabMenuModel::ActivatedAt(size_t index) {
  // Overridden to execute core context menu command logic on activation for
  // extension items.
  void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
@@ -7138,7 +7140,10 @@ index 001dffea4e..c1b7c61025 100644
 +            BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
 +            const std::u16string reason = crescent::SnapshotPageReason(tab->GetContents());
 +            if (!reason.empty()) crescent::ShowSnapshotNotice(window, reason);
-+            else crescent::ShowSnapshotPanel(window, tab->GetContents());
++            else {
++              if (!window->GetWindow()->IsActive()) window->GetWindow()->Activate();
++              crescent::ShowSnapshotPanel(window, tab->GetContents());
++            }
 +          }, tab->GetWeakPtr()));
 +    }
 +    return;
@@ -7162,11 +7167,11 @@ index 001dffea4e..c1b7c61025 100644
 +          ShowCrescentPinFieldDialog(tab_interface_.get(), CrescentPinField::kEmoji);
 +          return;
 +        }
-+        // Rename Tab: in the row when the tab's row is on screen (after the menu has closed), else in the dialog.
++        // Rename Tab: in the row when the tab's row is on screen, in the window the person is in (after the menu has closed), else in the dialog.
 +        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
 +            [](base::WeakPtr<tabs::TabInterface> tab) {
 +              if (!tab || !tab->GetBrowserWindowInterface()) return;
-+              if (!crescent::BeginRowRenameFor(tab.get()))
++              if (crescent::DialogBrowserFor(tab->GetBrowserWindowInterface()) != tab->GetBrowserWindowInterface() || !crescent::BeginRowRenameFor(tab.get()))
 +                ShowCrescentPinFieldDialog(tab.get(), CrescentPinField::kName);
 +            }, tab_interface_->GetWeakPtr()));
 +        return;
@@ -7764,7 +7769,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        std::vector<int> split_indices(index_range.length());
        std::iota(split_indices.begin(), split_indices.end(),
                  static_cast<int>(index_range.start()));
-+      std::erase_if(split_indices, [&](int i) { return !crescent::IsTabInActiveSpace(delegate_->GetBrowserWindowInterface(), GetTabAtIndex(i)); });
++      std::erase_if(split_indices, [&](int i) { return !crescent::SharesSpaceWith(delegate_->GetBrowserWindowInterface(), GetTabAtIndex(i), GetTabAtIndex(index)); });
 +      // Callers rely on at least the invoked tab (see below).
 +      if (split_indices.empty()) return {index};
        return split_indices;
@@ -7775,7 +7780,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        selection_model_.GetListSelectionModel().selected_indices();
 -  return std::vector<int>(sel.begin(), sel.end());
 +  std::vector<int> result(sel.begin(), sel.end());
-+  std::erase_if(result, [&](int i) { return !crescent::IsTabInActiveSpace(delegate_->GetBrowserWindowInterface(), GetTabAtIndex(i)); });
++  std::erase_if(result, [&](int i) { return !crescent::SharesSpaceWith(delegate_->GetBrowserWindowInterface(), GetTabAtIndex(i), GetTabAtIndex(index)); });
 +  // Crescent: callers (menu validation included, which macOS runs whenever
 +  // the menu bar is read) index the first entry. When the active tab is not
 +  // in the shown Space (mid-switch), keep the invoked tab instead of an empty
@@ -7789,7 +7794,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        std::vector<tabs::TabHandle> handles;
        handles.reserve(split_tabs.size());
        for (tabs::TabInterface* split_tab : split_tabs) {
-+        if (!crescent::IsTabInActiveSpace(delegate_->GetBrowserWindowInterface(), split_tab)) continue;
++        if (!crescent::SharesSpaceWith(delegate_->GetBrowserWindowInterface(), split_tab, context_tab.Get())) continue;
          handles.push_back(split_tab->GetHandle());
        }
 +      // Callers rely on at least the invoked tab, as GetIndicesForCommand.
@@ -7803,7 +7808,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    for (tabs::TabInterface* selected_tab : *this) {
 -    if (selection_model_.IsSelected(selected_tab)) {
 +    if (selection_model_.IsSelected(selected_tab) &&
-+        crescent::IsTabInActiveSpace(delegate_->GetBrowserWindowInterface(), selected_tab)) {
++        crescent::SharesSpaceWith(delegate_->GetBrowserWindowInterface(), selected_tab, context_tab.Get())) {
        handles.push_back(selected_tab->GetHandle());
      }
    }
@@ -7819,7 +7824,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      }
 +    // Pinned tabs are never closed by these commands: they are skipped above,
 +    // before the Space lookup, which is costly with hundreds of pins.
-+    if (!crescent::IsTabInActiveSpace(delegate_->GetBrowserWindowInterface(), tab)) continue;
++    if (!crescent::SharesSpaceWith(delegate_->GetBrowserWindowInterface(), tab, invoked_tab)) continue;
  
      // If the tab that the context menu command is invoked on is not selected
      // and also in a split, also exclude tabs from that split from being closed.

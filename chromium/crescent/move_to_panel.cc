@@ -416,6 +416,8 @@ MoveTarget MoveTargetFor(const std::string& space, const std::string& folder, bo
 // "New Space…": the Space is made in the sidebar panel; the tabs follow it once it is created.
 void StartNewSpaceFor(base::WeakPtr<BrowserWindowInterface> browser, std::vector<base::WeakPtr<tabs::TabInterface>> tabs) {
   if (!browser) return;
+  // (the tabs may be in a window behind the one with the menu: a card of the Spaces page)
+  if (!browser->GetWindow()->IsActive()) browser->GetWindow()->Activate();
   ShowCreateSpacePanel(browser.get(), base::BindOnce(
       [](std::vector<base::WeakPtr<tabs::TabInterface>> tabs, const std::string& space) {
         const auto live = LiveTabs(tabs);
@@ -428,7 +430,7 @@ void StartNewSpaceFor(base::WeakPtr<BrowserWindowInterface> browser, std::vector
 struct AcrossMove {
   base::WeakPtr<BrowserWindowInterface> from, to;
   base::FilePath profile;
-  std::string from_space;  // the Space `from` showed when the choice was made
+  std::string from_space;  // the Space the pages were in
   MoveTarget target;
   std::vector<MovedPage> pages;         // and how each was in its window
 };
@@ -448,7 +450,7 @@ void AfterMoveAcross(AcrossMove move, bool moved, std::vector<std::string> made_
     prefs->SetList(kMoveRecentPref, std::move(list));
   }
   if (!MoveWindowFollows(true, move.target.snooze_until_ms != 0)) return;
-  // Only if the person is still where they started: the window shows the Space it showed at the choice and is the window in use. Otherwise every window is left alone.
+  // Only if the person is still where the pages were: the window shows that Space and is the window in use. Otherwise every window is left alone.
   BrowserWindowInterface* from = move.from.get();
   BrowserWindowInterface* to = move.to.get();
   if (!from || !from->GetWindow() || !from->GetWindow()->IsActive() || ActiveSpace(from) != move.from_space) return;
@@ -471,7 +473,7 @@ void MoveTabsAcross(BrowserWindowInterface* from, const std::vector<tabs::TabInt
       (target.snooze_until_ms != 0 && (!target.pin || SnoozeStateAt(target.snooze_until_ms, NowMs()) != SnoozeState::kAsleep)))
     return;
   const auto note = [from](const std::u16string& text) {
-    if (from->GetWindow()) ShowProfileNote(from->GetWindow()->GetNativeWindow(), u"Nothing was moved", text);
+    if (from->GetWindow()) ShowProfileNote(DialogWindowFor(from), u"Nothing was moved", text);
   };
   Profile* profile = LoadedProfileAt(profile_path);
   BrowserWindowInterface* to = profile ? WindowOfProfile(profile) : nullptr;
@@ -484,7 +486,7 @@ void MoveTabsAcross(BrowserWindowInterface* from, const std::vector<tabs::TabInt
   move.from = from->GetWeakPtr();
   move.to = to->GetWeakPtr();
   move.profile = profile_path;
-  move.from_space = ActiveSpace(from);
+  move.from_space = SpaceForTab(from, live.front());
   move.target = target;
   std::vector<base::WeakPtr<tabs::TabInterface>> weak;
   for (auto* tab : ordered) {
@@ -586,7 +588,7 @@ void MoveToPanel::ReadWorld() {
 
 bool MoveToPanel::Show() {
   auto* browser = browser_.get();
-  auto* view = browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
+  auto* view = browser ? BrowserView::GetBrowserViewForBrowser(DialogBrowserFor(browser)) : nullptr;
   if (!view || !view->GetWidget() || tabs_.empty()) return false;
   ReadWorld();
   if (spaces_.empty()) return false;

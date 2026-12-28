@@ -1129,7 +1129,7 @@ index eaab09bd42..1a3cf7dee3 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6590,738 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6590,754 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1296,6 +1296,11 @@ index eaab09bd42..1a3cf7dee3 100644
 +  // commandable whichever Space is active.
 +  if (tab && IsFavorite(const_cast<tabs::TabInterface*>(tab)->GetContents())) return true;
 +  return !CanUseSpaces(browser) || SpaceForTab(browser, tab) == ActiveSpace(browser);
++}
++bool SharesSpaceWith(BrowserWindowInterface* browser, const tabs::TabInterface* tab, const tabs::TabInterface* on) {
++  const auto favorite = [](const tabs::TabInterface* t) { return IsFavorite(const_cast<tabs::TabInterface*>(t)->GetContents()); };
++  if (favorite(on)) return IsTabInActiveSpace(browser, tab);
++  return favorite(tab) || !CanUseSpaces(browser) || SpaceForTab(browser, tab) == SpaceForTab(browser, on);
 +}
 +void ForgetSpaceView(BrowserView* view) { view->ClearProperty(kWindowSpaces); }
 +bool WillKeepWindowOnTabClose(BrowserWindowInterface* browser,
@@ -1595,7 +1600,7 @@ index eaab09bd42..1a3cf7dee3 100644
 +  return CanUseSpaces(browser) && chrome::IsCommandEnabled(browser, kRenameSpaceCommand) &&
 +      !browser->GetTabStripModel()->closing_all() &&
 +      browser->GetTabStripModel()->GetIndexOfTab(tab) != TabStripModel::kNoTab &&
-+      !IsFavorite(tab->GetContents()) && IsTabInActiveSpace(browser, tab);
++      !IsFavorite(tab->GetContents());
 +}
 +std::vector<std::pair<std::string, std::u16string>> SpaceMoveChoices(tabs::TabInterface* tab) {
 +  std::vector<std::pair<std::string, std::u16string>> result;
@@ -1650,7 +1655,13 @@ index eaab09bd42..1a3cf7dee3 100644
 +    if (group) model->RemoveFromGroup(indices);
 +    for (const auto& member : tabs)
 +      if (!member || member->GetBrowserWindowInterface() != browser || member->GetSplit() != split) return;
++    // Tabs of a Space the window does not show: it stays in the Space it shows.
++    const bool shown = source == ActiveSpace(browser);
 +    for (const auto& member : tabs) SetTabSpace(member->GetContents(), destination);
++    if (!shown) {
++      RefreshSpaces(browser, false);
++      return;
++    }
 +    LoadStashed(target->GetContents());
 +    model->ActivateTabAt(model->GetIndexOfTab(target.get()));
 +    RefreshSpaces(browser);
@@ -1691,7 +1702,7 @@ index eaab09bd42..1a3cf7dee3 100644
 +    if (!tab || tab->GetBrowserWindowInterface() != browser) return {};
 +    facts.push_back(BulkFactsForTab(tab));
 +  }
-+  // All of them are in the window's Space, so they share its other Spaces.
++  // All of them are in one Space, so they share the other Spaces.
 +  return CanBulkMoveToSpace(facts) ? SpaceMoveChoices(tabs.front()) : std::vector<std::pair<std::string, std::u16string>>();
 +}
 +bool MoveTabsToSpace(const std::vector<tabs::TabInterface*>& tabs, std::string_view id) {
@@ -1715,7 +1726,12 @@ index eaab09bd42..1a3cf7dee3 100644
 +  // As for one tab: leave a focused tab group first, or the destination would
 +  // still show only that group.
 +  model->ExitFocusMode(TabGroupFocusExitReason::kActiveTabGroupOperation);
++  const bool shown = sources.front() == ActiveSpace(browser);
 +  for (auto* member : members) SetTabSpace(member->GetContents(), id);
++  if (!shown) {
++    RefreshSpaces(browser, false);
++    return true;
++  }
 +  // Open the destination on the page in front, when it moved, or else the
 +  // first moved tab.
 +  tabs::TabInterface* target = model->GetActiveTab();

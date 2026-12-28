@@ -435,6 +435,11 @@ bool CanUseFolders(BrowserWindowInterface* browser) {
       HasWritableWorkspaceRegistry(browser->GetProfile()->GetPrefs()) &&
       HasWritableSidebarFolders(browser->GetProfile()->GetPrefs());
 }
+// The Space a folder is in: its menu and its dialogs act there, whichever Space the window shows (a folder on a card of the Spaces page).
+std::string SpaceOfFolder(BrowserWindowInterface* browser, std::string_view id) {
+  const auto* record = FindSidebarFolder(browser->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref), id);
+  return record ? *record->FindString("space_id") : std::string();
+}
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kFolderParentChoice);
 class MoveFolderDelegate : public ui::DialogModelDelegate {
  public:
@@ -444,8 +449,7 @@ class MoveFolderDelegate : public ui::DialogModelDelegate {
     if (!window_ || !CanUseFolders(window_.get())) return true;
     auto* prefs = window_->GetProfile()->GetPrefs();
     auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
-    const auto* folder = FindSidebarFolder(draft, folder_);
-    if (!folder || *folder->FindString("space_id") != ActiveSpace(window_.get())) return true;
+    if (!FindSidebarFolder(draft, folder_)) return true;
     const auto index = dialog_model()->GetComboboxByUniqueId(kFolderParentChoice)->selected_index();
     if (index >= ids_.size() || !MoveSidebarFolder(draft, prefs->GetDict(kWorkspaceRegistryPref), folder_, ids_[index])) return false;
     prefs->SetDict(kSidebarFoldersPref, std::move(draft));
@@ -461,7 +465,7 @@ void ShowMoveFolder(BrowserWindowInterface* browser, std::string_view id) {
   if (!CanUseFolders(browser)) return;
   auto* prefs = browser->GetProfile()->GetPrefs();
   const auto& data = prefs->GetDict(kSidebarFoldersPref);
-  if (!IsFolderInSpace(data, prefs->GetDict(kWorkspaceRegistryPref), id, ActiveSpace(browser))) return;
+  if (!IsFolderInSpace(data, prefs->GetDict(kWorkspaceRegistryPref), id, SpaceOfFolder(browser, id))) return;
   const auto choices = SidebarFolderParentChoices(data, prefs->GetDict(kWorkspaceRegistryPref), id);
   if (choices.empty()) return;
   std::vector<std::string> ids;
@@ -476,7 +480,7 @@ void ShowMoveFolder(BrowserWindowInterface* browser, std::string_view id) {
       .AddOkButton(base::BindRepeating(&MoveFolderDelegate::Accept, base::Unretained(ptr)),
           ui::DialogModel::Button::Params().SetLabel(u"Move"))
       .AddCancelButton(base::DoNothing()).Build();
-  constrained_window::ShowBrowserModal(std::move(model), browser->GetWindow()->GetNativeWindow());
+  constrained_window::ShowBrowserModal(std::move(model), DialogWindowFor(browser));
 }
 class RenameFolderDelegate : public ui::DialogModelDelegate {
  public:
@@ -486,7 +490,7 @@ class RenameFolderDelegate : public ui::DialogModelDelegate {
     if (!window_ || !CanUseFolders(window_.get())) return true;
     auto* prefs = window_->GetProfile()->GetPrefs();
     auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
-    if (!IsFolderInSpace(draft, prefs->GetDict(kWorkspaceRegistryPref), folder_, ActiveSpace(window_.get()))) return true;
+    if (!IsFolderInSpace(draft, prefs->GetDict(kWorkspaceRegistryPref), folder_, SpaceOfFolder(window_.get(), folder_))) return true;
     const auto name = dialog_model()->GetTextfieldByUniqueId(kFolderNameField)->text();
     if (!RenameSidebarFolder(draft, prefs->GetDict(kWorkspaceRegistryPref), folder_, name)) return false;
     prefs->SetDict(kSidebarFoldersPref, std::move(draft));
@@ -501,7 +505,7 @@ void ShowRenameFolder(BrowserWindowInterface* browser, std::string_view id) {
   if (!CanUseFolders(browser)) return;
   auto* prefs = browser->GetProfile()->GetPrefs();
   const auto& data = prefs->GetDict(kSidebarFoldersPref);
-  if (!IsFolderInSpace(data, prefs->GetDict(kWorkspaceRegistryPref), id, ActiveSpace(browser))) return;
+  if (!IsFolderInSpace(data, prefs->GetDict(kWorkspaceRegistryPref), id, SpaceOfFolder(browser, id))) return;
   const auto name = base::UTF8ToUTF16(*FindSidebarFolder(data, id)->FindString("name"));
   auto delegate = std::make_unique<RenameFolderDelegate>(browser, std::string(id));
   auto* ptr = delegate.get();
@@ -511,7 +515,7 @@ void ShowRenameFolder(BrowserWindowInterface* browser, std::string_view id) {
       .AddOkButton(base::BindRepeating(&RenameFolderDelegate::Accept, base::Unretained(ptr)),
           ui::DialogModel::Button::Params().SetLabel(u"Save"))
       .AddCancelButton(base::DoNothing()).SetInitiallyFocusedField(kFolderNameField).Build();
-  constrained_window::ShowBrowserModal(std::move(model), browser->GetWindow()->GetNativeWindow());
+  constrained_window::ShowBrowserModal(std::move(model), DialogWindowFor(browser));
 }
 // ---- Sort (crescent/folder_sort_policy.h)
 void KeepFolderOrder(BrowserWindowInterface* browser, const std::string& folder);
@@ -521,7 +525,7 @@ bool EditFolderRecord(BrowserWindowInterface* browser, const std::string& id, ba
   auto* prefs = browser->GetProfile()->GetPrefs();
   auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
   const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
-  if (!IsFolderInSpace(draft, spaces, id, ActiveSpace(browser))) return false;
+  if (!IsFolderInSpace(draft, spaces, id, SpaceOfFolder(browser, id))) return false;
   bool found = false;
   for (auto& value : *draft.FindList("folders")) {
     auto& record = value.GetDict();
@@ -553,9 +557,10 @@ void ApplySortToSubfolders(BrowserWindowInterface* browser, const std::string& i
   auto* prefs = browser->GetProfile()->GetPrefs();
   auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
   const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
-  if (!IsFolderInSpace(draft, spaces, id, ActiveSpace(browser))) return;
+  const std::string space = SpaceOfFolder(browser, id);
+  if (!IsFolderInSpace(draft, spaces, id, space)) return;
   std::set<std::string> below;
-  const auto children = IndexSidebarFolderChildren(draft, ActiveSpace(browser));
+  const auto children = IndexSidebarFolderChildren(draft, space);
   std::vector<std::string> stack{id};
   for (size_t guard = 0; !stack.empty() && guard <= kMaxSidebarFolders; ++guard) {
     const std::string at = stack.back();
@@ -576,9 +581,9 @@ void ApplySortToSubfolders(BrowserWindowInterface* browser, const std::string& i
 }
 // Whether a split view is among the pins of a folder: moving its panes one by one would take it apart.
 bool FolderHoldsSplit(BrowserWindowInterface* browser, const std::string& folder) {
-  const std::string active = ActiveSpace(browser);
+  const std::string space = SpaceOfFolder(browser, folder);
   for (auto* tab : *browser->GetTabStripModel())
-    if (tab->IsPinned() && tab->IsSplit() && TabFolder(tab->GetContents()) == folder && SpaceForTab(browser, tab) == active)
+    if (tab->IsPinned() && tab->IsSplit() && TabFolder(tab->GetContents()) == folder && SpaceForTab(browser, tab) == space)
       return true;
   return false;
 }
@@ -596,7 +601,7 @@ bool RecentRuleAbove(BrowserWindowInterface* browser, std::string id) {
 }
 bool HasSubfolders(BrowserWindowInterface* browser, const std::string& id) {
   const auto children = IndexSidebarFolderChildren(browser->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref),
-                                                    ActiveSpace(browser));
+                                                    SpaceOfFolder(browser, id));
   const auto it = children.find(id);
   return it != children.end() && !it->second.empty();
 }
@@ -696,7 +701,7 @@ class FolderOptionsMenu : public ui::SimpleMenuModel::Delegate {
     if (!(command >= 1 && command <= 4) && !sort_command) return false;
     if (!window_ || !CanUseFolders(window_.get())) return false;
     auto* prefs = window_->GetProfile()->GetPrefs();
-    if (!IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), prefs->GetDict(kWorkspaceRegistryPref), folder_, ActiveSpace(window_.get())))
+    if (!IsFolderInSpace(prefs->GetDict(kSidebarFoldersPref), prefs->GetDict(kWorkspaceRegistryPref), folder_, SpaceOfFolder(window_.get(), folder_)))
       return false;
     if (command == 1) return !SidebarFolderParentChoices(prefs->GetDict(kSidebarFoldersPref), prefs->GetDict(kWorkspaceRegistryPref), folder_).empty();
     // "Folders Above Tabs" only means something for the rules that give a subfolder a place among tabs.
@@ -3676,7 +3681,7 @@ void ShowSnoozeCustom(BrowserWindowInterface* browser, base::OnceCallback<void(i
       .AddCancelButton(base::DoNothing())
       .SetInitiallyFocusedField(kSnoozeAmountField)
       .Build();
-  constrained_window::ShowBrowserModal(std::move(model), browser->GetWindow()->GetNativeWindow());
+  constrained_window::ShowBrowserModal(std::move(model), DialogWindowFor(browser));
 }
 bool IsTabAsleep(tabs::TabInterface* tab) {
   return tab && SnoozeStateAt(SnoozeUntil(tab->GetContents()), NowMs()) == SnoozeState::kAsleep;
@@ -3760,6 +3765,8 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
   if (target.snooze_until_ms != 0 && (!target.pin || SnoozeStateAt(target.snooze_until_ms, NowMs()) != SnoozeState::kAsleep))
     return false;
   auto* model = browser->GetTabStripModel();
+  // Tabs of a Space the window does not show (a card of the Spaces page): it stays in the Space it shows.
+  const bool shown = source == ActiveSpace(browser);
   // The strip changes as tabs are pinned: keep them as they are in the strip, by identity.
   std::vector<tabs::TabInterface*> ordered = tabs;
   std::ranges::sort(ordered, {}, [model](auto* tab) { return model->GetIndexOfTab(tab); });
@@ -3798,7 +3805,7 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
     for (const auto& weak : moving)
       if (weak) SnoozeTab(weak.get(), target.snooze_until_ms);
     RefreshSpaces(browser, false);
-  } else if (cross) {
+  } else if (cross && shown) {
     // The Space opens on the tab in front, or the first moved tab, that is awake: a sleeping pin stays asleep.
     tabs::TabInterface* open = active_moves && !IsTabAsleep(active) ? active : nullptr;
     for (const auto& weak : moving)
@@ -5145,13 +5152,13 @@ void KeepFolderOrder(BrowserWindowInterface* browser, const std::string& folder)
   auto* prefs = browser->GetProfile()->GetPrefs();
   auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
   const auto& spaces = prefs->GetDict(kWorkspaceRegistryPref);
-  const std::string active = ActiveSpace(browser);
+  const std::string active = SpaceOfFolder(browser, folder);
   if (!IsFolderInSpace(draft, spaces, folder, active)) return;
   const auto* own = FindSidebarFolder(draft, folder);
   if (!own || ReadFolderSort(*own) == FolderSort::kManual || FolderHoldsSplit(browser, folder)) return;
   // The folder's rows as the panel builds them.
   std::map<std::string, tabs::TabInterface*> tabs_by_id;
-  const auto manual_order = OutlineOrder(browser, draft, folder, &tabs_by_id);
+  const auto manual_order = OutlineOrder(browser, draft, folder, &tabs_by_id, {}, {}, active);
   std::vector<std::string> identities;
   std::vector<tabs::TabInterface*> row_tabs;
   std::vector<const base::DictValue*> list_folders;
@@ -6408,13 +6415,23 @@ std::vector<SpaceRowPane> SpaceRowPanes(tabs::TabInterface* first) {
   return out;
 }
 
-gfx::NativeWindow DialogWindowFor(BrowserWindowInterface* window) {
+BrowserWindowInterface* DialogBrowserFor(BrowserWindowInterface* window) {
   BrowserWindowInterface* over = nullptr;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&over](BrowserWindowInterface* other) {
     if (other->GetType() == BrowserWindowInterface::TYPE_NORMAL && other->GetWindow()->IsActive()) over = other;
     return !over;
   });
-  return (over ? over : window)->GetWindow()->GetNativeWindow();
+  return over ? over : window;
+}
+gfx::NativeWindow DialogWindowFor(BrowserWindowInterface* window) { return DialogBrowserFor(window)->GetWindow()->GetNativeWindow(); }
+
+void ShowSidebarFolderMenu(BrowserWindowInterface* window, const std::string& folder, views::View* over, const gfx::Point& point, ui::mojom::MenuSourceType source) {
+  const auto* orientation = tabs::VerticalTabStripStateController::From(window);
+  if (!orientation || !orientation->ShouldDisplayVerticalTabs() || !CanUseFolders(window)) return;
+  static base::NoDestructor<std::unique_ptr<FolderOptionsMenu>> menu;
+  if (*menu && (*menu)->open()) return;
+  *menu = std::make_unique<FolderOptionsMenu>(window, folder);
+  (*menu)->Show(over, point, source, base::DoNothing(), base::DoNothing());
 }
 
 std::vector<SpaceOutlineRow> SpaceFavorites(Profile* profile, BrowserWindowInterface* window) {

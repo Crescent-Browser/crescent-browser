@@ -34,6 +34,7 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/all_snoozed_policy.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
 #include "crescent/attention_dot.h"
 #include "crescent/favorite_tile.h"
 #include "crescent/snooze_icon.h"
@@ -438,6 +439,7 @@ SidebarRowView::SidebarRowView(SidebarRowList* list, bool folder) : list_(list),
     // The pointer moving from the row onto its button is still on the row.
     SetNotifyEnterExitOnChild(true);
   }
+  set_context_menu_controller(this);
 }
 
 SidebarRowView::~SidebarRowView() = default;
@@ -1023,6 +1025,10 @@ void SidebarRowView::OnMouseExited(const ui::MouseEvent&) {
 // Return or Space does what a click does; Up and Down move the keyboard to the row above or below (scrolling to it, and building it first); Right opens a folder and Left shuts it
 // (the other way round in a right-to-left window).
 bool SidebarRowView::OnKeyPressed(const ui::KeyEvent& event) {
+  if (event.key_code() == ui::VKEY_F10 && event.IsShiftDown() && !event.IsControlDown() && !event.IsAltDown() && !event.IsCommandDown()) {
+    ShowContextMenu(GetKeyboardContextMenuLocation(), ui::mojom::MenuSourceType::kKeyboard);
+    return true;
+  }
   if (event.flags() & (ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN)) return false;
   switch (event.key_code()) {
     case ui::VKEY_RETURN:
@@ -1044,6 +1050,21 @@ bool SidebarRowView::OnKeyPressed(const ui::KeyEvent& event) {
     default:
       return false;
   }
+}
+
+// A row with no menu answers too: the card behind would open the Space's, with Delete Space in it.
+void SidebarRowView::ShowContextMenuForViewImpl(views::View*, const gfx::Point& point, ui::mojom::MenuSourceType source_type) {
+  if (!list_->hooks().menu) return;
+  const SpaceOutlineRow copy = row();
+  base::WeakPtr<tabs::TabInterface> page = copy.tab;
+  if (const int panes = static_cast<int>(copy.panes.size()); panes > 1) {
+    // (the pages of a split view share the row evenly)
+    gfx::Point at = point;
+    views::View::ConvertPointFromScreen(this, &at);
+    const int from = Shape().loose ? 0 : Shape().icon, x = GetMirroredXInView(at.x()) - from;
+    page = copy.panes[static_cast<size_t>(std::clamp(x * panes / std::max(1, width() - from), 0, panes - 1))].tab;
+  }
+  list_->hooks().menu.Run(copy, page, point, source_type);
 }
 
 void SidebarRowView::OnFocus() {
@@ -1100,6 +1121,7 @@ class SidebarRowAX : public views::AXVirtualView {
     AddAction(ax::mojom::Action::kDoDefault);
     AddAction(ax::mojom::Action::kFocus);
     AddAction(ax::mojom::Action::kScrollToMakeVisible);
+    AddAction(ax::mojom::Action::kShowContextMenu);
   }
   bool HandleAccessibleAction(const ui::AXActionData& data) override {
     if (!list_) return false;
@@ -1115,6 +1137,8 @@ class SidebarRowAX : public views::AXVirtualView {
       case ax::mojom::Action::kScrollToMakeVisible:
         list_->ScrollToKey(key_);
         return true;
+      case ax::mojom::Action::kShowContextMenu:
+        return list_->ShowMenuOfKey(key_);
       default:
         return views::AXVirtualView::HandleAccessibleAction(data);
     }
@@ -1767,6 +1791,14 @@ bool SidebarRowList::FocusButtonKey(const std::string& key) {
   const auto found = key_index_.find(key);
   SidebarRowView* view = found == key_index_.end() ? nullptr : ViewFor(found->second);
   return view && view->FocusButton();
+}
+
+bool SidebarRowList::ShowMenuOfKey(const std::string& key) {
+  ScrollToKey(key);
+  const auto found = key_index_.find(key);
+  SidebarRowView* view = found == key_index_.end() ? nullptr : ViewFor(found->second);
+  if (view) view->ShowContextMenu(view->GetKeyboardContextMenuLocation(), ui::mojom::MenuSourceType::kKeyboard);
+  return view != nullptr;
 }
 
 std::vector<SidebarRowList::ShownRow> SidebarRowList::ShownRows() const {

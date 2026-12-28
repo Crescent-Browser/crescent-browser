@@ -38,6 +38,7 @@
 #include "ui/views/accessibility/ax_virtual_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
+#include "ui/views/context_menu_controller.h"
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
 
@@ -72,6 +73,8 @@ struct SidebarRowListHooks {
   // The slashed alarm clock at the end of a snoozed row was pressed: its pin wakes. And "Wake All" at the end of the Snoozed header: every pin the card's Space has asleep wakes.
   base::RepeatingCallback<void(const SpaceOutlineRow&)> wake_row;
   base::RepeatingClosure wake_all;
+  // A right click on a row, or Shift-F10: the menu of the row's thing. `page`: of a split view's pages, the one under the pointer. `point`: on the screen.
+  base::RepeatingCallback<void(const SpaceOutlineRow&, base::WeakPtr<tabs::TabInterface> page, const gfx::Point& point, ui::mojom::MenuSourceType)> menu;
 };
 
 // The facts of a page's row (or tile) that change while it shows: whether it is in front or selected, how strong it is drawn, whether it wants attention, its alert, its
@@ -111,7 +114,7 @@ class PageIconFinder {
 };
 
 // One row of the list, painted.
-class SidebarRowView : public views::View {
+class SidebarRowView : public views::View, public views::ContextMenuController {
   METADATA_HEADER(SidebarRowView, views::View)
  public:
   SidebarRowView(SidebarRowList* list, bool folder);
@@ -163,6 +166,8 @@ class SidebarRowView : public views::View {
   ui::Cursor GetCursor(const ui::MouseEvent& event) override;
   bool HandleAccessibleAction(const ui::AXActionData& action_data) override;
   void Layout(PassKey) override;
+  // views::ContextMenuController:
+  void ShowContextMenuForViewImpl(views::View* source, const gfx::Point& point, ui::mojom::MenuSourceType source_type) override;
 
  private:
   void LoadIcons();
@@ -258,6 +263,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   void PressButtonKey(const std::string& key, PinRowButton announced);
   void ScrollToKey(const std::string& key);
   bool FocusButtonKey(const std::string& key);
+  bool ShowMenuOfKey(const std::string& key);
   // The row (or its button) that has the keyboard is the active descendant of its view, pointing at its virtual node, so that assistive technology follows the keyboard
   // (the row views themselves are not in the tree).
   void UpdateActiveDescendant();
