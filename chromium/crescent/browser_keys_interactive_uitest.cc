@@ -28,6 +28,8 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
@@ -50,6 +52,7 @@
 #include "crescent/phone_sync_collector.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/row_rename.h"
+#include "crescent/settings_shortcuts.h"
 #include "crescent/sidebar_interactive_test.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "crescent/space_menu.h"
@@ -185,6 +188,43 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AThemeChangeAfterABubbleHasClosed) {
   view->GetWidget()->ThemeChanged();
   ASSERT_TRUE(Soon([&] { return !delegate.GetWidget(); }));
   view->GetWidget()->ThemeChanged();
+}
+
+// Close Tab with several pins selected asks once more and names its key, and the full-screen notice looks its own key up. Without a key (Settings > Shortcuts can clear it) each ended the browser (#204).
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, CloseTabAndFullScreenNeedNoKey) {
+  OpenEditor();
+  PrefService* const prefs = browser()->GetProfile()->GetPrefs();
+  SetShortcutOverrideForTesting(prefs, IDC_CLOSE_TAB, std::nullopt, ShortcutPriority::kBrowser);
+  SetShortcutOverrideForTesting(prefs, IDC_FULLSCREEN, std::nullopt, ShortcutPriority::kBrowser);
+  ui::Accelerator key;
+  ASSERT_FALSE(browser_view().GetAcceleratorForCommandId(IDC_CLOSE_TAB, &key));
+  ASSERT_FALSE(browser_view().GetAcceleratorForCommandId(IDC_FULLSCREEN, &key));
+
+  // A page's full screen, and Escape out of it.
+  ASSERT_TRUE(content::ExecJs(page(), "document.documentElement.requestFullscreen()"));
+  EXPECT_TRUE(Soon([&] { return browser()->GetWindow()->IsFullscreen(); }));
+  Pause(base::Milliseconds(500));
+  Press(ui::VKEY_ESCAPE);
+  EXPECT_TRUE(Soon([&] { return !browser()->GetWindow()->IsFullscreen(); }));
+  // The window's own, from the menu; F11 was cleared, so the command goes back too.
+  ASSERT_TRUE(chrome::ExecuteCommand(browser(), IDC_FULLSCREEN));
+  EXPECT_TRUE(Soon([&] { return browser()->GetWindow()->IsFullscreen(); }));
+  Pause(base::Milliseconds(500));
+  ASSERT_TRUE(chrome::ExecuteCommand(browser(), IDC_FULLSCREEN));
+  EXPECT_TRUE(Soon([&] { return !browser()->GetWindow()->IsFullscreen(); }));
+
+  // Two pins selected: the first Close Tab only asks.
+  chrome::AddTabAt(browser(), GURL("data:text/html,two"), -1, true);
+  model()->SetTabPinned(0, true);
+  model()->SetTabPinned(1, true);
+  model()->ActivateTabAt(0);
+  model()->SelectTabAt(1);
+  ASSERT_EQ(model()->selection_model().size(), 2u);
+  const int tabs = model()->count();
+  chrome::CloseTab(browser());
+  EXPECT_TRUE(Soon([&] { return ToastController::From(browser())->GetCurrentToastId() == ToastId::kClosePinnedTab; }));
+  EXPECT_EQ(model()->count(), tabs);
+  EXPECT_TRUE(FindAnywhere(u"Choose this again to close the pinned tabs"));
 }
 
 // The row's name becomes a text field, with the name selected. Home stays in the text, and the page has none of the keys.
