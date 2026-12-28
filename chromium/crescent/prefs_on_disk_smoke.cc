@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The commit that says whether the preferences reached the file (crescent/prefs_on_disk.h). A write is made to fail by a folder standing where the file belongs.
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <iostream>
@@ -17,6 +18,7 @@
 #include "base/task/single_thread_task_executor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "components/prefs/json_pref_store.h"
@@ -56,7 +58,7 @@ base::ListValue Pins(const std::vector<std::string>& ids) {
   return list;
 }
 
-std::set<base::FilePath> Missing(const std::vector<crescent::StoredPrefs>& stores, base::TimeDelta patience = crescent::kCommitPatience) {
+std::set<base::FilePath> Missing(const std::vector<crescent::StoredPrefs>& stores, base::TimeDelta patience = crescent::kCommitPatience, const std::function<void()>& meanwhile = {}) {
   std::optional<std::set<base::FilePath>> answer;
   base::RunLoop loop;
   crescent::CommitAndCheckOnDisk(stores, {kPins, kRemoved}, base::BindOnce(
@@ -65,10 +67,28 @@ std::set<base::FilePath> Missing(const std::vector<crescent::StoredPrefs>& store
         *answer = std::move(missing);
         std::move(quit).Run();
       }, &answer, loop.QuitClosure()), patience);
+  if (meanwhile) meanwhile();
   loop.Run();
   return *answer;
 }
 bool Commit(PrefService* prefs, const base::FilePath& file) { return Missing({{prefs, file}}).empty(); }
+
+// Whether the file, looked at after a commit, has the pin. `meanwhile` runs between the commit and the look.
+std::optional<bool> Holds(PrefService* prefs, const base::FilePath& file, const std::string& pin, const std::function<void()>& meanwhile = {}, base::TimeDelta patience = crescent::kCommitPatience) {
+  std::optional<std::optional<bool>> answer;
+  base::RunLoop loop;
+  crescent::CommitAndLook(prefs, file, {kPins}, base::BindOnce([](std::string pin, const base::DictValue& preferences) {
+        const base::ListValue* pins = preferences.FindListByDottedPath(kPins);
+        return pins && std::ranges::any_of(*pins, [&](const base::Value& one) { return one.is_dict() && *one.GetDict().FindString("id") == pin; });
+      }, pin), base::BindOnce([](std::optional<std::optional<bool>>* answer, base::OnceClosure quit, std::optional<bool> held) {
+        Check(!answer->has_value(), "a look answers once");
+        *answer = held;
+        std::move(quit).Run();
+      }, &answer, loop.QuitClosure()), patience);
+  if (meanwhile) meanwhile();
+  loop.Run();
+  return *answer;
+}
 
 }  // namespace
 
@@ -290,6 +310,20 @@ void TheLedgerSaysFinishedOnlyWhatIsOnDisk() {
   RemovalLedger::SetLoadedPrefsSource(RemovalLedger::PrefsSource());
 }
 
+// Two Profiles made by the same import can have things with the same ids, and both can be moved away at once.
+void EachMoveNamesItsOwnThings() {
+  auto registry = base::MakeRefCounted<PrefRegistrySimple>();
+  PrefServiceFactory factory;
+  factory.set_user_prefs(base::MakeRefCounted<InMemoryPrefStore>());
+  const std::unique_ptr<PrefService> a = factory.Create(registry), b = factory.Create(registry);
+  crescent::ScopedMovedAway from_a(a.get(), {{"folder", "one"}}, "pc");
+  {
+    crescent::ScopedMovedAway from_b(b.get(), {{"folder", "two"}}, "pd");
+    Check(crescent::NewMarker("folder", "folder", a.get()).to == "one" && crescent::NewMarker("folder", "folder", b.get()).to == "two", "each says where its own went");
+  }
+  Check(crescent::NewMarker("folder", "folder", a.get()).to == "one" && crescent::NewMarker("folder", "folder", b.get()).to.empty(), "and the end of one is not the end of the other");
+}
+
 int main() {
   base::AtExitManager at_exit;
   base::SingleThreadTaskExecutor executor;
@@ -310,10 +344,27 @@ int main() {
   Check(Commit(prefs.get(), file), "nothing kept: nothing to lose, also with no file");
   prefs->SetList(kPins, Pins({"a"}));
   Check(Commit(prefs.get(), file), "a pin written is on disk");
+  // A look at a few records: whatever else changes in the same list meanwhile.
+  Check(Holds(prefs.get(), file, "a") == true && Holds(prefs.get(), file, "q") == false, "a look says what the file holds");
+  // (Another pin is written before the file is looked at: nothing answers before the loop runs. The check of the whole list then says that it is not as it was.)
+  const auto another = [&] {
+    prefs->SetList(kPins, Pins({"a", "z"}));
+    prefs->CommitPendingWrite();
+    std::string bytes;
+    for (int i = 0; i < 500 && !(base::ReadFileToString(file, &bytes) && bytes.find("example.org/z") != std::string::npos); ++i) base::PlatformThread::Sleep(base::Milliseconds(10));
+    Check(bytes.find("example.org/z") != std::string::npos, "the other pin is in the file");
+  };
+  Check(Holds(prefs.get(), file, "a", another) == true, "another change of the list meanwhile is no failure");
+  prefs->SetList(kPins, Pins({"a"}));
+  Check(Commit(prefs.get(), file), "back to one pin");
+  Check(!Missing({{prefs.get(), file}}, crescent::kCommitPatience, another).empty(), "where the whole list is compared it is one");
+  Check(Holds(prefs.get(), file, "a", {}, base::TimeDelta()) == std::nullopt, "out of patience is told from a file that does not have it");
+  prefs->SetList(kPins, Pins({"a"}));
 
   // The write fails from here: a folder stands where the file belongs. The commit's own reply still comes.
   Check(base::DeleteFile(file) && base::CreateDirectory(file), "the folder in the file's place");
   prefs->SetList(kPins, Pins({"a", "b"}));
+  Check(Holds(prefs.get(), file, "b") == false, "a write that fails is seen by a look too");
   {
     base::RunLoop loop;
     prefs->CommitPendingWrite(loop.QuitClosure());
@@ -359,6 +410,7 @@ int main() {
   other.reset();
   prefs.reset();
   EveryThingGetsItsOwnMarker();
+  EachMoveNamesItsOwnThings();
   TheLedgerSaysFinishedOnlyWhatIsOnDisk();
   base::ThreadPoolInstance::Get()->Shutdown();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

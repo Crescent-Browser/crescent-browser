@@ -841,6 +841,7 @@ void EraseDroppedProfiles(Published* record) {
   }
   for (const std::string& id : dropped) EraseProfile(record, id, {}, /*dropped_only=*/true);
 }
+std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
 // In the Trash, or under something that is.
 bool HiddenIn(const std::map<std::string, HubNode>& hub, const std::string& id) {
   std::string at = id;
@@ -851,6 +852,23 @@ bool HiddenIn(const std::map<std::string, HubNode>& hub, const std::string& id) 
     at = StripFav(node->second.parent);
   }
   return false;
+}
+// Whether somebody has changed a thing on the Hub since this computer told it, so that the person's work there would go with it when it is trashed because it was moved here. A pin: its address, its snooze, its place. Not its
+// title: a page gives itself another one at any time (an inbox's count), every computer that shows it sends that, and the Hub's text cannot say whether it is a name somebody gave. Its place is the one a browser can
+// show: a split view that only the Hub has is no place, what holds the split is; and when what held it is gone, nobody need have put it into `brought_out` (where RescueOrphans takes what was in it). A folder or Space: its name and looks; where it is says nothing about the pages in it, which are looked at one by one.
+bool ChangedElsewhere(const Published::Entry& told, const HubNode& there, const std::map<std::string, HubNode>& hub, const std::string& brought_out) {
+  if (told.type != "pin") return there.meta != told.meta;
+  std::string parent = there.parent;
+  for (auto up = hub.find(parent); up != hub.end() && up->second.type == "split"; up = hub.find(parent)) parent = up->second.parent;
+  const auto without_title = [](const std::string& content) {
+    Json out = Json::MakeObject();
+    const Json all = ObjectOf(content);
+    for (const auto& [key, value] : all.members()) if (key != "title") out.Set(key, value);
+    return CanonicalJson(out);
+  };
+  const auto held = hub.find(StripFav(told.parent));
+  const bool gone = held == hub.end() || HiddenIn(hub, held->first);
+  return (parent != told.parent && !(gone && parent == brought_out)) || without_title(there.content) != without_title(told.content);
 }
 }  // namespace
 
@@ -1660,6 +1678,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     std::set<std::string> have;
     for (const PublishNode& n : now.nodes) have.insert(n.id);
     for (const auto& [id, removal] : now.removals) {
+      // A thing that was moved goes only as it was last told, so the record must know it: one it does not know stays (below: the marker ends as kept).
+      if (const auto told = base.entries.find(id); !removal.to.empty() && (told == base.entries.end() || (told->second.gone_at && told->second.mark_done))) continue;
       const std::string& marker = removal.marker;
       const std::string& profile = removal.profile;  // the Profile it was deleted from, whatever the record says and wherever it is now
       const auto node = hub->find(id);
@@ -1674,6 +1694,11 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
       if (known != base.entries.end() && !known->second.gone_at) continue;  // live in the record: the usual plan trashes it
       if (!any_repeated) { repeated = base; any_repeated = true; }
       Published::Entry& e = repeated.entries[id];
+      if (!removal.to.empty()) {
+        e.gone_at = 0;
+        e.owner = profile;
+        continue;
+      }
       e.type = node->second.type;
       e.parent = node->second.parent;
       e.pos = node->second.pos;
@@ -1693,6 +1718,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
   std::set<std::string> pin_ids;            // the pins the snapshot has
   std::set<std::string> still_pinned;       // the pins an ordinary tab of the browser has the id of, without having been unpinned here
   std::set<std::string> refused;            // what the browser has and the Hub cannot be given as it is
+  std::set<std::string> unsendable;         // of those, what can never be sent as it is (its address, its text)
   for (const PublishNode& given : now.nodes) {
     if (now.open_tabs && given.type == "tab") {
       // An ordinary tab with a pin's id is the pin unpinned (SPEC 6.10) only when it was unpinned here; else it is a tab of an older session, and the pin stays as the Hub has it.
@@ -1717,6 +1743,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     Item item;
     item.node = given;
     std::string reason = Clean(&item.node);
+    if (!reason.empty() && given.type != "tab") unsendable.insert(given.id);
     if (reason.empty() && index.count(item.node.id)) reason = "DUPLICATE_ID";
     if (reason.empty()) {
       const auto old = before.entries.find(item.node.id);
@@ -2392,9 +2419,61 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     const auto known = before.entries.find(id);
     return known != before.entries.end() && !known->second.owner.empty() && now.covered.count(known->second.owner) > 0;
   };
+  // What has come of the copy of a thing that was moved to another Profile (PublishSnapshot::Removal::to), followed when the copy was moved on:
+  //   kThere: the Hub has it or is given it by this plan, or it is the person's own doing that it does not (deleted, unpinned, an address that is not sent, a Profile that is not in this library): the old thing may go.
+  //   kComes: it is here and not told yet, or in a Profile of the library that this plan cannot read: the old thing waits.
+  //   kLost: the Profile it was put in is read, and has neither it nor a marker of it (preferences from before the move): the old thing stays, and comes back here.
+  enum class Copy { kThere, kComes, kLost };
+  std::map<std::string, bool> in_nodes;  // whether as an open tab
+  if (std::any_of(now.removals.begin(), now.removals.end(), [](const auto& removal) { return !removal.second.to.empty(); }))
+    for (const PublishNode& n : now.nodes) in_nodes.emplace(n.id, n.type == "tab");
+  std::set<std::string> making;  // what this plan makes on the Hub
+  for (const Json& op : ops) if (op.Get("op")->as_string() == "node.create") making.insert(op.Get("id")->as_string());
+  const auto copy_of = [&](const std::string& moved, std::string* made = nullptr) {
+    auto removal = now.removals.find(moved);
+    for (size_t step = 0; step <= now.removals.size(); ++step) {
+      if (removal == now.removals.end() || removal->second.to.empty()) return Copy::kThere;  // (deleted where it was last)
+      const std::string& to = removal->second.to;
+      if (unsendable.count(to) || (purged && purged->count(to))) return Copy::kThere;
+      if (making.count(to)) {
+        if (made) *made = to;
+        return Copy::kThere;
+      }
+      // Told: the Hub has it (the record may not say so: it was not written), or it was deleted since. One that the record has and the Hub does not was lost on its way, and is told again.
+      if (hub && !hub->empty() ? hub->count(to) > 0 : after.entries.count(to) || before.entries.count(to)) {
+        if (made) *made = to;  // (in this computer's view, which on a joined computer also shows what an earlier send left in its queue: the Hub is looked at)
+        return Copy::kThere;
+      }
+      if (const auto told = before.entries.find(to); told != before.entries.end() && told->second.gone_at) return Copy::kThere;
+      if (const auto here = in_nodes.find(to); here != in_nodes.end()) return here->second ? Copy::kThere : Copy::kComes;
+      if (const auto next = now.removals.find(to); next != now.removals.end()) {
+        removal = next;
+        continue;
+      }
+      if (now.set_aside.count(to)) return Copy::kComes;
+      if (!listed_profiles.count(removal->second.to_profile)) return now.library.count(removal->second.to_profile) ? Copy::kComes : Copy::kThere;
+      return now.covered.empty() || now.covered.count(removal->second.to_profile) ? Copy::kLost : Copy::kComes;
+    }
+    return Copy::kLost;  // (a circle: nothing makes one)
+  };
+  std::set<std::string> waits;  // the things that wait for their copy, and what holds them on the Hub: gone, it would hide them
+  if (now.removals_noted) {
+    for (const auto& [id, removal] : now.removals) {
+      if (removal.to.empty() || copy_of(id) != Copy::kComes) continue;
+      std::string at = id;
+      for (size_t step = 0; at != "root" && at != "trash" && step <= before.entries.size() + (hub_parents ? hub_parents->size() : 0) + 1; ++step) {
+        waits.insert(at);
+        if (const auto marked = now.removals.find(at); marked != now.removals.end()) plan.held_back.insert(marked->second.marker);
+        std::string up;
+        if (!view.Parent(at, &up)) break;
+        at = StripFav(up);
+      }
+    }
+  }
   std::vector<std::string> dropped_now;
   std::vector<std::string> in_place;  // what the browser does not have there and nobody removed: it stays where the Hub has it
   std::set<std::string> dropped_set;
+  std::set<std::string> with_copies;  // the moved things whose copy is looked for on the Hub before they go (PublishNow: `copies`), and what holds them there
   for (const auto& [id, e] : before.entries) {
     if (after.entries.count(id) || e.gone_at) continue;
     if (plan.opened.count(id)) continue;  // a pin that became this device's open tab: moved, the same node (PlanOpenTabs), and no longer the record's pin
@@ -2408,6 +2487,25 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     if (held.count(id) || own_held.count(id) || !in_scope(id)) {  // (an open tab, another computer's or this one's, is not the browser's to drop or trash)
       after.entries[id] = e;
       continue;
+    }
+    if (waits.count(id)) {
+      after.entries[id] = e;
+      continue;
+    }
+    if (const auto moved = now.removals.find(id); now.removals_noted && moved != now.removals.end() && !moved->second.to.empty()) {
+      // The old thing goes only as this computer last told it: what somebody has changed there since (a name, another place) is not in the copy. It stays then, beside the copy, and comes back here.
+      const auto there = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
+      const bool changed = hub && there != hub->end() && !view.HiddenUnder(id, std::set<std::string>()) && ChangedElsewhere(e, there->second, *hub, places ? places->Above(before, StripFav(e.parent), e.owner) : std::string());
+      std::string made;
+      if (changed || copy_of(id, &made) == Copy::kLost) {
+        plan.released.insert(id);
+        continue;
+      }
+      if (!made.empty()) {
+        plan.copies.emplace(id, made);
+        std::string at = id;
+        while (with_copies.insert(at).second && view.Parent(at, &at)) at = StripFav(at);
+      }
     }
     // A Profile with no window says nothing of what it merely lacks (its read may be behind): only a removal with its own note goes, and the record keeps everything else exactly as it was.
     // Nor does one that is only listed, or left out of this send altogether, wherever the record has the thing (a page that was in a Space that has gone to another Profile since). A deleted Profile is covered, with nothing in it.
@@ -2658,12 +2756,15 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     for (const PublishNode& n : now.nodes) if (n.type != "tab") in_browser_as_page.insert(n.id);
     for (const auto& [id, removal] : now.removals) {
       const std::string& marker = removal.marker;
+      if (plan.held_back.count(marker)) continue;  // (also of a copy that was never told and has moved on: what it was made from asks for it)
       if (carried.count(id)) {
         plan.carried_out.insert(marker);
       } else if (plan.released.count(id)) {
         plan.kept.insert(marker);
       } else if (const auto known = before.entries.find(id); known != before.entries.end() && known->second.gone_at && !index.count(id)) {
         plan.carried_out.insert(marker);  // dropped by an earlier plan
+      } else if (!removal.to.empty() && known == before.entries.end() && view.known() && view.Parent(id, &ignored) && !view.HiddenUnder(id, std::set<std::string>())) {
+        plan.kept.insert(marker);  // (moved, and there though the record does not know it: it stays)
       } else if (view.known() && !in_browser_as_page.count(id) && (!view.Parent(id, &ignored) || view.HiddenUnder(id, std::set<std::string>()) || held.count(id) || own_held.count(id) || plan.opened.count(id))) {
         plan.carried_out.insert(marker);  // the thing is in the Trash or gone, or is a device's open tab (an unpinned pin): also when the record has no entry for it
       }
@@ -2681,6 +2782,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     if (!imports.count(i)) order.push_back(i);
   }
   order.insert(order.end(), imports.begin(), imports.end());
+  // What waits for a look at the Hub goes last, with the containers it is in, so that nothing else waits with it.
+  std::stable_partition(order.begin(), order.end(), [&](size_t i) { return StringOf(ops[i], "op") != "node.trash" || !with_copies.count(StringOf(ops[i], "id")); });
   plan.ops = ops.size();
   const size_t budget = kMaxCommandBytes - 4096;
   Json list = Json::MakeArray();
@@ -2705,12 +2808,17 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     list = Json::MakeArray();
     bytes = 0;
   };
+  bool copies_apart = plan.copies.empty();
   for (const size_t i : order) {
     const size_t size = CanonicalJson(ops[i]).size() + 1;
     const bool from_import = imports.count(i) > 0;
     const std::string name = ops[i].Get("op") && ops[i].Get("op")->is_string() ? ops[i].Get("op")->as_string() : std::string();
     const Json* id = ops[i].Get("id");
     const bool makes_again = name == "node.create" && id && id->is_string() && removed.count(id->as_string()) > 0;
+    if (!copies_apart && name == "node.trash" && id && id->is_string() && plan.copies.count(id->as_string())) {
+      flush();
+      copies_apart = true;
+    }
     if (!list.items().empty() && (from_import != importing || list.items().size() >= kMaxPublishOps || bytes + size > budget || makes_again)) flush();
     importing = from_import;
     if (name == "tab.close" && id && id->is_string()) removed.insert(id->as_string());
@@ -2780,7 +2888,6 @@ std::set<std::string> Tombstones(const Json& tree) {
   return out;
 }
 
-std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
 
 // Where a command the Hub has accepted put things: the tree read for a send, with the send's own earlier commands on it.
 void Follow(std::map<std::string, HubNode>* at, const Json& command) {
@@ -2828,6 +2935,23 @@ Json FoldersHold(const Json& command, const std::map<std::string, HubNode>& read
 }
 
 }  // namespace
+
+// Why a "sync" did not do all of it ("" when it did). The Hub answers ok when it did what it could and says "complete": false when something is left (a send it did not accept, a journal entry it cannot read yet).
+static std::string SyncFailure(const std::string& text) {
+  const Json answer = AnswerOf(text);
+  if (!answer.is_null()) {
+    const Json* complete = answer.Get("complete");
+    return complete && complete->is_bool() && !complete->as_bool() ? "SYNC_FAILED:INCOMPLETE" : std::string();
+  }
+  std::string code = "UNKNOWN";
+  try {
+    const Json refusal = ParseJson(text);  // kept in a variable: a member of a temporary is freed with it
+    const Json* e = refusal.Get("error");
+    if (e && e->is_string()) code = e->as_string();
+  } catch (const ProtocolError&) {
+  }
+  return "SYNC_FAILED:" + code;
+}
 
 PublishResult PublishNow(const PublishSnapshot& given, const std::string& record_text, const std::string& pos_suffix, const HubCall& call, const PublishActor* actor, int64_t now_ms) {
   PublishSnapshot snapshot = given;  // (this send's own device id and clock go in the copy)
@@ -2893,8 +3017,25 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     // the folders held, and refuses the command ("CHANGED") when one holds more: the next send reads the tree again and keeps that folder (PlanPublish). A computer whose Hub
     // is elsewhere cannot ask this of it: the protocol has no such condition (docs/design/mac-to-mac-sync.md).
     std::map<std::string, HubNode> followed = nodes;
+    bool copies_seen = plan.copies.empty();
     for (const Json& planned : plan.commands) {
       Json command = planned;
+      // The first command that trashes something which was moved: its copy is on the Hub by now, or nothing of this command or a later one is sent. (The Hub can take a command and refuse an operation in it, when it is
+      // full.) The next send tries again.
+      const auto trashes_moved = [&](const Json& op) { return StringOf(op, "op") == "node.trash" && plan.copies.count(StringOf(op, "id")) > 0; };
+      if (const auto& planned_ops = planned.Get("ops")->items(); !copies_seen && std::any_of(planned_ops.begin(), planned_ops.end(), trashes_moved)) {
+        if (const std::string failed = SyncFailure(call("sync", "{}")); !failed.empty()) {
+          result.error = failed;
+          break;
+        }
+        const Json view_now = AnswerOf(call("confirmedTree", "{}"));  // (what the Hub has: on a joined computer the tree also shows what is still in its own queue)
+        const std::map<std::string, HubNode> now_there = view_now.is_null() ? std::map<std::string, HubNode>() : HubNodes(view_now);
+        copies_seen = std::all_of(plan.copies.begin(), plan.copies.end(), [&](const auto& copy) { return now_there.count(copy.second) > 0; });
+        if (!copies_seen) {
+          result.error = "COPY_NOT_TAKEN";
+          break;
+        }
+      }
       if (actor) {
         Json named = Json::MakeObject();
         named.Set("type", actor->type);
@@ -2923,24 +3064,8 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     // delivered, not what it holds. So what is left is delivered here, every pass (a pass with no ops too, which is how an earlier failure is retried), and a pass that could not is an
     // error: the record is still kept, the changes being durable, and the next pass tries again.
     {
-      const std::string text = call("sync", "{}");
-      const Json answer = AnswerOf(text);  // kept in a variable: a member of a temporary is freed with it
-      if (result.error.empty()) {
-        if (answer.is_null()) {
-          std::string code = "UNKNOWN";
-          try {
-            const Json refusal = ParseJson(text);
-            const Json* e = refusal.Get("error");
-            if (e && e->is_string()) code = e->as_string();
-          } catch (const ProtocolError&) {
-          }
-          result.error = "SYNC_FAILED:" + code;
-        } else {
-          // The Hub answers ok when it did what it could and says "complete": false when something is left (a send it did not accept, a journal entry it cannot read yet): that is retried too.
-          const Json* complete = answer.Get("complete");
-          if (complete && complete->is_bool() && !complete->as_bool()) result.error = "SYNC_FAILED:INCOMPLETE";
-        }
-      }
+      const std::string failed = SyncFailure(call("sync", "{}"));
+      if (result.error.empty()) result.error = failed;
     }
     // Whatever went through counts, so the commands that did are not sent again; the tree read now says what the Hub took.
     const Json after = AnswerOf(call("tree", "{}"));
@@ -2957,7 +3082,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       std::set<std::string> in_browser;  // (a node of the snapshot that is not an open tab: a pin that was unpinned is a tab under its own id)
       for (const PublishNode& n : snapshot.nodes) if (n.type != "tab") in_browser.insert(n.id);
       for (const auto& [id, removal] : snapshot.removals) {
-        if (plan.refused.count(removal.marker)) continue;
+        if (plan.refused.count(removal.marker) || plan.held_back.count(removal.marker)) continue;
         switch (ConfirmedEnd(removal, id, confirmed, shown, evidence, in_browser, before.entries.count(id) > 0, snapshot.device)) {
           case MarkerEnd::kCarriedOut: result.carried_out.insert(removal.marker); break;
           case MarkerEnd::kKept: result.kept.insert(removal.marker); break;
@@ -2967,6 +3092,24 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     }
     // What the plan itself found protected is kept too (the union: neither overwrites the other).
     result.kept.insert(plan.kept.begin(), plan.kept.end());
+    // The marker of a copy that the Hub was never told of stays while another one that is not over still points to it (PublishSnapshot::Removal::to, ::awaited): it is what says that the person deleted the copy, or where
+    // it went. Looked at until nothing changes: a page may have gone through many Profiles.
+    std::set<std::string> held_for_others;
+    if (std::any_of(snapshot.removals.begin(), snapshot.removals.end(), [&](const auto& removal) { return !removal.second.to.empty() || snapshot.awaited.count(removal.first); })) {
+      const auto over = [&](const std::string& marker) { return result.carried_out.count(marker) || result.kept.count(marker); };
+      for (bool more = true; more;) {
+        more = false;
+        std::set<std::string> pointed = snapshot.awaited;
+        for (const auto& [id, removal] : snapshot.removals) if (!removal.to.empty() && !over(removal.marker)) pointed.insert(removal.to);
+        for (const auto& [id, removal] : snapshot.removals) {
+          if (!pointed.count(id) || !over(removal.marker) || before.entries.count(id) || nodes.count(id)) continue;
+          result.carried_out.erase(removal.marker);
+          result.kept.erase(removal.marker);
+          held_for_others.insert(removal.marker);
+          more = true;
+        }
+      }
+    }
     if (!after.is_null()) {
       NoteDoneMarkers(snapshot, result.carried_out, result.kept, HubNodes(after), &kept);
       // Every Profile but those: a send may have said something of one that is only listed too (a Space deleted or renamed there).
@@ -2979,6 +3122,10 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     result.changed = result.record != record_text;
     result.waiting = plan.waiting;
     result.waiting.insert(unsettled.begin(), unsettled.end());
+    result.held_back = plan.held_back;
+    result.held_back.insert(held_for_others.begin(), held_for_others.end());  // (they wait for something that no send can bring: nothing is owed for them)
+    for (const auto& [id, removal] : snapshot.removals)
+      if (!removal.to.empty() && !snapshot.removals.count(removal.to) && plan.held_back.count(removal.marker)) result.waiting.insert(removal.to_profile);  // (what is to be opened)
     for (const std::string& marker : result.carried_out) result.kept.erase(marker);
     result.refused = plan.refused;
   } catch (...) {
@@ -3003,6 +3150,10 @@ PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::s
   out.now_ms = snapshot.now_ms;
   out.stamps = snapshot.stamps;
   out.ids_number = snapshot.ids_number;
+  out.library = snapshot.library;
+  out.awaited = snapshot.awaited;
+  out.set_aside = snapshot.set_aside;
+  for (const PublishNode& n : snapshot.nodes) if (n.type == "profile") out.library.insert(n.id);  // (one that is left out is still in the library: a copy that was put in it is not told yet)
   for (const std::string& id : snapshot.no_open_tabs) if (profiles.count(id)) out.no_open_tabs.insert(id);
   for (const std::string& id : snapshot.windowless) if (profiles.count(id)) out.windowless.insert(id);
   for (const std::string& id : snapshot.emptied) if (profiles.count(id)) out.emptied.insert(id);
@@ -3047,6 +3198,7 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
     if (profiles.size() < 2) return all;
     PublishResult total = all;  // (what the first attempt carried out before a command was refused stays: the record already says it is dropped)
     total.error.clear();
+    total.held_back.clear();  // (a copy may be told after the turn of the Profile that waits for it: the host asks again)
     std::string record = all.record;
     size_t refusals = 0;
     for (const std::string& profile : profiles) {
@@ -3220,7 +3372,12 @@ void DropDeletionsOf(PublishSnapshot* snapshot, const std::set<std::string>& pro
   for (const PublishNode& node : snapshot->nodes) if (node.type == "space" && profiles.count(node.parent)) spaces.insert("today:" + node.id);
   std::erase_if(snapshot->nodes, [&](const PublishNode& node) { return node.type == "tab" && spaces.count(node.parent) > 0; });
   std::erase_if(snapshot->removed_spaces, [&](const auto& removed) { return profiles.count(removed.second) > 0; });
-  std::erase_if(snapshot->removals, [&](const auto& removal) { return profiles.count(removal.second.profile) > 0; });
+  std::erase_if(snapshot->removals, [&](const auto& removal) {
+    if (!profiles.count(removal.second.profile)) return false;
+    if (!removal.second.to.empty()) snapshot->awaited.insert(removal.second.to);
+    snapshot->set_aside.insert(removal.first);
+    return true;
+  });
 }
 
 bool LeaveOut(PublishSnapshot* snapshot, const std::set<std::string>& profiles) {

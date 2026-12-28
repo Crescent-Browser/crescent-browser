@@ -248,6 +248,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // Whether a Space or row move holds sync still now (both roles ask: the joined computer sends and applies nothing meanwhile, as the Hub's own role). `on_ended` runs when the last hold is let go (given back, or
   // after the minute): the joined computer then looks again at once.
   bool SpaceMoveUnderWay() const { return !space_moves_.empty(); }
+  uint64_t SpaceMovesBegun() const { return last_move_token_; }  // (one that began and ended while something was waited for)
   void SetSpaceMovesEnded(base::RepeatingClosure on_ended) { space_moves_ended_ = std::move(on_ended); }
   // The move is final: the Space's Hub ids go with it to the receiving Profile. `done` (when given) runs with whether the ids file, read back, holds them: the move's entry is cleared only then.
   void NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(bool)> done = base::OnceCallback<void(bool)>());
@@ -389,7 +390,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   crescent::sync::PublishSnapshot BuildSnapshot(std::map<std::string, std::string>* seen, const NodeIds* ids = nullptr, bool* read_any = nullptr, bool windowless = false);
   void AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, std::string>& seen);
   void PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);
-  void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles);  // PostSend, its Profiles written
+  void SendCommitted(uint64_t hub_generation, uint64_t moves_begun, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles);  // PostSend, its Profiles written
   std::u16string carried_note_;     // CarryNoteToNextStart
   std::string hub_mac_written_;     // "<profile id>\n<name>" as last written to the vault
   bool hub_mac_publishing_ = false;

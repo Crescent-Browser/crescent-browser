@@ -284,6 +284,8 @@ std::optional<std::string> ReadProfileIdClaim(std::string_view preferences);
 // `noted` (null: the snapshot does not note removals, and a thing the browser lacks is trashed as it always was): the record of deletions for this vault. With `on`, the snapshot notes removals
 // (PublishSnapshot::removals_noted), a thing that is lost is brought back and not trashed, and the markers that are unfinished and made for this vault become PublishSnapshot::removals; what the markers
 // came to is told in `noted`.
+// A marker of `profile` that this snapshot cannot use says so (PublishSnapshot::set_aside, ::awaited): what it points to must not be taken for lost, or for done.
+void SetAside(const crescent::removals::Marker& marker, const std::string& profile, const NodeIds* ids, crescent::sync::PublishSnapshot* snapshot);
 void AppendProfile(const CollectedProfile& profile, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids = nullptr, bool covered = true, crescent::removals::Noted* noted = nullptr);
 
 // ---- Sharing this computer's open tabs (docs/device-open-tabs.md) ----

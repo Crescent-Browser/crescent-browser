@@ -9607,9 +9607,10 @@ index ecc8ce78cf..98b4ae158a 100644
    // Inform the delegate that we will save the commands now, giving it the
    // opportunity to append more commands.
    delegate_->OnWillSaveCommands();
-@@ -431,6 +446,20 @@ void CommandStorageManager::Save() {
+@@ -431,6 +446,21 @@ void CommandStorageManager::Save() {
      commands_since_reset_ = 0;
      pending_reset_ = false;
++    write_lost_ = false;
    }
 +
 +  // Crescent: a write that goes well ends the longer waits.
@@ -9628,15 +9629,15 @@ index ecc8ce78cf..98b4ae158a 100644
  }
  
  bool CommandStorageManager::HasPendingSave() const {
-@@ -591,8 +620,32 @@ base::FilePath CommandStorageManager::GetBackendDirectoryForTesting(
+@@ -591,8 +621,33 @@ base::FilePath CommandStorageManager::GetBackendDirectoryForTesting(
                                          : kSessionsDirectory);
  }
  
 +void CommandStorageManager::SaveAndReply(base::OnceCallback<void(bool clean, bool waiting_for_encryptor)> reply) {
 +  const int errors_before = write_errors_;
 +  Save();
-+  // What is still here was not passed on (CrescentWaitsToSave).
-+  const bool passed = pending_commands_.empty();
++  // What is still here was not passed on (CrescentWaitsToSave), and what a failed write had is nowhere until the whole session is passed on again.
++  const bool passed = pending_commands_.empty() && !write_lost_;
 +  // With the encryptor not ready the encrypted append waits in memory (the backend's answer then says nothing about it): the caller is told, and decides.
 +  const bool waiting = !pending_encrypted_ops_.empty();
 +  backend_task_runner_->PostTaskAndReply(
@@ -9650,6 +9651,7 @@ index ecc8ce78cf..98b4ae158a 100644
 +
  void CommandStorageManager::OnErrorWritingToFile() {
 +  ++write_errors_;
++  write_lost_ = true;
 +  // Each try writes the whole session: on a full disk every half second would be
 +  // twice a second for as long as it is full. 2.5 s, then twice as long each time.
 +  retry_delay_ = std::clamp(retry_delay_ * 2, kFirstRetryDelay, kLongestRetryDelay);
@@ -9677,12 +9679,14 @@ index ef742bc3c2..b88de0ae0c 100644
    // Returns true if StartSaveTimer() has been called, but a save has not yet
    // occurred.
    bool HasPendingSave() const;
-@@ -191,6 +196,11 @@ class SESSIONS_EXPORT CommandStorageManager {
+@@ -191,6 +196,13 @@ class SESSIONS_EXPORT CommandStorageManager {
    // The number of commands sent to the backend before doing a reset.
    int commands_since_reset_ = 0;
  
 +  // Crescent: how many times the backend reported that writing failed (SaveAndReply compares).
 +  int write_errors_ = 0;
++  // Crescent: a write failed, and the whole session (a reset) has not been passed to the backend since.
++  bool write_lost_ = false;
 +  // Crescent: how long to wait before the next save since a write failed; zero once one went well.
 +  base::TimeDelta retry_delay_;
 +
