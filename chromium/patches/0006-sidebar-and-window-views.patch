@@ -1587,12 +1587,12 @@ index eaab09bd42..1a3cf7dee3 100644
 +void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source) {
 +  if (CanMoveTabToSpace(tab)) ShowSidebarTabMenu(tab, point, source);
 +}
-+void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source) {
++void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source, views::View* over) {
 +  if (!tab || !tab->GetBrowserWindowInterface()) return;
 +  auto* state = WindowSpaces(tab->GetBrowserWindowInterface());
 +  if (!state || !state->root) return;
 +  if (auto* node = state->root->GetNodeForHandle(tab->GetHandle()))
-+    state->root->GetController()->ShowTabContextMenu(node, point, source);
++    state->root->GetController()->ShowTabContextMenu(node, point, source, over ? over->GetWidget() : nullptr);
 +}
 +bool CanMoveTabToSpace(tabs::TabInterface* tab) {
 +  if (!tab) return false;
@@ -8439,7 +8439,30 @@ index ebe0588938..46abbc9d1e 100644
    ExpandCollapsedGroupsInSelectionRange(tab_index);
    model_->ExtendSelectionTo(tab_interface->GetHandle());
  }
-@@ -856,12 +884,31 @@ void TabStripCollectionController::ShiftTabRelative(
+@@ -515,7 +543,8 @@ void TabStripCollectionController::ToggleTabGroupCollapsedState(
+ void TabStripCollectionController::ShowTabContextMenu(
+     TabCollectionNode* collection_node,
+     const gfx::Point& point,
+-    ui::mojom::MenuSourceType source_type) {
++    ui::mojom::MenuSourceType source_type,
++    views::Widget* over) {
+   tabs::ConstChildPtr node_data = collection_node->GetNodeData();
+   CHECK(std::holds_alternative<tabs::ConstDanglingUntriagedTabInterface>(
+       node_data));
+@@ -549,8 +578,10 @@ void TabStripCollectionController::ShowTabContextMenu(
+   context_menu_controller_->LoadModel(std::move(model), model_ptr,
+                                       std::move(on_menu_closed));
+ 
+-  context_menu_controller_->RunMenuAt(point, source_type,
+-                                      collection_node->view()->GetWidget());
++  // Crescent: a menu opened on a window that is behind would bring that one to
++  // the keyboard, and the tab to its front.
++  context_menu_controller_->RunMenuAt(
++      point, source_type, over ? over : collection_node->view()->GetWidget());
+   base::UmaHistogramEnumeration("TabStrip.Tab.Views.ActivationAction",
+                                 TabActivationTypes::kContextMenu);
+ }
+@@ -856,12 +887,31 @@ void TabStripCollectionController::ShiftTabRelative(
    }
  
    const int start_index = maybe_start_index.value();
@@ -8473,7 +8496,7 @@ index ebe0588938..46abbc9d1e 100644
      // Even if we've reached the boundary of where the tab could go, it may
      // still be able to "move" out of its current group.
      if (old_group.has_value() && old_group != focused_group) {
-@@ -921,7 +968,57 @@ void TabStripCollectionController::ShiftTabRelative(
+@@ -921,7 +971,57 @@ void TabStripCollectionController::ShiftTabRelative(
      }
    }
  
@@ -8531,7 +8554,7 @@ index ebe0588938..46abbc9d1e 100644
    int message_id;
    if (root_node_->orientation() == TabStripOrientation::kHorizontal) {
      message_id = ((offset > 0) ^ base::i18n::IsRTL())
-@@ -935,6 +1032,37 @@ void TabStripCollectionController::ShiftTabRelative(
+@@ -935,6 +1035,37 @@ void TabStripCollectionController::ShiftTabRelative(
        l10n_util::GetStringUTF16(message_id));
  }
  
@@ -8569,7 +8592,7 @@ index ebe0588938..46abbc9d1e 100644
  void TabStripCollectionController::ExtendSelectionRelative(
      const tabs::TabInterface* tab_interface,
      bool leading,
-@@ -1017,12 +1145,21 @@ void TabStripCollectionController::ShiftGroupRelative(
+@@ -1017,12 +1148,21 @@ void TabStripCollectionController::ShiftGroupRelative(
          << "The target group must be different from the current group to move.";
    }
  
@@ -8601,7 +8624,17 @@ diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller
 index d1b81c21fd..fd8277a5fd 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h
-@@ -198,6 +198,14 @@ class TabStripCollectionController : public TabContextMenuController::Delegate {
+@@ -105,7 +105,8 @@ class TabStripCollectionController : public TabContextMenuController::Delegate {
+ 
+   void ShowTabContextMenu(TabCollectionNode* collection_node,
+                           const gfx::Point& point,
+-                          ui::mojom::MenuSourceType source_type);
++                          ui::mojom::MenuSourceType source_type,
++                          views::Widget* over = nullptr);
+   void ShowGroupEditorBubble(const TabCollectionNode* group_node);
+   std::unique_ptr<views::Widget> ShowGroupEditorBubble(
+       const tab_groups::TabGroupId& group_id,
+@@ -198,6 +199,14 @@ class TabStripCollectionController : public TabContextMenuController::Delegate {
  
    void ExpandCollapsedGroupsInSelectionRange(int target_index);
  

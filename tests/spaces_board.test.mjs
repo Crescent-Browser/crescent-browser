@@ -360,7 +360,7 @@ test('the Favorites of a card: the sidebar\'s grid, tile, slot and empty card; a
   assert.match(patch, /crescent::PaintFavoriteSlot\(canvas, bounds, ink\);/, 'one slot for both');
   assert.match(patch, /crescent::PaintAttentionDot\(canvas, dot,/, 'and one dot');
   assert.match(tile, /tokens\.tab_hover/);
-  assert.match(views, /if\(tab\) ShowSidebarTabMenu\(tab\.get\(\),point,type\);/, 'the menu of the tile in the sidebar');
+  assert.equal(views.match(/ShowSidebarTabMenu\(tab\.get\(\),point,type,page\.get\(\)\);/g)?.length, 2, 'the menu of the tile, or of the row, in the sidebar, over this window');
 });
 
 test('a drop on the Favorites, and a Favorite dropped anywhere, within the Profile and to another', () => {

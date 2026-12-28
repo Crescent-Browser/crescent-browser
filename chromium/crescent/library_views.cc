@@ -4112,11 +4112,11 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
    return page->ReleaseRow(tile,event);
   },base::Unretained(page));
   // The menu its tile has in the sidebar, once this event is over (a choice may close the page).
-  tiles.menu=base::BindRepeating([](const SpaceOutlineRow& favorite,const gfx::Point& point,ui::mojom::MenuSourceType type) {
-   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab,gfx::Point point,ui::mojom::MenuSourceType type) {
-    if(tab) ShowSidebarTabMenu(tab.get(),point,type);
-   },favorite.tab,point,type));
-  });
+  tiles.menu=base::BindRepeating([](SpacesPage* page,const SpaceOutlineRow& favorite,const gfx::Point& point,ui::mojom::MenuSourceType type) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,base::WeakPtr<tabs::TabInterface> tab,gfx::Point point,ui::mojom::MenuSourceType type) {
+    if(page && tab) ShowSidebarTabMenu(tab.get(),point,type,page.get());
+   },page->GetWeak(),favorite.tab,point,type));
+  },base::Unretained(page));
   tiles.select=base::BindRepeating(&SelectOnCard,base::Unretained(card),window,id);
   auto grid_scroll=std::make_unique<BoardListScrollView>();crescent::UseSubtleScrollBars(grid_scroll.get());grid_scroll->SetBackgroundColor(std::nullopt);
   grid_scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
@@ -4186,8 +4186,9 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   // The menu the sidebar opens for the same thing, once this event is over (a choice may close the page). What has none there (a line, New Tab, a pin that is no tab yet) opens nothing.
   hooks.menu=base::BindRepeating([](SpacesPage* page,Window w,const SpaceOutlineRow& row,base::WeakPtr<tabs::TabInterface> tab,const gfx::Point& point,ui::mojom::MenuSourceType type) {
    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,Window w,std::string folder,base::WeakPtr<tabs::TabInterface> tab,gfx::Point point,ui::mojom::MenuSourceType type) {
-    if(tab) ShowSidebarTabMenu(tab.get(),point,type);
-    else if(page && w && !folder.empty()) ShowSidebarFolderMenu(w.get(),folder,page.get(),point,type);
+    if(!page) return;
+    if(tab) ShowSidebarTabMenu(tab.get(),point,type,page.get());
+    else if(w && !folder.empty()) ShowSidebarFolderMenu(w.get(),folder,page.get(),point,type);
    },page->GetWeak(),w,row.kind==SpaceOutlineRow::Kind::kFolder?row.id:std::string(),tab,point,type));
   },base::Unretained(page),window);
   hooks.dragged=base::BindRepeating([](SpacesPage* page,SpaceCard* card,views::View* row,const SpaceOutlineRow&,const gfx::Point& press,const ui::MouseEvent& event) {
