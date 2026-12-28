@@ -110,6 +110,9 @@ void Spaces() {
   const std::vector<std::u16string> labels = SpaceChoiceLabels({u"Work", u""});
   Check(labels.size() == 3 && labels[0] == u"Move to “Work”" && labels[1] == u"Move to “Profile”" && labels[2] == u"Delete them with the Profile", "the choices: move to each other Profile, then delete");
   Check(SpacesQuestion(1) == u"What happens to its 1 Space?" && SpacesQuestion(2) == u"What happens to its 2 Spaces?" && SpacesQuestion(0) == u"What happens to its 0 Spaces?", "the question is singular for one Space");
+  Check(TypedTextNote(1) == u"1 page may have text you typed that isn't sent or saved. If the Spaces move, it opens anew, without that text." &&
+            TypedTextNote(3) == u"3 pages may have text you typed that isn't sent or saved. If the Spaces move, they open anew, without that text.",
+        "typed text that does not go with the Spaces is told");
   Check(SpaceChoiceLabels({}).size() == 1, "with no other Profile only deleting is left");
   Check(DecodeSpaceChoice(0, 2).move && DecodeSpaceChoice(1, 2).move && DecodeSpaceChoice(1, 2).profile == 1 && !DecodeSpaceChoice(2, 2).move && !DecodeSpaceChoice(0, 0).move, "an index is a move to a Profile or the delete");
 }
@@ -871,16 +874,11 @@ void ImportedPagesNeverOpened() {
 // ---------------------------------------------------------------- what a rollback keeps and what it takes back (the eighth review: R3, R4, R5) --
 
 void RollbackKeepsWhatIsTheirs() {
-  // R4: what the move added is closed and forgotten, what is left is kept: the two are a partition of what is in the Space.
+  // R4: what the move did not make is kept (what it made is looked at tab by tab: space_menu.cc, CopyIsAsMade).
   const std::set<std::string> moved = {"p1", "p2", "t1"};
-  const std::vector<std::string> identities = {"p1", "made-meanwhile", "t1", "", "p2", "another"};
-  const std::vector<size_t> added = TabsAddedByAMove(identities, moved), left = TabsLeftByAMove(identities, moved);
-  Check(added == std::vector<size_t>({0, 2, 4}) && left == std::vector<size_t>({1, 3, 5}), "the tabs a move added are closed; a tab with another identity, or none, is the person's and is kept");
-  std::set<size_t> all(added.begin(), added.end());
-  all.insert(left.begin(), left.end());
-  Check(all.size() == identities.size() && added.size() + left.size() == identities.size(), "closed and kept are a partition of the Space's tabs: none is both, none is neither");
+  Check(TabsLeftByAMove({"p1", "made-meanwhile", "t1", "", "p2", "another"}, moved) == std::vector<size_t>({1, 3, 5}), "a tab with another identity than the move carried, or none, is the person's and is kept");
   const std::vector<std::string> kept = {"p1", "made-meanwhile", "p2"};
-  Check(PinsToForgetOnTakeBack(kept, moved) == std::vector<std::string>({"p1", "p2"}) && PinsLeftByAMove(kept, moved) == std::vector<std::string>({"made-meanwhile"}), "the same for the pins the Profile keeps");
+  Check(PinsLeftByAMove(kept, moved) == std::vector<std::string>({"made-meanwhile"}), "the same for the pins the Profile keeps");
   Check(TabsLeftByAMove({"x", "y"}, {}).size() == 2 && TabsLeftByAMove({}, moved).empty() && PinsLeftByAMove({"x"}, {}).size() == 1, "a move that carried nothing leaves everything; an empty Space leaves nothing");
 
   // R3: a Profile whose only Space is the adopted one (a new Profile). Home is made FIRST, so that there is a Space to keep the person's pins in; only then is the adopted Space removed.
@@ -1098,13 +1096,6 @@ void TheFifthReviewsRules() {
     const std::vector<std::string> removed = {"a"};
     const std::set<std::string> kept_spaces = {"home"};
     Check(TabsOfDeadSpaces(removed, kept_spaces, {"home", "home"}).empty() && TabsOfDeadSpaces(removed, kept_spaces, {"home", "a"}) == std::vector<size_t>({1}), "a tab the rollback re-homed is Home's and is not swept; one restored with the dead id is");
-  }
-  // (8) A move taken back gives up only what it added.
-  {
-    const std::set<std::string> moved = {"p1", "p2", "t1"};
-    Check(TabsAddedByAMove({"p1", "mine-made-meanwhile", "t1", "", "p2"}, moved) == std::vector<size_t>({0, 2, 4}), "the tabs of the Space the move added are the ones whose identity it carried: a pin the person made meanwhile is not");
-    Check(PinsToForgetOnTakeBack({"p1", "mine-made-meanwhile", "p2"}, moved) == std::vector<std::string>({"p1", "p2"}), "nor is a kept pin the person made in the Space while the move waited forgotten");
-    Check(TabsAddedByAMove({}, moved).empty() && PinsToForgetOnTakeBack({"x"}, {}).empty(), "nothing in the Space, or nothing carried: nothing to give up");
   }
 }
 

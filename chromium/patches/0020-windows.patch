@@ -1212,7 +1212,7 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 37c68990a9..865354e755 100644
+index a4a5b8cfcc..6034d5526a 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
