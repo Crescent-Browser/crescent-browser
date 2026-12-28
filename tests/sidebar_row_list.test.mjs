@@ -65,7 +65,7 @@ test('the list builds only the rows near what shows, keeps the held ones, and gi
   assert.match(list, /FocusedRow\(\)/);
   // A pin's button follows its page, and is a stop of the keyboard only while it is drawn.
   assert.match(list, /void SidebarRowView::OnMouseEntered\(const ui::MouseEvent&\) \{\n  hot_ = true;\n  RefreshButtonKind\(\);/);
-  assert.match(list, /on \? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER/);
+  assert.match(list, /on \? views::PlatformStyle::kDefaultFocusBehavior : FocusBehavior::NEVER/);
   assert.match(list, /moved\.insert\(op\.key\)/, 'a dropped row is not what the view stays with');
   // The geometry is the policy's, not a layout manager's.
   const layout = list.slice(list.indexOf('void SidebarRowList::Layout('), list.indexOf('std::vector<SidebarRowList::ShownRow>'));
@@ -134,7 +134,7 @@ test('the drop zones come from the list\'s geometry; the tab order and the focus
   assert.match(views, /row_list->ShownRows\(\)/, 'a drop is worked out from the shown rows and their places, not from views');
   assert.match(views, /list->HoldRow\(button->key\(\)\)/);
   assert.match(views, /list->ReleaseHold\(\)/);
-  assert.match(list, /ACCESSIBLE_ONLY/, 'rows are focusable as the buttons they replace were');
+  assert.match(list, /SetFocusBehavior\(views::PlatformStyle::kDefaultFocusBehavior\)/, 'rows are focusable as the buttons they replace were');
   assert.match(list, /focus_hint_ = row->index\(\);\n  ScrollRectToVisible\(row->bounds\(\)\);/, 'a row that gets the keyboard scrolls into view and has its neighbours built');
   assert.match(views, /state\.focus="row:"\+slot\.key\+"\/"\+row/, 'the focused row is kept by its key');
   assert.match(views, /list->FocusRow\(state\.focus\.substr\(prefix\.size\(\)\)\)/);

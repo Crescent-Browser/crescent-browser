@@ -99,6 +99,7 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/style/platform_style.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/view_utils.h"
 #include "ui/views/widget/widget.h"
@@ -235,7 +236,7 @@ class PageBarChip : public views::LabelButton {
     SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(3, 6)));
     SetImageLabelSpacing(4);
     SetTextSubpixelRenderingEnabled(false);
-    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+    SetFocusBehavior(views::PlatformStyle::kDefaultFocusBehavior);
     SetMinSize(gfx::Size(0, kChipHeight));
     SetMaxSize(gfx::Size(0, kChipHeight));
   }

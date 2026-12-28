@@ -67,6 +67,7 @@
 #include "ui/gfx/text_utils.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button.h"
+#include "ui/views/style/platform_style.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/style/typography_provider.h"
 #include "ui/views/view_utils.h"
@@ -348,7 +349,7 @@ class SidebarRowButton : public views::Button {
     // The keyboard is on the button and it goes away (the pin's page was closed in another window, it was split): it stays with the row, and does not
     // go on to the next one (a view that cannot be focused any more passes the keyboard on).
     if (!on && HasFocus()) row_->RequestFocus();
-    SetFocusBehavior(on ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+    SetFocusBehavior(on ? views::PlatformStyle::kDefaultFocusBehavior : FocusBehavior::NEVER);
   }
   // A press on the button is the row's too: the row it belongs to is not given back to the pool between the press and the release.
   bool OnMousePressed(const ui::MouseEvent& event) override {
@@ -428,7 +429,7 @@ BEGIN_METADATA(SidebarRowButton)
 END_METADATA
 
 SidebarRowView::SidebarRowView(SidebarRowList* list, bool folder) : list_(list), folder_(folder) {
-  SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+  SetFocusBehavior(views::PlatformStyle::kDefaultFocusBehavior);
   GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
   GetViewAccessibility().SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
   // The list's virtual children stand for the rows (SidebarRowList::SyncAX); a row is in the tree itself only while it has the keyboard.
@@ -458,7 +459,7 @@ void SidebarRowView::Bind(size_t index, bool reset) {
     press_.reset();
     icons_.clear();
   }
-  SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+  SetFocusBehavior(views::PlatformStyle::kDefaultFocusBehavior);
   SetTooltipText(data.title);
   button_ = PinRowButton::kNone;
   end_ = EndButton::kNone;
@@ -486,7 +487,7 @@ void SidebarRowView::Bind(size_t index, bool reset) {
     case SpaceOutlineRow::Kind::kDivider:
       // Clear is the row itself: with nothing in Today there is nothing to clear, and the row is not a stop of the keyboard.
       GetViewAccessibility().SetName(data.today_count > 0 ? u"Clear Today" : u"Today");
-      SetFocusBehavior(data.today_count > 0 ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+      SetFocusBehavior(data.today_count > 0 ? views::PlatformStyle::kDefaultFocusBehavior : FocusBehavior::NEVER);
       SetTooltipText(std::u16string());
       break;
     case SpaceOutlineRow::Kind::kNewTab:
