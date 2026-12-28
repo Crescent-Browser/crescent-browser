@@ -62,6 +62,13 @@
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
 
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+#include <commctrl.h>
+
+#include "ui/views/win/hwnd_util.h"
+#endif
+
 namespace crescent {
 namespace {
 
@@ -731,5 +738,40 @@ bool IsRenamingTab(const tabs::TabInterface* tab) {
   const Session* session = CurrentSession().get();
   return session && tab && session->tab() == tab;
 }
+
+#if BUILDFLAG(IS_WIN)
+namespace {
+
+constexpr UINT_PTR kDoubleClickSubclass = 1;  // (the id is this procedure's own: subclasses are told apart by both)
+
+LRESULT CALLBACK DoubleClickProc(HWND window, UINT message, WPARAM w_param, LPARAM l_param, UINT_PTR id, DWORD_PTR) {
+  // The window whose last press of the left button was on its title bar. A press in the page reaches this window too (its own child window sends it on).
+  static HWND on_title_bar = nullptr;
+  switch (message) {
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+      on_title_bar = nullptr;
+      break;
+    case WM_NCLBUTTONDBLCLK:
+      // (as a first press: it can still drag the window)
+      if (w_param == HTCAPTION && on_title_bar != window) message = WM_NCLBUTTONDOWN;
+      [[fallthrough]];
+    case WM_NCLBUTTONDOWN:
+      on_title_bar = w_param == HTCAPTION ? window : nullptr;
+      break;
+    case WM_NCDESTROY:
+      ::RemoveWindowSubclass(window, &DoubleClickProc, id);
+      break;
+  }
+  return ::DefSubclassProc(window, message, w_param, l_param);
+}
+
+}  // namespace
+
+void KeepDoubleClicksToTitleBar(views::Widget* widget) {
+  const HWND window = widget ? views::HWNDForWidget(widget) : nullptr;
+  if (window) ::SetWindowSubclass(window, &DoubleClickProc, kDoubleClickSubclass, 0);  // (again for one window: the same one)
+}
+#endif
 
 }  // namespace crescent
