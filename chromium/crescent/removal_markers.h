@@ -57,6 +57,9 @@ struct Marker {
   std::string type;   // kPin, kFolder or kSpace
   // Set by the first round that reads the marker, and never changed after (so that an older ids.json cannot point the marker at another thing): the vault it was made for and the Hub's id of the thing.
   std::string vault, hub;
+  // The person moved the thing to another Profile, where it was made again: the id it has there, and that Profile's id. The deletion is not sent before the Hub has the copy (publisher.h: PublishSnapshot::Removal::to).
+  // Written with the marker, never changed; both or neither. (A version from before this ignores them, and drops them when it writes the list: the deletion is sent at once, as it was then.)
+  std::string to = {}, to_profile = {};
 };
 
 // (The sync core's own validator, native/core/sync/removals.h, is the rule; this one cannot include it and must say the same: mac_sync_smoke checks that both agree. "-" is reserved there: it never names a deletion.)
@@ -68,6 +71,12 @@ inline bool ValidMarkerType(const std::string& type) { return type == kPin || ty
 // A marker is whole when its id, type and thing can be used; a Hub id and a vault come together or not at all.
 inline bool MarkerIsWhole(const Marker& m) {
   return ValidMarkerId(m.id) && ValidMarkerType(m.type) && !m.thing.empty() && m.thing.size() <= 128 && (m.vault.empty() == m.hub.empty());
+}
+// Where the thing went, as an entry says it: nothing when it is not whole (the marker counts all the same, as one of a thing that was deleted).
+inline void SetMovedTo(Marker* m, const std::string& to, const std::string& to_profile) {
+  if (to.empty() || to_profile.empty() || to.size() > 128 || to_profile.size() > 128 || to == m->thing) return;
+  m->to = to;
+  m->to_profile = to_profile;
 }
 
 // Adds `marker` (its id already made). One marker for a thing is enough: the older one stays. True when it was added.

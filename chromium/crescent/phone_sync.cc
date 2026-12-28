@@ -1444,6 +1444,12 @@ crescent::sync::PublishSnapshot PhoneSync::BuildSnapshot(std::map<std::string, s
   if (read_any) *read_any = SomethingWasRead(snapshot);  // before the gone and deleted Profiles are covered with nothing in them
   NoteProfilesSeen(seen);
   AddGoneAndDeleted(&snapshot, seen);
+  // A Profile whose link is still being made: what was moved into it is told once it is there.
+  for (const std::string& folder : crescent::hub_link::HeldByState(hub_link_state_)) {
+    auto* manager = g_browser_process->profile_manager();
+    Profile* linking = manager ? manager->GetProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder))) : nullptr;
+    if (const std::string id = linking ? ProfileSyncIdOf(linking->GetPrefs()) : std::string(); !id.empty()) snapshot.library.insert(id);
+  }
   if (seen_out) {
     *seen_out = std::move(seen);
   }
@@ -1499,10 +1505,10 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);
   // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
   FlushPinSync();
-  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), claim_gate_.generation(), std::move(snapshot), std::move(done)));
+  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), claim_gate_.generation(), SpaceMovesBegun(), std::move(snapshot), std::move(done)));
 }
 
-void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles) {
+void PhoneSync::SendCommitted(uint64_t hub_generation, uint64_t moves_begun, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles) {
   // Asked again now that the writes are done: whose a folder is may have changed.
   for (const std::string& folder : cloud::CloudAccount::FoldersNeverSynced(/*host=*/true)) {
     for (const auto& [id, known] : profile_folders_) {
@@ -1510,6 +1516,12 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
     }
   }
   if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) are left out (not written, or not this account's); nothing of theirs is sent";
+  if (SpaceMoveUnderWay() || SpaceMovesBegun() != moves_begun) {  // (a Space or row move began while the files were written, and may be over: the gate asks again)
+    PublishOutcome moving;
+    moving.error = "NOT_READY";
+    std::move(done).Run(std::move(moving));
+    return;
+  }
   if (!mass_removal::LeaveOut(&snapshot, unwritten_profiles)) {  // nothing is left to send: it waits, and the gate asks again
     PublishOutcome unwritten;
     unwritten.error = "PREFS_NOT_SAVED";
@@ -1571,7 +1583,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
             outcome.carried_out = result.carried_out;
             outcome.carried_out.insert(result.kept.begin(), result.kept.end());
             outcome.marker_refused = result.refused;
-            for (const auto& [thing, removal] : snapshot.removals) outcome.markers_open += outcome.carried_out.contains(removal.marker) ? 0 : 1;
+            for (const auto& [thing, removal] : snapshot.removals) outcome.markers_open += outcome.carried_out.contains(removal.marker) || result.held_back.contains(removal.marker) ? 0 : 1;
             return outcome;
           },
           holder_.get(), std::move(snapshot), file, std::move(profile_of)),
