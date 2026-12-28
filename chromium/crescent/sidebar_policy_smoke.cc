@@ -442,6 +442,25 @@ void SidebarOutline() {
   OutlinePlacement gone_far{.before_pin = "x", .slot = 9};
   CHECK_EQ(names(OrderOutlineList(pins, {gone_far}, true), {"F"}), "abcF");
   CHECK_EQ(names(OrderOutlineList(pins, {{.before_pin = "x"}}, true), {"F"}), "Fabc");
+  // The pin it sits before only sleeps (it is not drawn): before the next one that is, or after them all, also when a pin is added above it; one that is missing keeps the slot.
+  const auto drawn = [](std::vector<std::string> all, const std::set<std::string>& asleep, OutlinePlacement folder) {
+    std::vector<std::string> shown = all;
+    std::erase_if(shown, [&](const std::string& pin) { return asleep.contains(pin); });
+    std::vector<OutlinePlacement> folders{folder};
+    crescent::AnchorToShownPins(folders, all, shown);
+    std::string out;
+    for (const auto& item : OrderOutlineList(shown, folders, true)) out += item.folder ? "F" : shown[item.index];
+    return out;
+  };
+  OutlinePlacement before_x{.before_pin = "x", .slot = 3};
+  CHECK_EQ(drawn({"a", "b", "c", "x"}, {"x"}, before_x), "abcF");
+  CHECK_EQ(drawn({"a", "A", "b", "c", "x"}, {"x"}, before_x), "aAbcF");
+  CHECK_EQ(drawn({"a", "A", "b", "c", "x", "y", "d"}, {"x", "y"}, before_x), "aAbcFd");
+  CHECK_EQ(drawn({"a", "A", "b", "c", "x", "d"}, {}, before_x), "aAbcFxd");
+  CHECK_EQ(drawn({"x", "a", "b"}, {"x"}, before_x), "Fab");
+  CHECK_EQ(drawn({"a", "A", "b", "c"}, {}, before_x), "aAbFc");
+  CHECK_EQ(drawn({"a", "x", "b"}, {"x"}, at_end), "abF");
+  CHECK_EQ(drawn({"x"}, {"x"}, before_x), "F");
   // The pin moved (dragged to the top): the folder goes with it.
   const std::vector<std::string> moved{"b", "a", "c"};
   CHECK(OrderOutlineList(moved, {before_b}, true) ==
