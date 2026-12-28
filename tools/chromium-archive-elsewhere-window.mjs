@@ -140,7 +140,7 @@ base.save(a)`, this.file(name), part, ...[w.bounds.x - main.bounds.x, w.bounds.y
 }
 
 // UI Automation, asked line by line.
-class UiaServer {
+export class UiaServer {
   constructor() {
     this.child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('./windows-uia-server.ps1', import.meta.url))], {stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true});
     this.waiting = new Map();
