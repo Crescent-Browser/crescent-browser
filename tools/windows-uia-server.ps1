@@ -84,7 +84,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'invoke' {
         $part = Find-Part $q.window $q.name $q.role
         if ($null -eq $part) { throw "nothing is called '$($q.name)'" }
-        $part.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        # (A menu item with a check mark has no press of its own: it is toggled, which chooses it.)
+        $press = $null
+        if ($part.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$press)) { $press.Invoke() }
+        else { $part.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
         $value = $true
       }
       'focus' {
@@ -113,6 +116,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $part = Find-Part $q.window $q.name $q.role
         if ($null -eq $part) { throw "nothing is called '$($q.name)'" }
         $part.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        $value = $true
+      }
+      'value' {
+        # What a text field says, set as a whole.
+        $part = Find-Part $q.window $q.name $q.role
+        if ($null -eq $part) { throw "nothing is called '$($q.name)'" }
+        $part.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$q.text)
         $value = $true
       }
       default { throw "unknown request $($q.do)" }
