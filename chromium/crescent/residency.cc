@@ -68,6 +68,11 @@ bool PageMayAskBeforeLeaving(content::WebContents* contents) {
   return may_ask;
 }
 
+bool EditedByPerson(content::WebContents* contents) {
+  const auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(contents);
+  return page && (page->HadFormInteraction() || page->HadUserEdits());
+}
+
 ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
   ResidencyFacts facts;
   content::WebContents* contents = tab ? tab->GetContents() : nullptr;
@@ -96,10 +101,7 @@ ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
                         indicator->IsCapturingDisplay(contents);
     }
   }
-  if (auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(
-          contents)) {
-    facts.edited = page->HadFormInteraction() || page->HadUserEdits();
-  }
+  facts.edited = EditedByPerson(contents);
   facts.beforeunload = PageMayAskBeforeLeaving(contents);
   facts.kept_loaded = IsKeptLoaded(contents);
   facts.owns_peek = TabOwnsPeek(tab);

@@ -19,6 +19,7 @@
 
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
+#include "crescent/move_to_policy.h"
 #include "crescent/removal_markers.h"
 
 class BrowserWindowInterface;
@@ -74,8 +75,13 @@ void RefreshSpaceTitle(BrowserWindowInterface* browser);
 // way phone sync sends nothing (it is in two Profiles' registries for a moment), and the Space keeps its Hub ids.
 // `may_go_on` (when given) is asked at the start and at each time the Space is read from the old Profile, before anything of it is closed: false stops the move (the delete dialog's: a page was opened in
 // the Profile after the person confirmed, and a move would close it unseen).
+// Text somebody typed into a page and has not sent stays behind: without `agreed` the person is asked first, and `done` does not run when they say no. Text typed after that stops the move.
+using MoveSpaceDone = base::OnceCallback<void(bool moved, const std::u16string& why)>;  // `why`: what to tell the person when it was not moved, empty when nothing more is known
 void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id,
-                        const base::FilePath& target, base::OnceCallback<void(bool)> done = {}, base::RepeatingCallback<bool()> may_go_on = {});
+                        const base::FilePath& target, MoveSpaceDone done = {}, base::RepeatingCallback<bool()> may_go_on = {}, std::optional<TypedPages> agreed = std::nullopt);
+// Makes a Profile called `name` and moves the Space there: asks first, so that none is made for a move that is refused or called off.
+void MoveSpaceToNewProfile(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& name);
+TypedPages TypedPagesOfSpace(Profile* profile, const std::string& space_id);
 
 // Tests only: a move stops at each of these points and goes on when `go_on` is run. Never run (and never destroyed, which takes the move back), it leaves on disk what a browser that stopped there
 // leaves. kSessionWritten: the receiving Profile has all of it, the entry has no mark. kMarkedFinal: the mark is on disk, the old Profile is as it was.

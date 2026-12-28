@@ -543,6 +543,10 @@ std::u16string SpacesQuestion(size_t spaces) {
   return u"What happens to its " + Count(spaces, u"Space", u"Spaces") + u"?";
 }
 
+std::u16string TypedTextNote(size_t pages) {
+  return Count(pages, u"page", u"pages") + u" may have text you typed that isn't sent or saved. If the Spaces move, " + (pages == 1 ? u"it opens" : u"they open") + u" anew, without that text.";
+}
+
 std::vector<std::u16string> SpaceChoiceLabels(const std::vector<std::u16string>& other_profiles) {
   std::vector<std::u16string> out;
   for (const std::u16string& name : other_profiles) {
@@ -638,14 +642,6 @@ std::string SpaceToRehomeInto(const std::vector<std::string>& registry_space_ids
     if (id != removed) return id;
   }
   return std::string();
-}
-
-std::vector<size_t> TabsAddedByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities) {
-  std::vector<size_t> added;
-  for (size_t i = 0; i < tab_identities.size(); ++i) {
-    if (!tab_identities[i].empty() && moved_identities.count(tab_identities[i])) added.push_back(i);
-  }
-  return added;
 }
 
 bool RehomeKeptPin(const std::string& identity, const std::string& space, std::string_view from, const std::set<std::string>& moved_identities) {

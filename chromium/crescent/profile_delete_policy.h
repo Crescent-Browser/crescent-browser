@@ -152,6 +152,8 @@ std::set<std::string> UnopenedImportedPages(const base::DictValue& library, std:
 
 // "What happens to its 1 Space?" / "What happens to its 3 Spaces?" (the dialog said "1 Spaces" on a real Mac, 2026-12-06).
 std::u16string SpacesQuestion(size_t spaces);
+// Said under that question when `pages` of the Profile's pages may have text a person typed and has not sent: it does not go with a Space that moves.
+std::u16string TypedTextNote(size_t pages);
 // The choices in the order the dialog lists them: "Move to “X”" for each other Profile that can take Spaces (in the order given), then "Delete them with the Profile".
 std::vector<std::u16string> SpaceChoiceLabels(const std::vector<std::u16string>& other_profiles);
 struct SpaceChoice {
@@ -419,13 +421,12 @@ std::vector<std::string> DeadSpacesAfterAdoption(std::vector<std::string> dead, 
 
 // Where what is left in a Space that a rollback removes goes: the receiving Profile's first Space that is not the one removed (its Home), kept and not closed. "" when there is none.
 std::string SpaceToRehomeInto(const std::vector<std::string>& registry_space_ids, const std::string& removed);
-// What a move that is taken back gives up: only the tabs IT added to the receiving Profile's windows (the places in the Space's tabs, by identity, of the pages it carried), and only the kept pins
-// it added (the moved pins' identities among those the Profile keeps in that Space). A pin the person made in the Space while the move waited has another identity and is neither.
-std::vector<size_t> TabsAddedByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities);
+// The kept pins a start's take-back forgets in the receiving Profile: those of the moved pages among the ones it keeps in that Space.
 std::vector<std::string> PinsToForgetOnTakeBack(const std::vector<std::string>& kept_in_space, const std::set<std::string>& moved_identities);
 // Which of the moved pages are still as they were copied when the old Profile loses a Space after the point of no return: `copied` and `now` are identity -> address. One the person has taken
 // elsewhere since is not, and stays in the old Profile's Home, as does anything that is new there.
 std::set<std::string> StillAsCopied(const std::map<std::string, std::string>& copied, const std::map<std::string, std::string>& now);
+// What a move that is taken back leaves in the Space it removes: the tabs and the kept pins it did not make. One the person made there while the move waited has another identity than the pages it carried.
 // The rest, which a rollback that removes the Space keeps (re-homed to the receiving Profile's Home, never closed): the tabs and the kept pins the move did NOT add. The two lists are a partition of
 // what is in the Space: what the move added is closed and forgotten (a copy of what the old Profile still has), and what is left is the person's. A move that stops in a path that knows what it moved
 // (a failure, the watchdog) uses both, and so does the start's repair with the journal's list of what was copied; with an entry of an earlier build it keeps nothing and the sweep closes what is restored.

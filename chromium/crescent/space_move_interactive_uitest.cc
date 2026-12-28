@@ -222,7 +222,7 @@ class SpaceMoveTest : public SidebarInteractiveTest {
           }
         },
         at));
-    MoveSpaceToProfile(window, space, PathOf(folder), base::BindOnce([](bool moved) { Moved() = moved; }));
+    MoveSpaceToProfile(window, space, PathOf(folder), base::BindOnce([](bool moved, const std::u16string&) { Moved() = moved; }));
     ASSERT_TRUE(Soon([&] { return !Held().is_null() || Moved().has_value(); }));
     ASSERT_FALSE(Held().is_null()) << "the move ended before it came to where it waits";
   }
@@ -273,9 +273,9 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, PRE_AMoveTakesTheSpaceOnce) {
   OpenWindow(kTarget);
   ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
   const std::string work = MakeWork(browser());
-  base::test::TestFuture<bool> moved;
+  base::test::TestFuture<bool, const std::u16string&> moved;
   MoveSpaceToProfile(browser(), work, PathOf(kTarget), moved.GetCallback());
-  ASSERT_TRUE(moved.Get());
+  ASSERT_TRUE(moved.Get<0>());
   ExpectMoved(*browser()->GetProfile(), Load(kTarget));
   EndOnTheFirstProfile();
 }
@@ -444,9 +444,9 @@ IN_PROC_BROWSER_TEST_F(SpaceMoveTest, AJoinedComputerMovesThePairingsIds) {
   ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
   ASSERT_FALSE(phone_sync::ProfileSyncIdOf(browser()->GetProfile()->GetPrefs()).empty() || phone_sync::ProfileSyncIdOf(Load(kTarget).GetPrefs()).empty());
   const std::string work = MakeWork(browser());
-  base::test::TestFuture<bool> moved;
+  base::test::TestFuture<bool, const std::u16string&> moved;
   MoveSpaceToProfile(browser(), work, PathOf(kTarget), moved.GetCallback());
-  ASSERT_TRUE(moved.Get());
+  ASSERT_TRUE(moved.Get<0>());
   base::ScopedAllowBlockingForTesting allow_blocking;
   const std::optional<std::string> text = phone_sync::ReadIdsFile(PathOf("Crescent Sync Client").AppendASCII("ids.json"));
   const std::optional<phone_sync::NodeIds> ids = text ? phone_sync::NodeIds::Read(*text) : std::nullopt;
