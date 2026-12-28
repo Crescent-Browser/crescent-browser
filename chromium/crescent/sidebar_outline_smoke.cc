@@ -9,9 +9,11 @@
 #include <string>
 #include <vector>
 
+#include "row_block.h"
 #include "sidebar_outline_model.h"
 #include "sidebar_refresh_policy.h"
 #include "sidebar_row_list_policy.h"
+#include "sidebar_row_metrics.h"
 
 namespace {
 int failures = 0;
@@ -411,11 +413,74 @@ void TodayRows() {
   Check(both_keys[0] != both_keys[1], "a pin's key and a Today tab's differ");
 }
 
+// A shut folder keeps the tab in use in view, and the folders on the way to it.
+void KeptUnderShutFolders() {
+  using Shown = std::vector<size_t>;
+  std::vector<OutlineEntry> rows = {Folder("work", "", 0, u"Work"), Pin("a", "work", 1, u"A"), Folder("docs", "work", 1, u"Docs"), Pin("b", "docs", 2, u"B"), Pin("c", "docs", 2, u"C"), Pin("d", "", 0, u"D")};
+  rows[2].kept = rows[3].kept = true;
+  Check((crescent::FlattenOutline(rows, {}) == Shown{0, 2, 3, 5}), "the kept pin and its folder show under the shut one, nothing else of it");
+  Check((crescent::FlattenOutline(rows, {"work"}) == Shown{0, 1, 2, 3, 5}), "the inner folder shut keeps its own");
+  Check((crescent::FlattenOutline(rows, {"docs"}) == Shown{0, 2, 3, 5}), "an open folder in a shut one shows what is kept, not all it holds");
+  rows[2].kept = false;
+  Check((crescent::FlattenOutline(rows, {}) == Shown{0, 5}), "a row whose folder does not show does not either");
+  std::vector<OutlineEntry> before = rows;
+  rows[1].kept = true;
+  Check(crescent::DiffOutline(before, rows).structural(), "a row that is kept now changes which rows show");
+}
+
+// The places of a row's parts are the sidebar's (folder_views.cc reads the same numbers).
+void RowShapes() {
+  using crescent::SidebarRowShapeFor;
+  Check(SidebarRowShapeFor(false, 0).loose && SidebarRowShapeFor(false, 0).start == 0 && SidebarRowShapeFor(false, 0).icon == 8, "a loose pin: the whole row");
+  Check(SidebarRowShapeFor(true, 0).start == 0 && SidebarRowShapeFor(true, 0).icon == 8 && crescent::FolderRowOverhangs(true, 0) && !crescent::FolderRowOverhangs(true, 1) && !crescent::FolderRowOverhangs(false, 0), "a folder's icon is under the pins' icons");
+  Check(SidebarRowShapeFor(false, 1).start == 20 && SidebarRowShapeFor(false, 1).icon == 32, "a pin in a folder");
+  Check(SidebarRowShapeFor(true, 1).icon == 20 && SidebarRowShapeFor(false, 2).icon == 44, "a folder in a folder, and its pin");
+  Check(SidebarRowShapeFor(false, 20).icon == SidebarRowShapeFor(false, 8).icon, "no deeper than eight levels");
+}
+
+// Several rows dragged together land as one block, in their order, whichever way they went.
+void Blocks() {
+  using List = std::vector<std::string>;
+  using crescent::BlockPlace;
+  using crescent::PlaceForBlock;
+  // The tiles of the grid: the slot counts the ones that stay.
+  const List grid = {"a", "b", "c", "d"};
+  Check((crescent::WithBlockAt(grid, List{"a", "b"}, 2) == List{"c", "d", "a", "b"}), "two Favorites to the end");
+  Check((crescent::WithBlockAt(grid, List{"c", "d"}, 0) == List{"c", "d", "a", "b"}), "two Favorites to the start");
+  Check((crescent::WithBlockAt(grid, List{"a", "c"}, 1) == List{"b", "a", "c", "d"}), "two that were apart, together in the middle");
+  Check((crescent::WithBlockAt(grid, List{"b", "x"}, 3) == List{"a", "c", "d", "b", "x"}), "a Favorite and a pin");
+  Check((crescent::WithBlockAt(grid, List{"x"}, 9) == List{"a", "b", "c", "d", "x"}), "no further than the end");
+  // The pins of a list: the pointer names a row, which may be one of them.
+  const List pins = {"p1", "p2", "p3", "p4"};
+  Check(PlaceForBlock(pins, {"p1", "p3", "p4"}, "p3", false) == BlockPlace{"", false}, "after p2, when all after it are dragged: the end");
+  Check(PlaceForBlock(pins, {"p1", "p3"}, "p3", false) == BlockPlace{"p4", false}, "after p2: before the next row that stays");
+  Check(PlaceForBlock(pins, {"p3", "p4"}, "p1", false) == BlockPlace{"p1", false}, "upward");
+  Check(PlaceForBlock(pins, {"p1", "p2"}, "", false) == BlockPlace{"", false}, "to the end");
+  // Dropped back where they were: nothing.
+  const List back = {"p", "a", "b", "c"};
+  Check(!PlaceForBlock(back, {"a", "b"}, "a", false), "below the row above them");
+  Check(!PlaceForBlock(back, {"a", "b"}, "b", false), "between them");
+  Check(!PlaceForBlock(back, {"a", "b"}, "c", false), "above the row below them");
+  Check(!PlaceForBlock(back, {"c"}, "", false) && !PlaceForBlock(back, {"p"}, "", true) && !PlaceForBlock(back, {"p"}, "a", false), "one row in its own place");
+  Check(!PlaceForBlock(back, {"p", "a", "b", "c"}, "b", false), "all of them");
+  // Two with a row between them: the drop there brings them together.
+  Check(PlaceForBlock(back, {"a", "c"}, "c", false) == BlockPlace{"", false} && PlaceForBlock(back, {"a", "c"}, "b", false) == BlockPlace{"b", false}, "apart, dropped beside one of them");
+  // From another list the place is as the pointer named it.
+  using crescent::SlotOfGap;
+  Check(SlotOfGap({"a", "b"}, "a", "b") == 1 && SlotOfGap({"x", "a", "b"}, "a", "b") == 2, "one more before the gap: it is still between the two");
+  Check(SlotOfGap({"b", "c"}, "a", "b") == 0 && SlotOfGap({"c", "a"}, "a", "b") == 2, "one of the two is gone: beside the other");
+  Check(SlotOfGap({"c", "d"}, "a", "b") == 2 && SlotOfGap({}, "a", "b") == 0 && SlotOfGap({"a", "b"}, "b", "") == 2 && SlotOfGap({"a"}, "", "a") == 0 && SlotOfGap({"a"}, "", "") == 1, "both are gone: the end; and the ends");
+  Check(PlaceForBlock(back, {"x", "y"}, "b", false) == BlockPlace{"b", false} && PlaceForBlock(back, {"x"}, "", true) == BlockPlace{"", true} && PlaceForBlock({}, {"x"}, "", false) == BlockPlace{}, "rows of another list");
+}
+
 int main() {
   Keys();
+  Blocks();
   SnoozedRows();
   TodayRows();
   Flatten();
+  KeptUnderShutFolders();
+  RowShapes();
   Diff();
   Geometry();
   Refresh();
