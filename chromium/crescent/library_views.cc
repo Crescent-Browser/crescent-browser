@@ -2,6 +2,7 @@
 #include <iterator>
 #include "build/build_config.h"
 #include "crescent/boost_views.h"
+#include "crescent/command_bar.h"
 #include "crescent/row_glide.h"
 #include "crescent/subtle_scroll.h"
 #include "base/trace_event/trace_event.h"
@@ -2991,7 +2992,10 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
    if(!only) moved=RefreshFavorites(slot,favorites) || moved;
    slot.card->favorites()->RefreshFacts(spoke);
   }
-  if(only) moved=FavoriteCameOrWent(*only);
+  if(only) {
+   moved=FavoriteCameOrWent(*only);
+   BlankTabsFilled(*only);
+  }
   if(moved) Queue();
   else if(kept) Dirty(DirtyKind::kStructure);
  }
@@ -3001,6 +3005,8 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  bool RefreshFavorites(const CardSlot& slot,FavoritesNow& now);
  // Whether one of these tabs is a Favorite and on no grid here, or is on one and no Favorite.
  bool FavoriteCameOrWent(const std::set<int64_t>& tabs) const;
+ // An empty new tab has no row: once a page comes in one of these, its card's Today is built again.
+ void BlankTabsFilled(const std::set<int64_t>& tabs);
  void ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& record);
  // Where the row dragged now would land (RowDragTarget in the sidebar): a place in a card's Space, or why it cannot go there.
  struct BoardTarget {
@@ -4381,6 +4387,17 @@ bool SpacesPage::FavoriteCameOrWent(const std::set<int64_t>& tabs) const {
   }
  }
  return false;
+}
+void SpacesPage::BlankTabsFilled(const std::set<int64_t>& tabs) {
+ for(const int64_t handle:tabs) {
+  tabs::TabInterface* tab=tabs::TabHandle(static_cast<int32_t>(handle)).Get();
+  if(!tab || tab->IsPinned() || tab->IsSplit()) continue;
+  BrowserWindowInterface* window=tab->GetBrowserWindowInterface();
+  for(const auto& slot:cards_) {
+   const auto* list=slot.window.get()==window && slot.entry.space==SpaceForTab(window,tab)?slot.card->row_list():nullptr;
+   if(list && std::ranges::any_of(list->rows(),[tab](const SpaceOutlineRow& row){return row.tab.get()==tab;})==IsSpaceFiller(tab)) TodayChanged(window->GetTabStripModel());
+  }
+ }
 }
 // The card at `index` made again, in its place; what it held (its list's scroll, the control that had the keyboard) is put back once the board is laid out.
 void SpacesPage::ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& record) {
