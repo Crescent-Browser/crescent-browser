@@ -67,3 +67,12 @@ test('Archive Tab with several pins selected needs no key', () => {
   assert.match(section, /^\+    if \(browser_view->GetAcceleratorForCommandId\(IDC_CLOSE_TAB, &accelerator\)\) \{$/m);
   assert.match(section, /^\+    \} else \{\n\+      params\.body_string_override =\n/m, 'the notice names no key');
 });
+
+test('the full-screen notice needs no key for Full Screen (from Chromium 162 its check would end the browser)', () => {
+  const patch = read('chromium/patches/0006-sidebar-and-window-views.patch');
+  const path = 'chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.cc';
+  const start = patch.indexOf(`diff --git a/${path} b/${path}`);
+  assert.ok(start >= 0, `${path} is not in the patch`);
+  const end = patch.indexOf('\ndiff --git ', start + 10);
+  assert.match(patch.slice(start, end < 0 ? undefined : end), /^-  CHECK\(got_accelerator, base::NotFatalUntil::M162\);$/m);
+});
