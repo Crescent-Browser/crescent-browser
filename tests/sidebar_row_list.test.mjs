@@ -73,6 +73,20 @@ test('the list builds only the rows near what shows, keeps the held ones, and gi
   assert.doesNotMatch(list, /SetLayoutManager|BoxLayout/, 'no layout manager anywhere in the list');
 });
 
+// Without both, the list is as tall as what shows of it: a Space with more rows than fit cannot be scrolled, by the wheel or by a drag at its edge.
+test('a card\'s list is as tall as its rows for its scroll view', () => {
+  assert.match(views, /items->SetUseContentsPreferredSize\(true\);/);
+  assert.match(list, /return gfx::Size\(1, std::max\(1, height\)\);/, 'an empty size (a width of 0) is not used');
+});
+
+// The pointer leaves a view that was given back too (a drop took its row away under the pointer): its row's number may be past the end by then, and asking for it stops the browser.
+test('a row\'s view that was given back is not asked for its row', () => {
+  const drawn = list.slice(list.indexOf('bool SidebarRowView::ButtonDrawn() const {'));
+  const none = drawn.indexOf('if (button_ == PinRowButton::kNone) return false;');
+  assert.ok(none > 0 && none < drawn.indexOf('row()'), 'no button is asked about before the row');
+  assert.match(list.slice(list.indexOf('void SidebarRowView::Park() {')), /^[\s\S]{0,160}button_ = PinRowButton::kNone;\s+end_ = EndButton::kNone;/);
+});
+
 test('a refresh compares the Space\'s rows with the card\'s list; the card is made again only when its header changed', () => {
   assert.match(list, /DiffOutline\(entries_, entries\)/);
   assert.match(list, /if \(initialized_ && diff\.empty\(\) && !open_changed\) return diff;/, 'nothing differs: nothing is built, moved or painted');
@@ -80,10 +94,10 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
   assert.doesNotMatch(signature, /outline|SpaceOutlineRow|\.title/, 'the card\'s signature is its header, not its rows');
   const refresh = views.slice(views.indexOf('bool SpacesPage::RefreshCards()'), views.indexOf('void SpacesPage::ReplaceCard('));
   assert.match(refresh, /ReplaceCard\(index,/, 'a changed header makes the card again');
-  assert.match(refresh, /cards_\[index\]\.card->SetRows\(std::move\(outline\),open_\)/, 'the others take their rows through the list');
+  assert.match(refresh, /cards_\[index\]\.card->SetRows\(std::move\(outline\),folded_\)/, 'the others take their rows through the list');
   assert.match(refresh, /CardRows\(now\[index\]\.profile,now\[index\]\.target,now\[index\]\.slot\.space\)/, 'the rows are the pinned ones and the Space\'s Today');
   assert.match(views, /ReadOutlineFacts\(row\)/);
-  assert.match(refresh, /if\(inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);\n   continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
+  assert.match(refresh, /if\(!favorites_moved && inputs_\[cards_\[index\]\.key\]==stamp\) \{[\s\S]{0,200}list->RefreshFacts\(\);[\s\S]{0,140}if\(!list->TakeKeptStale\(\)\) continue;/, 'a card whose inputs are as they were is not built again, but says what its rows say now');
   assert.match(views, /void PrefsChanged\(\) \{ Dirty\(DirtyKind::kStructure\); \}/, 'a preference does not count as a change of the tabs');
   assert.match(views, /void Queue\(\) \{ \+\+tabs_epoch_;Dirty\(DirtyKind::kStructure\); \}/, 'a refresh asked for from outside does');
   assert.match(views, /SpacesTabFeed>\(base::BindRepeating\(&SpacesPage::TabsChanged/);
@@ -101,10 +115,10 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
 
 test('changes that only change what a row says repaint rows; changes of structure build the Space\'s rows again', () => {
   assert.match(views, /DirtyBuildsRows\(kind\)\) \{RebuildLibrarySpaces\(window_\.get\(\)\);return;\}/);
-  assert.match(views, /list->RefreshFacts\(\)/, 'a title or the page in front repaints the row');
+  assert.match(views, /list->RefreshFacts\(only\);/, 'a title or the page in front repaints the row');
   const feed = views.slice(views.indexOf('class SpacesTabFeed'), views.indexOf('// The lifted card is about 3% larger'));
-  assert.match(feed, /type==TabChangeType::kLoadingOnly \|\| !tab\) return;/, 'a page loading changes no row; a pin\'s and a Today tab\'s title repaint theirs');
-  assert.match(feed, /OnTabStripModelDestroyed\(TabStripModel\* model\) override \{ observed_\.erase\(model\); \}/, 'a closed window is let go of');
+  assert.match(feed, /if\(!tab \|\| \(type==TabChangeType::kLoadingOnly && \(!tab->IsPinned\(\) \|\| TabFolder\(tab->GetContents\(\)\)\.empty\(\)\) && !TabWantsAttention\(tab\)\)\) return;/, 'a page loading changes no row, but for what a shut folder keeps in view and the red dot; a pin\'s and a Today tab\'s title repaint theirs');
+  assert.match(feed, /void OnTabStripModelDestroyed\(TabStripModel\* model\) override \{\n   observed_\.erase\(model\);\n   if\(gone_\) gone_\.Run\(model\);\n  \}/, 'a closed window is let go of');
   assert.doesNotMatch(feed, /ScopedMultiSourceObservation|ScopedObservation/, 'Chromium forbids a scoped observation of a tab strip');
   assert.doesNotMatch(feed, /Queue\(\)|RebuildLibrarySpaces/, 'the feed never builds the page');
   assert.match(feed, /OnTabPinnedStateChanged\(tabs::TabHandle\)/, 'a pin or unpin changes which rows there are');

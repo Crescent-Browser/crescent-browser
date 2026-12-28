@@ -2,7 +2,7 @@
 // The attention dot of the sidebar: the dot a pinned page or a Favorite shows when its page wants you (unread mail in its title, a due
 // snooze). It is Arc's: red, with a thin ring in the row's own colour so it reads on any favicon, and the favicon stays whole (Chromium's
 // own indicator cuts a notch out of it and paints the theme's accent colour). A Favorites tile shows it a little out from its favicon's
-// bottom-right corner; a row shows it on the favicon's own corner (TabIcon paints that one, with the numbers in tab_icon.cc).
+// bottom-right corner; a row shows it on the favicon's own corner (TabIcon paints that one).
 // Standard library only, so tools/check-policy-smokes.sh runs it (attention_dot_smoke.cc).
 #pragma once
 
@@ -48,6 +48,16 @@ inline constexpr AttentionDot FavoriteTileDot(int width, int height, bool rtl) {
   x = std::max(std::min(x, w - outer), outer);
   y = std::max(std::min(y, h - outer), outer);
   return {rtl ? w - x : x, y, kTileDotRadius, kTileDotRing};
+}
+
+// Where a row shows it: on the bottom-right corner of its favicon (bottom-left right to left), whose top-left corner is (`icon_x`, `icon_y`), drawn in a
+// little so that the dot and its ring end where the icon's own padding does.
+inline constexpr float kRowDotRadius = 3.5f;
+inline constexpr float kRowDotRing = 1.0f;
+inline constexpr float kRowDotInset = 1.5f;
+inline constexpr AttentionDot RowIconDot(int icon_x, int icon_y, bool rtl) {
+  constexpr float kIcon = 2 * kFaviconHalf;
+  return {static_cast<float>(icon_x) + (rtl ? kRowDotInset : kIcon - kRowDotInset), static_cast<float>(icon_y) + kIcon - kRowDotInset, kRowDotRadius, kRowDotRing};
 }
 
 // Whether a tile or row shows the dot at all: the page wants attention, and the icon is not showing its loading animation or a crashed page's

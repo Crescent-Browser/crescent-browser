@@ -2,8 +2,8 @@
 // What a Space's card on the Library's Spaces page does with its rows, as plain rules (no views): which rows show while folders are shut, the short Profile name
 // on the card's chip, and (in the drag and drop part of this header) what a row dropped on a card may do and what it says when it may not.
 //
-// A card lists its Space's pinned section as the sidebar draws it (SpaceOutline): folders and pins in one order, a folder's contents after it and one level deeper. Every folder
-// starts shut; a click opens it in the card (the sidebar's own open and shut state is not touched). Pure; unit-tested in sidebar_policy_smoke.
+// A card lists its Space's pinned section as the sidebar draws it (SpaceOutline): folders and pins in one order, a folder's contents after it and one level deeper, each folder open or shut
+// as in the sidebar. Pure; unit-tested in sidebar_policy_smoke.
 #pragma once
 #include <algorithm>
 #include <cstddef>
@@ -204,18 +204,23 @@ struct BoardDropFacts {
   bool grouped = false;       // the dragged tab is in a tab group
   bool holds_split = false;   // a folder with a split view inside it
   bool holds_snapshot = false;  // a saved page (snapshot) among the pages: a file in this Profile's own folder, which cannot go to another Profile
+  bool not_carried = false;     // a page that another Profile cannot be given (a browser page among the tabs)
   BoardReach reach = BoardReach::kSameSpace;
   bool target_window = true;  // a normal window of the target's Profile is open (another Profile's pages are made in it)
   bool rule_blocks = false;   // into the list a sort rule orders, from that same list: no new place by hand
   bool into_itself = false;   // a folder placed in itself or in a folder inside it
   bool too_deep = false;      // the folder, with what is inside it, would nest deeper than folders may
   bool target_unwritable = false;  // the target Profile's Spaces or folders cannot be changed
+  bool to_favorites = false;  // it would land in the Favorites at the top of a card
 };
 
 // Why a row cannot be dropped there: one short line the dragged copy shows (the sidebar's own words where it has them); empty when it can.
 inline std::u16string BoardDropRefusal(const BoardDropFacts& facts) {
   // A pin sleeps through its menu or the Snooze command, which ask for a time; a drop has none to give.
   if (facts.to_snoozed) return u"Can't snooze by dragging";
+  // The grid holds single pages (the words of the sidebar's own drag).
+  if (facts.to_favorites && facts.folder) return u"Folders can't be Favorites";
+  if (facts.to_favorites && facts.split) return u"Split views can't be Favorites";
   if (facts.to_today && facts.folder) return u"A folder can't go to Today";
   // A tab in a group keeps its group where it is (the sidebar's own line takes no tab of a group either).
   if (facts.grouped) return u"A tab in a tab group can't be moved here yet";
@@ -224,6 +229,7 @@ inline std::u16string BoardDropRefusal(const BoardDropFacts& facts) {
   if (facts.split && facts.from_today != facts.to_today) return u"Split views stay in their section";
   if (facts.holds_split && facts.reach == BoardReach::kOtherProfile) return u"A folder with a split view can't move to another Profile yet";
   if (facts.holds_snapshot && facts.reach == BoardReach::kOtherProfile) return u"Saved pages (snapshots) can't move to another Profile yet";
+  if (facts.not_carried && facts.reach == BoardReach::kOtherProfile) return u"That page can't move to another Profile";
   if (facts.target_unwritable) return u"That Space can't be changed right now";
   if (facts.reach == BoardReach::kOtherProfile && !facts.target_window) return u"Open a window of that Profile first";
   if (facts.rule_blocks) return u"Choose Manual to reorder";
