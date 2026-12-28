@@ -854,6 +854,8 @@ void SpacesBoardRows() {
   using crescent::BoardReach;
   CHECK(crescent::BoardDropRefusal({}).empty());
   CHECK(crescent::BoardDropRefusal({.folder = true, .reach = BoardReach::kOtherProfile}).empty());
+  CHECK(crescent::BoardDropRefusal({.not_carried = true, .reach = BoardReach::kOtherProfile, .to_favorites = true}) == u"That page can't move to another Profile");
+  CHECK(crescent::BoardDropRefusal({.not_carried = true, .reach = BoardReach::kOtherSpace}).empty());
   CHECK(crescent::BoardDropRefusal({.split = true}).empty());  // a split view's row reorders within its Space
   CHECK(crescent::BoardDropRefusal({.split = true, .reach = BoardReach::kOtherSpace}) == u"Split views can't move to another Space yet");
   CHECK(crescent::BoardDropRefusal({.split = true, .reach = BoardReach::kOtherProfile}) == u"Split views can't move to another Space yet");
@@ -962,6 +964,24 @@ void SpacesTodayCard() {
       for (const bool same_space : {false, true}) CHECK(crescent::CardMoveFor(from_today, to_today, false, same_space) == CardMove::kAcrossProfiles);
   // What is refused: a folder in Today, a tab of a group anywhere, a split view into another Space or between Today and the pins; the rest goes.
   using crescent::BoardReach;
+  // The Favorites at the top of a card: single pages, with the words of the sidebar's own drag; the grid of any card of the Profile is the same one.
+  CHECK(crescent::BoardDropRefusal({.folder = true, .to_favorites = true}) == u"Folders can't be Favorites");
+  CHECK(crescent::BoardDropRefusal({.split = true, .to_favorites = true}) == u"Split views can't be Favorites");
+  CHECK(crescent::BoardDropRefusal({.split = true, .from_today = true, .reach = BoardReach::kOtherProfile, .to_favorites = true}) == u"Split views can't be Favorites");
+  CHECK(crescent::BoardDropRefusal({.from_today = true, .grouped = true, .to_favorites = true}) == u"A tab in a tab group can't be moved here yet");
+  CHECK(crescent::BoardDropRefusal({.holds_snapshot = true, .reach = BoardReach::kOtherProfile, .to_favorites = true}) == u"Saved pages (snapshots) can't move to another Profile yet");
+  CHECK(crescent::BoardDropRefusal({.reach = BoardReach::kOtherProfile, .target_window = false, .to_favorites = true}) == u"Open a window of that Profile first");
+  CHECK(crescent::BoardDropRefusal({.reach = BoardReach::kOtherProfile, .to_favorites = true}).empty());
+  for (const bool from_today : {false, true})
+    for (const bool same_space : {false, true})
+      for (const bool favorite : {false, true}) {
+        CHECK(crescent::CardMoveFor(from_today, false, true, same_space, favorite, true) == CardMove::kToFavorites);
+        CHECK(crescent::CardMoveFor(from_today, false, false, same_space, favorite, true) == CardMove::kAcrossProfiles);
+      }
+  // A Favorite taken to the pins of any Space, also of the one it was made in, comes from outside them.
+  CHECK(crescent::CardMoveFor(false, false, true, true, true) == CardMove::kPinnedToSpace);
+  CHECK(crescent::CardMoveFor(false, false, true, false, true) == CardMove::kPinnedToSpace);
+  CHECK(crescent::CardMoveFor(false, true, true, true, true) == CardMove::kToToday);
   CHECK(crescent::BoardDropRefusal({.folder = true, .to_today = true}) == u"A folder can't go to Today");
   CHECK(crescent::BoardDropRefusal({.from_today = true, .grouped = true}) == u"A tab in a tab group can't be moved here yet");
   CHECK(crescent::BoardDropRefusal({.split = true, .from_today = true, .to_today = true, .reach = BoardReach::kOtherSpace}) == u"Split views can't move to another Space yet");
@@ -1744,14 +1764,14 @@ void SpaceRowOrder() {
 // The Spaces page: as wide as its cards, cards shrink before the board scrolls.
 void SpacesPageWidth() {
   using crescent::SpacesPageFit;
-  // Four cards at full size need 1146: rail 112, gap 8, insets 24, 4 x 224, 4 x 18 and the + 34.
+  // Four cards at full size need 1210: rail 112, gap 8, insets 24, 4 x 240, 4 x 18 and the + 34.
   const auto natural = SpacesPageFit(4, 0);
-  CHECK_EQ(natural.panel, 1146);
-  CHECK_EQ(natural.card, 224);
+  CHECK_EQ(natural.panel, 1210);
+  CHECK_EQ(natural.card, 240);
   CHECK(!natural.scrolls);
-  CHECK_EQ(SpacesPageFit(4, 5000).panel, 1146);
-  CHECK_EQ(SpacesPageFit(4, 1146).card, 224);
-  CHECK_EQ(SpacesPageFit(1, 0).panel, 420);
+  CHECK_EQ(SpacesPageFit(4, 5000).panel, 1210);
+  CHECK_EQ(SpacesPageFit(4, 1210).card, 240);
+  CHECK_EQ(SpacesPageFit(1, 0).panel, 436);
   CHECK_EQ(SpacesPageFit(0, 0).panel, 196);
   CHECK_EQ(SpacesPageFit(0, 100).panel, 196);
   // A 1440 wide window gives the page 1120 (the web page keeps 320): cards of about 217, no scrolling.
@@ -5901,6 +5921,7 @@ void MoveToPolicy() {
     CHECK(!crescent::RowChangedSinceCopy(copied, now));
     for (const std::string& changed : {RowPageState("http://a/b", true, "s", "f", "Name", "E", 0),     // navigated
                                        RowPageState("http://a/", false, "s", "f", "Name", "E", 0),    // unpinned
+                                       RowPageState("http://a/", true, "s", "f", "Name", "E", 0, true),  // made a Favorite
                                        RowPageState("http://a/", true, "t", "f", "Name", "E", 0),     // another Space
                                        RowPageState("http://a/", true, "s", "g", "Name", "E", 0),     // another folder
                                        RowPageState("http://a/", true, "s", "f", "New", "E", 0),      // renamed
