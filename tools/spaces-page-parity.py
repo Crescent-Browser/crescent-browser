@@ -122,7 +122,7 @@ try:
     wid = until(lambda: next((w['window_id'] for w in call('list_windows', pid=pid).get('windows', []) if w['bounds']['width'] > 500), None), 'its window opened')
     call('set_window_frame', pid=pid, window_id=wid, x=8, y=32, width=1300, height=1040)
     title = lambda site: TITLES.get(site, site.capitalize())
-    rows = ['News', 'Garden', 'Recipes', 'Bread', 'Soups', CAKES, 'Tart', 'Trips', 'Library', 'Snoozed', 'Stews', 'Later', 'New Tab', 'Shop', 'Museum', 'Radio', 'Chat'][:-1 if o.favorites > 8 else None]  # (with more Favorites the last one is under the card's footer)
+    rows = ['News', 'Garden', 'Recipes', 'Bread', 'Soups', CAKES, 'Tart', 'Trips', 'Library', 'Snoozed', 'Stews', 'Later', 'New Tab', 'Shop', 'Museum', 'Radio', 'Chat'][:-3 if o.favorites > 20 else -1 if o.favorites > 8 else None]  # (with more Favorites the last ones are under the footer)
     want = {title(r.lower()) if r.lower() in TITLES else r for r in rows} | {title(f) for f in FAVORITES} | {'Space options: Home', 'its button'}
     # (a card shows five rows of Favorites and scrolls the rest, where the sidebar shows them all: then only their order is compared, and the rows under them)
     many = len(FAVORITES) > 20

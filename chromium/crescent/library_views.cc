@@ -3034,7 +3034,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  bool LiftRow(views::View* view,SpaceCard* card,const gfx::Point& press);
  void FollowRow(const gfx::Point& point);
  BoardTarget ResolveRowTarget(const gfx::Point& point);
- // Why what is dragged cannot go to the card at `to` ("": it can), and what is asked for that. `place` fills in what is known of the place itself.
+ // What is known of a drop on the card at `to`, whatever the place on it; and why it is refused ("": it is not). `list`: the folder it would go into, `ruled` when a rule sorts that.
  BoardDropFacts DropFacts(size_t to);
  std::u16string DropRefusal(BoardDropFacts facts,const std::string& list,bool ruled) const;
  void ShowRowTarget();
