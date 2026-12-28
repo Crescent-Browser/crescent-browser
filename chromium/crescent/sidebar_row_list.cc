@@ -34,6 +34,7 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/all_snoozed_policy.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
 #include "crescent/attention_dot.h"
 #include "crescent/favorite_tile.h"
 #include "crescent/snooze_icon.h"
@@ -438,6 +439,7 @@ SidebarRowView::SidebarRowView(SidebarRowList* list, bool folder) : list_(list),
     // The pointer moving from the row onto its button is still on the row.
     SetNotifyEnterExitOnChild(true);
   }
+  set_context_menu_controller(this);
 }
 
 SidebarRowView::~SidebarRowView() = default;
@@ -634,6 +636,13 @@ SidebarRowShape SidebarRowView::Shape() const {
   return data.kind == SpaceOutlineRow::Kind::kFolder || data.kind == SpaceOutlineRow::Kind::kPin || data.kind == SpaceOutlineRow::Kind::kPending ? SidebarRowShapeFor(folder_, data.depth) : SidebarRowShape();
 }
 
+SidebarRowView::PageCells SidebarRowView::Cells() const {
+  const bool tab_row = Shape().loose;
+  const int panes = std::max(1, static_cast<int>(row().panes.size())), from = tab_row ? 0 : Shape().icon, gap = tab_row ? kTabPaneGap : kPaneGap;
+  const int room = std::max(0, (ButtonDrawn() ? ButtonRect().x() - gap : width()) - from);
+  return {from, std::max(0, (room - gap * (panes - 1)) / panes), gap, from + room};
+}
+
 int SidebarRowView::BodyHeight() const {
   return row().where.empty() ? height() : std::min(height(), list_->RowHeight());
 }
@@ -826,11 +835,9 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     PaintPage(canvas, 0, shape.icon, text_end - (tab_row ? kTabGap : 0), ink);
   } else {
     // A split view is its pages side by side, each with its icon and title, and a thin line between two (SplitTabView, FolderSplitRow). The row's button takes its room after them all.
-    const int from = tab_row ? 0 : shape.icon, gap = tab_row ? kTabPaneGap : kPaneGap;
-    const int room = std::max(0, (button ? ButtonRect().x() - gap : width()) - from);
-    const int cell = std::max(0, (room - gap * (panes - 1)) / panes);
+    const auto [from, cell, gap, last_end] = Cells();
     for (int i = 0; i < panes; ++i) {
-      const int x = from + i * (cell + gap), end = i + 1 < panes ? x + cell : from + room;
+      const int x = from + i * (cell + gap), end = i + 1 < panes ? x + cell : last_end;
       int page_end = tab_row ? std::min(end - kLead, text_end) : end;
       const SpaceRowPane& page = data.panes[static_cast<size_t>(i)];
       PaintAlert(canvas, page.alert, page.tab && page.tab->IsActivated(), ink, &page_end);
@@ -1023,6 +1030,10 @@ void SidebarRowView::OnMouseExited(const ui::MouseEvent&) {
 // Return or Space does what a click does; Up and Down move the keyboard to the row above or below (scrolling to it, and building it first); Right opens a folder and Left shuts it
 // (the other way round in a right-to-left window).
 bool SidebarRowView::OnKeyPressed(const ui::KeyEvent& event) {
+  if (event.key_code() == ui::VKEY_F10 && event.IsShiftDown() && !event.IsControlDown() && !event.IsAltDown() && !event.IsCommandDown()) {
+    ShowContextMenu(GetKeyboardContextMenuLocation(), ui::mojom::MenuSourceType::kKeyboard);
+    return true;
+  }
   if (event.flags() & (ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN | ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN)) return false;
   switch (event.key_code()) {
     case ui::VKEY_RETURN:
@@ -1044,6 +1055,22 @@ bool SidebarRowView::OnKeyPressed(const ui::KeyEvent& event) {
     default:
       return false;
   }
+}
+
+// A row with no menu answers too: the card behind would open the Space's, with Delete Space in it.
+void SidebarRowView::ShowContextMenuForViewImpl(views::View*, const gfx::Point& point, ui::mojom::MenuSourceType source_type) {
+  if (!list_->hooks().menu) return;
+  const SpaceOutlineRow copy = row();
+  base::WeakPtr<tabs::TabInterface> page = copy.tab;
+  if (const int panes = static_cast<int>(copy.panes.size()); panes > 1) {
+    gfx::Point at = point;
+    views::View::ConvertPointFromScreen(this, &at);
+    const PageCells cells = Cells();
+    // (half of a gap belongs to the page on each side)
+    const int x = GetMirroredXInView(at.x()) - cells.from + cells.gap / 2;
+    page = copy.panes[static_cast<size_t>(std::clamp(x / std::max(1, cells.cell + cells.gap), 0, panes - 1))].tab;
+  }
+  list_->hooks().menu.Run(copy, page, point, source_type);
 }
 
 void SidebarRowView::OnFocus() {
@@ -1100,6 +1127,7 @@ class SidebarRowAX : public views::AXVirtualView {
     AddAction(ax::mojom::Action::kDoDefault);
     AddAction(ax::mojom::Action::kFocus);
     AddAction(ax::mojom::Action::kScrollToMakeVisible);
+    AddAction(ax::mojom::Action::kShowContextMenu);
   }
   bool HandleAccessibleAction(const ui::AXActionData& data) override {
     if (!list_) return false;
@@ -1115,6 +1143,8 @@ class SidebarRowAX : public views::AXVirtualView {
       case ax::mojom::Action::kScrollToMakeVisible:
         list_->ScrollToKey(key_);
         return true;
+      case ax::mojom::Action::kShowContextMenu:
+        return list_->ShowMenuOfKey(key_);
       default:
         return views::AXVirtualView::HandleAccessibleAction(data);
     }
@@ -1767,6 +1797,14 @@ bool SidebarRowList::FocusButtonKey(const std::string& key) {
   const auto found = key_index_.find(key);
   SidebarRowView* view = found == key_index_.end() ? nullptr : ViewFor(found->second);
   return view && view->FocusButton();
+}
+
+bool SidebarRowList::ShowMenuOfKey(const std::string& key) {
+  ScrollToKey(key);
+  const auto found = key_index_.find(key);
+  SidebarRowView* view = found == key_index_.end() ? nullptr : ViewFor(found->second);
+  if (view) view->ShowContextMenu(view->GetKeyboardContextMenuLocation(), ui::mojom::MenuSourceType::kKeyboard);
+  return view != nullptr;
 }
 
 std::vector<SidebarRowList::ShownRow> SidebarRowList::ShownRows() const {
