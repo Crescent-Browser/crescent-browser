@@ -377,6 +377,7 @@ struct State {
   std::vector<std::string> spaces;
   size_t folders = 0;
   bool offers_choice = false;
+  TypedPages typed;  // the pages of its Spaces with typed text that would not go along
   ProfileCounts counts;
   Content content;  // what a move would carry and a delete would remove unseen: Spaces, folders and pins (Favorites are counted apart)
   bool operator==(const State&) const = default;
@@ -406,6 +407,7 @@ State ReadState(Profile* profile) {
   if (!registry.empty() && IsValidWorkspaceRegistry(registry)) {
     for (const base::Value& value : *registry.FindList("spaces")) state.spaces.push_back(*value.GetDict().FindString("id"));
   }
+  for (const std::string& space : state.spaces) state.typed.merge(TypedPagesOfSpace(profile, space));
   state.folders = prefs->GetDict(kSidebarFoldersPref).FindList("folders") ? prefs->GetDict(kSidebarFoldersPref).FindList("folders")->size() : 0;
   ProfileCounts& counts = state.counts;
   counts.spaces = state.spaces.empty() ? 1 : state.spaces.size();
@@ -629,6 +631,12 @@ class DeleteView : public views::View, public views::TextfieldController {
       choice_ = AddChildView(std::make_unique<views::Combobox>(std::make_unique<ui::SimpleComboboxModel>(ComboItems(SpaceChoiceLabels(others)))));
       choice_->GetViewAccessibility().SetName(u"What happens to its Spaces");
       choice_->SetSelectedIndex(0);
+      if (!flow_->state().typed.empty()) {
+        auto* typed = AddChildView(std::make_unique<views::Label>(TypedTextNote(flow_->state().typed.size())));
+        typed->SetMultiLine(true);
+        typed->SetMaximumWidth(kDialogWidth - 2 * kDialogInset);
+        typed->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+      }
     }
     if (!MayMoveSpaces(flow_->state().counts.snapshots, flow_->state().counts.imported)) {
       auto* refusal = AddChildView(std::make_unique<views::Label>(SpacesCannotMoveNote(flow_->state().counts.snapshots, flow_->state().counts.imported, /*deleting_a_profile=*/true)));
@@ -796,7 +804,8 @@ void Flow::Move(size_t index) {
                            flow->page_arrived_ = true;
                            return false;
                          },
-                         std::weak_ptr<Flow>(self), profile_, confirmed, pages_known));
+                         std::weak_ptr<Flow>(self), profile_, confirmed, pages_known),
+                     state_.typed);
   // A move that never answers stops the delete instead of hanging it.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, base::BindOnce([](std::weak_ptr<Flow> weak, size_t index) {

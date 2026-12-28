@@ -110,6 +110,9 @@ void Spaces() {
   const std::vector<std::u16string> labels = SpaceChoiceLabels({u"Work", u""});
   Check(labels.size() == 3 && labels[0] == u"Move to “Work”" && labels[1] == u"Move to “Profile”" && labels[2] == u"Delete them with the Profile", "the choices: move to each other Profile, then delete");
   Check(SpacesQuestion(1) == u"What happens to its 1 Space?" && SpacesQuestion(2) == u"What happens to its 2 Spaces?" && SpacesQuestion(0) == u"What happens to its 0 Spaces?", "the question is singular for one Space");
+  Check(TypedTextNote(1) == u"1 page may have text you typed that isn't sent or saved. If the Spaces move, it opens anew, without that text." &&
+            TypedTextNote(3) == u"3 pages may have text you typed that isn't sent or saved. If the Spaces move, they open anew, without that text.",
+        "typed text that does not go with the Spaces is told");
   Check(SpaceChoiceLabels({}).size() == 1, "with no other Profile only deleting is left");
   Check(DecodeSpaceChoice(0, 2).move && DecodeSpaceChoice(1, 2).move && DecodeSpaceChoice(1, 2).profile == 1 && !DecodeSpaceChoice(2, 2).move && !DecodeSpaceChoice(0, 0).move, "an index is a move to a Profile or the delete");
 }

@@ -151,6 +151,8 @@ std::set<std::string> UnopenedImportedPages(const base::DictValue& library, std:
 
 // "What happens to its 1 Space?" / "What happens to its 3 Spaces?" (the dialog said "1 Spaces" on a real Mac, 2026-12-06).
 std::u16string SpacesQuestion(size_t spaces);
+// Said under that question when `pages` of the Profile's pages may have text a person typed and has not sent: it does not go with a Space that moves.
+std::u16string TypedTextNote(size_t pages);
 // The choices in the order the dialog lists them: "Move to “X”" for each other Profile that can take Spaces (in the order given), then "Delete them with the Profile".
 std::vector<std::u16string> SpaceChoiceLabels(const std::vector<std::u16string>& other_profiles);
 struct SpaceChoice {

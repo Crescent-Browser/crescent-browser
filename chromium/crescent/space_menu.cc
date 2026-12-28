@@ -2546,6 +2546,7 @@ struct SpaceMove {
   // The footer row as it showed when the move started, kept in memory only (never in the journal): when the move has succeeded the Space keeps its place in the row (FinishMoveRowOnSuccess).
   std::vector<std::string> row_saved, row_keys;
   MoveContent copied;  // what the copy holds, by identity: looked at again before the old Profile loses the Space
+  TypedPages agreed;   // the pages whose typed text the person agreed to lose
   // What is copied is the Space as the old Profile has it when this is called (and called again after the receiving Profile has loaded, so that what a person added meanwhile is copied too).
   void TakeCapture(Captured captured) {
     record = std::move(captured.record);
@@ -2737,6 +2738,8 @@ void FlushSession(Profile* profile, base::OnceCallback<void(bool)> done) {
   service->SaveNowAndReply(base::BindOnce([](base::OnceCallback<void(bool)> done, bool clean, bool waiting_for_encryptor) { std::move(done).Run(SessionWriteHeld(clean, waiting_for_encryptor)); }, std::move(done)));
 }
 
+TypedPages TypedPagesAmong(const std::vector<base::WeakPtr<content::WebContents>>& pages);
+
 // The old Profile loses the Space: the pins are in the receiving Profile's session on disk, and everything is looked at once more in this very task.
 void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, base::WeakPtr<BrowserWindowInterface> shown, bool written) {
   if (move->finished) return;
@@ -2772,6 +2775,10 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
     const Captured now = CaptureSpace(source, move->space_id);
     if (now.gone || now.stops || SourceChangedSinceCopy(move->copied, ContentOf(now.record, now.folders, now.tabs, now.splits, now.live_titles))) {
       return take_back("the Space changed in the old Profile while it was being copied");
+    }
+    if (!TypedOnlyAsAgreed(move->agreed, TypedPagesAmong(now.closing))) {
+      move->note = u"Something was typed into one of its pages while it was moved, so nothing was moved.";
+      return take_back("something was typed into one of its pages");
     }
   }
   auto* prefs = source->GetPrefs();
@@ -3037,22 +3044,22 @@ void AdoptMovedSpace(Window from, std::shared_ptr<SpaceMove> move, Profile* targ
 
 // The Space moves into the Profile that was just made. A move that did not happen is tried once more a moment later (the Profile has just been made: the first try can find it not ready), and
 // when it does not happen again the person is told, rather than being left with a new Profile and no word.
-void MoveIntoNewProfile(Window window, std::string id, base::FilePath target, bool retried) {
+void MoveIntoNewProfile(Window window, std::string id, base::FilePath target, TypedPages agreed, bool retried) {
   if (!window) return;
   const Window shown = window;
   MoveSpaceToProfile(window.get(), id, target, base::BindOnce(
-      [](Window window, std::string id, base::FilePath target, bool retried, bool ok) {
+      [](Window window, std::string id, base::FilePath target, TypedPages agreed, bool retried, bool ok) {
         if (ok || !window) return;
         if (!retried) {
           base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-              FROM_HERE, base::BindOnce(&MoveIntoNewProfile, window, id, target, /*retried=*/true), base::Milliseconds(1500));
+              FROM_HERE, base::BindOnce(&MoveIntoNewProfile, window, id, target, agreed, /*retried=*/true), base::Milliseconds(1500));
           return;
         }
         if (FindSpace(window->GetProfile()->GetPrefs(), id) && window->GetWindow())
           ShowProfileNote(window->GetWindow()->GetNativeWindow(), u"The Space was not moved",
                           u"The new Profile was made, but the Space could not be moved into it. Nothing was changed; choose the Profile in Set Profile to try again.");
       },
-      shown, id, target, retried));
+      shown, id, target, agreed, retried), {}, agreed);
 }
 
 void ShowNewProfileForSpace(BrowserWindowInterface* browser, std::string id) {
@@ -3066,13 +3073,17 @@ void ShowNewProfileForSpace(BrowserWindowInterface* browser, std::string id) {
       if (!name) return false;
       // A Space that cannot be moved (it holds a saved page or an imported page never opened) is refused before the Profile is made: no Profile is created for a move that will not happen.
       if (NoteIfSpaceCannotMove(window_.get(), id_)) return true;
-      ProfileManager::CreateMultiProfileAsync(
-          *name, profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false,
-          base::BindOnce(
-              [](Window window, std::string id, Profile* profile) {
-                if (window && profile) MoveIntoNewProfile(window, id, profile->GetPath(), /*retried=*/false);
-              },
-              window_, id_));
+      AskBeforeSpaceMoves(window_.get(), id_, *name,
+                          base::BindOnce(
+                              [](Window window, std::string id, std::u16string name, TypedPages agreed) {
+                                ProfileManager::CreateMultiProfileAsync(name, profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false,
+                                                                        base::BindOnce(
+                                                                            [](Window window, std::string id, TypedPages agreed, Profile* profile) {
+                                                                              if (window && profile) MoveIntoNewProfile(window, id, profile->GetPath(), agreed, /*retried=*/false);
+                                                                            },
+                                                                            window, id, agreed));
+                              },
+                              window_, id_, *name));
       return true;
     }
 
@@ -4160,6 +4171,13 @@ bool MayHaveTypedText(tabs::TabInterface* tab) {
   return (facts.loaded && facts.edited) || HoldsDraft(tab->GetContents());
 }
 
+TypedPages TypedPagesAmong(const std::vector<base::WeakPtr<content::WebContents>>& pages) {
+  TypedPages out;
+  for (const auto& page : pages)
+    if (auto* tab = page ? tabs::TabInterface::MaybeGetFromContents(page.get()) : nullptr; tab && MayHaveTypedText(tab)) out.emplace(tab->GetHandle().raw_value(), KeysPressed::In(page.get()));
+  return out;
+}
+
 // A tab that holds a page of a move, as a person sees it (move_to_policy.h).
 HeldPage HeldPageOf(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   content::WebContents* contents = tab->GetContents();
@@ -4960,7 +4978,28 @@ std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::v
                       into_today, /*move_to=*/true, snooze_until_ms, std::move(done));
 }
 
-void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id, const base::FilePath& target, base::OnceCallback<void(bool)> done, base::RepeatingCallback<bool()> may_go_on) {
+TypedPages TypedPagesOfSpace(Profile* profile, const std::string& space_id) { return TypedPagesAmong(CaptureSpace(profile, space_id).closing); }
+
+void AskBeforeSpaceMoves(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& to_profile, base::OnceCallback<void(TypedPages)> go_on) {
+  const Captured captured = CaptureSpace(window->GetProfile(), space_id);
+  const TypedPages typed = TypedPagesAmong(captured.closing);
+  if (typed.empty()) {
+    std::move(go_on).Run(typed);
+    return;
+  }
+  const TypedTextQuestion question = AskAboutTypedText(SpaceName(window->GetProfile()->GetPrefs(), space_id), 0, captured.closing.size(), typed.size(), to_profile);
+  constrained_window::ShowBrowserModal(ui::DialogModel::Builder()
+                                           .SetTitle(question.title)
+                                           .AddParagraph(ui::DialogModelLabel(question.text))
+                                           .AddOkButton(base::BindOnce(std::move(go_on), typed), ui::DialogModel::Button::Params().SetLabel(u"Move"))
+                                           .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))
+                                           .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
+                                           .Build(),
+                                       window->GetWindow()->GetNativeWindow());
+}
+
+void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id, const base::FilePath& target, base::OnceCallback<void(bool)> done, base::RepeatingCallback<bool()> may_go_on,
+                        std::optional<TypedPages> agreed) {
   if (may_go_on && !may_go_on.Run()) {
     if (done) std::move(done).Run(false);
     return;
@@ -4996,6 +5035,14 @@ void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space
     }
     return;
   }
+  if (!agreed) {
+    AskBeforeSpaceMoves(window, space_id, ProfileShownName(target), base::BindOnce(
+        [](base::WeakPtr<BrowserWindowInterface> window, std::string space_id, base::FilePath target, base::OnceCallback<void(bool)> done, base::RepeatingCallback<bool()> may_go_on, TypedPages agreed) {
+          MoveSpaceToProfile(window.get(), space_id, target, std::move(done), std::move(may_go_on), std::move(agreed));
+        },
+        window->GetWeakPtr(), space_id, target, std::move(done), std::move(may_go_on)));
+    return;
+  }
   // No Space is moved into a Profile that is being deleted (it would be deleted with it), and a Space is moved once at a time.
   const std::string key = MoveKey(source->GetPath(), space_id);
   if (IsProfileBeingDeleted(target) || !MovesInProgress().Begin(key)) {
@@ -5005,6 +5052,7 @@ void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space
   auto move = std::make_shared<SpaceMove>();
   move->done = std::move(done);
   move->may_go_on = std::move(may_go_on);
+  move->agreed = std::move(*agreed);
   move->key = key;
   move->from = window->GetWeakPtr();
   move->hold = phone_sync::PhoneSync::Get()->BeginSpaceMove();  // no snapshot is taken while the Space is in two registries; released when the move is over
