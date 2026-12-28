@@ -11219,3 +11219,21 @@ index 0a023e5e9c..9f99e963b5 100644
    return accelerator.GetShortcutText();
  }
  
+diff --git a/chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.cc b/chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.cc
+index 12ffc33173..1e2f570bad 100644
+--- a/chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.cc
++++ b/chrome/browser/ui/views/exclusive_access/exclusive_access_bubble_views.cc
+@@ -126,10 +126,9 @@ ExclusiveAccessBubbleViews::ExclusiveAccessBubbleViews(
+       l10n_util::GetStringUTF16(IDS_APP_FULLSCREEN_KEY);
+ #else
+   ui::Accelerator accelerator(ui::VKEY_UNKNOWN, ui::EF_NONE);
+-  bool got_accelerator =
+-      bubble_view_context_->GetAcceleratorProvider()
+-          ->GetAcceleratorForCommandId(IDC_FULLSCREEN, &accelerator);
+-  CHECK(got_accelerator, base::NotFatalUntil::M162);
++  // Crescent: a person can leave the command without a key.
++  bubble_view_context_->GetAcceleratorProvider()->GetAcceleratorForCommandId(
++      IDC_FULLSCREEN, &accelerator);
+   browser_fullscreen_exit_accelerator_ = accelerator.GetShortcutText();
+ #endif
+ 
