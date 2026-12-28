@@ -249,6 +249,7 @@ CardFavoriteTile::CardFavoriteTile(CardFavorites* grid)
   SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
   GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
   GetViewAccessibility().SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
+  set_context_menu_controller(this);
 }
 
 CardFavoriteTile::~CardFavoriteTile() = default;
@@ -265,8 +266,6 @@ void CardFavoriteTile::Bind(size_t index) {
   GetViewAccessibility().SetName(u"Open Favorite: " + data.title);
   if (const bool selected = data.active || data.selected; selected != said_selected_) GetViewAccessibility().SetIsSelected(said_selected_ = selected);
   SetTooltipText(data.title);
-  // (the menu is of a tab, and of its sidebar: a Favorite of a Profile with no window, or with its tabs on top, has none)
-  set_context_menu_controller(HasMenu() ? this : nullptr);
   if (data.tab) icon_.Look(grid_->profile().get(), data.tab.get());
   else icon_.LookAddress(grid_->profile().get(), GURL(data.address));
   SchedulePaint();
@@ -427,6 +426,8 @@ bool CardFavoriteTile::HandleAccessibleAction(const ui::AXActionData& action_dat
 }
 
 void CardFavoriteTile::ShowContextMenuForViewImpl(views::View*, const gfx::Point& point, ui::mojom::MenuSourceType source_type) {
+  // (The menu is of a tab, and of its sidebar: a Favorite of a Profile with no window, or with its tabs on top, has none. Answered here also then: the card behind would open the Space's.)
+  if (!HasMenu()) return;
   const SpaceOutlineRow copy = favorite();
   if (grid_->hooks().menu) grid_->hooks().menu.Run(copy, point, source_type);
 }

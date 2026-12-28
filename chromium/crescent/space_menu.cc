@@ -39,6 +39,10 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/no_destructor.h"
+#include "base/task/cancelable_task_tracker.h"
+#include "chrome/browser/favicon/favicon_service_factory.h"
+#include "components/favicon/core/favicon_service.h"
+#include "components/favicon_base/favicon_types.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
@@ -4552,6 +4556,27 @@ void PlaceRowCopies(RowMoveToProfile* move, const std::string& new_root) {
   }  // (the tabs of a Move To arrive in their order at the end of their list)
 }
 
+// The icon of a page that is not loaded is in its Profile's own store. The other Profile is given it with the page, and has it until a visit there finds the page's own.
+void ShowIconBrought(base::WeakPtr<Profile> target, const GURL& page, bool) {
+  if (!target) return;
+  for (auto* browser : ProfileWindows(target.get()))
+    for (auto* tab : *browser->GetTabStripModel())
+      if (tab->GetContents()->GetVisibleURL() == page) ShowSavedLook(tab->GetContents());
+}
+void BringIcon(base::WeakPtr<Profile> target, const GURL& page, const favicon_base::FaviconImageResult& icon) {
+  auto* store = target ? FaviconServiceFactory::GetForProfile(target.get(), ServiceAccessType::EXPLICIT_ACCESS) : nullptr;
+  if (!store || icon.image.IsEmpty()) return;
+  // (nothing is written where the address has an icon already)
+  store->SetOnDemandFavicons(page, icon.icon_url, favicon_base::IconType::kFavicon, icon.image, base::BindOnce(&ShowIconBrought, target, page));
+}
+void BringIcons(Profile* source, Profile* target, const std::vector<SpaceTabSpec>& specs) {
+  static base::NoDestructor<base::CancelableTaskTracker> lookups;
+  auto* store = FaviconServiceFactory::GetForProfile(source, ServiceAccessType::EXPLICIT_ACCESS);
+  if (!store) return;
+  for (const SpaceTabSpec& spec : specs)
+    if (const GURL page(spec.url); page.SchemeIsHTTPOrHTTPS()) store->GetFaviconImageForPageURL(page, base::BindOnce(&BringIcon, target->GetWeakPtr(), page), lookups.get());
+}
+
 // The other Profile's files hold the pages, in their place: the move counts. Everything is looked at once more, and then the row leaves this Profile.
 void LetGoOfRow(std::shared_ptr<RowMoveToProfile> move) {
   if (move->over) return;
@@ -4636,6 +4661,7 @@ void LetGoOfRow(std::shared_ptr<RowMoveToProfile> move) {
   }
   move->moved_away = std::make_unique<ScopedMovedAway>(source->GetPrefs(), move->now_called, target_id);
   NotePagesForQa(*move, "closed");
+  BringIcons(source, target, move->specs);
   CloseTabs(move->closing, removals::Why::kPersonDeleted);
   auto* source_prefs = source->GetPrefs();
   if (move->is_folder) {
