@@ -1857,14 +1857,6 @@ std::string MoveKey(const base::FilePath& source, const std::string& space) {
   return source.BaseName().AsUTF8Unsafe() + "/" + space;
 }
 
-std::vector<std::string> DeadSpaces(PrefService* prefs) {
-  std::vector<std::string> dead;
-  for (const base::Value& id : prefs->GetList(kDeadSpacesPref)) {
-    if (id.is_string()) dead.push_back(id.GetString());
-  }
-  return dead;
-}
-
 std::set<std::string> SpaceIdsOf(PrefService* prefs) {
   std::set<std::string> ids;
   const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
@@ -1910,10 +1902,12 @@ void CloseCopies(Profile* profile, const std::vector<base::WeakPtr<content::WebC
 
 // Closes the tabs of a Profile that carry the id of a Space a move taken back removed (kDeadSpacesPref): a pin restored from the session with a Space the registry does not have would be shown in Home, a
 // duplicate of the pin the old Profile still has. Which tabs is the policy's (TabsOfDeadSpaces: no notion of time); it is asked whenever a window of the Profile appears or gains tabs
-// (DeadSpaceWatcher), at every start for every loaded Profile, and after a rollback: a window restored a minute or a day after the rollback is swept as it is restored.
-void SweepDeadSpacesIn(Profile* profile) {
+// (DeadSpaceWatcher), at every start for every loaded Profile, and after a rollback: a window restored a minute or a day after the rollback is swept as it is restored. The same for a Space that has left the
+// Profile. What closes is only what a session brings back (`from_session`: those tabs) and is in the other Profile (WhatOfDeadSpaceTab).
+void SweepDeadSpacesIn(Profile* profile, const std::set<int>& from_session) {
   if (!profile || profile->IsOffTheRecord() || !profile->GetPrefs()) return;
-  const std::vector<std::string> dead = DeadSpaces(profile->GetPrefs());
+  const base::ListValue& list = profile->GetPrefs()->GetList(kDeadSpacesPref);
+  const std::vector<std::string> dead = DeadSpaceIds(list);
   if (dead.empty()) return;
   const std::set<std::string> registry_ids = SpaceIdsOf(profile->GetPrefs());
   for (BrowserWindowInterface* browser : ProfileWindows(profile)) {
@@ -1927,13 +1921,19 @@ void SweepDeadSpacesIn(Profile* profile) {
     std::vector<base::WeakPtr<content::WebContents>> closing;
     const std::string home = MainSpaceExcept(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), "");
     for (const size_t i : TabsOfDeadSpaces(dead, registry_ids, spaces)) {
+      auto* tab = tabs::TabInterface::MaybeGetFromContents(contents[i].get());
+      if (!tab || home.empty()) continue;
+      // (a copy of a move that was taken back, on which the person chose to stay, is asked again)
+      const bool brought = from_session.contains(tab->GetHandle().raw_value()) || DeadTabClosing::FromWebContents(contents[i].get());
+      const DeadSpaceTab what = WhatOfDeadSpaceTab(brought, PagesOfDeadSpace(list, spaces[i]), TabArchiveIdentity(contents[i].get()));
       // (one that somebody typed into before the browser went away stays, as a page of its own)
-      if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents[i].get()); tab && !home.empty() && MayHaveTypedText(tab)) {
-        RenewIdentity(contents[i].get());
-        SetTabSpace(contents[i].get(), home);
-      } else {
+      if (what.closes && !MayHaveTypedText(tab)) {
         closing.push_back(contents[i]);
+        continue;
       }
+      if (what.new_identity) RenewIdentity(contents[i].get());
+      SetTabSpace(contents[i].get(), home);
+      RefreshSpaces(browser);
     }
     CloseCopies(profile, closing);
   }
@@ -1955,6 +1955,7 @@ class DeadSpaceWatcher : public BrowserCollectionObserver, public TabStripModelO
         browsers_observation_.Observe(browsers);
         browsers->ForEach([&](BrowserWindowInterface* browser) {
           Watch(browser);
+          for (tabs::TabInterface* tab : *browser->GetTabStripModel()) from_session_.insert(tab->GetHandle().raw_value());  // (there since the start)
           return true;
         });
       }
@@ -1982,7 +1983,14 @@ class DeadSpaceWatcher : public BrowserCollectionObserver, public TabStripModelO
   }
   // TabStripModelObserver:
   void OnTabStripModelChanged(TabStripModel* model, const TabStripModelChange& change, const TabStripSelectionChange&) override {
-    if (change.type() == TabStripModelChange::kInserted) ScheduleSweep(model->profile());
+    if (change.type() == TabStripModelChange::kRemoved) {
+      for (const auto& removed : change.GetRemove()->contents) from_session_.erase(removed.tab->GetHandle().raw_value());
+    }
+    if (change.type() != TabStripModelChange::kInserted) return;
+    if (SessionRestore::IsRestoring(model->profile())) {
+      for (const auto& inserted : change.GetInsert()->contents) from_session_.insert(inserted.tab->GetHandle().raw_value());
+    }
+    ScheduleSweep(model->profile());
   }
   void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
 
@@ -1995,9 +2003,10 @@ class DeadSpaceWatcher : public BrowserCollectionObserver, public TabStripModelO
   void Sweep(base::FilePath path) {
     pending_.erase(path);
     Profile* profile = LoadedProfile(path);
-    SweepDeadSpacesIn(profile);
+    SweepDeadSpacesIn(profile, from_session_);
   }
   bool started_ = false;
+  std::set<int> from_session_;  // the tabs a session that was restored brought back
   std::set<raw_ptr<TabStripModel>> observed_;
   std::set<base::FilePath> pending_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_observation_{this};
@@ -2156,11 +2165,9 @@ void RehomeLeftovers(Profile* profile, const std::string& from, const std::strin
   RehomeRetainedPins(profile, from, to, moved);
 }
 
-// The Profile has the Space no more, and a tab that a later start brings back with it is not its page either (SweepDeadSpacesIn).
-void MarkSpaceDead(PrefService* prefs, const std::string& space) {
-  base::ListValue list;
-  for (const std::string& id : DeadSpacesAfterRollback(DeadSpaces(prefs), space)) list.Append(id);
-  prefs->SetList(kDeadSpacesPref, std::move(list));
+// The Profile has the Space no more, and those of its pages that a later start brings back are the other Profile's (SweepDeadSpacesIn). `pages`: which they are, where that is known.
+void MarkSpaceDead(PrefService* prefs, const std::string& space, const std::set<std::string>* pages) {
+  prefs->SetList(kDeadSpacesPref, WithDeadSpace(prefs->GetList(kDeadSpacesPref).Clone(), space, pages));
 }
 
 // The Space a move wrote into the receiving Profile's registry, taken out again (its folders with it) by the id it has there: a move that did not finish leaves the old Profile's Space as
@@ -2194,7 +2201,7 @@ bool UndoAdoption(const base::FilePath& target, const std::string& adopted, cons
   SetSpaceRegistry(prefs, std::move(registry), removals::Why::kMoveTakenBack);
   // In the same write: the Space's id is dead. Its pins may be in the Profile's session already (its timer, or the forced write), and a tab restored with a Space the registry does not have is shown
   // in Home: the sweep closes them (SweepDeadSpaces), so a move taken back leaves no duplicates of what the old Profile still has.
-  MarkSpaceDead(prefs, adopted);
+  MarkSpaceDead(prefs, adopted, moved);
   StartDeadSpaceSweep();
   DeadSpaceWatcher::Get()->ScheduleSweep(profile);
   return true;
@@ -2863,7 +2870,8 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
   const std::string first = MainSpaceExcept(registry, "");
   SetSpaceRegistry(prefs, std::move(registry), removals::Why::kSameIdElsewhere);
   // In the same write: this Profile's session has the tabs until it is saved. If the browser ends before that, the next start brings them back, and the pages would be in both Profiles.
-  MarkSpaceDead(prefs, move->space_id);
+  const std::set<std::string> pages = move->MovedIdentities();
+  MarkSpaceDead(prefs, move->space_id, &pages);
   // Windows that showed it open another Space before its tabs close, so
   // they keep a tab.
   for (auto* browser : showing) SwitchSpace(browser, first);
@@ -3002,11 +3010,7 @@ void AfterJournalCommitted(Window from, std::shared_ptr<SpaceMove> move, base::W
   prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
   if (!folders.empty()) prefs->SetDict(kSidebarFoldersPref, std::move(folders));
   // A Space that keeps its id here may be one an earlier move taken back from this Profile: the id is not dead any more (the same write), or its pins would be swept as they arrive.
-  if (const std::vector<std::string> dead = DeadSpaces(prefs); IsDeadSpace(dead, adopted.space_id)) {
-    base::ListValue list;
-    for (const std::string& id : DeadSpacesAfterAdoption(dead, adopted.space_id)) list.Append(id);
-    prefs->SetList(kDeadSpacesPref, std::move(list));
-  }
+  if (const base::ListValue& dead = prefs->GetList(kDeadSpacesPref); IsDeadSpace(DeadSpaceIds(dead), adopted.space_id)) prefs->SetList(kDeadSpacesPref, WithoutDeadSpace(dead.Clone(), adopted.space_id));
   CommitVerified(prefs, move->journal, MoveStep::kReceivingCommitted, base::BindOnce(&AfterReceivingCommitted, from, move, std::move(adopted)));
 }
 

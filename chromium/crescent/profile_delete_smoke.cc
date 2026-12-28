@@ -20,6 +20,7 @@
 #include "base/i18n/icu_util.h"
 #include "base/json/json_reader.h"
 #include "base/strings/escape.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "crescent/pin_state.h"
 #include "crescent/profile_delete_policy.h"
@@ -904,7 +905,7 @@ void RollbackKeepsWhatIsTheirs() {
     const std::optional<std::string> home = CreateSpace(registry, u"Home");
     Check(home && SpaceToRehomeInto(ids_of(registry), adopted) == *home, "once Home is made first it is where they go");
     Check(RemoveSpace(registry, folders, adopted) && ids_of(registry) == std::vector<std::string>({*home}), "and the adopted Space is then removed without making another Home: the Profile has the one it kept the pins in");
-    const std::vector<std::string> dead = DeadSpacesAfterRollback({}, adopted);
+    const std::vector<std::string> dead = DeadSpaceIds(WithDeadSpace({}, adopted, nullptr));
     Check(IsDeadSpace(dead, adopted) && !IsDeadSpace(dead, *home) && TabsOfDeadSpaces(dead, {*home}, {*home, adopted, *home}) == std::vector<size_t>({1}),
           "the adopted id is dead only now: what was kept in Home is not swept, what the session brings back under the dead id is");
   }
@@ -996,16 +997,29 @@ void TheFourthReviewsRules() {
   Check(odd == std::set<std::string>({kB}), "only a Profile id with a plain folder name is noted");
 
   // H2b: the dead list.
-  std::vector<std::string> dead;
-  dead = DeadSpacesAfterRollback(dead, "s1");
-  dead = DeadSpacesAfterRollback(dead, "s2");
-  dead = DeadSpacesAfterRollback(dead, "s1");
-  Check(dead == std::vector<std::string>({"s2", "s1"}) && IsDeadSpace(dead, "s1") && !IsDeadSpace(dead, "s3") && !IsDeadSpace(dead, ""), "a rolled-back Space's id is on the list once, last");
-  Check(DeadSpacesAfterRollback(dead, "") == dead, "an empty id changes nothing");
-  Check(DeadSpacesAfterAdoption(dead, "s2") == std::vector<std::string>({"s1"}) && DeadSpacesAfterAdoption(dead, "zz") == dead, "a Space adopted again under that id is not dead any more");
-  std::vector<std::string> many;
-  for (size_t i = 0; i < 200; ++i) many = DeadSpacesAfterRollback(many, "d" + std::to_string(i));
-  Check(many.size() == 200 && IsDeadSpace(many, "d0") && IsDeadSpace(many, "d199"), "no id is ever dropped: after 200 rollbacks the oldest Space is still dead (a tab restored from it is still closed)");
+  base::ListValue dead;
+  const std::set<std::string> left = {"p1", "p2"};
+  dead = WithDeadSpace(std::move(dead), "s1", nullptr);
+  dead = WithDeadSpace(std::move(dead), "s2", &left);
+  dead = WithDeadSpace(std::move(dead), "s1", nullptr);
+  Check(DeadSpaceIds(dead) == std::vector<std::string>({"s2", "s1"}) && IsDeadSpace(DeadSpaceIds(dead), "s1") && !IsDeadSpace(DeadSpaceIds(dead), "s3") && !IsDeadSpace(DeadSpaceIds(dead), ""), "a dead Space's id is on the list once, last");
+  Check(PagesOfDeadSpace(dead, "s2") == left && !PagesOfDeadSpace(dead, "s1") && !PagesOfDeadSpace(dead, "s3"), "with the pages that are in the other Profile, where they are known");
+  Check(WithDeadSpace(dead.Clone(), "", &left) == dead, "an empty id changes nothing");
+  Check(DeadSpaceIds(WithoutDeadSpace(dead.Clone(), "s2")) == std::vector<std::string>({"s1"}) && WithoutDeadSpace(dead.Clone(), "zz") == dead, "a Space adopted again under that id is not dead any more");
+  base::ListValue odd_entries;
+  odd_entries.Append(5);
+  odd_entries.Append(base::DictValue().Set("space", 7));
+  Check(DeadSpaceIds(odd_entries).empty(), "an entry that names no Space is none");
+  base::ListValue many;
+  for (size_t i = 0; i < 200; ++i) many = WithDeadSpace(std::move(many), "d" + base::NumberToString(i), nullptr);
+  Check(many.size() == 200 && IsDeadSpace(DeadSpaceIds(many), "d0") && IsDeadSpace(DeadSpaceIds(many), "d199"), "no id is ever dropped: after 200 rollbacks the oldest Space is still dead (a tab restored from it is still closed)");
+  // What becomes of a tab with a dead Space's id.
+  const auto what = [](bool session, const std::optional<std::set<std::string>>& pages, const std::string& page) { const DeadSpaceTab tab = WhatOfDeadSpaceTab(session, pages, page); return std::make_pair(tab.closes, tab.new_identity); };
+  Check(what(true, left, "p1") == std::make_pair(true, true), "a page that is in the other Profile, brought back by a session: it closes");
+  Check(what(true, left, "a file that was copied nowhere") == std::make_pair(false, false), "any other page the session has stays, as it was");
+  Check(what(false, left, "p1") == std::make_pair(false, true), "a page that is in the other Profile, opened again by a person: it stays, with an identity of its own");
+  Check(what(false, left, "closed before the move") == std::make_pair(false, false), "a tab closed before the Space left and opened again by a person stays, as it was");
+  Check(what(true, std::nullopt, "p1") == std::make_pair(true, true) && what(false, std::nullopt, "p1") == std::make_pair(false, true), "where the pages are not known, what the session has closes, and what a person opens stays");
 
   // H3: what a forced session write means.
   Check(SessionWriteHeld(true, false), "the backend answered and reported no error, nothing waits for the encryptor: on disk");
