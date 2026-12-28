@@ -326,6 +326,8 @@ gfx::NativeWindow DialogWindowFor(BrowserWindowInterface* window);
 BrowserWindowInterface* DialogBrowserFor(BrowserWindowInterface* window);
 // The menu a right-click on a folder's row in the sidebar of `window` opens, at `point` (screen), for a folder of any Space (a row on a card of the Spaces page). `over`: a view of the window with the pointer.
 void ShowSidebarFolderMenu(BrowserWindowInterface* window, const std::string& folder, views::View* over, const gfx::Point& point, ui::mojom::MenuSourceType source);
+// Whether the window the person is in shows the Library's Spaces page.
+bool SpacesPageInFront();
 std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* browser);
 // "On your other computers": the collapsed section under Today with the open tabs of the other computers and phones (crescent/other_computers.h). It shows nothing until the window's
 // Space is known; RefreshOtherComputers looks again (the Space changed, or what the Hub said did).

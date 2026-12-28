@@ -4425,6 +4425,11 @@ bool IsInLibraryPanel(const views::View* view) {
  for(;view;view=view->parent()) if(views::AsViewClass<LibraryPanel>(view)) return true;
  return false;
 }
+bool SpacesPageInFront() {
+ auto* front=DialogBrowserFor(nullptr);
+ auto* view=front?BrowserView::GetBrowserViewForBrowser(front):nullptr;
+ return view && FindLibraryControl<SpacesPage>(view->crescent_sidebar());
+}
 // The page built again now (a held card has been let go of, or none was held).
 void RebuildLibrarySpaces(BrowserWindowInterface* browser) {
  TRACE_EVENT0("views", "Crescent.Library.SpacesRebuild");
