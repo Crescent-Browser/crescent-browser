@@ -32,6 +32,7 @@ struct OutlineRowData {
   int alpha = 255;          // how strong the row is drawn: a page that is not loaded is dimmer when the Profile asks for it
   bool attention = false;   // the page wants the person (the red dot on its icon)
   int alert = -1;           // the page's alert (a speaker, a camera, ...): tabs::TabAlert, -1 for none
+  std::vector<std::pair<bool, int>> panes;  // the same two of each page of a split view
   std::string address;      // the page's address (what its icon is looked up by)
   bool has_icon = false;    // the page has an icon of its own yet
   int64_t handle = 0;       // the tab's handle (0 for a folder or a pin not made yet)

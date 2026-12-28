@@ -466,6 +466,10 @@ void Blocks() {
   // Two with a row between them: the drop there brings them together.
   Check(PlaceForBlock(back, {"a", "c"}, "c", false) == BlockPlace{"", false} && PlaceForBlock(back, {"a", "c"}, "b", false) == BlockPlace{"b", false}, "apart, dropped beside one of them");
   // From another list the place is as the pointer named it.
+  using crescent::SlotOfGap;
+  Check(SlotOfGap({"a", "b"}, "a", "b") == 1 && SlotOfGap({"x", "a", "b"}, "a", "b") == 2, "one more before the gap: it is still between the two");
+  Check(SlotOfGap({"b", "c"}, "a", "b") == 0 && SlotOfGap({"c", "a"}, "a", "b") == 2, "one of the two is gone: beside the other");
+  Check(SlotOfGap({"c", "d"}, "a", "b") == 2 && SlotOfGap({}, "a", "b") == 0 && SlotOfGap({"a", "b"}, "b", "") == 2 && SlotOfGap({"a"}, "", "a") == 0 && SlotOfGap({"a"}, "", "") == 1, "both are gone: the end; and the ends");
   Check(PlaceForBlock(back, {"x", "y"}, "b", false) == BlockPlace{"b", false} && PlaceForBlock(back, {"x"}, "", true) == BlockPlace{"", true} && PlaceForBlock({}, {"x"}, "", false) == BlockPlace{}, "rows of another list");
 }
 

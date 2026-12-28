@@ -9,9 +9,11 @@
 #include "base/strings/string_number_conversions.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/alert/tab_alert_icon.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "components/tabs/public/tab_alert.h"
 #include "components/tabs/public/tab_interface.h"
 #include "crescent/split_row.h"
@@ -263,11 +265,17 @@ void CardFavoriteTile::Bind(size_t index) {
   GetViewAccessibility().SetName(u"Open Favorite: " + data.title);
   if (const bool selected = data.active || data.selected; selected != said_selected_) GetViewAccessibility().SetIsSelected(said_selected_ = selected);
   SetTooltipText(data.title);
-  // (the menu is of a tab: a Favorite of a Profile with no window has none)
-  set_context_menu_controller(data.tab ? this : nullptr);
+  // (the menu is of a tab, and of its sidebar: a Favorite of a Profile with no window, or with its tabs on top, has none)
+  set_context_menu_controller(HasMenu() ? this : nullptr);
   if (data.tab) icon_.Look(grid_->profile().get(), data.tab.get());
   else icon_.LookAddress(grid_->profile().get(), GURL(data.address));
   SchedulePaint();
+}
+
+bool CardFavoriteTile::HasMenu() const {
+  tabs::TabInterface* tab = favorite().tab.get();
+  const auto* orientation = tab && tab->GetBrowserWindowInterface() ? tabs::VerticalTabStripStateController::From(tab->GetBrowserWindowInterface()) : nullptr;
+  return orientation && orientation->ShouldDisplayVerticalTabs();
 }
 
 ui::ImageModel CardFavoriteTile::IconModel() const {
@@ -352,7 +360,7 @@ void CardFavoriteTile::OnMouseReleased(const ui::MouseEvent& event) {
   if (had_press && grid_->hooks().released && grid_->hooks().released.Run(this, event)) return;
   if (!event.IsLeftMouseButton() || !HitTestPoint(event.location())) return;
   if ((event.IsShiftDown() || IsSelectionModifierDown(event)) && favorite().tab && grid_->hooks().select) {
-    grid_->hooks().select.Run(SpaceOutlineRow(favorite()), event.IsShiftDown());
+    grid_->hooks().select.Run(SpaceOutlineRow(favorite()), event.IsShiftDown(), IsSelectionModifierDown(event));
     return;
   }
   Activate();
@@ -376,7 +384,7 @@ void CardFavoriteTile::OnMouseExited(const ui::MouseEvent&) {
 }
 
 bool CardFavoriteTile::OnKeyPressed(const ui::KeyEvent& event) {
-  if (favorite().tab && event.key_code() == ui::VKEY_F10 && event.IsShiftDown() && !event.IsControlDown() && !event.IsAltDown() && !event.IsCommandDown()) {
+  if (HasMenu() && event.key_code() == ui::VKEY_F10 && event.IsShiftDown() && !event.IsControlDown() && !event.IsAltDown() && !event.IsCommandDown()) {
     ShowContextMenu(GetKeyboardContextMenuLocation(), ui::mojom::MenuSourceType::kKeyboard);
     return true;
   }

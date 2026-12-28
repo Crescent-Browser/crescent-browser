@@ -130,6 +130,8 @@
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
+#include "crescent/profile_restoring.h"
+#include "crescent/settings_features.h"
 #include "crescent/space_menu.h"
 #include "crescent/space_card_footer_policy.h"
 #include "crescent/space_drag_policy.h"
@@ -2572,8 +2574,9 @@ END_METADATA
 class SpacesTabFeed : public TabStripModelObserver {
  public:
   // `changed`: anything but `spoke`, which is what one tab says (its title, icon, sound, ...).
-  SpacesTabFeed(base::RepeatingCallback<void(DirtyKind)> changed,base::RepeatingCallback<void(TabStripModel*)> today_changed,base::RepeatingCallback<void(tabs::TabInterface*)> spoke)
-    :changed_(std::move(changed)),today_changed_(std::move(today_changed)),spoke_(std::move(spoke)) {}
+  SpacesTabFeed(base::RepeatingCallback<void(DirtyKind)> changed,base::RepeatingCallback<void(TabStripModel*)> today_changed,base::RepeatingCallback<void(tabs::TabInterface*)> spoke,
+                base::RepeatingCallback<void(TabStripModel*)> gone)
+    :changed_(std::move(changed)),today_changed_(std::move(today_changed)),spoke_(std::move(spoke)),gone_(std::move(gone)) {}
   // Watches every normal window's tab strip that is not watched yet.
   void Sync() {
    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
@@ -2628,15 +2631,19 @@ class SpacesTabFeed : public TabStripModelObserver {
   }
   void OnTabChangedAt(tabs::TabInterface* tab,TabChangeType type) override {
    // A page loading changes nothing a row says. A pin's or a Today tab's title and icon repaint its row (the rows are not built again).
-   // (but whether a pin in a folder is loaded, which decides whether the folder keeps it in view while it is shut)
-   if(!tab || (type==TabChangeType::kLoadingOnly && (!tab->IsPinned() || TabFolder(tab->GetContents()).empty()))) return;
+   // (but whether a pin in a folder is loaded, which decides whether the folder keeps it in view while it is shut; and the red dot, which a page does not show while it is loading)
+   if(!tab || (type==TabChangeType::kLoadingOnly && (!tab->IsPinned() || TabFolder(tab->GetContents()).empty()) && !TabWantsAttention(tab))) return;
    spoke_.Run(tab);
   }
-  void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
+  void OnTabStripModelDestroyed(TabStripModel* model) override {
+   observed_.erase(model);
+   if(gone_) gone_.Run(model);
+  }
  private:
   base::RepeatingCallback<void(DirtyKind)> changed_;
   base::RepeatingCallback<void(TabStripModel*)> today_changed_;
   base::RepeatingCallback<void(tabs::TabInterface*)> spoke_;
+  base::RepeatingCallback<void(TabStripModel*)> gone_;
   std::map<raw_ptr<TabStripModel>,int> observed_;  // each strip watched, and how many of its tabs were pinned
 };
 // The board scrolls sideways only: on Windows a mouse wheel moves it too.
@@ -2681,7 +2688,8 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  explicit SpacesPage(BrowserWindowInterface* browser):window_(browser->GetWeakPtr()) {
   profiles_=std::make_unique<LibraryProfileObserver>(base::BindRepeating(&SpacesPage::PrefsChanged,weak_.GetWeakPtr()));
   feed_=std::make_unique<SpacesTabFeed>(base::BindRepeating(&SpacesPage::TabsChanged,weak_.GetWeakPtr()),base::BindRepeating(&SpacesPage::TodayChanged,weak_.GetWeakPtr()),
-    base::BindRepeating(&SpacesPage::TabSpoke,weak_.GetWeakPtr()));
+    base::BindRepeating(&SpacesPage::TabSpoke,weak_.GetWeakPtr()),
+    base::BindRepeating([](base::WeakPtr<SpacesPage> self,TabStripModel* strip) {if(self) self->today_epochs_.erase(strip);},weak_.GetWeakPtr()));
   feed_->Sync();
   // The time left on the snoozed rows counts down, and a pin comes due while the page is open: looked at as slowly as the sidebar's own Snoozed section is (CheckSnoozed).
   snooze_tick_.Start(FROM_HERE,base::Seconds(20),this,&SpacesPage::CheckSnoozed);
@@ -2792,6 +2800,9 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   const auto today=target?today_epochs_.find(target->GetTabStripModel()):today_epochs_.end();
   // (its snoozed pins are this card's own: CheckSnoozed counts a change in them for this card alone)
   const auto snoozed=snooze_epochs_.find(card_key);
+  // (the sizes its Profile has chosen for its rows)
+  const SidebarMetrics sizes=ReadSidebarMetrics(prefs);
+  out+="|"+std::to_string(sizes.row_height)+"/"+std::to_string(sizes.row_gap);
   return out+"|"+std::to_string(tabs_epoch_)+(target?"|w"+std::to_string(target->GetSessionID().id())+"|t"+std::to_string(today!=today_epochs_.end()?today->second:0):"|n")+
     "|z"+std::to_string(snoozed!=snooze_epochs_.end()?snoozed->second:0);
  }
@@ -3006,9 +3017,11 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   SpaceOutlineRow row;            // the row (or the Favorite) under the press
   std::vector<SpaceOutlineRow> rows;  // everything that is dragged: `row`, or with it the window's other selected tabs, in the strip's order
   std::set<std::string> favorites;    // the identities of those that are Favorites
+  std::set<std::pair<bool,std::string>> ids;  // of every one: whether it is a Today tab, and its id
   gfx::Point grab;                // where in the row it was held
   gfx::Point last;                // the pointer, on screen
   std::unique_ptr<views::ViewTracker> source;bool made_layer=false;
+  bool not_carried=false;         // a page among them that another Profile cannot be given
   bool holds_snapshot=false;      // the row (or what is in the folder) holds a saved page: it cannot go to another Profile
   BoardTarget target;
   bool canceled=false;
@@ -3021,6 +3034,9 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  bool LiftRow(views::View* view,SpaceCard* card,const gfx::Point& press);
  void FollowRow(const gfx::Point& point);
  BoardTarget ResolveRowTarget(const gfx::Point& point);
+ // Why what is dragged cannot go to the card at `to` ("": it can), and what is asked for that. `place` fills in what is known of the place itself.
+ BoardDropFacts DropFacts(size_t to);
+ std::u16string DropRefusal(BoardDropFacts facts,const std::string& list,bool ruled) const;
  void ShowRowTarget();
  void MoveGhost();
  void EndFavoritesDrag() { for(const auto& slot:cards_) slot.card->favorites()->EndDrag(); }
@@ -3344,12 +3360,13 @@ std::vector<tabs::TabInterface*> TabsAsShown(SpaceCard* card) {
 // What a drag of `row` takes along: the row alone, or, when its tab is one of several that are selected in its window, all of them (a split view as one row), in the order the card shows them (those it does not show after them).
 std::vector<SpaceOutlineRow> SpacesPage::DraggedWith(const CardSlot& slot,const SpaceOutlineRow& row) const {
  std::vector<SpaceOutlineRow> out;
+ std::set<tabs::TabInterface*> taken;
  tabs::TabInterface* lifted=row.tab.get();
  if(lifted && WindowShowsSpace(slot.window.get(),slot.entry.space) && lifted->IsSelected() && row.kind!=SpaceOutlineRow::Kind::kSnoozed)
   for(tabs::TabInterface* tab:*slot.window->GetTabStripModel()) {
    if(!tab->IsSelected()) continue;
    if(const auto panes=SpaceRowPanes(tab);tab->IsSplit() && !panes.empty()) tab=panes.front().tab.get();
-   if(std::ranges::any_of(out,[&](const SpaceOutlineRow& other){return other.tab.get()==tab;})) continue;
+   if(!taken.insert(tab).second) continue;
    SpaceOutlineRow other;
    other.tab=tab->GetWeakPtr();other.split=tab->IsSplit();
    const bool pinned=tab->IsPinned(),favorite=pinned && IsFavorite(tab->GetContents());
@@ -3359,8 +3376,9 @@ std::vector<SpaceOutlineRow> SpacesPage::DraggedWith(const CardSlot& slot,const 
    out.push_back(std::move(other));
   }
  if(out.size()<2) return {row};
- const auto shown=TabsAsShown(slot.card);
- std::ranges::stable_sort(out,{},[&](const SpaceOutlineRow& other){return std::ranges::find(shown,other.tab.get())-shown.begin();});
+ std::map<tabs::TabInterface*,size_t> rank;
+ for(tabs::TabInterface* tab:TabsAsShown(slot.card)) rank.emplace(tab,rank.size());
+ std::ranges::stable_sort(out,{},[&](const SpaceOutlineRow& other){const auto at=rank.find(other.tab.get());return at==rank.end()?rank.size():at->second;});
  return out;
 }
 // Lifts the row or tile pressed at `press` (screen): it stays in its place, faded, and a copy of it follows the pointer.
@@ -3383,7 +3401,11 @@ bool SpacesPage::LiftRow(views::View* view,SpaceCard* card,const gfx::Point& pre
  drag.from=*index;
  drag.row=row;
  drag.rows=DraggedWith(cards_[*index],row);
- for(const auto& dragged:drag.rows) if(dragged.kind==SpaceOutlineRow::Kind::kFavorite) drag.favorites.insert(dragged.id);
+ for(const auto& dragged:drag.rows) {
+  if(dragged.kind==SpaceOutlineRow::Kind::kFavorite) drag.favorites.insert(dragged.id);
+  drag.ids.emplace(dragged.kind==SpaceOutlineRow::Kind::kToday,dragged.id);
+  drag.not_carried=drag.not_carried || (dragged.tab && !PageCanChangeProfile(dragged.tab.get()));
+ }
  drag.grab=press-view->GetBoundsInScreen().OffsetFromOrigin();
  drag.last=press;
  drag.source=std::make_unique<views::ViewTracker>(view);
@@ -3479,18 +3501,47 @@ void SpacesPage::RowScrollTick() {
 // What the pointer is over: a place in a card's list, as the sidebar resolves its own (ResolveRowDrop and RowDropPlace for the pinned rows; InsertionSlotAt and InsertionLineFor for Today's), and
 // whether the row may go there. A card's list is the pinned rows, the Snoozed section, the divider and Today's rows: the pointer's section is spaces_today_policy.h's CardZoneAt (a snoozed row is
 // dragged out like a pin; nothing is dropped into the Snoozed section).
+BoardDropFacts SpacesPage::DropFacts(size_t index) {
+ const CardSlot& from=cards_[row_drag_->from];
+ const CardSlot& to=cards_[index];
+ BoardDropFacts facts;
+ facts.folder=row_drag_->row.kind==SpaceOutlineRow::Kind::kFolder;
+ facts.reach=index==row_drag_->from?BoardReach::kSameSpace:(from.entry.profile==to.entry.profile?BoardReach::kOtherSpace:BoardReach::kOtherProfile);
+ facts.holds_snapshot=row_drag_->holds_snapshot;
+ facts.not_carried=row_drag_->not_carried;
+ facts.target_window=!!to.window;
+ auto writable=row_drag_->writable.find(to.entry.profile);
+ if(writable==row_drag_->writable.end()) {
+  auto* manager=g_browser_process->profile_manager();
+  Profile* profile=manager?manager->GetProfileByPath(to.entry.profile):nullptr;
+  writable=row_drag_->writable.emplace(to.entry.profile,profile && HasWritableSidebarFolders(profile->GetPrefs()) && HasWritableWorkspaceRegistry(profile->GetPrefs())).first;
+ }
+ facts.target_unwritable=!writable->second;
+ return facts;
+}
+std::u16string SpacesPage::DropRefusal(BoardDropFacts facts,const std::string& list,bool ruled) const {
+ // Each of what is dragged has to be able to go there: they go together or not at all.
+ for(const SpaceOutlineRow& each:row_drag_->rows) {
+  facts.split=!facts.folder && each.split;
+  facts.from_today=each.kind==SpaceOutlineRow::Kind::kToday;
+  facts.grouped=facts.from_today && each.tab && each.tab->GetGroup().has_value();
+  facts.rule_blocks=ruled && list==each.list && each.kind!=SpaceOutlineRow::Kind::kFavorite;
+  if(const std::u16string refusal=BoardDropRefusal(facts);!refusal.empty()) return refusal;
+ }
+ return std::u16string();
+}
 SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
  BoardTarget out;
  if(!row_drag_) return out;
  const std::vector<SpaceOutlineRow>& dragged_rows=row_drag_->rows;
- const auto is_dragged=[&](const SpaceOutlineRow& row){return std::ranges::any_of(dragged_rows,[&](const SpaceOutlineRow& other){return other.id==row.id && (other.kind==SpaceOutlineRow::Kind::kToday)==(row.kind==SpaceOutlineRow::Kind::kToday);});};
- const bool drags_folder=row_drag_->row.kind==SpaceOutlineRow::Kind::kFolder;
- const bool drags_split=!drags_folder && std::ranges::any_of(dragged_rows,&SpaceOutlineRow::split);
- // A Favorites area follows the pointer in and out by the sidebar's rules: it settles its size once, and opens the slot. (Every one it has been over hears that it left.)
- for(const auto& slot:cards_) {
-  CardFavorites* grid=slot.card->favorites();
-  if((grid->following() || slot.card->GetBoundsInScreen().Contains(point)) && grid->FollowDrag(point,drags_folder || drags_split?0:int(dragged_rows.size()),row_drag_->favorites))
-   slot.card->DeprecatedLayoutImmediately();
+ const auto is_dragged=[&](const SpaceOutlineRow& row){return row_drag_->ids.contains({row.kind==SpaceOutlineRow::Kind::kToday,row.id});};
+ // A Favorites area follows the pointer in and out by the sidebar's rules: it settles its size once, and opens the slot; none where the drop would be refused. (Every one it has been over hears that it left.)
+ for(size_t i=0;i<cards_.size();++i) {
+  CardFavorites* grid=cards_[i].card->favorites();
+  if(!grid->following() && !cards_[i].card->GetBoundsInScreen().Contains(point)) continue;
+  BoardDropFacts facts=DropFacts(i);
+  facts.to_favorites=true;
+  if(grid->FollowDrag(point,DropRefusal(facts,std::string(),/*ruled=*/false).empty()?int(dragged_rows.size()):0,row_drag_->favorites)) cards_[i].card->DeprecatedLayoutImmediately();
  }
  gfx::Rect visible=scroller_->GetVisibleBounds();
  views::View::ConvertRectToScreen(scroller_,&visible);
@@ -3505,7 +3556,7 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   gfx::Rect area=list->GetBoundsInScreen();
   area.Intersect(visible);
   const auto slot=grid->DropSlot();
-  // (a folder or a split view opens no slot: over the area as it is, it is told why)
+  // (what cannot go there opens no slot: over the area as it is, it is told why)
   out.favorites=slot.has_value() || grid->ContainsScreenPoint(point);
   // Over the Space's title it is the top of what the list shows, as in the sidebar.
   const gfx::Point at_row(point.x(),std::max(point.y(),area.y()));
@@ -3566,7 +3617,7 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
    drop=ResolveRowDrop(rows,at_row,area);
    if(drop.kind==RowDropKind::kNone) return out;
    // Over its own row: it stays where it is.
-   if(drop.kind!=RowDropKind::kEnd && same_card && std::ranges::any_of(dragged_rows,[&](const SpaceOutlineRow& other){return other.id==rows[drop.row].id;})) return out;
+   if(drop.kind!=RowDropKind::kEnd && same_card && row_drag_->ids.contains({false,rows[drop.row].id})) return out;
    auto place=RowDropPlace(rows,drop);
    if(!place) return out;
    // Worked out without the dragged rows: one of them is no neighbour, and a drop back where they were is none (row_block.h).
@@ -3594,22 +3645,14 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   }
   const CardSlot& from=cards_[row_drag_->from];
   const CardSlot& to=cards_[i];
-  out.reach=same_card?BoardReach::kSameSpace:(from.entry.profile==to.entry.profile?BoardReach::kOtherSpace:BoardReach::kOtherProfile);
   // What the person is told when it cannot go there.
-  BoardDropFacts facts;
-  facts.folder=drags_folder;
+  BoardDropFacts facts=DropFacts(i);
   facts.to_today=out.today;
   facts.to_favorites=out.favorites;
-  facts.reach=out.reach;
-  facts.holds_snapshot=row_drag_->holds_snapshot;
-  facts.target_window=!!to.window;
+  out.reach=facts.reach;
   Profile* source_profile=manager?manager->GetProfileByPath(from.entry.profile):nullptr;
   Profile* target_profile=manager?manager->GetProfileByPath(to.entry.profile):nullptr;
   if(!source_profile || !target_profile) {out.valid=false;return out;}
-  auto writable=row_drag_->writable.find(to.entry.profile);
-  if(writable==row_drag_->writable.end())
-   writable=row_drag_->writable.emplace(to.entry.profile,HasWritableSidebarFolders(target_profile->GetPrefs()) && HasWritableWorkspaceRegistry(target_profile->GetPrefs())).first;
-  facts.target_unwritable=!writable->second;
   if(facts.folder && !out.today && !out.favorites) {
    auto fit=row_drag_->fits.find({i,out.list});
    if(fit==row_drag_->fits.end()) {
@@ -3635,15 +3678,7 @@ SpacesPage::BoardTarget SpacesPage::ResolveRowTarget(const gfx::Point& point) {
   }
   // A folder a sort rule orders: no new place by hand inside it (what lands there from elsewhere goes where the rule puts it).
   const auto* ruled_list=same_card && !out.list.empty()?row_list->FindFolder(out.list):nullptr;
-  // Each of what is dragged has to be able to go there: they go together or not at all.
-  for(const SpaceOutlineRow& each:dragged_rows) {
-   facts.split=!facts.folder && each.split;
-   facts.from_today=each.kind==SpaceOutlineRow::Kind::kToday;
-   facts.grouped=facts.from_today && each.tab && each.tab->GetGroup().has_value();
-   facts.rule_blocks=ruled_list && ruled_list->ruled && out.list==each.list && each.kind!=SpaceOutlineRow::Kind::kFavorite;
-   out.refusal=BoardDropRefusal(facts);
-   if(!out.refusal.empty()) break;
-  }
+  out.refusal=DropRefusal(facts,out.list,ruled_list && ruled_list->ruled);
   if(out.today || out.favorites) return out;
   // Where it would land, as the sidebar's drop shows it: a line between rows, or an outline round the folder it goes into.
   // The line is as wide as the row it stands for (sidebar_row_metrics.h): in a folder, as far in as the folder's rows.
@@ -3767,6 +3802,12 @@ void SpacesPage::FinishRow(bool drop) {
   std::u16string note;
   // What was dragged is looked at again: a tab that closed or went to another window since stops the move.
   std::vector<base::WeakPtr<tabs::TabInterface>> dragged;
+  // (what is dragged now: none of it is brought to the front while another of it moves)
+  const auto together=[&dragged]{
+   std::vector<tabs::TabInterface*> tabs;
+   for(const auto& tab:dragged) if(tab) tabs.push_back(tab.get());
+   return tabs;
+  };
   if(!move.from_window) note=u"Open a window of this Profile first.";
   for(const auto& row:move.rows) {
    if(folder || !note.empty()) break;
@@ -3790,16 +3831,12 @@ void SpacesPage::FinishRow(bool drop) {
    }
   } else if(folder) {
    // The same Space's rows as the sidebar's drop moves them, another Space's as Move to Space does.
-   if(move.from_space==move.to_space) PlaceSpaceRow(move.from_window.get(),move.from_space,nullptr,move.row.id,move.row.list,move.list,move.before,move.first);
+   if(move.from_space==move.to_space) note=PlaceSpaceRow(move.from_window.get(),move.from_space,nullptr,move.row.id,move.row.list,move.list,move.before,move.first);
    else note=MoveFolderToSpaceAt(move.from_window.get(),move.row.id,move.to_space,move.list,move.before,move.first);
   } else {
    // One after another, so that they stand together at the place: each before the same neighbour, or after the one before it. (The Favorites take their place as one block.)
    base::WeakPtr<tabs::TabInterface> after=move.today_after;
-   if(move.to_favorites) {
-    std::vector<tabs::TabInterface*> tabs;
-    for(const auto& tab:dragged) if(tab) tabs.push_back(tab.get());
-    note=MoveTabsToFavoritesAt(move.from_window.get(),tabs,move.slot);
-   }
+   if(move.to_favorites) note=MoveTabsToFavoritesAt(move.from_window.get(),together(),move.slot);
    for(const size_t at:PlacementOrder(dragged.size(),move.first)) {
     tabs::TabInterface* tab=dragged[at].get();
     if(!tab || move.to_favorites) continue;
@@ -3810,18 +3847,18 @@ void SpacesPage::FinishRow(bool drop) {
      case CardMove::kToToday:
      case CardMove::kTodayToToday:
       // A pin is unpinned, a tab of another Space changes Space; neither is closed or archived.
-      note=MoveTabToTodayAt(move.from_window.get(),tab,move.to_space,move.today_before.get(),after.get());
+      note=MoveTabToTodayAt(move.from_window.get(),tab,move.to_space,move.today_before.get(),after.get(),together());
       after=dragged[at];
       break;
      case CardMove::kTodayToPinned:
-      note=PinTodayTabAt(move.from_window.get(),tab,move.to_space,move.list,move.before,move.first);
+      note=PinTodayTabAt(move.from_window.get(),tab,move.to_space,move.list,move.before,move.first,together());
       break;
      case CardMove::kPinnedPlace:
       // The same Space: reordered, nested or taken out of a folder, as a drag in the sidebar does it.
-      PlaceSpaceRow(move.from_window.get(),move.to_space,tab,std::string(),TabFolder(tab->GetContents()),move.list,move.before,move.first);
+      note=PlaceSpaceRow(move.from_window.get(),move.to_space,tab,std::string(),TabFolder(tab->GetContents()),move.list,move.before,move.first);
       break;
      case CardMove::kPinnedToSpace:
-      note=MovePinToSpaceAt(move.from_window.get(),tab,move.to_space,move.list,move.before,move.first);
+      note=MovePinToSpaceAt(move.from_window.get(),tab,move.to_space,move.list,move.before,move.first,together());
       break;
      case CardMove::kAcrossProfiles:
       break;
@@ -3877,19 +3914,25 @@ void ShowPinOfCard(Window s,Window w,base::WeakPtr<tabs::TabInterface> tab,std::
   if(s) HandOffToWindow(s.get(),w.get()); else w->GetWindow()->Activate();
  },s,w,tab,id));
 }
-// A Favorite of a Profile that has no window: a window of it is made as for a click on its Space's icon, and shows the Favorite once its tabs are back.
-void OpenFavoriteWhenBack(Window w,std::string id,int looks) {
- if(!w || looks<=0) return;
+// A Favorite or a pin of a Profile that has no window: a window of it is made as for a click on its Space's icon, and shows the page once its tabs are back (looked for as long as they are being brought back, and a moment
+// longer). A newer choice takes its place.
+int& PagesAskedFor() {
+ static int count=0;
+ return count;
+}
+void OpenPageWhenBack(Window w,std::string id,int asked,int looks) {
+ if(!w || looks<=0 || asked!=PagesAskedFor()) return;
  auto* strip=w->GetTabStripModel();
  for(tabs::TabInterface* tab:*strip)
-  if(tab->IsPinned() && IsFavorite(tab->GetContents()) && TabArchiveIdentity(tab->GetContents())==id) {strip->ActivateTabAt(strip->GetIndexOfTab(tab));return;}
- base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,base::BindOnce(&OpenFavoriteWhenBack,w,std::move(id),looks-1),base::Milliseconds(100));
+  if(tab->IsPinned() && TabArchiveIdentity(tab->GetContents())==id) {strip->ActivateTabAt(strip->GetIndexOfTab(tab));return;}
+ const int left=ProfileIsRestoring(w->GetProfile())?looks:looks-1;
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,base::BindOnce(&OpenPageWhenBack,w,std::move(id),asked,left),base::Milliseconds(100));
 }
-void ShowFavoriteOfClosedProfile(Window s,base::FilePath path,std::string space,std::string id) {
+void ShowPageOfClosedProfile(Window s,base::FilePath path,std::string space,std::string id) {
  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,base::FilePath path,std::string space,std::string id){
   if(!s) return;
   CloseLibrary(s.get());
-  HandOffToProfile(s.get(),path,space,base::BindOnce([](std::string id,BrowserWindowInterface* window){ if(window) OpenFavoriteWhenBack(window->GetWeakPtr(),std::move(id),/*looks=*/150); },id));
+  HandOffToProfile(s.get(),path,space,base::BindOnce([](std::string id,BrowserWindowInterface* window){ if(window) OpenPageWhenBack(window->GetWeakPtr(),std::move(id),++PagesAskedFor(),/*looks=*/50); },id));
  },s,path,space,id));
 }
 // "New Tab" on a card: the card's Space is shown in its window, and the Command Bar opens there, as the sidebar's own row does.
@@ -3904,7 +3947,7 @@ void NewTabOfCard(Window s,Window w,std::string id) {
 }
 // ⌘-click and ⇧-click on a card's row or tile select tabs, as in the sidebar: one more or one less, or all from the last one selected to this one as the card shows them. Only on the card of the
 // Space its window shows: a selection is the window's, of the tabs that show in it.
-void SelectOnCard(SpaceCard* card,Window w,const std::string& space,const SpaceOutlineRow& row,bool range) {
+void SelectOnCard(SpaceCard* card,Window w,const std::string& space,const SpaceOutlineRow& row,bool range,bool add) {
  tabs::TabInterface* tab=row.tab.get();
  if(!WindowShowsSpace(w.get(),space) || !tab || tab->GetBrowserWindowInterface()!=w.get() || !IsTabInActiveSpace(w.get(),tab) || IsTabAsleep(tab)) return;
  auto* model=w->GetTabStripModel();
@@ -3914,7 +3957,10 @@ void SelectOnCard(SpaceCard* card,Window w,const std::string& space,const SpaceO
   SelectPinRow(w.get(),tab,/*range=*/false,/*toggle=*/true);
   return;
  }
- for(const size_t at:SidebarRange(from-shown.begin(),to-shown.begin(),shown.size())) model->SelectTabAt(model->GetIndexOfTab(shown[at]));
+ // One selection, as the sidebar makes it: ⇧ takes the place of what was selected, ⇧ with ⌘ joins it.
+ std::vector<tabs::TabInterface*> tabs;
+ for(const size_t at:SidebarRange(from-shown.begin(),to-shown.begin(),shown.size())) tabs.push_back(shown[at]);
+ SelectTabRange(w.get(),tabs,tab,add);
 }
 // The divider's "↓ Clear": the Space's Today tabs close into the Archive as the sidebar's Clear Today does (ClearSpaceToday), the tabs of the card's window.
 void ClearTodayOfCard(Window w,std::string id) {
@@ -3960,7 +4006,7 @@ void ActivateCardRow(SpacesPage* page,SpaceCard* card,Window s,Window w,base::Fi
    NewTabOfCard(s,w,id);
    break;
   case SpaceOutlineRow::Kind::kFavorite:
-   if(row.tab) ShowPinOfCard(s,w,row.tab,id); else ShowFavoriteOfClosedProfile(s,path,id,row.id);
+   if(row.tab) ShowPinOfCard(s,w,row.tab,id); else ShowPageOfClosedProfile(s,path,id,row.id);
    break;
   case SpaceOutlineRow::Kind::kPin:
   case SpaceOutlineRow::Kind::kToday:
@@ -3972,7 +4018,8 @@ void ActivateCardRow(SpacesPage* page,SpaceCard* card,Window s,Window w,base::Fi
    ClearTodayOfCard(w,id);
    break;
   case SpaceOutlineRow::Kind::kPending:
-   if(row.list.empty()) show_space.Run(); else ShowFolderOfCard(s,w,path,id,row.list);
+   if(!w && !row.address.empty()) ShowPageOfClosedProfile(s,path,id,row.id);  // (a pin its Profile keeps while it has no window)
+   else if(row.list.empty()) show_space.Run(); else ShowFolderOfCard(s,w,path,id,row.list);
    break;
  }
 }
@@ -4058,7 +4105,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   grid_scroll->ClipHeightTo(0,kMostShown);
   auto* grid=grid_scroll->SetContents(std::make_unique<CardFavorites>(tokens,profile->GetWeakPtr(),CardFavoriteColumns(profile),kMostShown,std::move(tiles)));
   grid_scroll->SetProperty(views::kMarginsKey,column);
-  card->AddChildView(std::move(grid_scroll));
+  page->TrackScroll("favorites:"+key,card->AddChildView(std::move(grid_scroll)));
   card->SetFavorites(grid);
   grid->SetFavorites(CardFavoritesNow(profile,target),CardFavoriteColumns(profile));
   card->OnRestyle(base::BindRepeating([](CardFavorites* grid,const ThemeTokens& tokens){grid->SetTokens(tokens);},base::Unretained(grid)));
@@ -4258,8 +4305,9 @@ bool SpacesPage::RefreshCards() {
  for(const auto& slot:cards_) {shown_keys.push_back(slot.key);shown_signatures.push_back(slot.signature);}
  const auto plan=PlanCardRefresh(shown_keys,now_keys,shown_signatures,now_signatures);
  if(plan.whole) return false;
- // (the rows of every card are read again below)
- spoke_.clear();any_spoke_=false;
+ // (the rows of every card are read again below; but one that says what it did may have another icon)
+ const auto spoke=std::exchange(spoke_,{});
+ any_spoke_=false;
  FavoritesNow favorites;
  for(const size_t index:plan.changed) ReplaceCard(index,now[index].slot,now[index].profile,now[index].target,*now[index].record);
  for(size_t index=0;index<now.size() && index<cards_.size();++index) {
@@ -4267,6 +4315,10 @@ bool SpacesPage::RefreshCards() {
   SidebarRowList* list=cards_[index].card->row_list();
   if(!list) continue;
   const bool favorites_moved=RefreshFavorites(cards_[index],favorites);
+  if(!spoke.empty()) {
+   list->RefreshFacts(&spoke);
+   cards_[index].card->favorites()->RefreshFacts(spoke);
+  }
   // What this card's rows are built from has not changed since they were: nothing is walked, built or compared.
   const std::string stamp=InputsStamp(now[index].profile,now[index].target,now[index].slot.space,cards_[index].key);
   if(!favorites_moved && inputs_[cards_[index].key]==stamp) {
@@ -4315,9 +4367,10 @@ void SpacesPage::ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* pro
  std::string focused_row;
  if(auto* list=cards_[index].card->row_list()) focused_row=list->FocusedKey();
  const std::string focused_tile=cards_[index].card->favorites()->FocusedId();
- for(const auto& [name,scroll]:scrolls_) if(name==key) state.card_scroll[name]=scroll->CurrentOffset().y();
+ const auto of_card=[&](const std::string& name){return name==key || name=="favorites:"+key;};  // (its list, and its Favorites)
+ for(const auto& [name,scroll]:scrolls_) if(of_card(name)) state.card_scroll[name]=scroll->CurrentOffset().y();
  std::erase_if(tracked_,[&](const auto& entry){return SpaceCardOwnsKey(entry.first,key);});
- std::erase_if(scrolls_,[&](const auto& entry){return entry.first==key;});
+ std::erase_if(scrolls_,[&](const auto& entry){return of_card(entry.first);});
  SpaceCard* old=cards_[index].card;
  BuildSpaceCard(this,window_.get(),strip_,index,slot,profile,target,record);
  CardSlot made=std::move(cards_.back());

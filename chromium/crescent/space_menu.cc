@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/removal_prefs.h"
+#include "crescent/row_block.h"
 #include "crescent/space_menu.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/space_card_footer_policy.h"
@@ -1619,6 +1620,8 @@ std::optional<SpaceTabSpec> CarriedToday(tabs::TabInterface* tab) {
   return spec;
 }
 }  // namespace
+
+bool PageCanChangeProfile(tabs::TabInterface* tab) { return (tab->IsPinned() ? CarriedPin(tab) : CarriedToday(tab)).has_value(); }
 
 std::u16string MoveFolderToSpaceAt(BrowserWindowInterface* window, const std::string& folder, const std::string& to_space, const std::string& list,
                                    const std::string& before, bool first) {
@@ -4674,6 +4677,16 @@ static std::map<base::FilePath, size_t>& MarkersToCome() {
   return *things;
 }
 
+// The Favorites of a window's Profile, in the grid's order.
+static std::vector<std::string> FavoriteIds(BrowserWindowInterface* window) {
+  std::vector<std::string> out;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+    if (!tab->IsPinned()) break;
+    if (IsFavorite(tab->GetContents())) out.push_back(TabArchiveIdentity(tab->GetContents()));
+  }
+  return out;
+}
+
 // The one move behind MoveRowToOtherProfile (a row of the Spaces page: one tab or one folder) and MoveTabsToOtherProfile (the tabs of Move To, one move for all of them).
 static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder, const std::string& folder, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs,
                                    BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
@@ -4833,6 +4846,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   move->held = HeldPagesOf(now.held);
   // What somebody typed does not go with a page, which is opened anew there: asked once for the whole move, before anything is made. Not refused: a page counts as typed into until it is loaded again.
   if (agreed) {
+    if (into_today.favorites) into_today.slot = static_cast<int>(SlotOfGap(FavoriteIds(to), into_today.gap_after, into_today.gap_before));
     if (!HoldersAsTheyWere(*agreed, move->held)) return u"What was to be moved changed meanwhile, so nothing was moved.";
   } else {
     std::map<std::string, std::u16string> typed;  // the pages, by identity (a pin may be open in more than one window), and their names
@@ -4842,6 +4856,12 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
       typed.emplace(TabArchiveIdentity(tab->GetContents()), name.empty() ? tab->GetContents()->GetTitle() : name);
     }
     if (!typed.empty()) {
+      // (Favorites may come and go while the question is open: the slot is found again by its neighbours.)
+      if (const auto there = FavoriteIds(to); into_today.favorites) {
+        const size_t slot = static_cast<size_t>(std::clamp<int>(into_today.slot, 0, static_cast<int>(there.size())));
+        into_today.gap_after = slot > 0 ? there[slot - 1] : std::string();
+        into_today.gap_before = slot < there.size() ? there[slot] : std::string();
+      }
       const std::u16string what = is_folder ? base::UTF8ToUTF16(*FindSidebarFolder(source_folders, folder)->FindString("name")) : tabs.size() == 1 ? typed.begin()->second : std::u16string();
       const TypedTextQuestion question = AskAboutTypedText(what, tabs.size(), specs.size(), typed.size(), ProfileShownName(target->GetPath()));
       const base::WeakPtr<BrowserWindowInterface> over = notes && notes->GetWindow() ? notes : from->GetWeakPtr();

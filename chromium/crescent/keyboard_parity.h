@@ -22,6 +22,8 @@ bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, st
 // Puts a tab that is a Favorite at `slot` among the others (0 first; past them, or none: at the end). False when it is there already.
 bool PlaceFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot);
 // Several together, in the order of `tabs`: as one block at `slot`, counted among the Favorites that are not of them.
+// `tab` becomes a Favorite (pinned, in no folder), with no place in the grid yet: PlaceFavorites gives it one. False when it is one, or cannot be.
+bool MakeFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab);
 bool PlaceFavorites(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& tabs, std::optional<int> slot);
 // Shows the "Copied Current URL" confirmation after a successful URL copy.
 void ShowCopiedURLToast(BrowserWindowInterface* browser);

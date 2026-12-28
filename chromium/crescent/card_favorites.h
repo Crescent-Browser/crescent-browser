@@ -31,7 +31,7 @@ class CardFavoriteTile;
 struct CardFavoritesHooks {
   base::RepeatingCallback<void(const SpaceOutlineRow&)> activate;
   // A ⌘-click or (`range`) a ⇧-click.
-  base::RepeatingCallback<void(const SpaceOutlineRow&, bool range)> select;
+  base::RepeatingCallback<void(const SpaceOutlineRow&, bool range, bool add)> select;
   base::RepeatingClosure pressed;
   base::RepeatingClosure press_ended;
   base::RepeatingCallback<bool(views::View* tile, const SpaceOutlineRow&, const gfx::Point& press, const ui::MouseEvent&)> dragged;
@@ -112,6 +112,7 @@ class CardFavoriteTile : public views::View, public views::ContextMenuController
   void Bind(size_t index);
   void Place(size_t index);
   const SpaceOutlineRow& favorite() const { return grid_->favorites()[index_]; }
+  bool HasMenu() const;
   ui::ImageModel IconModel() const;
 
   // views::View:

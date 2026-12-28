@@ -27,6 +27,7 @@
 #include "components/favicon/core/favicon_service.h"
 #include "components/keyed_service/core/service_access_type.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/tabs/public/tab_network_state.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/favicon_status.h"
 #include "content/public/browser/navigation_controller.h"
@@ -41,6 +42,7 @@
 #include "crescent/sidebar_row_metrics.h"
 #include "crescent/split_close.h"
 #include "crescent/split_row.h"
+#include "crescent/settings_features.h"
 #include "crescent/tab_appearance.h"
 #include "ui/accessibility/ax_action_data.h"
 #include "ui/accessibility/ax_enums.mojom.h"
@@ -124,6 +126,26 @@ int WakeAllWidth(int row_width) {
 
 // ---- What a row says of its page ----
 
+bool TabWantsAttention(tabs::TabInterface* tab) {
+  const TabUIHelper* helper = TabUIHelper::From(tab);
+  return (helper && helper->needs_attention()) || PinNeedsAttention(tab);
+}
+
+namespace {
+// The dot and the sound (or camera, ...) of one page, as the sidebar shows them: no dot while its icon is the loading animation or a crashed page's.
+void ReadPageMarks(tabs::TabInterface* tab, bool* attention, int* alert) {
+  *attention = false;
+  *alert = -1;
+  if (!tab) return;
+  content::WebContents* contents = tab->GetContents();
+  const tabs::TabNetworkState state = tabs::TabNetworkStateForWebContents(contents);
+  const bool loading = state == tabs::TabNetworkState::kWaiting || state == tabs::TabNetworkState::kLoading;
+  *attention = ShowsAttentionDot(TabWantsAttention(tab), loading, contents->IsCrashed());
+  if (auto* alerts = tabs::TabAlertController::From(tab); alerts && PinRowShowsAlert(tab->IsPinned(), IsPinUnloaded(tab)))
+    if (const auto shown = alerts->GetAlertToShow()) *alert = static_cast<int>(*shown);
+}
+}  // namespace
+
 void ReadOutlineFacts(SpaceOutlineRow& row) {
   tabs::TabInterface* tab = row.tab.get();
   row.active = row.selected = row.attention = row.loaded = false;
@@ -141,10 +163,9 @@ void ReadOutlineFacts(SpaceOutlineRow& row) {
   // A pin in a folder, or asleep, has the folders' own row in the sidebar, which shows none of these (a due one says "Due").
   if (row.kind != SpaceOutlineRow::Kind::kSnoozed && row.list.empty()) {
     row.alpha = TabOpacity(tab);
-    const TabUIHelper* helper = TabUIHelper::From(tab);
-    row.attention = (helper && helper->needs_attention()) || PinNeedsAttention(tab);
-    if (auto* alerts = tabs::TabAlertController::From(tab); alerts && PinRowShowsAlert(tab->IsPinned(), IsPinUnloaded(tab)))
-      if (const auto alert = alerts->GetAlertToShow()) row.alert = static_cast<int>(*alert);
+    // (each page of a split view says its own, as its half of the sidebar's row does)
+    for (SpaceRowPane& pane : row.panes) ReadPageMarks(pane.tab.get(), &pane.attention, &pane.alert);
+    if (row.panes.empty()) ReadPageMarks(tab, &row.attention, &row.alert);
   }
   row.handle = static_cast<int64_t>(tab->GetHandle().raw_value());
   content::WebContents* contents = tab->GetContents();
@@ -178,6 +199,7 @@ OutlineEntry EntryOf(const SpaceOutlineRow& row) {
   entry.data.alpha = row.alpha;
   entry.data.attention = row.attention;
   entry.data.alert = row.alert;
+  for (const SpaceRowPane& pane : row.panes) entry.data.panes.emplace_back(pane.attention, pane.alert);
   entry.data.address = row.address;
   entry.data.has_icon = row.has_icon;
   entry.data.handle = row.handle;
@@ -596,7 +618,11 @@ void SidebarRowView::LoadIcons() {
   const size_t pages = std::max<size_t>(1, data.panes.size());
   while (icons_.size() > pages) icons_.pop_back();
   while (icons_.size() < pages) icons_.push_back(std::make_unique<PageIconFinder>(base::BindRepeating(&views::View::SchedulePaint, base::Unretained(this))));
-  for (size_t i = 0; i < pages; ++i) icons_[i]->Look(list_->profile().get(), data.panes.empty() ? data.tab.get() : data.panes[i].tab.get());
+  for (size_t i = 0; i < pages; ++i) {
+    // (a pin that no window holds is known by its address)
+    if (!data.tab && !data.address.empty()) icons_[i]->LookAddress(list_->profile().get(), GURL(data.address));
+    else icons_[i]->Look(list_->profile().get(), data.panes.empty() ? data.tab.get() : data.panes[i].tab.get());
+  }
 }
 
 // Where the row's parts are: a snoozed pin's row is one of the folders' (FolderPinButton), in a list of their margin.
@@ -773,16 +799,8 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   const bool tab_row = shape.loose;
   int text_end = tab_row ? width() - kLead - (button ? kIconSize + kTabGap : 0) : button ? ButtonRect().x() - 2 : Highlight().right();
   if (!button && !data.chip.empty()) PaintSnoozeIndicator(canvas, &text_end);
-  if (data.alert >= 0) {
-    // The page's speaker (or camera, ...), at the end, before the button.
-    const auto alert = static_cast<tabs::TabAlert>(data.alert);
-    const auto color = list_->colors().alerts.find(tabs::GetAlertIndicatorColor(alert, data.active, !GetWidget() || GetWidget()->ShouldPaintAsActive()));
-    const gfx::Rect at(text_end - kIconSize, (local.height() - kIconSize) / 2, kIconSize, kIconSize);
-    gfx::ScopedCanvas scoped(canvas);
-    canvas->Translate(GetMirroredRect(at).OffsetFromOrigin());
-    gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kIconSize, color == list_->colors().alerts.end() ? ink : color->second);
-    text_end = at.x() - (tab_row ? kTabGap : kIconGap);
-  }
+  // The page's speaker (or camera, ...), at the end, before the button.
+  PaintAlert(canvas, data.alert, data.active, ink, &text_end);
   if (folder_) {
     const gfx::Rect icon_at = GetMirroredRect(gfx::Rect(shape.icon, (local.height() - kIconSize) / 2, kIconSize, kIconSize));
     {
@@ -811,7 +829,10 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     const int cell = std::max(0, (room - gap * (panes - 1)) / panes);
     for (int i = 0; i < panes; ++i) {
       const int x = from + i * (cell + gap), end = i + 1 < panes ? x + cell : from + room;
-      PaintPage(canvas, static_cast<size_t>(i), x + (tab_row ? kLead : 0), tab_row ? std::min(end - kLead, text_end) - kTabGap : end, ink);
+      int page_end = tab_row ? std::min(end - kLead, text_end) : end;
+      const SpaceRowPane& page = data.panes[static_cast<size_t>(i)];
+      PaintAlert(canvas, page.alert, page.tab && page.tab->IsActivated(), ink, &page_end);
+      PaintPage(canvas, static_cast<size_t>(i), x + (tab_row ? kLead : 0), page_end - (tab_row ? kTabGap : 0), ink);
       if (i) canvas->FillRect(GetMirroredRect(gfx::Rect(x - gap / 2, (local.height() - kPaneLine) / 2, 1, kPaneLine)), SkColorSetA(ink, tokens.increase_contrast ? 0xB0 : 0x4D));
     }
   }
@@ -840,6 +861,17 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   }
 }
 
+void SidebarRowView::PaintAlert(gfx::Canvas* canvas, int shown, bool active, SkColor ink, int* end) {
+  if (shown < 0) return;
+  const auto alert = static_cast<tabs::TabAlert>(shown);
+  const auto color = list_->colors().alerts.find(tabs::GetAlertIndicatorColor(alert, active, !GetWidget() || GetWidget()->ShouldPaintAsActive()));
+  const gfx::Rect at(*end - kIconSize, (BodyHeight() - kIconSize) / 2, kIconSize, kIconSize);
+  gfx::ScopedCanvas scoped(canvas);
+  canvas->Translate(GetMirroredRect(at).OffsetFromOrigin());
+  gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kIconSize, color == list_->colors().alerts.end() ? ink : color->second);
+  *end = at.x() - (Shape().loose ? kTabGap : kIconGap);
+}
+
 void SidebarRowView::PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end, SkColor ink) {
   const SpaceOutlineRow& data = row();
   const ThemeTokens& tokens = list_->tokens();
@@ -851,7 +883,7 @@ void SidebarRowView::PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end,
     const std::optional<SkColor> glyph = label ? std::optional<SkColor>(SkColor(tokens.icon)) : std::nullopt;
     if (pane < icons_.size()) icons_[pane]->Paint(canvas, at, on_dark, tokens, glyph);
     else PageIconFinder(base::DoNothing()).Paint(canvas, at, on_dark, tokens, glyph);
-    if (data.attention && pane == 0)
+    if (data.panes.empty() ? data.attention : data.panes[pane].attention)
       PaintAttentionDot(canvas, RowIconDot(at.x(), at.y(), base::i18n::IsRTL()), AttentionRedFor(tokens.dark),
                         data.active || data.selected ? SkColor(tokens.tab_selected) : SkColor(tokens.frame));
   }
@@ -958,7 +990,7 @@ void SidebarRowView::OnMouseReleased(const ui::MouseEvent& event) {
   if (!event.IsLeftMouseButton() || !HitTestPoint(event.location())) return;
   if (row().kind == SpaceOutlineRow::Kind::kDivider && !ClearRect().Contains(event.location())) return;
   if ((event.IsShiftDown() || IsSelectionModifierDown(event)) && (row().kind == SpaceOutlineRow::Kind::kPin || row().kind == SpaceOutlineRow::Kind::kToday) && row().tab && list_->hooks().select) {
-    list_->hooks().select.Run(SpaceOutlineRow(row()), event.IsShiftDown());
+    list_->hooks().select.Run(SpaceOutlineRow(row()), event.IsShiftDown(), IsSelectionModifierDown(event));
     return;
   }
   Activate();
@@ -1108,8 +1140,7 @@ class SidebarRowAX : public views::AXVirtualView {
 
 SidebarRowList::SidebarRowList(const ThemeTokens& tokens, base::WeakPtr<Profile> profile, SidebarRowListHooks hooks)
     : tokens_(tokens), profile_(std::move(profile)), hooks_(std::move(hooks)) {
-  row_height_ = SidebarRowHeight();
-  row_gap_ = SidebarRowGap();
+  ReadMetrics();
   // (only on the card of a Profile with no window, which has no Today)
   auto empty = std::make_unique<views::Label>(u"No pinned tabs yet");
   empty->SetSubpixelRenderingEnabled(false);
@@ -1189,13 +1220,21 @@ void SidebarRowList::IndexHandles() {
   }
 }
 
+bool SidebarRowList::ReadMetrics() {
+  const SidebarMetrics now = profile_ ? ReadSidebarMetrics(profile_->GetPrefs()) : metrics_;
+  const bool changed = !(now == metrics_);
+  metrics_ = now;
+  row_height_ = metrics_.row_height;
+  row_gap_ = metrics_.row_gap;
+  return changed;
+}
+
 // Which rows show with the folders open as they are, and where each is.
 void SidebarRowList::Reflatten() {
   shown_ = FlattenOutline(entries_, open_);
   shown_at_.assign(rows_.size(), -1);
   for (size_t at = 0; at < shown_.size(); ++at) shown_at_[shown_[at]] = static_cast<int>(at);
-  row_height_ = SidebarRowHeight();
-  row_gap_ = SidebarRowGap();
+  ReadMetrics();
   // Each row is as tall as the sidebar has it. A Space with no pin at its top level ends in an empty row there (the place to drop one: EmptyPinDropRowFor).
   const bool no_loose_pins = std::ranges::none_of(rows_, [](const SpaceOutlineRow& row) { return row.kind == SpaceOutlineRow::Kind::kPin && row.list.empty(); });
   std::vector<int> heights;
@@ -1204,13 +1243,25 @@ void SidebarRowList::Reflatten() {
   geometry_ = BuildRowGeometry(heights, row_gap_);
 }
 
+bool SidebarRowList::InSortedFolder(const std::string& list) const {
+  // (also one further out: a rule can sort folders by what is in them)
+  const SpaceOutlineRow* folder = FindFolder(list);
+  for (size_t step = 0; folder && step <= rows_.size(); ++step) {
+    if (folder->ruled) return true;
+    folder = folder->list.empty() ? nullptr : FindFolder(folder->list);
+  }
+  return false;
+}
+
 OutlineDiff SidebarRowList::SetRows(std::vector<SpaceOutlineRow> rows, const std::set<std::string>& open) {
   TRACE_EVENT0("views", "Crescent.SidebarRowList.SetRows");
   std::vector<OutlineEntry> entries;
   entries.reserve(rows.size());
   for (const SpaceOutlineRow& row : rows) entries.push_back(EntryOf(row));
   OutlineDiff diff = DiffOutline(entries_, entries);
-  const bool open_changed = open_ != open;
+  // (rows of another height, or further apart, are all in other places)
+  const bool resized = ReadMetrics();
+  const bool open_changed = open_ != open || resized;
   // Nothing differs: nothing is built, moved or painted.
   if (initialized_ && diff.empty() && !open_changed) return diff;
   const bool first = !std::exchange(initialized_, true);
@@ -1285,6 +1336,8 @@ bool SidebarRowList::RefreshFacts(const std::set<int64_t>* only) {
     const bool was_active = row.active, was_loaded = row.loaded;
     const bool differs = RefreshOutlinePin(row);
     if (row.kind == SpaceOutlineRow::Kind::kPin && !row.list.empty() && (row.active != was_active || row.loaded != was_loaded) && (shown_at_[i] < 0 || row.kept)) kept_stale_ = true;
+    // In a folder that a rule sorts, what the page says (or that it was opened now) may give it another place.
+    if (row.kind == SpaceOutlineRow::Kind::kPin && !row.list.empty() && (only || row.active != was_active) && InSortedFolder(row.list)) kept_stale_ = true;
     if (!differs) {
       // (its icon may be another picture, with the same title at the same address)
       if (SidebarRowView* view = only ? ViewFor(i) : nullptr) view->RefreshIcons();
@@ -1339,7 +1392,7 @@ int SidebarRowList::HeightOf(const SpaceOutlineRow& row, bool no_loose_pins) con
     case SpaceOutlineRow::Kind::kSnoozeHeader:
       return kSnoozedHeaderHeight;
     case SpaceOutlineRow::Kind::kPin:
-      return row.list.empty() ? SidebarPinnedHeight() : row_height_;
+      return row.list.empty() ? metrics_.pinned_height : row_height_;
     case SpaceOutlineRow::Kind::kFolder:
       return row.due_count ? std::max(row_height_, kDuePillHeight + 16) : row_height_;
     case SpaceOutlineRow::Kind::kSnoozed:

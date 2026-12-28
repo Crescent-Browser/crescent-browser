@@ -322,8 +322,10 @@ bool PlaceFavorites(BrowserWindowInterface* browser, const std::vector<tabs::Tab
   if (std::ranges::any_of(tabs, [model](tabs::TabInterface* tab) { return model->GetIndexOfTab(tab) == TabStripModel::kNoTab; })) return false;
   // The Favorites in the order they are to have. They are first in the strip, so a tab's place among them is its index. (A tab that has just stopped being one is put after them.)
   std::vector<tabs::TabInterface*> order;
-  for (tabs::TabInterface* other : *model)
-    if (other->IsPinned() && IsFavorite(other->GetContents())) order.push_back(other);
+  for (tabs::TabInterface* other : *model) {
+    if (!other->IsPinned()) break;  // (the pinned tabs are first)
+    if (IsFavorite(other->GetContents())) order.push_back(other);
+  }
   order = WithBlockAt(std::move(order), tabs, slot && *slot >= 0 ? static_cast<size_t>(*slot) : model->count());
   bool moved = false;
   for (int i = 0; i < static_cast<int>(order.size()); ++i) {
@@ -342,16 +344,27 @@ bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, st
   if (index == TabStripModel::kNoTab) return false;
   content::WebContents* contents = tab->GetContents();
   const bool favorite = !IsFavorite(contents);
-  if (favorite && !tab->IsPinned()) model->SetTabPinned(index, true);
-  // A Favorite lives in the grid, not in a folder (as in Arc).
-  if (favorite) SetTabFolder(contents, "");
-  SetFavorite(contents, favorite);
+  if (favorite) MakeFavorite(browser, tab);
+  else SetFavorite(contents, false);
   // Favorites stay first among pinned tabs, in their existing order; a new
   // Favorite joins the end of the grid (or takes the slot opened for it), a
   // removed one heads the pinned rows.
   PlaceFavorite(browser, tab, favorite ? slot : std::nullopt);
   // Let the sidebar re-lay out (Favorites show in every Space).
   RefreshSpaces(browser, /*follow_active=*/false);
+  contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
+  return true;
+}
+
+bool MakeFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  TabStripModel* model = browser->GetTabStripModel();
+  const int index = model->GetIndexOfTab(tab);
+  content::WebContents* contents = tab->GetContents();
+  if (index == TabStripModel::kNoTab || tab->IsSplit() || IsFavorite(contents)) return false;
+  if (!tab->IsPinned()) model->SetTabPinned(index, true);
+  // A Favorite lives in the grid, not in a folder (as in Arc).
+  SetTabFolder(contents, "");
+  SetFavorite(contents, true);
   contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
   return true;
 }

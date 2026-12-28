@@ -74,7 +74,7 @@ test('the card scrolls pinned rows and Today together: one list, rows of their o
 });
 
 test('a drag over a card: the pinned rows by the sidebar\'s rule, the divider\'s halves, Today by the sidebar\'s slot and line over the rows that stay, sorted by where they show', () => {
-  const target = views.slice(views.indexOf('SpacesPage::BoardTarget SpacesPage::ResolveRowTarget('), views.indexOf('void SpacesPage::ShowRowTarget()'));
+  const target = views.slice(views.indexOf('BoardDropFacts SpacesPage::DropFacts('), views.indexOf('void SpacesPage::ShowRowTarget()'));
   assert.match(target, /CardZoneAt\(snoozed,divider,at_row\.y\(\)\)/);
   assert.match(target, /zone==CardZone::kPinned/);
   assert.match(target, /drop=ResolveRowDrop\(rows,at_row,area\)/, 'the pinned rows: the sidebar\'s own rule');
@@ -98,8 +98,8 @@ test('a drag over a card: the pinned rows by the sidebar\'s rule, the divider\'s
 test('the moves: within a Profile Today and the pins are the sidebar\'s own operations; across Profiles the page is made again and the old one goes only when it arrived', () => {
   const done = views.slice(views.indexOf('void SpacesPage::FinishRow('), views.indexOf('std::string SpaceCardSignature('));
   assert.match(done, /CardMoveFor\(!tab->IsPinned\(\),move\.to_today,\/\*same_profile=\*\/true,SpaceForTab\(move\.from_window\.get\(\),tab\)==move\.to_space,favorite,move\.to_favorites\)/);
-  assert.match(done, /MoveTabToTodayAt\(move\.from_window\.get\(\),tab,move\.to_space,move\.today_before\.get\(\),after\.get\(\)\)/);
-  assert.match(done, /PinTodayTabAt\(move\.from_window\.get\(\),tab,move\.to_space,move\.list,move\.before,move\.first\)/);
+  assert.match(done, /MoveTabToTodayAt\(move\.from_window\.get\(\),tab,move\.to_space,move\.today_before\.get\(\),after\.get\(\),together\(\)\)/);
+  assert.match(done, /PinTodayTabAt\(move\.from_window\.get\(\),tab,move\.to_space,move\.list,move\.before,move\.first,together\(\)\)/);
   assert.match(done, /PlaceSpaceRow\(/);
   assert.match(done, /MovePinToSpaceAt\(/);
   assert.match(done, /MoveRowToOtherProfile\(.*shown,into\)/, 'another Profile: the row move that already existed, told where in Today');
@@ -108,7 +108,7 @@ test('the moves: within a Profile Today and the pins are the sidebar\'s own oper
   assert.match(toToday, /if \(cross\) SetTabSpace\(tab->GetContents\(\), to_space\);/, 'another Space: the tab\'s own record, as Move to Space sets it');
   assert.match(toToday, /model->SetTabPinned\(model->GetIndexOfTab\(tab\), false\)/);
   assert.match(toToday, /PlaceTodayTab\(window, tab, before, after\)/);
-  assert.match(toToday, /KeepSpaceTabInFront\(browser, \{active\}\)/, 'the window keeps a tab of the Space it shows');
+  assert.match(toToday, /KeepAnotherTabInFront\(window, tab, with\)/, 'the window keeps a tab of the Space it shows');
   assert.doesNotMatch(toToday, /SwitchSpace/, 'the window is not moved to the other Space');
   assert.doesNotMatch(toToday, /CloseWebContents|CloseTab/, 'a moved tab is not closed or archived');
   assert.match(folders, /MoveRowBeside\(model, tab, usable\(before\) \? before : nullptr, usable\(after\) \? after : nullptr, \/\*pinned=\*\/false\)/, 'in Today, beside its new neighbours, as the sidebar\'s Today puts it');

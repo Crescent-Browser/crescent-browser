@@ -854,6 +854,8 @@ void SpacesBoardRows() {
   using crescent::BoardReach;
   CHECK(crescent::BoardDropRefusal({}).empty());
   CHECK(crescent::BoardDropRefusal({.folder = true, .reach = BoardReach::kOtherProfile}).empty());
+  CHECK(crescent::BoardDropRefusal({.not_carried = true, .reach = BoardReach::kOtherProfile, .to_favorites = true}) == u"That page can't move to another Profile");
+  CHECK(crescent::BoardDropRefusal({.not_carried = true, .reach = BoardReach::kOtherSpace}).empty());
   CHECK(crescent::BoardDropRefusal({.split = true}).empty());  // a split view's row reorders within its Space
   CHECK(crescent::BoardDropRefusal({.split = true, .reach = BoardReach::kOtherSpace}) == u"Split views can't move to another Space yet");
   CHECK(crescent::BoardDropRefusal({.split = true, .reach = BoardReach::kOtherProfile}) == u"Split views can't move to another Space yet");

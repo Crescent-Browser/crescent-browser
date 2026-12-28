@@ -47,7 +47,7 @@ LibraryProfileObserver::~LibraryProfileObserver()=default;
 void LibraryProfileObserver::ObserveProfile(Profile* profile) {
  if(!profile || !profile->IsRegularProfile() || prefs_.contains(profile)) return;
  auto changes=std::make_unique<PrefChangeRegistrar>();changes->Init(profile->GetPrefs());
- for(const char* key:{kWorkspaceRegistryPref,kSidebarFoldersPref,kProfileEmojiPref,kFavoriteColumnsPref,kDimUnloadedPref,prefs::kProfileName})
+ for(const char* key:{kWorkspaceRegistryPref,kSidebarFoldersPref,kProfileEmojiPref,kFavoriteColumnsPref,kDimUnloadedPref,kTabScalePref,kTabSpacingPref,prefs::kProfileName})
   if(profile->GetPrefs()->FindPreference(key)) changes->Add(key,changed_);
  profiles_.AddObservation(profile);prefs_.emplace(profile,std::move(changes));
 }

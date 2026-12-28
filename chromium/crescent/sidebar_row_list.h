@@ -27,6 +27,7 @@
 #include "crescent/sidebar_outline_model.h"
 #include "crescent/sidebar_row_list_policy.h"
 #include "crescent/split_row.h"
+#include "crescent/tab_appearance.h"
 #include "crescent/themes.h"
 #include "crescent/workspace_commands.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -57,7 +58,7 @@ struct SidebarRowListHooks {
   // A pin, a Today tab, an imported pin not made yet or a folder was clicked, or Return was pressed on it; or the divider's "↓ Clear" (Clear Today).
   base::RepeatingCallback<void(const SpaceOutlineRow&)> activate;
   // A ⌘-click or (`range`) a ⇧-click on the row of an open page.
-  base::RepeatingCallback<void(const SpaceOutlineRow&, bool range)> select;
+  base::RepeatingCallback<void(const SpaceOutlineRow&, bool range, bool add)> select;
   // The left button went down on a row: `draggable` (a pending imported pin is not).
   base::RepeatingCallback<void(bool draggable)> pressed;
   // The press is over (capture lost, or a press that was no drag began elsewhere).
@@ -76,6 +77,8 @@ struct SidebarRowListHooks {
 // The facts of a page's row (or tile) that change while it shows: whether it is in front or selected, how strong it is drawn, whether it wants attention, its alert, its
 // address, whether it has an icon of its own yet, its tab's handle. Read from `row.tab`; nothing for a row with none.
 void ReadOutlineFacts(SpaceOutlineRow& row);
+// Whether the page wants the person (the red dot, but for what its icon shows meanwhile).
+bool TabWantsAttention(tabs::TabInterface* tab);
 // A pin's row brought up to date: its text (a split view's pages joined) and its facts. True when something changed.
 bool RefreshOutlinePin(SpaceOutlineRow& row);
 // The outline model's entry for a row.
@@ -170,6 +173,8 @@ class SidebarRowView : public views::View {
   void PaintNewTab(gfx::Canvas* canvas);
   // One page of the row: its icon (with its dot) and its title, from `x` to `end`, in the row's own order.
   void PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end, SkColor ink);
+  // The page's sound (or camera, ...) before `end`, which it moves to where the title has to stop.
+  void PaintAlert(gfx::Canvas* canvas, int shown, bool active, SkColor ink, int* end);
   void PaintDivider(gfx::Canvas* canvas);
   void PaintSnoozeHeader(gfx::Canvas* canvas);
   void PaintSnoozeIndicator(gfx::Canvas* canvas, int* text_end);
@@ -231,6 +236,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   const std::vector<std::string>& keys() const { return keys_; }
   bool IsOpen(const std::string& folder) const { return open_.contains(folder); }
   const SpaceOutlineRow* FindFolder(const std::string& id) const;
+  // Whether a rule sorts the folder `list`, or one that it is in.
+  bool InSortedFolder(const std::string& list) const;
   base::WeakPtr<Profile> profile() const { return profile_; }
 
   // The rows that show (a shut folder hides what is in it), top to bottom, with where each is on screen, for working out where a drop would land.
@@ -315,6 +322,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   std::vector<size_t> shown_;           // the rows that show, as places in rows_
   std::vector<int> shown_at_;           // for each row, its place in shown_ (-1: hidden)
   RowGeometry geometry_;                // of shown_
+  bool ReadMetrics();  // true when they are others
+  SidebarMetrics metrics_;  // the sizes the card's own Profile has chosen (Settings > Appearance), whichever window is in front
   int row_height_ = 28;
   int row_gap_ = 2;
 

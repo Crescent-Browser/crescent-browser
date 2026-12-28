@@ -140,11 +140,14 @@ size_t SnapshotsInRow(Profile* profile, bool is_folder, const std::string& folde
 // no other row), and a Today tab may land among its pins: a Today tab is made again there from its address and title (a web page only) and closes here without a record, as a pin does. So does a
 // Favorite, and any of them may land in the other Profile's Favorites (`favorites`, at `slot` among them). Several rows (`tabs`, in the strip's order) go as one move, all or nothing, and arrive
 // together at the place.
+// Whether a page can be made again in another Profile (a web page, or a pin's address that may be kept).
+bool PageCanChangeProfile(tabs::TabInterface* tab);
 struct TodayPlace {
   bool today = false;
   base::WeakPtr<tabs::TabInterface> before, after;
   bool favorites = false;
   int slot = 0;
+  std::string gap_after, gap_before;  // while a question is open: the Favorites on both sides of the slot
 };
 std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs,
                                      BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,

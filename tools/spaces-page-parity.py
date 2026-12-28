@@ -10,7 +10,7 @@ against its own). There is no allowance for a few pixels: an icon that is missin
 plays a sound, the red dot, pages that are not loaded drawn dimmer, a split view, a pin with an unread count.
 
 macOS, with cua-driver (it reads windows; nothing is clicked with the pointer) and Pillow:
-  /usr/bin/python3 tools/spaces-page-parity.py /path/CrescentQA.app [--look '{"theme":"afterglow","scheme":"light"}'] [--favorites 0..12] [--front Shop|Radio] [--behind] [--out folder]
+  /usr/bin/python3 tools/spaces-page-parity.py /path/CrescentQA.app [--look '{"theme":"afterglow","scheme":"light"}'] [--favorites 0..60] [--front Shop|Radio] [--behind] [--out folder]
 """
 import argparse, hashlib, http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time, uuid
 from PIL import Image, ImageChops
@@ -37,7 +37,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header('content-type', 'text/html'); self.send_header('content-length', str(len(body))); self.end_headers(); self.wfile.write(body)
 web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site); threading.Thread(target=web.serve_forever, daemon=True).start()
 
-FAVORITES = ['mail', 'calendar', 'maps', 'notes', 'music', 'photos', 'weather', 'files', 'board', 'reader', 'video', 'clock'][:o.favorites]
+FAVORITES = ['mail', 'calendar', 'maps', 'notes', 'music', 'photos', 'weather', 'files', 'board', 'reader', 'video', 'clock']
+FAVORITES = (FAVORITES + ['tile%d' % i for i in range(1, o.favorites - len(FAVORITES) + 1)])[:o.favorites]
 SPACE, OPEN, SHUT, INNER, DEEP = uid('space'), uid('open'), uid('shut'), uid('inner'), uid('deep')
 NOW = int(time.time() * 1000); LATER, PAST = str(NOW + 3 * 3600 * 1000 + 90000), str(NOW - 60000)
 pin = lambda site, **more: {'id': uid(site), 'url': 'http://%s.test/' % site, 'space': SPACE, 'title': TITLES.get(site, site.capitalize()), **more}
@@ -123,6 +124,8 @@ try:
     title = lambda site: TITLES.get(site, site.capitalize())
     rows = ['News', 'Garden', 'Recipes', 'Bread', 'Soups', CAKES, 'Tart', 'Trips', 'Library', 'Snoozed', 'Stews', 'Later', 'New Tab', 'Shop', 'Museum', 'Radio', 'Chat'][:-1 if o.favorites > 8 else None]  # (with more Favorites the last one is under the card's footer)
     want = {title(r.lower()) if r.lower() in TITLES else r for r in rows} | {title(f) for f in FAVORITES} | {'Space options: Home', 'its button'}
+    # (a card shows five rows of Favorites and scrolls the rest, where the sidebar shows them all: then only their order is compared, and the rows under them)
+    many = len(FAVORITES) > 20
     # A split view: the page in front and a new one, and another page is in front again.
     until(lambda: want - {'its button'} <= set(named(elements(), False)), lambda: 'the sidebar shows the Space, but for %s; it has %s' % (sorted(want - {'its button'} - set(named(elements(), False))), sorted(set(named(elements(), False)))))
     press_tab('Forum'); time.sleep(.8); 
@@ -144,6 +147,10 @@ try:
     side = {k: (v[0] - zero(side)[0], v[1] - zero(side)[1], v[2], v[3]) for k, v in side.items()} | {'0': zero(side)}
     card = {k: (v[0] - zero(card)[0], v[1] - zero(card)[1], v[2], v[3]) for k, v in card.items()} | {'0': zero(card)}
     middle = lambda f: (f[0] + f[2] / 2, f[1] + f[3] / 2)
+    if many:
+        for where, names in (('sidebar', side), ('card', card)):
+            tiles = sorted((title(f) for f in FAVORITES), key=lambda k: (round(names[k][1]), names[k][0])); check('the Favorites are in their order (%s)' % where, tiles == [title(f) for f in FAVORITES], str(tiles))
+        want -= {title(f) for f in FAVORITES}; FAVORITES = []
     for k in sorted(want, key=lambda k: side[k][1]):
         a, b = side[k], card[k]
         # (a button is as large as it can be hit, which its own middle says; a row in a folder is reached by its own frame in the sidebar and by the whole line on the card; its text is compared below)
@@ -151,7 +158,7 @@ try:
         else: same = abs(a[1] - b[1]) <= 1 and abs(a[3] - b[3]) <= 1 and (k in INSIDE or (abs(a[0] - b[0]) <= 1 and abs(a[2] - b[2]) <= 1))
         check('%s has the same place and size' % k, same, '' if same else 'sidebar %s, card %s' % (a, b))
     # The pixels: from the grid's top (or the empty card's) to the last row, the column's whole width and what a folder's row goes further.
-    top = min([side[title(f)][1] for f in FAVORITES] or [-(116 + 44)]); bottom = max(side[k][1] + side[k][3] for k in want); width = int(side['Shop'][2]) + 4
+    top = min([side[title(f)][1] for f in FAVORITES] or [-44 if many else -(116 + 44)]); bottom = max(side[k][1] + side[k][3] for k in want); width = int(side['Shop'][2]) + 4
     scale = side_picture.size[0] / window['width']
     def column(im, zero):
         x, y = zero[0] - window['x'], zero[1] - window['y']
@@ -162,7 +169,7 @@ try:
         edge = im.crop((0, 0, 2, im.size[1])).resize((1, im.size[1])).resize(im.size)
         return ImageChops.subtract(im, edge, 1, 128)
     r, g, b2 = ImageChops.difference(drawn(a), drawn(b)).split(); diff = ImageChops.lighter(ImageChops.lighter(r, g), b2).point(lambda v: 255 if v > 30 else 0)
-    if not o.favorites:   # KNOWN: the sidebar's hint has an "x", a card's has none
+    if not o.favorites and not many:   # KNOWN: the sidebar's hint has an "x", a card's has none
         diff.paste(0, [round(v * scale) for v in (6 + width - 30, 0, 6 + width, 30)])
     diff.save(out + '/column-difference.png')
     # Row by row, and what is between them (the title, the lines, the split view).

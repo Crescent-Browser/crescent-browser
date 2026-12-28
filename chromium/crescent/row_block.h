@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -13,9 +14,18 @@ namespace crescent {
 // `order` with the items of `block` taken out (those that are in it) and all of `block` put in before the `slot`th of the rest.
 template <typename T>
 inline std::vector<T> WithBlockAt(std::vector<T> order, const std::vector<T>& block, size_t slot) {
-  std::erase_if(order, [&](const T& item) { return std::ranges::find(block, item) != block.end(); });
+  const std::set<T> taken(block.begin(), block.end());
+  std::erase_if(order, [&](const T& item) { return taken.contains(item); });
   order.insert(order.begin() + static_cast<std::ptrdiff_t>(std::min(slot, order.size())), block.begin(), block.end());
   return order;
+}
+
+// The gap between two Favorites found again after a while (a question was open): how many of `now` are before it. `after` and `before` are the ones that were on its sides ("" at an end). When neither is there any more it is
+// the end.
+inline size_t SlotOfGap(const std::vector<std::string>& now, const std::string& after, const std::string& before) {
+  if (const auto at = std::ranges::find(now, before); !before.empty() && at != now.end()) return static_cast<size_t>(at - now.begin());
+  if (const auto at = std::ranges::find(now, after); !after.empty() && at != now.end()) return static_cast<size_t>(at - now.begin()) + 1;
+  return now.size();
 }
 
 struct BlockPlace {
@@ -27,7 +37,8 @@ struct BlockPlace {
 // The place for `block` in the list of `list` (ids, top to bottom), given the row the pointer named (`before`, or the start, or neither: the end). A row of the block is not a place: the next one
 // that stays is. nullopt when the list would be as it is: a drop back where they were.
 inline std::optional<BlockPlace> PlaceForBlock(const std::vector<std::string>& list, const std::vector<std::string>& block, const std::string& before, bool first) {
-  const auto dragged = [&](const std::string& id) { return std::ranges::find(block, id) != block.end(); };
+  const std::set<std::string> taken(block.begin(), block.end());
+  const auto dragged = [&](const std::string& id) { return taken.contains(id); };
   BlockPlace place{before, first};
   if (!before.empty()) {
     auto at = std::ranges::find(list, before);
@@ -35,7 +46,8 @@ inline std::optional<BlockPlace> PlaceForBlock(const std::vector<std::string>& l
     if (at != list.end()) place.before = *at;
     else if (dragged(before)) place.before.clear();
   }
-  const bool all_here = std::ranges::all_of(block, [&](const std::string& id) { return std::ranges::find(list, id) != list.end(); });
+  const std::set<std::string> here(list.begin(), list.end());
+  const bool all_here = std::ranges::all_of(block, [&](const std::string& id) { return here.contains(id); });
   if (!all_here) return place;
   std::vector<std::string> rest = list;
   std::erase_if(rest, dragged);
