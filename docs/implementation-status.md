@@ -5756,8 +5756,6 @@ A user's report of v0.1.3 (macOS 26.5.2): `EXC_BAD_ACCESS` at 0x350 on the main 
 
 **Built and reproduced on Windows (2026-12-28, `windows/sync`):** `BrowserKeysTest.AThemeChangeAfterABubbleHasClosed` closes a bubble, keeps its delegate and changes the theme. Without the check in patch 0006 the browser ends with an access violation; with it the test passes. It uses a bubble of its own, not the shield's.
 
-**Not checked:** a build on macOS, and the shield's bubble by hand. To try in a build: press the shield, click in the page so that the bubble closes, then change System Settings > Appearance between Light and Dark, also with the browser in the background. Without the change this may crash (it follows from the code and has not been tried); with it the browser should stay and take the new look. Then press the shield again: its bubble opens as before.
-
 **When it was written** it had not been built, and the crash had not been reproduced. Tried since: "The three crash fixes, tried in a built browser" below.
 
 
