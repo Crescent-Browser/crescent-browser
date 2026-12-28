@@ -291,7 +291,8 @@ A move between Profiles is not one write: two Profiles have two Preferences file
 | 3. closed | The old Profile's Preferences: its lists without the pages, a deletion marker for each that says where it went | Both, or only the new one (the old session may bring a page back; its marker then ends) |
 | 4. saved | The old Profile's session | Only the new one has them. An empty folder may be in the old one still: it goes last |
 
-- **Before step 3 everything is looked at again**, here and there. If a page was renamed, moved, put to sleep, closed, put in a tab group, set to Keep Loaded, or has gone on to another page, or is on its way to one (a link was pressed and the answer has not come: the tab still shows the old address), if a window is gone, or if a file could not be written, the person's change wins and the move is taken back.
+- **Text that somebody typed** and that is not sent or saved does not go with a page, which is opened anew there. Before anything is made it is asked once for the whole move: "Move “Tickets” to Work? It may have text you typed that isn't sent or saved. …", Move or Cancel (the default). It is not refused, since a page counts as typed into until it is loaded again. A tab that is not loaded counts when its history has a draft.
+- **Before step 3 everything is looked at again**, here and there. If a page was renamed, moved, put to sleep, closed, put in a tab group, set to Keep Loaded, or has gone on to another page, or is on its way to one (a link was pressed and the answer has not come: the tab still shows the old address), if something was typed into it since, if a window is gone, or if a file could not be written, the person's change wins and the move is taken back.
 - **A take-back** removes only copies that are in an open window of the other Profile and exactly as they were made (the same list), and that do not ask before they close. Folders beside them get the places back that they had. Everything else stays, also when that window is gone or its file cannot be written, and the person is told: "Nothing was moved. … A copy may have stayed in Work."
 - **After step 3** the same holds for the old folder: renamed meanwhile, or with something new in it, it stays.
 - There is no note of a move on the disk, and a start does nothing about one. Only the move that is under way knows what it made.
@@ -327,8 +328,9 @@ A move between Profiles is not one write: two Profiles have two Preferences file
 - When somebody elsewhere takes a page out of its folder to the place just above, and the folder is deleted later, the page is where such pages go by themselves. Nothing says that a person put it there, so it goes, and the copy stays.
 - A page that is moved to Today is a tab of this computer: the old pin is deleted at once.
 - If a new place was already told to the Hub, the sync file is then put back to before that, and the page is moved on, the place in the middle can stay as a second page.
+- A page somebody took out of a Space, when its Profile has no Space left to bring pages out to, can be in both Profiles.
 - At most 4,096 deletions can wait in a Profile. A move that would not fit is refused: "That is too much to move to another Profile at once. Move it in smaller parts."
 - A page with an address of more than 60 KB is not moved: a Profile's session cannot keep it.
 - A click that the page has not handed to the browser yet, in the few milliseconds of a move, cannot be seen.
-- A move is refused while either Profile asks "Restore pages?", and while the other Profile has no sync id yet.
+- A move is refused while either Profile asks "Restore pages?" or is still opening its windows, and while the other Profile has no sync id yet.
 - An older version does not know `to`: it sends the deletion at once.

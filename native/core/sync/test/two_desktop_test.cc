@@ -3230,9 +3230,15 @@ void TheCopyIsOnlyInTheQueue() {
   p.w().block_posts = true;
   Touch(p.here);
   const auto trashed = [&](const std::string& id) { const auto tree = HubNodesOfAnswer(p.w().join->CallText("tree", "{}")); return !tree.count(id) || tree.at(id).parent == "trash"; };
-  p.Round(p.here);
-  Check(!trashed("pa_p1"), "the old page is not in what this computer means to send");
-  Check(trashed("pa_w"), "another deletion is");
+  for (int i = 0; i < 2; ++i) {  // (the second send finds the copy in this computer's own tree)
+    p.Round(p.here);
+    Touch(p.here);
+    Check(!trashed("pa_p1"), "the old page is not in what this computer means to send");
+    Check(trashed("pa_w"), "another deletion is");
+  }
+  const std::map<std::string, HubNode> hub = p.w().HubTree();
+  const PublishResult result = PublishNow(p.here->View(&hub), p.here->record, std::string(), [&](const std::string& action, const std::string& args) { return p.w().join->CallText(action, args); });
+  Check(result.error.rfind("SYNC_FAILED:", 0) == 0, "and the reason that is given is the network (" + result.error + ")");
   p.w().block_posts = false;
   Settle(p.scene.get(), "the queue goes");
   Check(!LiveOnHub(&p.w(), "pa_p1") && !LiveOnHub(&p.w(), "pa_w") && LivePages(&p.w(), kP1) == 1 && p.here->OpenMarkers().empty(), "then both are carried out");
@@ -3241,6 +3247,9 @@ void TheHubAndTheCopy(bool on_hub) {
   Pair p("the Hub does not take the copy", on_hub, true);
   const std::string copy = MoveAway(p.here, "pa_x", "pb_s2").at("pa_x");
   RemoveFrom(p.here, {"pa_w"});
+  // (And a page is moved out of a folder, which is deleted then: on the Hub the folder still holds the page.)
+  MoveAway(p.here, "pa_p1", "pb_s2");
+  RemoveFrom(p.here, {"pa_f"});
   bool full = true;
   const HubCall call = [&](const std::string& action, const std::string& args) {
     if (full && action == "command") {
@@ -3259,6 +3268,7 @@ void TheHubAndTheCopy(bool on_hub) {
   PublishResult result = PublishNow(p.here->View(on_hub ? nullptr : &hub), p.here->record, std::string(), call);
   Check(result.error == "COPY_NOT_TAKEN" && LiveOnHub(&p.w(), "pa_x"), "the old page is not trashed (" + result.error + ")");
   Check(!LiveOnHub(&p.w(), "pa_w"), "an ordinary deletion does not wait with it");
+  Check(LiveOnHub(&p.w(), "pa_f") && LiveOnHub(&p.w(), "pa_p1"), "the deletion of the folder that holds one of them does");
   full = false;
   // Now the copy is taken, and the browser ends before the record is written; the other Profile cannot be read any more.
   Mac before = *p.here;
@@ -3271,6 +3281,27 @@ void TheHubAndTheCopy(bool on_hub) {
   Shut(p.here, "pb", Target::kUnreadable);
   for (int i = 0; i < 3; ++i) { p.Round(p.here); p.Round(p.other); }
   Check(!LiveOnHub(&p.w(), "pa_x") && p.ParentOnHub(copy) == "pb_s2" && p.here->OpenMarkers().empty(), "a copy that the Hub has is enough");
+}
+// A Profile cannot be read (its file is damaged) and stays so: it may have markers that point to anything. A page added and deleted before it was ever sent keeps its marker, and that is no reason to hold up the others: the
+// hosts count what is owed as below, and wait up to eight minutes between two sends while something is.
+void OneProfileStaysUnread(bool on_hub) {
+  Pair p("one Profile stays unread", on_hub, true);
+  p.here->snap.nodes.push_back(Pin("pa_short", "pa_s1", "https://example.com/short", "Short"));
+  RemoveFrom(p.here, {"pa_short", "pa_w"});
+  for (int i = 0; i < 3; ++i) {
+    Find(&p.here->snap, "pa_x")->title = "Named " + std::to_string(i);
+    Touch(p.here);
+    const std::map<std::string, HubNode> hub = p.w().HubTree();
+    PublishSnapshot view = p.here->View(on_hub ? nullptr : &hub);
+    for (const auto& [id, removal] : view.removals) view.awaited.insert(id);
+    const PublishResult result = PublishNow(view, p.here->record, std::string(), [&](const std::string& action, const std::string& args) { return on_hub ? p.w().hub->CallText(action, args) : p.w().join->CallText(action, args); });
+    p.here->record = result.record;
+    size_t owed = 0;
+    for (const auto& [id, removal] : view.removals) owed += result.carried_out.count(removal.marker) || result.kept.count(removal.marker) || result.held_back.count(removal.marker) ? 0 : 1;
+    Check(result.error.empty() && owed == 0, "nothing is owed (" + result.error + ", " + std::to_string(owed) + ")");
+    Check(!view.removals.count("pa_short") || (!result.carried_out.count(view.removals.at("pa_short").marker) && result.held_back.count(view.removals.at("pa_short").marker)), "the marker of the page that was never sent stays");
+    Check(p.w().HubTree().at("pa_x").content.find("Named " + std::to_string(i)) != std::string::npos && !LiveOnHub(&p.w(), "pa_w"), "an ordinary change is sent, and an ordinary deletion");
+  }
 }
 void PagesOfAFolderToTwoProfiles(bool on_hub) {
   Pair p("the pages of a folder go to two Profiles", on_hub, true, true);
@@ -3691,6 +3722,7 @@ void MovesBetweenProfiles() {
     PagesOfAFolderToTwoProfiles(on_hub);
     for (const bool goes_on : {false, true}) for (const bool settled : {true, false}) ACopyIsGoneAndItsMarkerIsAlone(on_hub, goes_on, settled);
     TheHubAndTheCopy(on_hub);
+    OneProfileStaysUnread(on_hub);
     for (const bool whole : {false, true}) SomebodyPutsItElsewhereAndTheOldFolderGoes(on_hub, whole);
   }
   TheCopyIsOnlyInTheQueue();
