@@ -1129,7 +1129,7 @@ index eaab09bd42..1a3cf7dee3 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6590,738 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6590,777 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1174,6 +1174,7 @@ index eaab09bd42..1a3cf7dee3 100644
 +// Space state is window-local. Only tab membership belongs to session data.
 +struct CrescentWindowSpaces {
 +  std::string active;
++  std::string menu_space, new_tab_space;  // SetMenuSpace, ScopedNewTabSpace
 +  std::optional<std::string> pending_restore;
 +  std::map<std::string, base::WeakPtr<tabs::TabInterface>> last_active;
 +  raw_ptr<RootTabCollectionNode> root = nullptr;
@@ -1296,6 +1297,32 @@ index eaab09bd42..1a3cf7dee3 100644
 +  // commandable whichever Space is active.
 +  if (tab && IsFavorite(const_cast<tabs::TabInterface*>(tab)->GetContents())) return true;
 +  return !CanUseSpaces(browser) || SpaceForTab(browser, tab) == ActiveSpace(browser);
++}
++void SetMenuSpace(BrowserWindowInterface* browser, const std::string& space) {
++  if (auto* state = WindowSpaces(browser)) state->menu_space = space;
++}
++bool MenuOnFavoriteElsewhere(tabs::TabInterface* tab) {
++  auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  auto* state = browser && IsFavorite(tab->GetContents()) ? WindowSpaces(browser) : nullptr;
++  return state && !state->menu_space.empty() && state->menu_space != ActiveSpace(browser);
++}
++ScopedNewTabSpace::ScopedNewTabSpace(BrowserWindowInterface* browser, tabs::TabInterface* beside) {
++  auto* state = browser && beside ? WindowSpaces(browser) : nullptr;
++  if (!state) return;
++  browser_ = browser->GetWeakPtr();
++  before_ = std::exchange(state->new_tab_space, IsFavorite(beside->GetContents()) ? state->menu_space : SpaceForTab(browser, beside));
++}
++ScopedNewTabSpace::~ScopedNewTabSpace() {
++  if (auto* state = browser_ ? WindowSpaces(browser_.get()) : nullptr) state->new_tab_space = before_;
++}
++std::string SpaceForNewTab(BrowserWindowInterface* browser) {
++  auto* state = CanUseSpaces(browser) ? WindowSpaces(browser) : nullptr;
++  return state && !state->new_tab_space.empty() ? ResolveSpaceID(browser->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref), state->new_tab_space) : ActiveSpace(browser);
++}
++bool SharesSpaceWith(BrowserWindowInterface* browser, const tabs::TabInterface* tab, const tabs::TabInterface* on) {
++  const auto favorite = [](const tabs::TabInterface* t) { return IsFavorite(const_cast<tabs::TabInterface*>(t)->GetContents()); };
++  if (favorite(on)) return IsTabInActiveSpace(browser, tab);
++  return favorite(tab) || !CanUseSpaces(browser) || SpaceForTab(browser, tab) == SpaceForTab(browser, on);
 +}
 +void ForgetSpaceView(BrowserView* view) { view->ClearProperty(kWindowSpaces); }
 +bool WillKeepWindowOnTabClose(BrowserWindowInterface* browser,
@@ -1582,12 +1609,13 @@ index eaab09bd42..1a3cf7dee3 100644
 +void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source) {
 +  if (CanMoveTabToSpace(tab)) ShowSidebarTabMenu(tab, point, source);
 +}
-+void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source) {
++void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source, views::View* over, const std::string& space) {
 +  if (!tab || !tab->GetBrowserWindowInterface()) return;
 +  auto* state = WindowSpaces(tab->GetBrowserWindowInterface());
-+  if (!state || !state->root) return;
++  const auto* orientation = tabs::VerticalTabStripStateController::From(tab->GetBrowserWindowInterface());
++  if (!state || !state->root || !orientation || !orientation->ShouldDisplayVerticalTabs()) return;
 +  if (auto* node = state->root->GetNodeForHandle(tab->GetHandle()))
-+    state->root->GetController()->ShowTabContextMenu(node, point, source);
++    state->root->GetController()->ShowTabContextMenu(node, point, source, over ? over->GetWidget() : nullptr, space);
 +}
 +bool CanMoveTabToSpace(tabs::TabInterface* tab) {
 +  if (!tab) return false;
@@ -1595,7 +1623,7 @@ index eaab09bd42..1a3cf7dee3 100644
 +  return CanUseSpaces(browser) && chrome::IsCommandEnabled(browser, kRenameSpaceCommand) &&
 +      !browser->GetTabStripModel()->closing_all() &&
 +      browser->GetTabStripModel()->GetIndexOfTab(tab) != TabStripModel::kNoTab &&
-+      !IsFavorite(tab->GetContents()) && IsTabInActiveSpace(browser, tab);
++      !IsFavorite(tab->GetContents());
 +}
 +std::vector<std::pair<std::string, std::u16string>> SpaceMoveChoices(tabs::TabInterface* tab) {
 +  std::vector<std::pair<std::string, std::u16string>> result;
@@ -1650,7 +1678,13 @@ index eaab09bd42..1a3cf7dee3 100644
 +    if (group) model->RemoveFromGroup(indices);
 +    for (const auto& member : tabs)
 +      if (!member || member->GetBrowserWindowInterface() != browser || member->GetSplit() != split) return;
++    // Tabs of a Space the window does not show: it stays in the Space it shows.
++    const bool shown = source == ActiveSpace(browser);
 +    for (const auto& member : tabs) SetTabSpace(member->GetContents(), destination);
++    if (!shown) {
++      RefreshSpaces(browser, false);
++      return;
++    }
 +    LoadStashed(target->GetContents());
 +    model->ActivateTabAt(model->GetIndexOfTab(target.get()));
 +    RefreshSpaces(browser);
@@ -1691,7 +1725,7 @@ index eaab09bd42..1a3cf7dee3 100644
 +    if (!tab || tab->GetBrowserWindowInterface() != browser) return {};
 +    facts.push_back(BulkFactsForTab(tab));
 +  }
-+  // All of them are in the window's Space, so they share its other Spaces.
++  // All of them are in one Space, so they share the other Spaces.
 +  return CanBulkMoveToSpace(facts) ? SpaceMoveChoices(tabs.front()) : std::vector<std::pair<std::string, std::u16string>>();
 +}
 +bool MoveTabsToSpace(const std::vector<tabs::TabInterface*>& tabs, std::string_view id) {
@@ -1715,7 +1749,12 @@ index eaab09bd42..1a3cf7dee3 100644
 +  // As for one tab: leave a focused tab group first, or the destination would
 +  // still show only that group.
 +  model->ExitFocusMode(TabGroupFocusExitReason::kActiveTabGroupOperation);
++  const bool shown = sources.front() == ActiveSpace(browser);
 +  for (auto* member : members) SetTabSpace(member->GetContents(), id);
++  if (!shown) {
++    RefreshSpaces(browser, false);
++    return true;
++  }
 +  // Open the destination on the page in front, when it moved, or else the
 +  // first moved tab.
 +  tabs::TabInterface* target = model->GetActiveTab();
@@ -8423,7 +8462,32 @@ index ebe0588938..46abbc9d1e 100644
    ExpandCollapsedGroupsInSelectionRange(tab_index);
    model_->ExtendSelectionTo(tab_interface->GetHandle());
  }
-@@ -856,12 +884,31 @@ void TabStripCollectionController::ShiftTabRelative(
+@@ -515,7 +543,10 @@ void TabStripCollectionController::ToggleTabGroupCollapsedState(
+ void TabStripCollectionController::ShowTabContextMenu(
+     TabCollectionNode* collection_node,
+     const gfx::Point& point,
+-    ui::mojom::MenuSourceType source_type) {
++    ui::mojom::MenuSourceType source_type,
++    views::Widget* over,
++    const std::string& space) {
++  crescent::SetMenuSpace(browser_view_->browser(), space);
+   tabs::ConstChildPtr node_data = collection_node->GetNodeData();
+   CHECK(std::holds_alternative<tabs::ConstDanglingUntriagedTabInterface>(
+       node_data));
+@@ -549,8 +580,10 @@ void TabStripCollectionController::ShowTabContextMenu(
+   context_menu_controller_->LoadModel(std::move(model), model_ptr,
+                                       std::move(on_menu_closed));
+ 
+-  context_menu_controller_->RunMenuAt(point, source_type,
+-                                      collection_node->view()->GetWidget());
++  // Crescent: a menu opened on a window that is behind would bring that one to
++  // the keyboard, and the tab to its front.
++  context_menu_controller_->RunMenuAt(
++      point, source_type, over ? over : collection_node->view()->GetWidget());
+   base::UmaHistogramEnumeration("TabStrip.Tab.Views.ActivationAction",
+                                 TabActivationTypes::kContextMenu);
+ }
+@@ -856,12 +889,31 @@ void TabStripCollectionController::ShiftTabRelative(
    }
  
    const int start_index = maybe_start_index.value();
@@ -8457,7 +8521,7 @@ index ebe0588938..46abbc9d1e 100644
      // Even if we've reached the boundary of where the tab could go, it may
      // still be able to "move" out of its current group.
      if (old_group.has_value() && old_group != focused_group) {
-@@ -921,7 +968,57 @@ void TabStripCollectionController::ShiftTabRelative(
+@@ -921,7 +973,57 @@ void TabStripCollectionController::ShiftTabRelative(
      }
    }
  
@@ -8515,7 +8579,7 @@ index ebe0588938..46abbc9d1e 100644
    int message_id;
    if (root_node_->orientation() == TabStripOrientation::kHorizontal) {
      message_id = ((offset > 0) ^ base::i18n::IsRTL())
-@@ -935,6 +1032,37 @@ void TabStripCollectionController::ShiftTabRelative(
+@@ -935,6 +1037,37 @@ void TabStripCollectionController::ShiftTabRelative(
        l10n_util::GetStringUTF16(message_id));
  }
  
@@ -8553,7 +8617,7 @@ index ebe0588938..46abbc9d1e 100644
  void TabStripCollectionController::ExtendSelectionRelative(
      const tabs::TabInterface* tab_interface,
      bool leading,
-@@ -1017,12 +1145,21 @@ void TabStripCollectionController::ShiftGroupRelative(
+@@ -1017,12 +1150,21 @@ void TabStripCollectionController::ShiftGroupRelative(
          << "The target group must be different from the current group to move.";
    }
  
@@ -8585,7 +8649,18 @@ diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller
 index d1b81c21fd..fd8277a5fd 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h
-@@ -198,6 +198,14 @@ class TabStripCollectionController : public TabContextMenuController::Delegate {
+@@ -105,7 +105,9 @@ class TabStripCollectionController : public TabContextMenuController::Delegate {
+ 
+   void ShowTabContextMenu(TabCollectionNode* collection_node,
+                           const gfx::Point& point,
+-                          ui::mojom::MenuSourceType source_type);
++                          ui::mojom::MenuSourceType source_type,
++                          views::Widget* over = nullptr,
++                          const std::string& space = std::string());
+   void ShowGroupEditorBubble(const TabCollectionNode* group_node);
+   std::unique_ptr<views::Widget> ShowGroupEditorBubble(
+       const tab_groups::TabGroupId& group_id,
+@@ -198,6 +200,14 @@ class TabStripCollectionController : public TabContextMenuController::Delegate {
  
    void ExpandCollapsedGroupsInSelectionRange(int target_index);
  

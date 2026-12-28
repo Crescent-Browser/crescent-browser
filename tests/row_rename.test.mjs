@@ -98,7 +98,7 @@ test('a Today tab and a pin on its own (TabView) rename the same way', () => {
 });
 
 test('Rename Tab… in a menu uses the row when it is shown, else the dialog', () => {
-  assert.match(patch4, /if \(!crescent::BeginRowRenameFor\(tab\.get\(\)\)\)\n\+\s*ShowCrescentPinFieldDialog\(tab\.get\(\), CrescentPinField::kName\)/);
+  assert.match(patch4, /if \(crescent::DialogBrowserFor\(tab->GetBrowserWindowInterface\(\)\) != tab->GetBrowserWindowInterface\(\) \|\| !crescent::BeginRowRenameFor\(tab\.get\(\)\)\)\n\+\s*ShowCrescentPinFieldDialog\(tab\.get\(\), CrescentPinField::kName\)/);
 });
 
 test('every new file is listed', () => {
