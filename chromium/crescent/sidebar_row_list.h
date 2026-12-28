@@ -174,6 +174,11 @@ class SidebarRowView : public views::View, public views::ContextMenuController {
   // Where the row's highlight is, in the row (the sidebar's: a folder's rows are narrower).
   gfx::Rect Highlight() const;
   SidebarRowShape Shape() const;
+  // Where the pages of a split view stand in the row, before it is mirrored: the first at `from`, each `cell` wide with `gap` after it, the last up to `end`. The same for what is drawn and for what is under the pointer.
+  struct PageCells {
+    int from = 0, cell = 0, gap = 0, end = 0;
+  };
+  PageCells Cells() const;
   int BodyHeight() const;  // the row itself: a snoozed row may have a line under it
   void PaintNewTab(gfx::Canvas* canvas);
   // One page of the row: its icon (with its dot) and its title, from `x` to `end`, in the row's own order.

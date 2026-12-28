@@ -1081,6 +1081,7 @@ void OpenBeside(content::WebContents* contents, const GURL& url) {
   tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(contents);
   BrowserWindowInterface* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
   if (!window || !url.SchemeIsHTTPOrHTTPS()) return;
+  const ScopedNewTabSpace space(window, tab);  // (its Space need not be the one the window shows: a card of the Spaces page)
   NavigateParams params(window, url, ui::PAGE_TRANSITION_LINK);
   params.disposition = WindowOpenDisposition::kNewForegroundTab;
   // A new page is a tab, and tabs can't sit among the pins: beside a pinned snapshot, it goes to the top of Today (as crescent/peek_policy.h does).

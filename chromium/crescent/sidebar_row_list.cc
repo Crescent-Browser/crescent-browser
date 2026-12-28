@@ -636,6 +636,13 @@ SidebarRowShape SidebarRowView::Shape() const {
   return data.kind == SpaceOutlineRow::Kind::kFolder || data.kind == SpaceOutlineRow::Kind::kPin || data.kind == SpaceOutlineRow::Kind::kPending ? SidebarRowShapeFor(folder_, data.depth) : SidebarRowShape();
 }
 
+SidebarRowView::PageCells SidebarRowView::Cells() const {
+  const bool tab_row = Shape().loose;
+  const int panes = std::max(1, static_cast<int>(row().panes.size())), from = tab_row ? 0 : Shape().icon, gap = tab_row ? kTabPaneGap : kPaneGap;
+  const int room = std::max(0, (ButtonDrawn() ? ButtonRect().x() - gap : width()) - from);
+  return {from, std::max(0, (room - gap * (panes - 1)) / panes), gap, from + room};
+}
+
 int SidebarRowView::BodyHeight() const {
   return row().where.empty() ? height() : std::min(height(), list_->RowHeight());
 }
@@ -828,11 +835,9 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     PaintPage(canvas, 0, shape.icon, text_end - (tab_row ? kTabGap : 0), ink);
   } else {
     // A split view is its pages side by side, each with its icon and title, and a thin line between two (SplitTabView, FolderSplitRow). The row's button takes its room after them all.
-    const int from = tab_row ? 0 : shape.icon, gap = tab_row ? kTabPaneGap : kPaneGap;
-    const int room = std::max(0, (button ? ButtonRect().x() - gap : width()) - from);
-    const int cell = std::max(0, (room - gap * (panes - 1)) / panes);
+    const auto [from, cell, gap, last_end] = Cells();
     for (int i = 0; i < panes; ++i) {
-      const int x = from + i * (cell + gap), end = i + 1 < panes ? x + cell : from + room;
+      const int x = from + i * (cell + gap), end = i + 1 < panes ? x + cell : last_end;
       int page_end = tab_row ? std::min(end - kLead, text_end) : end;
       const SpaceRowPane& page = data.panes[static_cast<size_t>(i)];
       PaintAlert(canvas, page.alert, page.tab && page.tab->IsActivated(), ink, &page_end);
@@ -1058,11 +1063,12 @@ void SidebarRowView::ShowContextMenuForViewImpl(views::View*, const gfx::Point& 
   const SpaceOutlineRow copy = row();
   base::WeakPtr<tabs::TabInterface> page = copy.tab;
   if (const int panes = static_cast<int>(copy.panes.size()); panes > 1) {
-    // (the pages of a split view share the row evenly)
     gfx::Point at = point;
     views::View::ConvertPointFromScreen(this, &at);
-    const int from = Shape().loose ? 0 : Shape().icon, x = GetMirroredXInView(at.x()) - from;
-    page = copy.panes[static_cast<size_t>(std::clamp(x * panes / std::max(1, width() - from), 0, panes - 1))].tab;
+    const PageCells cells = Cells();
+    // (half of a gap belongs to the page on each side)
+    const int x = GetMirroredXInView(at.x()) - cells.from + cells.gap / 2;
+    page = copy.panes[static_cast<size_t>(std::clamp(x / std::max(1, cells.cell + cells.gap), 0, panes - 1))].tab;
   }
   list_->hooks().menu.Run(copy, page, point, source_type);
 }

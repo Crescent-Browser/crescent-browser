@@ -4112,11 +4112,11 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
    return page->ReleaseRow(tile,event);
   },base::Unretained(page));
   // The menu its tile has in the sidebar, once this event is over (a choice may close the page).
-  tiles.menu=base::BindRepeating([](SpacesPage* page,const SpaceOutlineRow& favorite,const gfx::Point& point,ui::mojom::MenuSourceType type) {
-   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,base::WeakPtr<tabs::TabInterface> tab,gfx::Point point,ui::mojom::MenuSourceType type) {
-    if(page && tab) ShowSidebarTabMenu(tab.get(),point,type,page.get());
-   },page->GetWeak(),favorite.tab,point,type));
-  },base::Unretained(page));
+  tiles.menu=base::BindRepeating([](SpacesPage* page,std::string id,const SpaceOutlineRow& favorite,const gfx::Point& point,ui::mojom::MenuSourceType type) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,std::string id,base::WeakPtr<tabs::TabInterface> tab,gfx::Point point,ui::mojom::MenuSourceType type) {
+    if(page && tab) ShowSidebarTabMenu(tab.get(),point,type,page.get(),id);
+   },page->GetWeak(),id,favorite.tab,point,type));
+  },base::Unretained(page),id);
   tiles.select=base::BindRepeating(&SelectOnCard,base::Unretained(card),window,id);
   auto grid_scroll=std::make_unique<BoardListScrollView>();crescent::UseSubtleScrollBars(grid_scroll.get());grid_scroll->SetBackgroundColor(std::nullopt);
   grid_scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);

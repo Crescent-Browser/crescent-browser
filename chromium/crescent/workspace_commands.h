@@ -319,7 +319,25 @@ bool LibraryListsDownload(BrowserView* view, download::DownloadItem* item);
 void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source);
 // The menu a right-click on the tab's own row or tile in the sidebar opens, at `point` (screen): for a tab of any Space of its window (a Favorite's tile on a card of the Spaces page).
 // `over`: a view of the window the person is in, when that may be another one than the tab's (the tab's own would come to the keyboard, with the tab in front).
-void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source, views::View* over = nullptr);
+// `space`: for a Favorite, which is of every Space, the one of the card it is on.
+void ShowSidebarTabMenu(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source, views::View* over = nullptr, const std::string& space = std::string());
+// Set with every menu of a tab: the Space whose card a Favorite's menu was opened on, "" in the sidebar.
+void SetMenuSpace(BrowserWindowInterface* browser, const std::string& space);
+// Whether the menu is a Favorite's on the card of a Space the window does not show: what closes the other tabs is left out, they would be those of the Space it shows.
+bool MenuOnFavoriteElsewhere(tabs::TabInterface* tab);
+// While it lives, a tab made in `browser` that has no Space yet is of the Space of `beside`, which the window need not show, and not of the one it shows.
+class ScopedNewTabSpace {
+ public:
+  ScopedNewTabSpace(BrowserWindowInterface* browser, tabs::TabInterface* beside);
+  ScopedNewTabSpace(const ScopedNewTabSpace&) = delete;
+  ScopedNewTabSpace& operator=(const ScopedNewTabSpace&) = delete;
+  ~ScopedNewTabSpace();
+
+ private:
+  base::WeakPtr<BrowserWindowInterface> browser_;
+  std::string before_;
+};
+std::string SpaceForNewTab(BrowserWindowInterface* browser);
 // Where a dialog about a tab of `window` opens: over the browser window the person is in (the menu of a tile on the Spaces page is often of another Profile, whose window is hidden), else over
 // `window` itself.
 gfx::NativeWindow DialogWindowFor(BrowserWindowInterface* window);
