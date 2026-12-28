@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Windows only. The processes of a test browser, found by its data folder on their command lines, and how they are ended. The data folder of a test run is made for that run, so nothing else names it.
-import {execFile} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
 
@@ -38,4 +38,15 @@ export async function killTree(child, folder) {
     await pause(500);
   }
   return false;
+}
+
+// A file held by another program until the function that this gives is called. `share`: what that program still lets others do with it (.NET FileShare: 'None', the default: nobody else can open it; 'Read': it can be
+// read, but not written, renamed or replaced, as a program that reads it without care holds it).
+export async function holdFile(file, share = 'None') {
+  const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    "$f = [IO.File]::Open($env:QA_HELD, 'Open', 'Read', $env:QA_SHARE); [Console]::Out.WriteLine('held'); [Console]::In.ReadLine() | Out-Null; $f.Close()"], {env: {...process.env, QA_HELD: file, QA_SHARE: share}, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true});
+  const exited = new Promise(done => child.once('exit', done));
+  await new Promise((done, fail) => { child.stdout.on('data', data => { if (String(data).includes('held')) done(); }); child.once('exit', () => fail(Error('could not hold ' + file))); });
+  let released = false;
+  return async () => { if (released) return; released = true; child.stdin.end('\n'); await exited; };
 }
