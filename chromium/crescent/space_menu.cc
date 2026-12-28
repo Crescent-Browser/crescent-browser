@@ -2319,22 +2319,28 @@ std::u16string ProfileShownName(const base::FilePath& path);
 void CompleteMove(std::shared_ptr<Settlement> s, bool ok) {
   if (!s->key.empty()) MovesInProgress().End(s->key);
   if (s->hold) phone_sync::PhoneSync::Get()->EndSpaceMove(s->hold);
+  // The person is told, and whoever waits, in the window the move started from: once that is the one on the screen again (a note over a window that is on its way out goes with it).
+  auto tell = base::BindOnce(
+      [](std::shared_ptr<Settlement> s, bool ok) {
+        if (!ok && s->a_copy_stays) {
+          s->note = (s->note.empty() ? u"It could not be saved in " + ProfileShownName(s->target) + u"." : s->note) + u" A page you typed into stays open in " + ProfileShownName(s->target) + u".";
+        }
+        // The person who asked from a menu is told why (who waits for an answer is given it, and says it).
+        if (!ok && !s->note.empty() && !s->done && s->from && s->from->GetWindow()) {
+          ShowProfileNote(s->from->GetWindow()->GetNativeWindow(), u"The Space was not moved", s->note);
+        }
+        if (s->done) std::move(s->done).Run(ok, s->note);
+      },
+      s, ok);
   if (!ok && s->from && s->from->GetWindow() && !s->from->GetWindow()->IsVisible()) {
     // A move that was taken back leaves the person where it started: the window the hand-over hid is shown again (and the one that took over is hidden).
     if (s->shown && s->shown.get() != s->from.get()) {
-      HandOffToWindow(s->shown.get(), s->from.get());
-    } else {
-      ShowHandedOffWindow(s->from.get());
+      HandOffToProfileSettled(s->shown.get(), s->from->GetProfile()->GetPath(), std::string(), {}, std::move(tell));
+      return;
     }
+    ShowHandedOffWindow(s->from.get());
   }
-  if (!ok && s->a_copy_stays) {
-    s->note = (s->note.empty() ? u"It could not be saved in " + ProfileShownName(s->target) + u"." : s->note) + u" A page you typed into stays open in " + ProfileShownName(s->target) + u".";
-  }
-  // The person who asked from a menu is told why (who waits for an answer is given it, and says it).
-  if (!ok && !s->note.empty() && !s->done && s->from && s->from->GetWindow()) {
-    ShowProfileNote(s->from->GetWindow()->GetNativeWindow(), u"The Space was not moved", s->note);
-  }
-  if (s->done) std::move(s->done).Run(ok, s->note);
+  std::move(tell).Run();
 }
 
 // Runs the steps that end a move or settle an entry (profile_delete_policy.h: SettleSteps and RepairSteps; the smoke walks the same lists): the receiving Profile's copy taken out and committed,
