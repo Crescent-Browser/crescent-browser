@@ -333,21 +333,14 @@ std::vector<MoveStep> SettleSteps(const MoveWrites& writes, bool ok, bool keep_j
 // Profile's registry, and a pin restored with a Space the registry does not have is shown in Home: duplicates of the pins the old Profile still has. So the same write that removes the
 // Space records its id as dead (a list in the Profile's Preferences), and a tab restored with a dead Space's id is closed and forgotten by the sweep that runs whenever a window of the Profile
 // appears or gains tabs (space_menu.cc: DeadSpaceWatcher). The ids are never dropped: each is one UUID, and an id dropped would let a tab of that Space come back into Home.
-// The old Profile's side is the same: a Space that has left it is dead there, for its session has the tabs until it is saved.
-// An entry of the list names the Space and the pages (their identities) that are in the other Profile; one of which they are not known (the start's repair; an earlier build) is the id alone.
-// The list with this Space dead: last, once. An empty id changes nothing.
-base::ListValue WithDeadSpace(base::ListValue dead, const std::string& space, const std::set<std::string>* pages);
+// The list after a rollback of `adopted`: the id last, once. An empty id changes nothing.
+std::vector<std::string> DeadSpacesAfterRollback(std::vector<std::string> dead, const std::string& adopted);
 // The list once a Space with this id is adopted again (a Space keeps its id in the Profile it moves to unless that has it): it is not dead any more, or its pins would be swept as they arrive.
-base::ListValue WithoutDeadSpace(base::ListValue dead, const std::string& space);
-std::vector<std::string> DeadSpaceIds(const base::ListValue& dead);
-std::optional<std::set<std::string>> PagesOfDeadSpace(const base::ListValue& dead, const std::string& space);
+std::vector<std::string> DeadSpacesAfterAdoption(std::vector<std::string> dead, const std::string& adopted);
 
 // Where what is left in a Space that a rollback removes goes: the receiving Profile's first Space that is not the one removed (its Home), kept and not closed. "" when there is none.
 std::string SpaceToRehomeInto(const std::vector<std::string>& registry_space_ids, const std::string& removed);
-// What a move that is taken back gives up: only the tabs IT added to the receiving Profile's windows (the places in the Space's tabs, by identity, of the pages it carried), and only the kept pins
-// it added (the moved pins' identities among those the Profile keeps in that Space). A pin the person made in the Space while the move waited has another identity and is neither.
-std::vector<size_t> TabsAddedByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities);
-std::vector<std::string> PinsToForgetOnTakeBack(const std::vector<std::string>& kept_in_space, const std::set<std::string>& moved_identities);
+// What a move that is taken back leaves in the Space it removes: the tabs and the kept pins it did not make. One the person made there while the move waited has another identity than the pages it carried.
 // The rest, which a rollback that removes the Space keeps (re-homed to the receiving Profile's Home, never closed): the tabs and the kept pins the move did NOT add. The two lists are a partition of
 // what is in the Space: what the move added is closed and forgotten (a copy of what the old Profile still has), and what is left is the person's. A move that stops in a path that knows what it moved
 // (a failure, the watchdog) uses both; the start's repair knows only the journal, so it keeps nothing and the sweep closes what is restored with the dead id.
@@ -356,16 +349,9 @@ bool RehomeKeptPin(const std::string& identity, const std::string& space, std::s
 std::vector<size_t> TabsLeftByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities);
 std::vector<std::string> PinsLeftByAMove(const std::vector<std::string>& kept_in_space, const std::set<std::string>& moved_identities);
 bool IsDeadSpace(const std::vector<std::string>& dead, const std::string& id);
-// Which of a Profile's tabs a sweep looks at: those whose Space id is dead and that the registry does not have again (`registry_ids`). It has no notion of time: it is asked whenever a window of the
+// Which of a Profile's tabs a sweep closes: those whose Space id is dead and that the registry does not have again (`registry_ids`). It has no notion of time: it is asked whenever a window of the
 // Profile restores or gains tabs, however long after the rollback that is.
 std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const std::set<std::string>& registry_ids, const std::vector<std::string>& tab_spaces);
-// What becomes of such a tab. Nothing is dropped that is not known to be in the other Profile, and nothing a person opened.
-struct DeadSpaceTab {
-  bool closes = false;        // else it stays, in a Space the Profile has
-  bool new_identity = false;  // its own is that of a page of the other Profile
-};
-// `from_session`: a session that is being restored brought it back, and not a person (Reopen Closed Tab, a window from the History menu). `pages`: PagesOfDeadSpace.
-DeadSpaceTab WhatOfDeadSpaceTab(bool from_session, const std::optional<std::set<std::string>>& pages, const std::string& identity);
 
 // What a forced session write means (the answer of SessionServiceBase::SaveNowAndReply): the backend answered and reported no write error, and nothing that was passed to it is waiting in memory
 // for the encryptor (an encrypted session's append is queued until the key is ready: the backend can then answer with no error while nothing is on disk). Only then are the pins on disk.

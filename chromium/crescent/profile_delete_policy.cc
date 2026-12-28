@@ -501,53 +501,11 @@ DeletedList DeletedByAbsence(const std::set<std::string>& record_profile_ids, co
   return out;
 }
 
-namespace {
-std::string DeadSpaceIdOf(const base::Value& entry) {
-  const std::string* id = entry.is_dict() ? entry.GetDict().FindString("space") : entry.GetIfString();
-  return id ? *id : std::string();
-}
-}  // namespace
-
-base::ListValue WithDeadSpace(base::ListValue dead, const std::string& space, const std::set<std::string>* pages) {
-  if (space.empty()) return dead;
-  dead = WithoutDeadSpace(std::move(dead), space);
-  if (pages) {
-    base::ListValue list;
-    for (const std::string& page : *pages) list.Append(page);
-    dead.Append(base::DictValue().Set("space", space).Set("pages", std::move(list)));
-  } else {
-    dead.Append(space);
-  }
+std::vector<std::string> DeadSpacesAfterRollback(std::vector<std::string> dead, const std::string& adopted) {
+  if (adopted.empty()) return dead;
+  std::erase(dead, adopted);
+  dead.push_back(adopted);
   return dead;
-}
-
-base::ListValue WithoutDeadSpace(base::ListValue dead, const std::string& space) {
-  dead.EraseIf([&](const base::Value& entry) { return DeadSpaceIdOf(entry) == space; });
-  return dead;
-}
-
-std::vector<std::string> DeadSpaceIds(const base::ListValue& dead) {
-  std::vector<std::string> out;
-  for (const base::Value& entry : dead)
-    if (std::string id = DeadSpaceIdOf(entry); !id.empty()) out.push_back(std::move(id));
-  return out;
-}
-
-std::optional<std::set<std::string>> PagesOfDeadSpace(const base::ListValue& dead, const std::string& space) {
-  for (const base::Value& entry : dead) {
-    const base::ListValue* pages = entry.is_dict() && DeadSpaceIdOf(entry) == space ? entry.GetDict().FindList("pages") : nullptr;
-    if (!pages) continue;
-    std::set<std::string> out;
-    for (const base::Value& page : *pages)
-      if (page.is_string()) out.insert(page.GetString());
-    return out;
-  }
-  return std::nullopt;
-}
-
-DeadSpaceTab WhatOfDeadSpaceTab(bool from_session, const std::optional<std::set<std::string>>& pages, const std::string& identity) {
-  const bool moved = !pages || pages->count(identity) > 0;
-  return {.closes = from_session && moved, .new_identity = moved};
 }
 
 std::string SpaceToRehomeInto(const std::vector<std::string>& registry_space_ids, const std::string& removed) {
@@ -555,14 +513,6 @@ std::string SpaceToRehomeInto(const std::vector<std::string>& registry_space_ids
     if (id != removed) return id;
   }
   return std::string();
-}
-
-std::vector<size_t> TabsAddedByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities) {
-  std::vector<size_t> added;
-  for (size_t i = 0; i < tab_identities.size(); ++i) {
-    if (!tab_identities[i].empty() && moved_identities.count(tab_identities[i])) added.push_back(i);
-  }
-  return added;
 }
 
 bool RehomeKeptPin(const std::string& identity, const std::string& space, std::string_view from, const std::set<std::string>& moved_identities) {
@@ -585,12 +535,9 @@ std::vector<std::string> PinsLeftByAMove(const std::vector<std::string>& kept_in
   return left;
 }
 
-std::vector<std::string> PinsToForgetOnTakeBack(const std::vector<std::string>& kept_in_space, const std::set<std::string>& moved_identities) {
-  std::vector<std::string> forget;
-  for (const std::string& identity : kept_in_space) {
-    if (moved_identities.count(identity)) forget.push_back(identity);
-  }
-  return forget;
+std::vector<std::string> DeadSpacesAfterAdoption(std::vector<std::string> dead, const std::string& adopted) {
+  std::erase(dead, adopted);
+  return dead;
 }
 
 std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const std::set<std::string>& registry_ids, const std::vector<std::string>& tab_spaces) {
