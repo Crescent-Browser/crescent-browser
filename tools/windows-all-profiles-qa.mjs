@@ -19,7 +19,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, ONLY_LOCAL_HOSTS} from './chromium-test-process.mjs';
 import {savedSession} from './welcome-fake-accounts.mjs';
-import {killTree, leftOver} from './windows-qa-processes.mjs';
+import {holdFile, killTree, leftOver} from './windows-qa-processes.mjs';
 
 if (process.platform !== 'win32' || !process.argv[2]) throw Error('Usage (Windows): node tools/windows-all-profiles-qa.mjs <chrome.exe> [case,case]');
 const binary = await findTestBrowser(process.argv[2]);
@@ -567,12 +567,7 @@ async function damagedFiles(c, what, which) {
 // A file held open by another program with no sharing at all, until release().
 const held = [];
 async function hold(file) {
-  const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command',
-    "$f = [IO.File]::Open($env:QA_HELD, 'Open', 'Read', 'None'); [Console]::Out.WriteLine('held'); [Console]::In.ReadLine() | Out-Null; $f.Close()"], {env: {...process.env, QA_HELD: file}, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true});
-  const exited = new Promise(done => child.once('exit', done));
-  await new Promise((done, fail) => { child.stdout.on('data', data => { if (String(data).includes('held')) done(); }); child.once('exit', () => fail(Error('could not hold ' + file))); });
-  let released = false;
-  const release = async () => { if (released) return; released = true; child.stdin.end('\n'); await exited; };
+  const release = await holdFile(file);
   held.push(release);
   return release;
 }
