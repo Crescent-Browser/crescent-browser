@@ -12,6 +12,7 @@
 #include <string>
 
 #include "base/functional/callback_helpers.h"
+#include "build/build_config.h"
 #include "ui/gfx/geometry/rect.h"
 
 class BrowserWindowInterface;
@@ -21,6 +22,7 @@ class TabInterface;
 namespace views {
 class Label;
 class View;
+class Widget;
 }
 
 namespace crescent {
@@ -72,5 +74,12 @@ base::ScopedClosureRunner HoldFolderRows(BrowserWindowInterface* browser);
 
 // Whether `tab` is being renamed in a row now.
 bool IsRenamingTab(const tabs::TabInterface* tab);
+
+#if BUILDFLAG(IS_WIN)
+// Windows takes two quick presses for a double click also when only the second was on the title bar (the first on the last tab's close button, the
+// second on what is empty sidebar by then), and maximizes. In `widget`'s window the title bar gets a double click only when both presses were on it,
+// as macOS zooms (patch 0007).
+void KeepDoubleClicksToTitleBar(views::Widget* widget);
+#endif
 
 }  // namespace crescent
