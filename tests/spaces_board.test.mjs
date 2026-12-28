@@ -13,7 +13,23 @@ const read = name => readFileSync(resolve(root, 'chromium/crescent', name), 'utf
 const views = read('library_views.cc');
 const rowList = read('sidebar_row_list.cc');
 const board = views.slice(views.indexOf('SpaceCard* BuildSpaceCard('));
-const header = board.slice(board.indexOf('auto* header=card->AddChildView'), board.indexOf('auto items=std::make_unique<views::ScrollView>()'));
+// Top to bottom: the sidebar's column (the Favorites, the title, the list), then the footer with what only the page has.
+const column = board.slice(board.indexOf('auto* card_layout=card->SetLayoutManager'), board.indexOf('auto* footer=card->AddChildView'));
+const footer = board.slice(board.indexOf('auto* footer=card->AddChildView'), board.indexOf('page->AddCard(card,slot'));
+const header = column + footer;
+
+test('a card is the sidebar\'s column: the Favorites, the Space\'s title, the list; the drag handle, the Profile chip, the theme button and the menu are in the footer', () => {
+  assert.ok(column.length > 0 && footer.length > 0, 'the card\'s column or its footer is missing');
+  const at = name => { const found = column.indexOf(name); assert.ok(found >= 0, name); return found; };
+  assert.ok(at('CardFavorites>(tokens') < at('CardTitleRow>(') && at('CardTitleRow>(') < at('SidebarRowList>(tokens'), 'in the sidebar\'s order');
+  assert.doesNotMatch(column, /SpaceProfileChip|kBrushFilledIcon|SpaceCardHandle/, 'nothing of the page\'s own among them');
+  assert.ok(footer.indexOf('SpaceCardHandle') < footer.indexOf('SpaceProfileChip>'), 'the handle at the footer\'s start, then the chip');
+  // The title is drawn with the sizes of the sidebar's own row.
+  for (const name of ['kSpaceTitleTop', 'kSpaceTitleGap', 'kSpaceTitleIconDelta', 'kSpaceTitleNameDelta', 'kSpaceTitleHighlightTop']) {
+    assert.ok(views.includes(name), `the card's title uses ${name}`);
+    assert.ok(read('space_menu.cc').includes(name), `the sidebar's title uses ${name}`);
+  }
+});
 
 test('the header has the Space icon as a button, the name, the Profile chip and the theme button; no pencil, no second row with the Profile', () => {
   assert.ok(header.length > 0, 'the header block is missing');
@@ -221,21 +237,23 @@ test('the cards paint with their Space\'s look and follow its preview', () => {
   assert.match(rowList, /base::LRUCache<std::string, gfx::ImageSkia>/, 'page icons found once are kept across rebuilds, the least recently used going first');
 });
 
-test('the list is the Space\'s outline as the sidebar draws it, with folders shut until a click opens them in the card', () => {
+test('the list is the Space\'s outline as the sidebar draws it, with each folder open or shut as in the sidebar', () => {
   assert.match(board, /CardRows\(profile,target,id\)/);
   assert.match(views.slice(views.indexOf('std::vector<SpaceOutlineRow> CardRows(')), /SpaceOutline\(profile,target,space\)/, 'the card\'s rows start with the Space\'s outline');
-  assert.match(views, /card->SetRows\(std::move\(outline\),page->open_folders\(\)\)/, 'every folder starts shut (unless opened on the page this one replaces)');
-  assert.match(views, /std::set<std::string> open_folders;/, 'the open folders are kept in the page\'s state');
+  assert.match(views, /if\(row\.kind==SpaceOutlineRow::Kind::kFolder && !row\.collapsed\) ids\.insert\(row\.id\);/, 'a folder is as the sidebar has it');
+  assert.match(views, /card->SetRows\(std::move\(outline\),page->folded\(\)\)/);
+  assert.match(views, /std::set<std::string> folded;/, 'only the folded Snoozed sections are the page\'s own');
   assert.match(views, /SpacesBoard\(browser,kept\?&\*kept:nullptr\)/, 'and carried over a rebuild');
   const activate = views.slice(views.indexOf('void ActivateCardRow('), views.indexOf('SpaceCard* BuildSpaceCard('));
   const folderCase = activate.slice(activate.indexOf('case SpaceOutlineRow::Kind::kFolder:'), activate.indexOf('case SpaceOutlineRow::Kind::kPin:'));
   assert.ok(folderCase.length > 0, 'the folder case of a click is missing');
-  assert.match(folderCase, /page->ToggleFolder\(card,row\.id\)/, 'a folder row toggles in the card');
-  assert.doesNotMatch(folderCase, /ExpandSidebarFolderPath|SwitchSpace|prefs/, 'it does not touch the sidebar\'s own state or the window\'s Space');
-  assert.doesNotMatch(views.slice(views.indexOf('void ToggleFolder'), views.indexOf('void LooksMayHaveChanged')), /SetDict\(|SetBoolean|SetString/, 'the open folders are never saved to prefs');
+  assert.match(folderCase, /ToggleSpaceFolder\(/, 'a click opens or shuts the folder itself');
+  assert.doesNotMatch(folderCase.slice(0, folderCase.indexOf('kFavorite')), /ExpandSidebarFolderPath/);
   const outline = read('folder_views.cc');
+  assert.match(outline, /if \(window && CanUseFolders\(window\.get\(\)\)\) ToggleSpaceFolder\(window->GetProfile\(\), ActiveSpace\(window\.get\(\)\), key\);/, 'by the function the sidebar\'s own row uses');
+  assert.match(outline, /source\.kept = panel->KeptInView\(source\.children, source\.pins\)/, 'a shut folder keeps the same tabs in view');
   assert.match(outline, /OrderOutlineList\(identities, placements, \/\*unplaced_first=\*\/list\.empty\(\)\)/, 'the outline uses the sidebar\'s ordering');
-  assert.match(outline, /SortedOutlineFor\(\*own, outline, row_tabs, list_folders, source\.children, source\.pins\)/, 'and its sort rules');
+  assert.match(outline, /SortedOutlineFor\(\*own, outline, row_tabs, list_folders, source\.children, source\.pins, saved\)/, 'and its sort rules');
   // A folder's contents are listed with the folder's id copied: a reference into the growing list dangled and put every row after the first at the top level.
   assert.match(outline, /void AppendOutlineList\(const OutlineSource& source, const std::string list, size_t depth/);
   assert.doesNotMatch(outline, /AppendOutlineList\(source, out\.back\(\)/);
@@ -244,16 +262,18 @@ test('the list is the Space\'s outline as the sidebar draws it, with folders shu
 
 test('a pin row has the sidebar\'s own button; a row is styled by the sidebar\'s metrics', () => {
   assert.match(rowList, /PressPinRowButton\(row\(\)\.tab\.get\(\), event, button_\)/);
-  assert.match(rowList, /PinRowButtonDrawn\(button_, \/\*activated=\*\/false, hot, \/\*collapsed=\*\/false\)/);
+  assert.match(rowList, /PinRowButtonDrawn\(button_, row\(\)\.active, hot, \/\*collapsed=\*\/false\)/);
   assert.match(rowList, /gfx::Size\(0, list_->RowHeight\(\)\)/);
   assert.match(rowList, /BuildRowGeometry\(heights, row_gap_\)/, 'the list is as tall as the rows are, by the sidebar\'s metrics (the divider has its own height)');
-  assert.match(rowList, /heights\.push_back\(rows_\[index\]\.kind == SpaceOutlineRow::Kind::kDivider \|\| rows_\[index\]\.kind == SpaceOutlineRow::Kind::kSnoozeHeader \? kDividerHeight : row_height_\)/);
-  assert.match(rowList, /row_height_ = SidebarRowHeight\(\);/);
+  assert.match(rowList, /return row\.list\.empty\(\) \? metrics_\.pinned_height : row_height_;/, 'a loose pin is as tall as the sidebar\'s');
+  assert.match(rowList, /profile_ \? ReadSidebarMetrics\(profile_->GetPrefs\(\)\) : metrics_/, 'by the sizes of the card\'s own Profile');
+  for (const name of ['kSidebarListInset', 'kFolderRowRadius']) for (const text of [rowList, read('folder_views.cc')]) assert.ok(text.includes(name), `${name} is one number for both`);
+  assert.match(rowList, /row_height_ = metrics_\.row_height;/);
   assert.match(rowList, /SplitRowHoverAlpha\(tokens\.increase_contrast\)/);
 });
 
 test('a drag uses the sidebar\'s drop rules and the page\'s press pattern', () => {
-  assert.match(views, /ResolveRowDrop\(rows,point,area\)/);
+  assert.match(views, /ResolveRowDrop\(rows,at_row,area\)/);
   assert.match(views, /RowDropPlace\(rows,drop\)/);
   assert.match(views, /IsWithinFolder\(parents,out\.list,dragged\.id\)/);
   assert.match(views, /if\(draggable\) page->Press\(\); else page->EndPress\(\);/);
@@ -307,7 +327,7 @@ test('the moves: same Space as the sidebar does it, folders under new ids, anoth
   assert.match(across, /A folder with a split view can't move to another Profile yet/);
   const pin = folders.slice(folders.indexOf('std::u16string MovePinToSpaceAt('));
   assert.match(pin, /SetTabSpace\(tab->GetContents\(\), to_space\)/, 'a pin is moved as Move to Space moves it');
-  assert.match(pin, /KeepSpaceTabInFront\(browser, \{active\}\)/, 'the window keeps a tab of the Space it shows');
+  assert.match(pin, /KeepAnotherTabInFront\(window, tab, with\)/, 'the window keeps a tab of the Space it shows');
   assert.doesNotMatch(pin, /SwitchSpace/, 'the window is not moved to the other Space');
 });
 
@@ -326,4 +346,48 @@ test('a move never closes the window it leaves, and New Profile… moves the Spa
   const menu = read('space_menu.cc');
   assert.match(menu, /MoveIntoNewProfile\(window, id, profile->GetPath\(\), agreed, \/\*retried=\*\/false\)/);
   assert.match(menu, /The new Profile was made, but the Space could not be moved into it/);
+});
+
+test('the Favorites of a card: the sidebar\'s grid, tile, slot and empty card; always a place to drop on', () => {
+  const grid = read('card_favorites.cc');
+  const tile = read('favorite_tile.cc');
+  const patch = readFileSync(resolve(root, 'chromium/patches/0006-sidebar-and-window-views.patch'), 'utf8');
+  for (const name of ['FavoriteTileAt(', 'FavoriteLayoutSlot(', 'FavoriteGridHeight(', 'StartFavoritesDrag(', 'kEmptyFavoritesRowHeight']) assert.ok(grid.includes(name), `the grid is laid out by ${name}`);
+  assert.match(grid, /FavoritesHintCard>\(base::RepeatingClosure\(\)\)/, 'the hint has no "x" here');
+  assert.doesNotMatch(grid + views, /kFavoritesHintDismissedPref|IsFavoritesHintDismissed/, 'a tip closed in the sidebar is still a place to drop on here');
+  assert.match(read('folder_views.cc'), /class FavoritesHint : public FavoritesHintCard/, 'the sidebar\'s own is the same card');
+  assert.match(grid, /PaintFavoriteSlot\(canvas,/);
+  assert.match(patch, /crescent::PaintFavoriteSlot\(canvas, bounds, ink\);/, 'one slot for both');
+  assert.match(patch, /crescent::PaintAttentionDot\(canvas, dot,/, 'and one dot');
+  assert.match(tile, /tokens\.tab_hover/);
+  assert.match(views, /if\(tab\) ShowSidebarTabMenu\(tab\.get\(\),point,type\);/, 'the menu of the tile in the sidebar');
+});
+
+test('a drop on the Favorites, and a Favorite dropped anywhere, within the Profile and to another', () => {
+  const done = views.slice(views.indexOf('void SpacesPage::FinishRow('), views.indexOf('std::string SpaceCardSignature('));
+  // Where several land is row_block.h's (checked by sidebar_outline_smoke); here, that every path asks it.
+  assert.match(done, /MoveTabsToFavoritesAt\(move\.from_window\.get\(\),together\(\),move\.slot\)/, 'several at once, not one after another');
+  assert.match(views, /const auto at=PlaceForBlock\(in_list,block,place->before,place->first\);\n    if\(!at\) return out;/, 'a place among the pins is worked out without the dragged rows');
+  assert.match(read('keyboard_parity.cc'), /order = WithBlockAt\(std::move\(order\), tabs,/);
+  assert.doesNotMatch(done, /WakeTab\(/, 'a move that is refused leaves the reminder of a snoozed pin');
+  assert.match(views, /if\(lifted && WindowShowsSpace\(slot\.window\.get\(\),slot\.entry\.space\) && lifted->IsSelected\(\)/, 'a selection is dragged only from the card of the Space its window shows');
+  assert.match(views, /if\(!WindowShowsSpace\(w\.get\(\),space\) \|\| !tab/, 'and made only there');
+  assert.match(done, /into\.favorites=move\.to_favorites;into\.slot=move\.slot;/);
+  const folders = read('folder_views.cc');
+  const into = folders.slice(folders.indexOf('std::u16string MoveTabsToFavoritesAt('), folders.indexOf('std::u16string MoveTabToTodayAt('));
+  assert.match(into, /WakeForMove\(tab\);\n    MakeFavorite\(window, tab\);/);
+  assert.match(into, /PlaceFavorites\(window, tabs, slot\)/);
+  assert.match(folders, /if \(cross \|\| favorite\)/, 'a Favorite in front that goes to a Today leaves the window a tab of the Space it shows');
+  assert.match(folders, /if \(favorite\) ToggleFavorite\(window, tab\);/, 'to a Space\'s pins it leaves the grid first');
+  // A drop that is refused changes nothing, and opens no slot; what is dragged together is never brought to the front.
+  const place = folders.slice(folders.lastIndexOf('std::u16string PlaceSpaceRow('), folders.indexOf('void KeepSpaceTabInFront('));
+  assert.ok(place.indexOf('if (!list.empty() && !IsFolderInSpace(folders, spaces, list, space_id)) return') > 0 && place.indexOf('if (!list.empty() && !IsFolderInSpace(') < place.indexOf('WakeForMove(tab);'), 'the place is looked for before a snoozed pin is woken');
+  assert.match(folders, /if \(tab && SnoozeUntil\(tab->GetContents\(\)\) != 0\) WakeTab\(tab\);/, 'a due pin loses its reminder too, as by the sidebar\'s own drag');
+  assert.match(views, /facts\.to_favorites=true;\n  if\(grid->FollowDrag\(point,DropRefusal\(facts,std::string\(\),\/\*ruled=\*\/false\)\.empty\(\)\?int\(dragged_rows\.size\(\)\):0,/);
+  assert.match(views, /SelectTabRange\(w\.get\(\),tabs,tab,add\);/, 'a range is one selection, set once');
+  const menu = read('space_menu.cc');
+  assert.match(menu, /UntouchedCopies\(move->as_made, HeldPagesIn\(target, pages\)\) != pages/, 'another Profile: all of it is there as it was made before anything leaves');
+  assert.match(menu, /const bool pinned = tab->IsPinned\(\), favorite = pinned && IsFavorite\(contents\);/, 'and a Favorite is one there too');
+  assert.match(menu, /PlaceFavorites\(to, favorites, move->slot\)/);
+  assert.match(menu, /\(move_to && IsFavorite\(page->GetContents\(\)\)\)/, 'Move To in the menus keeps its rule');
 });
