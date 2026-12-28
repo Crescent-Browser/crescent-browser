@@ -3423,7 +3423,7 @@ index 7a28550f0e..6dfa5daf1f 100644
 +
 +}  // namespace crescent
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index ff1659cca7..7c832f239e 100644
+index ff1659cca7..f7e9a74e63 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
 @@ -2,7 +2,17 @@
@@ -3542,7 +3542,31 @@ index ff1659cca7..7c832f239e 100644
      active_tab->GetContents()->Close();
      return;
    }
-@@ -1590,10 +1658,26 @@ void MoveTabPrevious(BrowserWindowInterface* browser) {
+@@ -1520,12 +1588,18 @@ void CloseTab(BrowserWindowInterface* browser) {
+     BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+     CHECK(browser_view);
+     ui::Accelerator accelerator;
+-    CHECK(
+-        browser_view->GetAcceleratorForCommandId(IDC_CLOSE_TAB, &accelerator));
+-
+     ToastParams params(ToastId::kClosePinnedTab);
+-    params.body_string_replacement_params.emplace_back(
+-        accelerator.GetShortcutText());
++    // Crescent: a person can leave the command without a key
++    // (Settings > Shortcuts) and choose it from a menu.
++    if (browser_view->GetAcceleratorForCommandId(IDC_CLOSE_TAB, &accelerator)) {
++      params.body_string_replacement_params.emplace_back(
++          accelerator.GetShortcutText());
++    } else {
++      params.body_string_override =
++          selected_tabs.size() == 1
++              ? u"Choose this again to close the pinned tab"
++              : u"Choose this again to close the pinned tabs";
++    }
+     params.body_string_cardinality_param = selected_tabs.size();
+     toast_controller->MaybeShowToast(std::move(params));
+   } else {
+@@ -1590,10 +1664,26 @@ void MoveTabPrevious(BrowserWindowInterface* browser) {
    browser->GetTabStripModel()->MoveTabPrevious();
  }
  
@@ -3569,7 +3593,7 @@ index ff1659cca7..7c832f239e 100644
    std::optional<tab_groups::TabGroupId> focused_group =
        model->GetFocusedGroup();
    int visible_count = 0;
-@@ -1614,6 +1698,11 @@ void SelectNumberedTab(BrowserWindowInterface* browser,
+@@ -1614,6 +1704,11 @@ void SelectNumberedTab(BrowserWindowInterface* browser,
  void SelectLastTab(BrowserWindowInterface* browser,
                     TabStripUserGestureDetails gesture_detail) {
    TabStripModel* model = browser->GetTabStripModel();
@@ -3581,7 +3605,7 @@ index ff1659cca7..7c832f239e 100644
    std::optional<tab_groups::TabGroupId> focused_group =
        model->GetFocusedGroup();
    for (tabs::TabInterface* tab : std::views::reverse(*model)) {
-@@ -1761,10 +1850,13 @@ void DuplicateSplit(BrowserWindowInterface* browser,
+@@ -1761,10 +1856,13 @@ void DuplicateSplit(BrowserWindowInterface* browser,
                       split_indices_range.length();
    model->ActivateTabAt(active_index);
    // AddToNewSplit always creates a split with the active index so remove it
@@ -3599,7 +3623,7 @@ index ff1659cca7..7c832f239e 100644
    model->AddToNewSplit(duplicated_tab_indices,
                         split_tabs::SplitTabVisualData(
                             *(model->GetSplitData(split)->visual_data())),
-@@ -1810,6 +1902,11 @@ void NewSplitTab(BrowserWindowInterface* browser,
+@@ -1810,6 +1908,11 @@ void NewSplitTab(BrowserWindowInterface* browser,
                   split_tabs::SplitTabCreatedSource source) {
    TabStripModel* const tab_strip_model = browser->GetTabStripModel();
    const int active_index = tab_strip_model->active_index();
@@ -3611,7 +3635,7 @@ index ff1659cca7..7c832f239e 100644
    // In Incognito or Enterprise Isolated modes, we can't show the regular Split
    // View NTP so default to the regular NTP which renders special content.
    const GURL new_tab_url =
-@@ -1934,8 +2031,8 @@ bool CanGroupAllUngroupedTabs(BrowserWindowInterface* browser) {
+@@ -1934,8 +2037,8 @@ bool CanGroupAllUngroupedTabs(BrowserWindowInterface* browser) {
    if (!tab_strip_model->SupportsTabGroups()) {
      return false;
    }
@@ -3622,7 +3646,7 @@ index ff1659cca7..7c832f239e 100644
    });
  }
  
-@@ -2397,11 +2494,10 @@ void SharingHub(BrowserWindowInterface* browser) {
+@@ -2397,11 +2500,10 @@ void SharingHub(BrowserWindowInterface* browser) {
  }
  
  void ScreenshotCapture(BrowserWindowInterface* browser) {
@@ -3638,7 +3662,7 @@ index ff1659cca7..7c832f239e 100644
  }
  
  void ShowTtcMenuItem(BrowserWindowInterface* browser) {
-@@ -2959,8 +3055,15 @@ bool IsDebuggerAttachedToCurrentTab(BrowserWindowInterface* browser) {
+@@ -2959,8 +3061,15 @@ bool IsDebuggerAttachedToCurrentTab(BrowserWindowInterface* browser) {
  
  void CopyURL(BrowserWindowInterface* browser,
               content::WebContents* web_contents) {
