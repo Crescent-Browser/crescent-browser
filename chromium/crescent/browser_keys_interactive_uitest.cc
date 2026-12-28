@@ -193,7 +193,7 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AThemeChangeAfterABubbleHasClosed) {
 // Close Tab with several pins selected asks once more and names its key, and the full-screen notice looks its own key up. Without a key (Settings > Shortcuts can clear it) each ended the browser (#204).
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, CloseTabAndFullScreenNeedNoKey) {
   OpenEditor();
-  PrefService* const prefs = browser()->GetProfile()->GetPrefs();
+  PrefService* const prefs = g_browser_process->local_state();
   SetShortcutOverrideForTesting(prefs, IDC_CLOSE_TAB, std::nullopt, ShortcutPriority::kBrowser);
   SetShortcutOverrideForTesting(prefs, IDC_FULLSCREEN, std::nullopt, ShortcutPriority::kBrowser);
   ui::Accelerator key;

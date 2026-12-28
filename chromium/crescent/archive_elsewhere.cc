@@ -58,8 +58,6 @@
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_prefs.h"
 #include "ui/base/base_window.h"
-#include "third_party/blink/public/common/page_state/page_state.h"
-#include "third_party/blink/public/common/page_state/page_state_serialization.h"
 #include "url/gurl.h"
 
 #include <native/core/sync/archive_request.h>
@@ -191,22 +189,6 @@ sync::ArchiveRules Rules() {
 }
 
 // ---- The tab a request names ----
-
-// Whether text a person typed is kept with the page's entry in the tab's history: what a page that is not loaded, or that got its forms back after a start, holds. It may come back with the page
-// from the Archive, and it may not (the page can have changed): such a tab is kept.
-bool HoldsDraft(content::WebContents* contents) {
-  const content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
-  const std::string encoded = entry ? entry->GetPageState().ToEncodedData() : std::string();
-  if (encoded.empty()) return false;
-  blink::ExplodedPageState state;
-  if (!blink::DecodePageState(encoded, &state)) return true;
-  std::vector<const blink::ExplodedFrameState*> frames{&state.top};
-  for (size_t i = 0; i < frames.size(); ++i) {
-    if (FormStateHasText(frames[i]->document_state)) return true;
-    for (const blink::ExplodedFrameState& child : frames[i]->children) frames.push_back(&child);
-  }
-  return false;
-}
 
 // Whether anybody pressed or typed in the page since it loaded.
 bool WasTouched(content::WebContents* contents) {

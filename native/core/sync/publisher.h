@@ -102,11 +102,22 @@ struct PublishSnapshot {
   // the thing was deleted from (the host has both: every marker hangs on that Profile's preferences). The Profile is what the mark names, and what protects a thing that somebody has moved to another Profile
   // since (it stays there, reported in `kept`); it does not depend on the record. A marker that fails ValidMarkerId, or names no Profile the Hub has, takes part in nothing and is in PublishPlan::refused
   // (BAD_MARKER, NO_PROFILE). Honoured for a Profile that is not covered too: its last window closed after its last Space was deleted. They stay with every part of a snapshot (SnapshotOfProfiles).
+  // A thing the person moved to another Profile is made again there under a new id, and its marker says which (`to`, in the Profile `to_profile`). Such a deletion waits until the Hub has the copy (the record has it, or
+  // the same plan makes it, before it trashes anything): a target that is closed, or not settled, must not leave the page nowhere on the other computers, and holds back nothing but these ids (publisher.cc: CopyOf).
   struct Removal {
     std::string marker;
     std::string profile;
+    std::string to = std::string();
+    std::string to_profile = std::string();
   };
   std::map<std::string, Removal> removals;
+  // Of the markers that are not in `removals` this time (their Profile is left out of this send, or the host could not use them yet): the copies they point to (`to`) and the things they are for, by Hub id. A copy that was
+  // never told and has gone from where it was put keeps its own marker while one of those still points to it: else nothing would say any more where the old thing went, or that the person deleted it. And a copy that is
+  // not where it was put, and has its marker among those, is not lost: what became of it is said by a later send.
+  std::set<std::string> awaited, set_aside;
+  // The Profiles (their ids) that are in this library, listed in `nodes` now or not (one that cannot be read, or rests after a refusal): a copy in one of them may still come. One in any other Profile (kept on this
+  // computer only, another account's, deleted) never does, and the deletion waits for nothing. Only read for a `to_profile` that is not listed.
+  std::set<std::string> library;
   // The "home-<profile>" ids that a real Space of the browser is (or was) bound to (the host's id binding: a starter Space a link bound to the Hub's Home, or a Home applied from the Hub). When such a Space is gone from the
   // snapshot, the person deleted it, and the Hub's node goes to the Trash as any Space does. An id not in here that the browser stops listing is just not claimed any more and is left on the Hub.
   std::set<std::string> bound_homes;
@@ -281,6 +292,9 @@ struct PublishPlan {
   // `refused`: nothing was planned for it, and why: the marker stays. Reasons: BAD_MARKER (not ValidMarkerId), NO_PROFILE (the marker names no Profile the Hub has), NO_HUB_TREE (a container cannot be
   // deleted without the Hub's tree). Every marker is checked once, before anything else, by one function; a refused one takes part in nothing.
   std::set<std::string> carried_out, kept;
+  // The markers of moved things whose copy the Hub does not have yet (PublishSnapshot::Removal::to), and of the folders and Space that hold one on the Hub: nothing is done about them, and they stay open.
+  std::set<std::string> held_back;
+  std::map<std::string, std::string> copies;  // the moved things this plan trashes whose copy this same plan makes (Hub ids): trashed in a command of their own, once the copies are seen to be there
   std::map<std::string, std::string> refused;  // marker id -> NO_HUB_TREE (a container cannot be deleted without the Hub's tree), BAD_MARKER (an id that cannot be carried) or NO_PROFILE (the Profile's Hub id is not certain)
 };
 
@@ -390,6 +404,9 @@ struct PublishResult {
   // `refused` (plan.refused): the marker stays, and why. A marker in none of the three is still open: ask again at the next send. Added up over the Profiles by PublishNowIsolated.
   std::set<std::string> carried_out, kept;
   std::map<std::string, std::string> refused;
+  // The markers that wait for the copy of what was moved (PublishPlan::held_back): the Profile that the copy is in is in `waiting`. Nothing is to be sent for them until what this browser has changes, so a host does
+  // not ask again on their account.
+  std::set<std::string> held_back;
 };
 
 // Reads the Hub's tree, plans, applies the commands in order through `call` ("command"), reads the tree again and confirms: what a host does each time the browser's state may have

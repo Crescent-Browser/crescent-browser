@@ -447,6 +447,7 @@ struct MacSync::SendResult {
 struct MacSync::Round {
   using Kind = RoundReason;
   uint64_t id = 0;
+  uint64_t moves_begun = 0;  // PhoneSync::SpaceMovesBegun when it began
   uint64_t pairing = 0;   // the pairing this round was asked under (MacSync::pairing_generation_): a reply of any other is not taken
   Kind kind = Kind::kPull;
   bool pull = true;       // this round asks the Hub for what is new first
@@ -834,7 +835,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncRep
   out.carried_out = result.carried_out;
   out.carried_out.insert(result.kept.begin(), result.kept.end());
   out.marker_refused = result.refused;
-  for (const auto& [thing, removal] : snapshot.removals) out.markers_open += out.carried_out.contains(removal.marker) ? 0 : 1;
+  for (const auto& [thing, removal] : snapshot.removals) out.markers_open += out.carried_out.contains(removal.marker) || result.held_back.contains(removal.marker) ? 0 : 1;
   return out;
 }
 
@@ -1684,6 +1685,7 @@ void MacSync::StartRound(RoundReason kind) {
   round_ = std::make_unique<Round>();
   round_->id = ++round_counter_;
   round_->pairing = pairing_generation_;
+  round_->moves_begun = phone_sync::PhoneSync::Get()->SpaceMovesBegun();
   round_->spaces_gone.at_end = [this](const mass_removal::SpacesGone& gone) { TellSpacesGone(gone); };
   round_->kind = kind;
   if (kind == RoundReason::kOwed) owed_again_ms_ = NowMs() + kOwedAgainMs;
@@ -3181,8 +3183,19 @@ void MacSync::SaveStandIns(uint64_t id) {
                                                    base::BindOnce(record, weak_.GetWeakPtr(), id, r.record, base::BindOnce(ended, weak_.GetWeakPtr(), id)))) EndRound(id, true);
 }
 
+// A Space or row is on its way to another Profile now, or went since the round began: a round that began before it neither applies nor sends any more (NextRound starts none meanwhile). It is made again when the move is over.
+bool MacSync::EndedForAMove(uint64_t id) {
+  const auto* moves = phone_sync::PhoneSync::Get();
+  if (!moves->SpaceMoveUnderWay() && moves->SpaceMovesBegun() == round_->moves_begun) return false;
+  requested_ = true;
+  not_before_ms_ = 0;
+  EndRound(id, false);
+  return true;
+}
+
 void MacSync::ApplyStep(uint64_t id) {
   Round& r = *round_;
+  if (EndedForAMove(id)) return;
   const std::set<std::string> folders = SourceFolders();
   if (folders.empty()) {
     EndRound(id, false);
@@ -3612,8 +3625,10 @@ void MacSync::SendStep(uint64_t id) {
     EndRound(id, false);
     return;
   }
+  if (EndedForAMove(id)) return;
   sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true);
   phone_sync::ReadAsWithNoWindow(&snapshot, r.apply_covered);
+  snapshot.library.insert(pending_remotes_.begin(), pending_remotes_.end());  // (a Profile that is being linked now: what was moved into it is told in a moment)
   phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot);
   const sync::Published sent_record = sync::Published::Parse(r.record);
   sync::MatchProfileText(&snapshot, r.hub, remotes, &sent_record);
@@ -3644,6 +3659,7 @@ void MacSync::SendStep(uint64_t id) {
   auto send = base::BindOnce(
       [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge, std::set<std::string> unwritten) {
         if (!self || !self->round_ || self->round_->id != id) return;
+        if (self->EndedForAMove(id)) return;  // (one that began while the files were written)
         if (!unwritten.empty()) LOG(WARNING) << "sync: " << unwritten.size() << " Profile(s) could not be written; nothing of theirs is sent";
         // Asked again now that the writes are done: whose a folder is may have changed.
         const std::set<std::string> never = cloud::CloudAccount::FoldersNeverSynced(/*host=*/false);

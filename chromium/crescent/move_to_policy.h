@@ -146,12 +146,12 @@ struct RowContent {
   bool operator==(const RowContent&) const = default;
 };
 
-// One page's state: the address that is carried, whether it is a pin, its Space and folder, its name, emoji and reminder. Not its title, which changes by itself.
+// One page's state: the address that is carried, whether it is a pin or a Favorite, its Space and folder, its name, emoji and reminder. Not its title, which changes by itself.
 inline std::string RowPageState(std::string_view url, bool pinned, std::string_view space, std::string_view folder, std::string_view name,
-                                std::string_view emoji, int64_t snooze_until_ms) {
+                                std::string_view emoji, int64_t snooze_until_ms, bool favorite = false) {
   std::string out;
   const std::string snooze = std::to_string(snooze_until_ms);  // (a local: a range-for over a braced list does not keep a temporary alive)
-  for (const std::string_view part : {url, std::string_view(pinned ? "pin" : "today"), space, folder, name, emoji, std::string_view(snooze)}) {
+  for (const std::string_view part : {url, std::string_view(favorite ? "favorite" : pinned ? "pin" : "today"), space, folder, name, emoji, std::string_view(snooze)}) {
     out += part;
     out += '\x1f';
   }
@@ -160,6 +160,58 @@ inline std::string RowPageState(std::string_view url, bool pinned, std::string_v
 
 // A copied row that is not as it was copied (a page navigated, renamed, pinned or unpinned, moved, put to sleep, closed or added; a folder changed) is not removed: it is taken back.
 inline bool RowChangedSinceCopy(const RowContent& copied, const RowContent& now) { return !(copied == now); }
+
+// One open tab that holds a page of a move, in the old Profile or in the new one, as a person sees it: its state (RowPageState), the page it shows (which for a pin need not be its own address), and the tabs it stands
+// between in its list (their identities; "" at the end of it). `entry`: the navigation the tab shows, another one also when the page went on to the same address. `more`: its tab group, its split view, whether it is
+// kept loaded, and what was typed into it; empty for an ordinary page. `going`: it is on its way to another page, and still shows the old address (somebody pressed a link or Back, and the answer has not come).
+struct HeldPage {
+  int tab = 0;  // the tab's own handle
+  std::string identity, state, saved, shown, before, after;
+  int entry = 0;
+  std::string more = std::string();
+  bool going = false;
+  bool operator==(const HeldPage&) const = default;
+};
+
+// The old Profile, before anything leaves it: whether every tab that held the row is as it was when it was copied. `then`: those of the copy that are still open; `now`: every tab that holds one of the pages. One that has
+// gone on to another page, was put elsewhere or is no longer among them stops the move, and so does a tab that was not there (a window opened meanwhile) unless it is an ordinary one and shows just the pin's own address.
+inline bool HoldersAsTheyWere(const std::vector<HeldPage>& then, const std::vector<HeldPage>& now) {
+  if (std::ranges::any_of(now, &HeldPage::going)) return false;
+  for (const HeldPage& was : then)
+    if (std::ranges::find(now, was) == now.end()) return false;
+  return std::ranges::all_of(now, [&](const HeldPage& is) { return std::ranges::find(then, is.tab, &HeldPage::tab) != then.end() || (is.shown == is.saved && is.more.empty()); });
+}
+
+// The new Profile: the pages a move made there that nobody has touched. `made`: each as it was once it had its place; `now`: every tab there that holds one of them (a pin is in each window of its Profile). A page is
+// untouched when the tab that was made is there exactly as it was made, and every other tab of it has the same state and shows its own address. Any other page is somebody's by now: it is never taken away.
+inline std::set<std::string> UntouchedCopies(const std::vector<HeldPage>& made, const std::vector<HeldPage>& now) {
+  std::set<std::string> out;
+  for (const HeldPage& page : made) {
+    const bool same = std::ranges::find(now, page) != now.end() && std::ranges::all_of(now, [&](const HeldPage& other) {
+      return other.identity != page.identity || (!other.going && (other.tab == page.tab || (other.state == page.state && other.more == page.more && other.shown == other.saved)));
+    });
+    if (same) out.insert(page.identity);
+  }
+  return out;
+}
+
+// Asked before a move to another Profile that would lose what somebody typed (the page is opened anew there). `what`: the name of the page or folder; "" for several tabs, `tabs` of them. `pages`: how many move in all;
+// `typed`: how many of them may have such text.
+struct TypedTextQuestion {
+  std::u16string title, text;
+};
+inline TypedTextQuestion AskAboutTypedText(const std::u16string& what, size_t tabs, size_t pages, size_t typed, const std::u16string& profile) {
+  const auto number = [](size_t n) {
+    const std::string digits = std::to_string(n);
+    return std::u16string(digits.begin(), digits.end());
+  };
+  const std::u16string text = u" may have text you typed that isn't sent or saved. ";
+  const std::u16string anew = u" anew in " + profile + u", without that text.";
+  return {u"Move " + (what.empty() ? number(tabs) + u" tabs" : u"“" + what + u"”") + u" to " + profile + u"?",
+          pages == 1 ? u"It" + text + u"The page opens" + anew
+          : typed == 1 ? u"One of these pages" + text + u"It opens" + anew
+                       : number(typed) + u" of these pages" + text + u"They open" + anew};
+}
 
 // Command ids of the Move To menu: every Space's row and the two fixed items keep theirs, and the rest is shared, half to the Spaces of the tab's own Profile when there are
 // other Profiles' (so that a Profile with thousands of folders cannot use up what the others and Find Folder… need).

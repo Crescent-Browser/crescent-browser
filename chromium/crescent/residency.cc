@@ -15,14 +15,32 @@
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/keep_loaded.h"
 #include "crescent/peek.h"
+#include "crescent/tab_use_policy.h"
+#include "third_party/blink/public/common/page_state/page_state.h"
+#include "third_party/blink/public/common/page_state/page_state_serialization.h"
 #include "third_party/blink/public/mojom/frame/sudden_termination_disabler_type.mojom-shared.h"
 
 namespace crescent {
+
+bool HoldsDraft(content::WebContents* contents) {
+  const content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
+  const std::string encoded = entry ? entry->GetPageState().ToEncodedData() : std::string();
+  if (encoded.empty()) return false;
+  blink::ExplodedPageState state;
+  if (!blink::DecodePageState(encoded, &state)) return true;
+  std::vector<const blink::ExplodedFrameState*> frames{&state.top};
+  for (size_t i = 0; i < frames.size(); ++i) {
+    if (FormStateHasText(frames[i]->document_state)) return true;
+    for (const blink::ExplodedFrameState& child : frames[i]->children) frames.push_back(&child);
+  }
+  return false;
+}
 
 bool PageMayAskBeforeLeaving(content::WebContents* contents) {
   if (!contents) return false;
