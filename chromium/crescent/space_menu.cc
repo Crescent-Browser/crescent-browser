@@ -2106,10 +2106,18 @@ std::vector<std::string> SpaceIdsInOrder(PrefService* prefs) {
 }
 // The pages a move made in the receiving Profile, by identity: each as it was then.
 struct MadeCopy {
+  int tab = 0;        // the very tab
+  std::string kept;   // a pin as the Profile keeps it (PinAsKept)
   std::string shown;  // the address
   std::string rest;   // where it is and what it is called, and whether anybody has used it
 };
-using MadeCopies = std::map<std::string, MadeCopy>;
+struct MadeCopies {
+  std::map<std::string, MadeCopy> pages;
+  std::set<int> before;  // the tabs with one of these identities that were there already
+};
+std::string PinAsKept(const std::string& space, const std::string& folder, const std::string& url, const std::u16string& name, const std::u16string& emoji) {
+  return base::JoinString({space, folder, GURL(url).spec(), base::UTF16ToUTF8(name), base::UTF16ToUTF8(emoji)}, "\n");
+}
 MadeCopy CopyAsItIs(BrowserWindowInterface* browser, tabs::TabInterface* tab);
 // Whether a copy is as it was made: where it was put, on its own page (or on where that page's address leads by itself), and used by nobody. Its neighbours, and the split view it is in, say nothing of that.
 bool CopyIsAsMade(BrowserWindowInterface* browser, tabs::TabInterface* tab, const MadeCopy& made) {
@@ -2117,18 +2125,24 @@ bool CopyIsAsMade(BrowserWindowInterface* browser, tabs::TabInterface* tab, cons
   auto* entry = tab->GetContents()->GetController().GetVisibleEntry();
   return now.rest == made.rest && (now.shown == made.shown || (entry && entry->GetOriginalRequestURL().spec() == made.shown));
 }
-// Every window of a Profile gives up the pages a move made in it (the tabs whose identity the move carried) that are as they were made, and the Profile does not keep the pins it added: a move that stops after
-// its pages arrived leaves them in one Profile only. A page or a pin the person made meanwhile has another identity and is not touched here. Nor is one of the move's that somebody has used, gone on from or put
-// elsewhere since: it gets an identity of its own (its old one is that of the page the old Profile keeps) and is the person's from then on. True when there is one.
+// Every window of a Profile gives up the pages a move made in it that are as they were made (the very tabs, and the copies its other windows got of a pin), and the Profile does not keep the pins it added: a move
+// that stops after its pages arrived leaves them in one Profile only. A page or a pin the person made meanwhile has another identity and is not touched here. Nor is one that somebody has used, gone on from or put
+// elsewhere since, one with typed text, or one that was there before: it gets an identity of its own (its old one is that of the page the old Profile keeps) and is the person's from then on. True when somebody used one.
 bool TakeBackCopies(Profile* receiving, const std::set<std::string>& moved, const MadeCopies& made) {
+  if (made.pages.empty()) return false;
   bool stays = false;
   std::vector<base::WeakPtr<content::WebContents>> closing;
+  std::set<std::string> with_a_tab;
   for (auto* browser : ProfileWindows(receiving)) {
     for (auto* tab : *browser->GetTabStripModel()) {
       content::WebContents* contents = tab->GetContents();
       const std::string identity = TabArchiveIdentity(contents);
       if (!moved.contains(identity)) continue;
-      if (const auto as_made = made.find(identity); as_made != made.end() && CopyIsAsMade(browser, tab, as_made->second)) {
+      with_a_tab.insert(identity);
+      const int handle = tab->GetHandle().raw_value();
+      const bool was_there = made.before.contains(handle);
+      const auto as_made = made.pages.find(identity);
+      if (as_made != made.pages.end() && (as_made->second.tab == handle || (tab->IsPinned() && !was_there)) && !MayHaveTypedText(tab) && CopyIsAsMade(browser, tab, as_made->second)) {
         ForgetPinWhenClosed(contents, removals::Why::kMoveTakenBack);
         closing.push_back(contents->GetWeakPtr());
         continue;
@@ -2136,13 +2150,22 @@ bool TakeBackCopies(Profile* receiving, const std::set<std::string>& moved, cons
       RenewIdentity(contents);
       ForgetQueuedPinReports(receiving, identity);  // (an edit made just before would bring the old one back)
       if (tab->IsPinned()) NotifyPinChanged(contents, PinChangeKind::kEdit);
-      stays = true;
+      stays |= !was_there;
     }
   }
   CloseCopies(receiving, closing);
   if (const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(receiving)) {
-    for (const RetainedPin& pin : *kept)
-      if (moved.contains(pin.identity)) ForgetRetainedPin(receiving, pin.identity, removals::Why::kMoveTakenBack);
+    for (RetainedPin pin : *kept) {
+      if (!moved.contains(pin.identity)) continue;
+      ForgetRetainedPin(receiving, pin.identity, removals::Why::kMoveTakenBack);
+      // (one that no window has any more, and that somebody changed or put elsewhere before its window closed)
+      const auto as_made = made.pages.find(pin.identity);
+      if (with_a_tab.contains(pin.identity) || (as_made != made.pages.end() && as_made->second.kept == PinAsKept(pin.space, pin.folder, pin.url, pin.name, pin.emoji))) continue;
+      ForgetQueuedPinReports(receiving, pin.identity);
+      pin.identity = base::Uuid::GenerateRandomV4().AsLowercaseString();
+      RetainPin(receiving, pin);
+      stays = true;
+    }
   }
   RefreshAll();
   return stays;
@@ -2712,12 +2735,17 @@ bool AllPinsArrived(BrowserWindowInterface* shown, const std::vector<SpaceTabSpe
 
 // The receiving Profile's windows give up the pages THIS move made.
 void TakeBackCopies(Profile* receiving, SpaceMove& move) { move.a_copy_stays |= TakeBackCopies(receiving, move.MovedIdentities(), move.made); }
-void NoteCopies(Profile* receiving, SpaceMove& move) {
-  move.made.clear();
+void ForEachMovedPage(Profile* receiving, const SpaceMove& move, base::FunctionRef<void(BrowserWindowInterface*, tabs::TabInterface*)> each) {
   const std::set<std::string> moved = move.MovedIdentities();
   for (auto* browser : ProfileWindows(receiving))
     for (auto* tab : *browser->GetTabStripModel())
-      if (const std::string identity = TabArchiveIdentity(tab->GetContents()); moved.contains(identity)) move.made.emplace(identity, CopyAsItIs(browser, tab));
+      if (moved.contains(TabArchiveIdentity(tab->GetContents()))) each(browser, tab);
+}
+void NoteCopies(Profile* receiving, SpaceMove& move) {
+  move.made.pages.clear();
+  ForEachMovedPage(receiving, move, [&](BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+    if (browser == move.shown.get() && !move.made.before.contains(tab->GetHandle().raw_value())) move.made.pages.emplace(TabArchiveIdentity(tab->GetContents()), CopyAsItIs(browser, tab));
+  });
 }
 
 void CommitOldProfile(std::shared_ptr<SpaceMove> move, int attempt);
@@ -2923,6 +2951,7 @@ void FinishMove(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, BrowserWi
       const auto it = adopted.folder_ids.find(tab.folder);
       tab.folder = it == adopted.folder_ids.end() ? std::string() : it->second;
     }
+    ForEachMovedPage(receiving, *move, [&](BrowserWindowInterface*, tabs::TabInterface* tab) { move->made.before.insert(tab->GetHandle().raw_value()); });
     AddUnloadedSpaceTabs(shown, tabs, adopted.space_id);
     NoteCopies(receiving, *move);
     // Nothing is taken from the old Profile (and nothing it keeps is forgotten) until every pin has been seen in the receiving Profile: one that did not arrive stops the move, the Space
@@ -4303,8 +4332,7 @@ std::string UseOf(tabs::TabInterface* tab) {
   for (content::WebContents* page : PagesOf(tab)) {
     const auto [number, keys] = KeysPressed::In(page);
     if (page != tab->GetContents()) out += " with " + base::NumberToString(number);
-    if (PageMayHaveTypedText(page)) out += " typed";
-    if (keys) out += " keys " + base::NumberToString(keys);
+    if (PageMayHaveTypedText(page)) out += " typed " + base::NumberToString(keys);  // (keys that type nothing, as Space in a video, change nothing that could be lost)
   }
   return out;
 }
@@ -4345,7 +4373,8 @@ HeldPage HeldPageOf(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
 }
 MadeCopy CopyAsItIs(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   const HeldPage page = HeldPageOf(browser, tab);
-  return {page.shown, page.state + (page.going ? " going" : "") + (IsKeptLoaded(tab->GetContents()) ? " kept" : "") + UseOf(tab)};
+  content::WebContents* contents = tab->GetContents();
+  return {page.tab, PinAsKept(SpaceForTab(browser, tab), TabFolder(contents), page.saved, PinName(contents), PinEmoji(contents)), page.shown, page.state + (page.going ? " going" : "") + (IsKeptLoaded(tab->GetContents()) ? " kept" : "") + UseOf(tab)};
 }
 // The same of tabs of which some may be closed by now, and of every tab of a Profile that holds one of these pages.
 std::vector<HeldPage> HeldPagesOf(const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs) {
