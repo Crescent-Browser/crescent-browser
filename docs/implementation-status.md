@@ -25,6 +25,8 @@
 
 **Cost**, with four Profiles of 750 pins, 12 Favorites and 8 folders each (the main thread; the page as first reviewed, 21d47f793, and now; the mini, busy with other things): opening the page about 220 ms and 220 ms, the longest piece 45 to 105 ms; a page's title that changes 18.9 ms and 1.2 ms of the page's own work (each title read every row of every card, now its own rows alone); a row dragged for 3 seconds 1060 ms and 570 ms across the cards, 1410 ms and 500 ms over the Favorites, the drop included.
 
+**Known:** a Favorite or a pin of a Profile that has no window has no menu on a card (a menu belongs to a tab); a click opens the Profile's window with the page. The same for a Favorite of a Profile with its tabs on top.
+
 **Known, not new:** with Keyboard navigation on in macOS, Tab does not stop at a card's rows (they are out of the accessibility tree, which has a node for each instead, and Chromium's Tab only stops at what is in it). The tiles, the title and the footer are stops.
 
 ## A move between Profiles that a crash, a full disk or another computer cannot break (2026-12-27, branch `desktop/move-between-profiles`)

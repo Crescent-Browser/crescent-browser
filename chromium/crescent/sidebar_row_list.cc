@@ -471,7 +471,9 @@ void SidebarRowView::Bind(size_t index, bool reset) {
       LoadIcons();
       break;
     case SpaceOutlineRow::Kind::kPending:
-      GetViewAccessibility().SetName(u"Open imported page: " + data.title);
+      // (with an address: a pin its Profile keeps while it has no window)
+      GetViewAccessibility().SetName((data.address.empty() ? u"Open imported page: " : u"Open pin: ") + data.title);
+      if (!data.address.empty()) LoadIcons();
       break;
     case SpaceOutlineRow::Kind::kToday:
       GetViewAccessibility().SetName(u"Open tab: " + data.title);
@@ -1547,7 +1549,7 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
       if (row.chip == u"Due") name += u", due";
       break;
     case SpaceOutlineRow::Kind::kPending:
-      name = u"Open imported page: " + row.title;
+      name = (row.address.empty() ? u"Open imported page: " : u"Open pin: ") + row.title;
       break;
     case SpaceOutlineRow::Kind::kToday:
       name = u"Open tab: " + row.title;
