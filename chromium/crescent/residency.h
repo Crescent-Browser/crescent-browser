@@ -19,6 +19,10 @@ void SetKeepLoaded(content::WebContents* contents, bool kept);
 // Whether closing the page could make it ask "Leave site?": a frame with a beforeunload handler, in a page that has had a user gesture (or has no record). Unload and pagehide handlers never ask.
 bool PageMayAskBeforeLeaving(content::WebContents* contents);
 
+// Whether text a person typed is kept with the page's entry in the tab's history: what a page that is not loaded, or that got its forms back after a start, holds. It may come back with the page when that is opened
+// again, and it may not (the page can have changed).
+bool HoldsDraft(content::WebContents* contents);
+
 // The facts the residency rules need, read from the live tab.
 ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab);
 

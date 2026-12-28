@@ -95,7 +95,7 @@ void WriteList(PrefService* prefs, const char* key, base::DictValue value, remov
   std::vector<removals::Marker> added;
   if (!dropped.empty()) {
     if (removals::WritesMarker(why)) {
-      for (const std::string& id : dropped) added.push_back(NewMarker(spaces ? removals::kSpace : removals::kFolder, id));
+      for (const std::string& id : dropped) added.push_back(NewMarker(spaces ? removals::kSpace : removals::kFolder, id, prefs));
     }
     if (CheckingRemovals()) Declared()[prefs].insert(dropped.begin(), dropped.end());  // (a marker or a named reason: the check at the next look finds nothing to say of these)
   }
@@ -125,6 +125,7 @@ bool MarkerOf(const base::Value& value, removals::Marker* marker) {
   marker->type = Text(*dict, "type");
   marker->vault = Text(*dict, "vault");
   marker->hub = Text(*dict, "hub");
+  removals::SetMovedTo(marker, Text(*dict, "to"), Text(*dict, "to_profile"));
   return removals::MarkerIsWhole(*marker);
 }
 size_t g_invalid_markers = 0;
@@ -165,16 +166,38 @@ void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>
     dict.Set("type", marker.type);
     if (!marker.vault.empty()) dict.Set("vault", marker.vault);
     if (!marker.hub.empty()) dict.Set("hub", marker.hub);
+    if (!marker.to.empty()) {
+      dict.Set("to", marker.to);
+      dict.Set("to_profile", marker.to_profile);
+    }
     list.Append(std::move(dict));
   }
   prefs->SetList(kRemovalMarkersPref, std::move(list));
 }
 
-removals::Marker NewMarker(const char* type, const std::string& thing) {
+namespace {
+std::map<std::pair<const PrefService*, std::string>, std::pair<std::string, std::string>>& MovedAway() {
+  static base::NoDestructor<std::map<std::pair<const PrefService*, std::string>, std::pair<std::string, std::string>>> moved;
+  return *moved;
+}
+}  // namespace
+
+ScopedMovedAway::ScopedMovedAway(const PrefService* from, const std::map<std::string, std::string>& to, const std::string& to_profile) {
+  for (const auto& [thing, there] : to) {
+    MovedAway()[{from, thing}] = {there, to_profile};
+    things_.emplace(from, thing);
+  }
+}
+ScopedMovedAway::~ScopedMovedAway() {
+  for (const auto& thing : things_) MovedAway().erase(thing);
+}
+
+removals::Marker NewMarker(const char* type, const std::string& thing, const PrefService* of) {
   removals::Marker marker;
   marker.id = base::HexEncode(base::RandBytesAsVector(8));  // 16 characters of 0-9 and A-F
   marker.type = type;
   marker.thing = thing;
+  if (const auto moved = MovedAway().find({of, thing}); moved != MovedAway().end()) removals::SetMovedTo(&marker, moved->second.first, moved->second.second);
   return marker;
 }
 
@@ -211,8 +234,13 @@ void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) 
   // A marker that has ended (and waits for its write) is never taken away here: it stays until the file says it is finished. A thing deleted again after an undo gets a marker of its own beside it.
   bool changed = false;
   for (const removals::Marker& marker : added) {
-    const bool open_one_exists = std::any_of(markers.begin(), markers.end(), [&](const removals::Marker& have) { return have.thing == marker.thing && have.type == marker.type && !RemovalLedger::Get()->IsEnded(have.id); });
-    if (open_one_exists || !removals::MarkerIsWhole(marker)) continue;
+    const auto open_one = std::find_if(markers.begin(), markers.end(), [&](const removals::Marker& have) { return have.thing == marker.thing && have.type == marker.type && !RemovalLedger::Get()->IsEnded(have.id); });
+    if (open_one != markers.end() && open_one->to.empty() && !marker.to.empty()) {  // (it says where the thing went from now on)
+      open_one->to = marker.to;
+      open_one->to_profile = marker.to_profile;
+      changed = true;
+    }
+    if (open_one != markers.end() || !removals::MarkerIsWhole(marker)) continue;
     markers.push_back(marker);
     changed = true;
   }
@@ -226,7 +254,7 @@ void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) 
 void SetImportedLibrary(PrefService* prefs, base::DictValue library, removals::Why why) {
   std::vector<removals::Marker> added;
   if (removals::WritesMarker(why))
-    for (const std::string& page : ImportedPinsGoneBetween(prefs->GetDict(kImportedLibraryPref), library)) added.push_back(NewMarker(removals::kPin, page));
+    for (const std::string& page : ImportedPinsGoneBetween(prefs->GetDict(kImportedLibraryPref), library)) added.push_back(NewMarker(removals::kPin, page, prefs));
   if (!added.empty()) AddMarkers(prefs, added);
   if (library.empty()) prefs->ClearPref(kImportedLibraryPref);
   else prefs->SetDict(kImportedLibraryPref, std::move(library));
