@@ -145,12 +145,19 @@ size_t SnapshotsInRow(Profile* profile, bool is_folder, const std::string& folde
 // a note), so what returns is only a refusal: a failure later is told in a note over `notes` (the window the person is in; else `from`'s, else `to`'s).
 //
 // A row of the Spaces page that is a page (a pin, or a Today tab) may also land in the other Profile's Today (`into_today`: before `before` or after `after`, tabs of `to`'s strip, none in a Today with
-// no other row), and a Today tab may land among its pins: a Today tab is made again there from its address and title (a web page only) and closes here without a record, as a pin does.
+// no other row), and a Today tab may land among its pins: a Today tab is made again there from its address and title (a web page only) and closes here without a record, as a pin does. So does a
+// Favorite, and any of them may land in the other Profile's Favorites (`favorites`, at `slot` among them). Several rows (`tabs`, in the strip's order) go as one move, all or nothing, and arrive
+// together at the place.
+// Whether a page can be made again in another Profile (a web page, or a pin's address that may be kept).
+bool PageCanChangeProfile(tabs::TabInterface* tab);
 struct TodayPlace {
   bool today = false;
   base::WeakPtr<tabs::TabInterface> before, after;
+  bool favorites = false;
+  int slot = 0;
+  std::string gap_after, gap_before;  // while a question is open: the Favorites on both sides of the slot
 };
-std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
+std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs,
                                      BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
                                      base::WeakPtr<BrowserWindowInterface> notes = base::WeakPtr<BrowserWindowInterface>(), TodayPlace into_today = TodayPlace());
 // The tabs of "Move To" (one window's, pins and Today tabs) go to Space `to_space` of another Profile as ONE move, all or nothing: the same move as above for every tab, in the strip's order

@@ -1,8 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/removal_prefs.h"
+#include "crescent/row_block.h"
 #include "crescent/space_menu.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/space_card_footer_policy.h"
+#include "crescent/keyboard_parity.h"
+#include "crescent/sidebar_row_drop.h"
 #include "crescent/space_title_row_policy.h"
 #include "crescent/split_row.h"
 #include "cc/paint/paint_flags.h"
@@ -36,6 +39,10 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/no_destructor.h"
+#include "base/task/cancelable_task_tracker.h"
+#include "chrome/browser/favicon/favicon_service_factory.h"
+#include "components/favicon/core/favicon_service.h"
+#include "components/favicon_base/favicon_types.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_split.h"
@@ -118,6 +125,7 @@
 #include "crescent/space_theme_editor.h"
 #include "crescent/themes.h"
 #include "crescent/url_display.h"
+#include "crescent/prefs_on_disk.h"
 #include "crescent/window_pins.h"
 #include "crescent/split_layout.h"
 #include "crescent/window_pins_policy.h"
@@ -1620,6 +1628,8 @@ std::optional<SpaceTabSpec> CarriedToday(tabs::TabInterface* tab) {
   return spec;
 }
 }  // namespace
+
+bool PageCanChangeProfile(tabs::TabInterface* tab) { return (tab->IsPinned() ? CarriedPin(tab) : CarriedToday(tab)).has_value(); }
 
 std::u16string MoveFolderToSpaceAt(BrowserWindowInterface* window, const std::string& folder, const std::string& to_space, const std::string& list,
                                    const std::string& before, bool first) {
@@ -3718,12 +3728,13 @@ class SpaceTitleRow : public views::View, public views::ContextMenuController {
     SetNotifyEnterExitOnChild(true);
     SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(8, 8, 6, 4), 6));
+        views::BoxLayout::Orientation::kHorizontal,
+        gfx::Insets::TLBR(kSpaceTitleTop, kSpaceTitleStart, kSpaceTitleBottom, kSpaceTitleEnd), kSpaceTitleGap));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     icon_ = AddChildView(std::make_unique<views::Label>());
-    icon_->SetFontList(icon_->font_list().DeriveWithSizeDelta(4));
+    icon_->SetFontList(icon_->font_list().DeriveWithSizeDelta(kSpaceTitleIconDelta));
     name_ = AddChildView(std::make_unique<views::Label>());
-    name_->SetFontList(name_->font_list().DeriveWithSizeDelta(2).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+    name_->SetFontList(name_->font_list().DeriveWithSizeDelta(kSpaceTitleNameDelta).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
     name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     name_->SetElideBehavior(gfx::ELIDE_TAIL);
     layout->SetFlexForView(name_, 1);
@@ -3737,7 +3748,7 @@ class SpaceTitleRow : public views::View, public views::ContextMenuController {
         base::BindRepeating(&SpaceTitleRow::ButtonFocusChanged, base::Unretained(this)),
         base::BindRepeating(&SpaceTitleRow::PointerOnButton, base::Unretained(this))));
     options_->SetTextSubpixelRenderingEnabled(false);
-    options_->SetPreferredSize(gfx::Size(28, 26));
+    options_->SetPreferredSize(gfx::Size(kSpaceTitleOptionsWidth, kSpaceTitleOptionsHeight));
     options_->SetGlyphShown(false);  // idle until the row is active (the label starts visible)
     options_->SetTooltipText(u"Space options");
     options_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
@@ -3820,7 +3831,7 @@ class SpaceTitleRow : public views::View, public views::ContextMenuController {
     flags.setColor(SkColorSetA(name_->GetEnabledColor(), SplitRowHoverAlpha(contrast)));
     // The content sits below the top padding's middle: the highlight is centred on it.
     gfx::RectF row(GetLocalBounds());
-    row.Inset(gfx::InsetsF::TLBR(4, 0, 2, 0));
+    row.Inset(gfx::InsetsF::TLBR(kSpaceTitleHighlightTop, 0, kSpaceTitleHighlightBottom, 0));
     canvas->DrawRoundRect(row, kSpaceTitleRowRadius, flags);
   }
   // Shift+F10. (The context-menu key is handled before a view sees it, and on a Mac the right Command key reaches a view
@@ -4364,8 +4375,11 @@ struct RowMoveToProfile {
   base::FilePath source, target;
   bool is_folder = false;
   bool first = false;
+  bool placed = false;      // the pages have a place among the others there (a drop), not just the end of their list
   bool from_today = false;  // the page was a Today tab here (nothing of a pin is kept of it)
   bool to_today = false;    // and it is made in the other Profile's Today, before `today_before` or after `today_after` (tabs of its window)
+  bool to_favorites = false;  // or among its Favorites, from `slot` on
+  int slot = 0;
   base::WeakPtr<tabs::TabInterface> today_before, today_after;
   std::string folder, to_space, list, before;
   std::vector<SpaceTabSpec> specs;                            // what the other Profile was given
@@ -4387,15 +4401,17 @@ struct RowMoveToProfile {
 };
 
 // A page of the old Profile as a move looks at it: its identity and its state (RowPageState). Nothing for a page that cannot be carried now, or that may not move: the rules of the start
-// (a Favorite, a split view, a Today tab in a tab group) hold at the end too.
+// (a split view, a Today tab in a tab group) hold at the end too.
 std::optional<std::pair<std::string, std::string>> RowPageOf(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   const bool pinned = tab->IsPinned();
   content::WebContents* contents = tab->GetContents();
-  if (IsFavorite(contents) || tab->IsSplit() || (!pinned && tab->GetGroup())) return std::nullopt;
+  if (tab->IsSplit() || (!pinned && tab->GetGroup())) return std::nullopt;
+  const bool favorite = pinned && IsFavorite(contents);
   const auto spec = pinned ? CarriedPin(tab) : CarriedToday(tab);
   if (!spec) return std::nullopt;
-  return std::pair(spec->identity, RowPageState(spec->url, pinned, SpaceForTab(browser, tab), pinned ? TabFolder(contents) : std::string(), base::UTF16ToUTF8(spec->name),
-                                                base::UTF16ToUTF8(spec->emoji), pinned ? SnoozeUntil(contents) : 0));
+  // (a Favorite is the Profile's: which Space it was made in says nothing of it)
+  return std::pair(spec->identity, RowPageState(spec->url, pinned, favorite ? std::string() : SpaceForTab(browser, tab), pinned ? TabFolder(contents) : std::string(), base::UTF16ToUTF8(spec->name),
+                                                base::UTF16ToUTF8(spec->emoji), pinned ? SnoozeUntil(contents) : 0, favorite));
 }
 
 // The row as the old Profile holds it right now, collected afresh (every open copy of a pin in every window, a window opened meanwhile and a tab whose page was replaced included; a Today tab by
@@ -4899,15 +4915,49 @@ void WriteOldProfile(std::shared_ptr<RowMoveToProfile> move, int tries) {
 // The place of the row among the other Profile's: the pin beside its new neighbours, the tab among its Today's, or the folder in its list.
 void PlaceRowCopies(RowMoveToProfile* move, const std::string& new_root) {
   BrowserWindowInterface* to = move->to.get();
-  if (!move->is_folder && move->specs.size() == 1) {
-    tabs::TabInterface* made = nullptr;
-    for (auto* page : *to->GetTabStripModel())
-      if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs.front().identity) made = page;
-    if (made && move->to_today) PlaceTodayTab(to, made, move->today_before.get(), move->today_after.get());
-    else if (made) PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
+  if (!move->is_folder && move->placed) {
+    // One after another: each before the same neighbour, or after the one before it.
+    base::WeakPtr<tabs::TabInterface> after = move->today_after;
+    std::vector<tabs::TabInterface*> favorites;
+    for (const size_t i : PlacementOrder(move->specs.size(), move->first && !move->to_today && !move->to_favorites)) {
+      tabs::TabInterface* made = nullptr;
+      for (auto* page : *to->GetTabStripModel())
+        if (page->IsPinned() != move->to_today && TabArchiveIdentity(page->GetContents()) == move->specs[i].identity) made = page;
+      if (!made) continue;
+      if (move->to_favorites) {
+        favorites.push_back(made);
+      } else if (move->to_today) {
+        PlaceTodayTab(to, made, move->today_before.get(), after.get());
+        after = made->GetWeakPtr();
+      } else {
+        PlaceSpaceRow(to, move->to_space, made, std::string(), move->list, move->list, move->before, move->first);
+      }
+    }
+    if (!favorites.empty()) PlaceFavorites(to, favorites, move->slot);
   } else if (move->is_folder) {
     PlaceSpaceRow(to, move->to_space, nullptr, new_root, move->list, move->list, move->before, move->first);
-  }  // (several tabs arrive in their order at the end of their list)
+  }  // (the tabs of a Move To arrive in their order at the end of their list)
+}
+
+// The icon of a page that is not loaded is in its Profile's own store. The other Profile is given it with the page, and has it until a visit there finds the page's own.
+void ShowIconBrought(base::WeakPtr<Profile> target, const GURL& page, bool) {
+  if (!target) return;
+  for (auto* browser : ProfileWindows(target.get()))
+    for (auto* tab : *browser->GetTabStripModel())
+      if (tab->GetContents()->GetVisibleURL() == page) ShowSavedLook(tab->GetContents());
+}
+void BringIcon(base::WeakPtr<Profile> target, const GURL& page, const favicon_base::FaviconImageResult& icon) {
+  auto* store = target ? FaviconServiceFactory::GetForProfile(target.get(), ServiceAccessType::EXPLICIT_ACCESS) : nullptr;
+  if (!store || icon.image.IsEmpty()) return;
+  // (nothing is written where the address has an icon already)
+  store->SetOnDemandFavicons(page, icon.icon_url, favicon_base::IconType::kFavicon, icon.image, base::BindOnce(&ShowIconBrought, target, page));
+}
+void BringIcons(Profile* source, Profile* target, const std::vector<SpaceTabSpec>& specs) {
+  static base::NoDestructor<base::CancelableTaskTracker> lookups;
+  auto* store = FaviconServiceFactory::GetForProfile(source, ServiceAccessType::EXPLICIT_ACCESS);
+  if (!store) return;
+  for (const SpaceTabSpec& spec : specs)
+    if (const GURL page(spec.url); page.SchemeIsHTTPOrHTTPS()) store->GetFaviconImageForPageURL(page, base::BindOnce(&BringIcon, target->GetWeakPtr(), page), lookups.get());
 }
 
 // The other Profile's files hold the pages, in their place: the move counts. Everything is looked at once more, and then the row leaves this Profile.
@@ -4994,6 +5044,7 @@ void LetGoOfRow(std::shared_ptr<RowMoveToProfile> move) {
   }
   move->moved_away = std::make_unique<ScopedMovedAway>(source->GetPrefs(), move->now_called, target_id);
   NotePagesForQa(*move, "closed");
+  BringIcons(source, target, move->specs);
   CloseTabs(move->closing, removals::Why::kPersonDeleted);
   auto* source_prefs = source->GetPrefs();
   if (move->is_folder) {
@@ -5035,6 +5086,16 @@ static std::map<base::FilePath, size_t>& MarkersToCome() {
   return *things;
 }
 
+// The Favorites of a window's Profile, in the grid's order.
+static std::vector<std::string> FavoriteIds(BrowserWindowInterface* window) {
+  std::vector<std::string> out;
+  for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+    if (!tab->IsPinned()) break;
+    if (IsFavorite(tab->GetContents())) out.push_back(TabArchiveIdentity(tab->GetContents()));
+  }
+  return out;
+}
+
 // The one move behind MoveRowToOtherProfile (a row of the Spaces page: one tab or one folder) and MoveTabsToOtherProfile (the tabs of Move To, one move for all of them).
 static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder, const std::string& folder, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs,
                                    BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
@@ -5042,6 +5103,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
                                    std::optional<std::vector<HeldPage>> agreed = std::nullopt) {
   if (!from || !to || from->GetProfile() == to->GetProfile()) return u"There is no window of that Profile to move it with.";
   if (is_folder && into_today.today) return u"A folder can't go to Today.";
+  if (is_folder && into_today.favorites) return u"Folders can't be Favorites.";
   Profile* source = from->GetProfile();
   Profile* target = to->GetProfile();
   if (!CanEditSpaces(source) || !CanEditSpaces(target) || !CanUseSpaces(to)) return u"The Spaces of one of the Profiles can't be changed right now.";
@@ -5073,7 +5135,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
       tabs::TabInterface* page = weak.get();
       if (!page || page->GetBrowserWindowInterface() != from || from->GetTabStripModel()->GetIndexOfTab(page) == TabStripModel::kNoTab) return u"That tab is not there any more.";
       if (page->IsSplit()) return u"A page in a split view can't be moved to another Profile.";
-      if (IsFavorite(page->GetContents())) return u"A Favorite can't be moved to another Profile.";
+      if (move_to && IsFavorite(page->GetContents())) return u"A Favorite can't be moved to another Profile.";
       // (a pin, or a Today tab: the page is made again in the other Profile, as a pin or in its Today)
       if (!page->IsPinned() && page->GetGroup()) return u"A tab in a tab group can't be moved here yet.";
       from_spaces.insert(SpaceForTab(from, page));
@@ -5109,7 +5171,10 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
       // Two selected tabs of one page record (a duplicate that kept its identity) would be one page in the other Profile and both would close here: refused before anything is made.
       if (!carried.insert(spec->identity).second) return u"Two of the tabs are the same page, so nothing was moved. Move them one at a time.";
       spec->pinned = !into_today.today;
-      if (into_today.today) {
+      if (into_today.favorites) {
+        spec->favorite = true;
+        spec->folder.clear();
+      } else if (into_today.today) {
         // In Today it is a tab: no folder (what a pin keeps when it is unpinned in its own Profile: its name and emoji stay with the page, SetPinned).
         spec->folder.clear();
         spec->added_ms = 0;
@@ -5190,6 +5255,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   move->held = HeldPagesOf(now.held);
   // What somebody typed does not go with a page, which is opened anew there: asked once for the whole move, before anything is made. Not refused: a page counts as typed into until it is loaded again.
   if (agreed) {
+    if (into_today.favorites) into_today.slot = static_cast<int>(SlotOfGap(FavoriteIds(to), into_today.gap_after, into_today.gap_before));
     if (!HoldersAsTheyWere(*agreed, move->held)) return u"What was to be moved changed meanwhile, so nothing was moved.";
   } else {
     std::map<std::string, std::u16string> typed;  // the pages, by identity (a pin may be open in more than one window), and their names
@@ -5199,6 +5265,12 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
       typed.emplace(TabArchiveIdentity(tab->GetContents()), name.empty() ? tab->GetContents()->GetTitle() : name);
     }
     if (!typed.empty()) {
+      // (Favorites may come and go while the question is open: the slot is found again by its neighbours.)
+      if (const auto there = FavoriteIds(to); into_today.favorites) {
+        const size_t slot = static_cast<size_t>(std::clamp<int>(into_today.slot, 0, static_cast<int>(there.size())));
+        into_today.gap_after = slot > 0 ? there[slot - 1] : std::string();
+        into_today.gap_before = slot < there.size() ? there[slot] : std::string();
+      }
       const std::u16string what = is_folder ? base::UTF8ToUTF16(*FindSidebarFolder(source_folders, folder)->FindString("name")) : tabs.size() == 1 ? typed.begin()->second : std::u16string();
       const TypedTextQuestion question = AskAboutTypedText(what, tabs.size(), specs.size(), typed.size(), ProfileShownName(target->GetPath()));
       const base::WeakPtr<BrowserWindowInterface> over = notes && notes->GetWindow() ? notes : from->GetWeakPtr();
@@ -5248,6 +5320,9 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   move->target = target->GetPath();
   move->is_folder = is_folder;
   move->to_today = into_today.today;
+  move->to_favorites = into_today.favorites;
+  move->slot = into_today.slot;
+  move->placed = !move_to;
   move->today_before = into_today.before;
   move->today_after = into_today.after;
   move->folder = folder;
@@ -5331,10 +5406,10 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
 
 void HoldSpaceMovesForTesting(base::RepeatingCallback<void(MoveHold, base::OnceClosure)> hold) { MoveHolds() = std::move(hold); }
 
-std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, base::WeakPtr<tabs::TabInterface> tab,
+std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folder, const std::string& folder, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs,
                                      BrowserWindowInterface* to, const std::string& to_space, const std::string& list, const std::string& before, bool first,
                                      base::WeakPtr<BrowserWindowInterface> notes, TodayPlace into_today) {
-  return StartRowMove(from, is_folder, folder, {std::move(tab)}, to, to_space, list, before, first, std::move(notes), into_today, /*move_to=*/false, 0, {});
+  return StartRowMove(from, is_folder, folder, tabs, to, to_space, list, before, first, std::move(notes), into_today, /*move_to=*/false, 0, {});
 }
 
 std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::vector<base::WeakPtr<tabs::TabInterface>>& tabs, BrowserWindowInterface* to,

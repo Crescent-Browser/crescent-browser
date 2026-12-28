@@ -19,8 +19,8 @@
 namespace crescent {
 
 // A card's list has the Space's pinned rows (folders, pins, imported pins not made yet), then, when the Space has snoozed pins, the Snoozed section (its header line with "Wake All" at the end, and
-// a row for each sleeping pin under it), then, when its Profile has a window, the divider (Arc's "↓ Clear" line) and the Space's Today tabs under it.
-enum class OutlineKind { kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed };
+// a row for each sleeping pin under it), then, when its Profile has a window, the divider (Arc's "↓ Clear" line), "New Tab" and the Space's Today tabs under it.
+enum class OutlineKind { kFolder, kPin, kPending, kToday, kDivider, kSnoozeHeader, kSnoozed, kNewTab };
 
 // What a row says and paints. Two rows with the same key and equal data need nothing done to them.
 struct OutlineRowData {
@@ -28,11 +28,17 @@ struct OutlineRowData {
   bool split = false;       // a pinned split view: one row
   bool ruled = false;       // a folder a sort rule orders
   bool active = false;      // the page in front of its window
+  bool selected = false;    // one of the window's selected tabs
+  int alpha = 255;          // how strong the row is drawn: a page that is not loaded is dimmer when the Profile asks for it
+  bool attention = false;   // the page wants the person (the red dot on its icon)
+  int alert = -1;           // the page's alert (a speaker, a camera, ...): tabs::TabAlert, -1 for none
+  std::vector<std::pair<bool, int>> panes;  // the same two of each page of a split view
   std::string address;      // the page's address (what its icon is looked up by)
   bool has_icon = false;    // the page has an icon of its own yet
   int64_t handle = 0;       // the tab's handle (0 for a folder or a pin not made yet)
-  int count = 0;            // the divider's: how many Today rows are under it (Clear shows while there are some); the Snoozed header's: how many snoozed rows
-  std::u16string chip;      // a snoozed row's time left ("15h", "45m")
+  int count = 0;            // the divider's: how many Today rows are under it (Clear shows while there are some); the Snoozed header's: how many snoozed rows; a folder's: how many tabs in it are due
+  std::u16string where;     // a snoozed row's: the folder its pin wakes to
+  std::u16string chip;      // a snoozed row's time left ("15h", "45m"), "Due" on a pin in a folder whose snooze is over
   friend bool operator==(const OutlineRowData&, const OutlineRowData&) = default;
 };
 
@@ -41,11 +47,12 @@ struct OutlineEntry {
   std::string id;    // a folder's id; a pin's identity; a pending imported pin's id
   std::string list;  // the folder it is in ("" at the top level of the Space)
   size_t depth = 0;  // 0 at the top level
+  bool kept = false;  // it stays in view under its shut folder (collapsed_folder_policy.h)
   OutlineRowData data;
   friend bool operator==(const OutlineEntry&, const OutlineEntry&) = default;
 };
 
-// The key of every row: "f:<id>#0" for a folder, "p:<id>#<n>" for a pin, "n:<id>#<n>" for a pending one, "t:<id>#<n>" for a Today tab, "d:<id>#0" for the divider, "z:<id>#0" for the Snoozed
+// The key of every row: "f:<id>#0" for a folder, "p:<id>#<n>" for a pin, "n:<id>#<n>" for a pending one, "t:<id>#<n>" for a Today tab, "d:<id>#0" for the divider, "w:<id>#0" for "New Tab", "z:<id>#0" for the Snoozed
 // header and "s:<id>#<n>" for a snoozed pin, where n counts the rows of the same kind and id before it (two pins of one address keep apart; a key does not change with the title or the place).
 inline std::vector<std::string> OutlineKeys(const std::vector<OutlineEntry>& rows) {
   std::vector<std::string> keys;
@@ -58,6 +65,7 @@ inline std::vector<std::string> OutlineKeys(const std::vector<OutlineEntry>& row
                       : row.kind == OutlineKind::kDivider ? "d:"
                       : row.kind == OutlineKind::kSnoozeHeader ? "z:"
                       : row.kind == OutlineKind::kSnoozed ? "s:"
+                      : row.kind == OutlineKind::kNewTab ? "w:"
                                                         : "n:";
     const std::string base = std::string(tag) + row.id;
     keys.push_back(base + "#" + std::to_string(seen[base]++));
@@ -65,23 +73,30 @@ inline std::vector<std::string> OutlineKeys(const std::vector<OutlineEntry>& row
   return keys;
 }
 
-// Which rows show when the folders in `open` (ids) are open: a row shows when every folder it is in, up to the top, is open. A folder's
-// own row shows whether or not it is open itself. The Snoozed header is a folder in this respect: the snoozed rows after it (their `list` is its id) show while it is open. Rows come in outline
+// Which rows show when the folders in `open` (ids) are open: a row shows when every folder it is in, up to the top, is open, or when it is kept in view under
+// the shut one (its folder's own row showing); an open folder in a shut one shows only what is kept too. A folder's own row shows whether or not it is open itself. The Snoozed header is a folder in this respect: the snoozed rows after it (their `list` is its id) show while it is open. Rows come in outline
 // order (a folder's contents after it), so one pass is enough.
 // A row whose folder is not among the rows shows when that folder is open (the same answer spaces_board_policy.h's BoardRowsShown gives).
 inline std::vector<size_t> FlattenOutline(const std::vector<OutlineEntry>& rows, const std::set<std::string>& open) {
   std::vector<size_t> shown;
   shown.reserve(rows.size());
-  std::unordered_map<std::string, bool> contents_shown;  // by folder id: the folder shows and is open
+  struct Above {
+    bool shown = false;  // the folder's own row shows
+    bool open = false;   // and so does all it holds: it is open, and in no shut folder
+  };
+  std::unordered_map<std::string, Above> folders;  // by folder id
   for (size_t i = 0; i < rows.size(); ++i) {
     const OutlineEntry& row = rows[i];
     bool visible = true;
     if (!row.list.empty()) {
-      const auto parent = contents_shown.find(row.list);
-      visible = parent != contents_shown.end() ? parent->second : open.contains(row.list);
+      const auto parent = folders.find(row.list);
+      visible = parent != folders.end() ? parent->second.shown && (parent->second.open || row.kept) : open.contains(row.list);
     }
     if (visible) shown.push_back(i);
-    if (row.kind == OutlineKind::kFolder || row.kind == OutlineKind::kSnoozeHeader) contents_shown[row.id] = visible && open.contains(row.id);
+    if (row.kind == OutlineKind::kFolder || row.kind == OutlineKind::kSnoozeHeader) {
+      const auto parent = folders.find(row.list);
+      folders[row.id] = {visible, open.contains(row.id) && (row.list.empty() || parent == folders.end() || parent->second.open)};
+    }
   }
   return shown;
 }
@@ -152,7 +167,7 @@ inline OutlineDiff DiffOutline(const std::vector<OutlineEntry>& old_rows, const 
   }
   for (size_t k = 0; k < common_new.size(); ++k) {
     const size_t j = common_new[k], i = common_old[k];
-    const bool in_place = stays[k] && old_rows[i].list == new_rows[j].list && old_rows[i].depth == new_rows[j].depth;
+    const bool in_place = stays[k] && old_rows[i].list == new_rows[j].list && old_rows[i].depth == new_rows[j].depth && old_rows[i].kept == new_rows[j].kept;
     if (!in_place) diff.ops.push_back({OutlineOpType::kMove, new_keys[j], i, j});
   }
   for (size_t k = 0; k < common_new.size(); ++k) {

@@ -12,6 +12,7 @@
 //   6. with its session files and its saved list of pins damaged, neither side loses a pin;
 //   7. a deletion of most of a Profile's pins reaches the other computer with no question, both ways, and takes no other pin along;
 //   8. a computer whose Profile has a library of its own is asked to merge or keep it, and each answer does what it says.
+// CRESCENT_QA_HEADLESS=1: no window is shown, for a run beside a person at the computer.
 // Usage: node tools/windows-sync-qa.mjs <chrome.exe> <scratch folder>
 // With CRESCENT_SYNC_QA_OTHER=<address>:<port> and CRESCENT_SYNC_QA_OTHER_SECRET=<file>, the joined computer is another one: a Mac that runs tools/sync-qa-other-computer.mjs. What needs its files (point 6) is left out.
 // When that Mac's script was started as the Hub, the Mac is the Hub and this PC's browsers join it (the Mac answers its question without the window's button).
@@ -161,7 +162,7 @@ async function start(side) {
   if (side.other) return side.other.start();
   const log = createWriteStream(at(side.name + '-output.txt'), {flags: 'a'});
   const child = spawn(binary, [
-    '--user-data-dir=' + side.data, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
+    ...(process.env.CRESCENT_QA_HEADLESS ? ['--headless=new'] : []), '--user-data-dir=' + side.data, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
     '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider',  // (looking for cast devices opens a listener, which the firewall asks about)
     '--crescent-safe-browsing-proxy=off', '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--enable-logging=stderr', ...side.switches, 'about:blank',
