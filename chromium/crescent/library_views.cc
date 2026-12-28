@@ -2,6 +2,7 @@
 #include <iterator>
 #include "build/build_config.h"
 #include "crescent/boost_views.h"
+#include "crescent/command_bar.h"
 #include "crescent/row_glide.h"
 #include "crescent/subtle_scroll.h"
 #include "base/trace_event/trace_event.h"
@@ -46,6 +47,7 @@
 #include "crescent/split_close.h"
 #include "crescent/profile_delete.h"
 #include "ui/views/view_tracker.h"
+#include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
 #include "base/containers/lru_cache.h"
 #include "crescent/row_block.h"
@@ -2980,15 +2982,20 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   FavoritesNow favorites;
   for(const auto& slot:cards_) {
    if(auto* list=slot.card->row_list()) {
-    list->RefreshFacts(only);
+    // (those that spoke first, also when all are read: a new title may ask for another order, and a new icon is looked up)
+    list->RefreshFacts(&spoke);
+    if(!only) list->RefreshFacts();
     // What a shut folder keeps in view changed: the card's rows are built again (its stamp says so).
     if(list->TakeKeptStale()) {++snooze_epochs_[slot.key];kept=true;}
    }
    // A page that became a Favorite, or stopped being one, moves between the grid and the rows: that is more than what the rows say.
    if(!only) moved=RefreshFavorites(slot,favorites) || moved;
-   else slot.card->favorites()->RefreshFacts(*only);
+   slot.card->favorites()->RefreshFacts(spoke);
   }
-  if(only) moved=FavoriteCameOrWent(*only);
+  if(only) {
+   moved=FavoriteCameOrWent(*only);
+   BlankTabsFilled(*only);
+  }
   if(moved) Queue();
   else if(kept) Dirty(DirtyKind::kStructure);
  }
@@ -2998,6 +3005,8 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
  bool RefreshFavorites(const CardSlot& slot,FavoritesNow& now);
  // Whether one of these tabs is a Favorite and on no grid here, or is on one and no Favorite.
  bool FavoriteCameOrWent(const std::set<int64_t>& tabs) const;
+ // An empty new tab has no row: once a page comes in one of these, its card's Today is built again.
+ void BlankTabsFilled(const std::set<int64_t>& tabs);
  void ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& record);
  // Where the row dragged now would land (RowDragTarget in the sidebar): a place in a card's Space, or why it cannot go there.
  struct BoardTarget {
@@ -3915,24 +3924,40 @@ void ShowPinOfCard(Window s,Window w,base::WeakPtr<tabs::TabInterface> tab,std::
  },s,w,tab,id));
 }
 // A Favorite or a pin of a Profile that has no window: a window of it is made as for a click on its Space's icon, and shows the page once its tabs are back (looked for as long as they are being brought back, and a moment
-// longer). A newer choice takes its place.
-int& PagesAskedFor() {
- static int count=0;
- return count;
-}
-void OpenPageWhenBack(Window w,std::string id,int asked,int looks) {
- if(!w || looks<=0 || asked!=PagesAskedFor()) return;
- auto* strip=w->GetTabStripModel();
- for(tabs::TabInterface* tab:*strip)
-  if(tab->IsPinned() && TabArchiveIdentity(tab->GetContents())==id) {strip->ActivateTabAt(strip->GetIndexOfTab(tab));return;}
- const int left=ProfileIsRestoring(w->GetProfile())?looks:looks-1;
- base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,base::BindOnce(&OpenPageWhenBack,w,std::move(id),asked,left),base::Milliseconds(100));
-}
+// longer). Another tab the person goes to in that window meanwhile stays in front, and a newer choice takes this one's place.
+class PageWhenBack : public ui::EventObserver {
+ public:
+  static void Ask(BrowserWindowInterface* window,std::string id) { Current()=base::WrapUnique(new PageWhenBack(window,std::move(id))); }
+ private:
+  PageWhenBack(BrowserWindowInterface* window,std::string id):window_(window->GetWeakPtr()),id_(std::move(id)) {
+   presses_=views::EventMonitor::CreateWindowMonitor(this,window->GetWindow()->GetNativeWindow(),{ui::EventType::kMousePressed,ui::EventType::kKeyPressed});
+   timer_.Start(FROM_HERE,base::Milliseconds(100),this,&PageWhenBack::Look);
+  }
+  static std::unique_ptr<PageWhenBack>& Current() {
+   static base::NoDestructor<std::unique_ptr<PageWhenBack>> asked;
+   return *asked;
+  }
+  // (the tabs that come back go to the front too: only what follows a press is the person's)
+  void OnEvent(const ui::Event&) override { if(window_ && !at_press_) at_press_=window_->GetTabStripModel()->GetActiveTab(); }
+  void Look() {
+   auto* strip=window_?window_->GetTabStripModel():nullptr;
+   if(!strip || (at_press_ && *at_press_!=strip->GetActiveTab())) {Current().reset();return;}
+   for(tabs::TabInterface* tab:*strip)
+    if(tab->IsPinned() && TabArchiveIdentity(tab->GetContents())==id_) {strip->ActivateTabAt(strip->GetIndexOfTab(tab));Current().reset();return;}
+   if(!ProfileIsRestoring(window_->GetProfile()) && --looks_<=0) Current().reset();
+  }
+  const Window window_;
+  const std::string id_;
+  int looks_=50;
+  std::optional<const void*> at_press_;  // the tab in front at the first press (only compared)
+  std::unique_ptr<views::EventMonitor> presses_;
+  base::RepeatingTimer timer_;
+};
 void ShowPageOfClosedProfile(Window s,base::FilePath path,std::string space,std::string id) {
  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,base::FilePath path,std::string space,std::string id){
   if(!s) return;
   CloseLibrary(s.get());
-  HandOffToProfile(s.get(),path,space,base::BindOnce([](std::string id,BrowserWindowInterface* window){ if(window) OpenPageWhenBack(window->GetWeakPtr(),std::move(id),++PagesAskedFor(),/*looks=*/50); },id));
+  HandOffToProfile(s.get(),path,space,base::BindOnce([](std::string id,BrowserWindowInterface* window){ if(window) PageWhenBack::Ask(window,std::move(id)); },id));
  },s,path,space,id));
 }
 // "New Tab" on a card: the card's Space is shown in its window, and the Command Bar opens there, as the sidebar's own row does.
@@ -4093,11 +4118,11 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
    return page->ReleaseRow(tile,event);
   },base::Unretained(page));
   // The menu its tile has in the sidebar, once this event is over (a choice may close the page).
-  tiles.menu=base::BindRepeating([](const SpaceOutlineRow& favorite,const gfx::Point& point,ui::mojom::MenuSourceType type) {
-   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab,gfx::Point point,ui::mojom::MenuSourceType type) {
-    if(tab) ShowSidebarTabMenu(tab.get(),point,type);
-   },favorite.tab,point,type));
-  });
+  tiles.menu=base::BindRepeating([](SpacesPage* page,std::string id,const SpaceOutlineRow& favorite,const gfx::Point& point,ui::mojom::MenuSourceType type) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,std::string id,base::WeakPtr<tabs::TabInterface> tab,gfx::Point point,ui::mojom::MenuSourceType type) {
+    if(page && tab) ShowSidebarTabMenu(tab.get(),point,type,page.get(),id);
+   },page->GetWeak(),id,favorite.tab,point,type));
+  },base::Unretained(page),id);
   tiles.select=base::BindRepeating(&SelectOnCard,base::Unretained(card),window,id);
   auto grid_scroll=std::make_unique<BoardListScrollView>();crescent::UseSubtleScrollBars(grid_scroll.get());grid_scroll->SetBackgroundColor(std::nullopt);
   grid_scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
@@ -4126,7 +4151,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
   title->options()->SetTooltipText(u"Space options");
   page->Track("options:"+key,title->options());
   card->OnRestyle(base::BindRepeating([](CardTitleRow* title,const ThemeTokens& tokens){title->SetTokens(tokens);},base::Unretained(title)));
-  // Right-click on the header: the Space's menu, which has Delete Space.
+  // Right-click on the title, the footer or the empty ground: the Space's menu, which has Delete Space. (A Favorite and a row have their own.)
   card->SetContextMenu(base::BindRepeating([](Window s,base::FilePath path,std::string id,views::View* anchor,const gfx::Point& point){
     if(s) ShowSpaceMenu(s.get(),path,id,anchor,point,/*context_menu=*/true);
   },source,path,id));
@@ -4164,6 +4189,14 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
     if(page) page->CheckSnoozed();
    },page->GetWeak(),w,id));
   },base::Unretained(page),window,id);
+  // The menu the sidebar opens for the same thing, once this event is over (a choice may close the page). What has none there (a line, New Tab, a pin that is no tab yet) opens nothing.
+  hooks.menu=base::BindRepeating([](SpacesPage* page,Window w,const SpaceOutlineRow& row,base::WeakPtr<tabs::TabInterface> tab,const gfx::Point& point,ui::mojom::MenuSourceType type) {
+   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpacesPage> page,Window w,std::string folder,base::WeakPtr<tabs::TabInterface> tab,gfx::Point point,ui::mojom::MenuSourceType type) {
+    if(!page) return;
+    if(tab) ShowSidebarTabMenu(tab.get(),point,type,page.get());
+    else if(w && !folder.empty()) ShowSidebarFolderMenu(w.get(),folder,page.get(),point,type);
+   },page->GetWeak(),w,row.kind==SpaceOutlineRow::Kind::kFolder?row.id:std::string(),tab,point,type));
+  },base::Unretained(page),window);
   hooks.dragged=base::BindRepeating([](SpacesPage* page,SpaceCard* card,views::View* row,const SpaceOutlineRow&,const gfx::Point& press,const ui::MouseEvent& event) {
    return page->DragRow(row,card,press,event);
   },base::Unretained(page),base::Unretained(card));
@@ -4355,6 +4388,17 @@ bool SpacesPage::FavoriteCameOrWent(const std::set<int64_t>& tabs) const {
  }
  return false;
 }
+void SpacesPage::BlankTabsFilled(const std::set<int64_t>& tabs) {
+ for(const int64_t handle:tabs) {
+  tabs::TabInterface* tab=tabs::TabHandle(static_cast<int32_t>(handle)).Get();
+  if(!tab || tab->IsPinned() || tab->IsSplit()) continue;
+  BrowserWindowInterface* window=tab->GetBrowserWindowInterface();
+  for(const auto& slot:cards_) {
+   const auto* list=slot.window.get()==window && slot.entry.space==SpaceForTab(window,tab)?slot.card->row_list():nullptr;
+   if(list && std::ranges::any_of(list->rows(),[tab](const SpaceOutlineRow& row){return row.tab.get()==tab;})==IsSpaceFiller(tab)) TodayChanged(window->GetTabStripModel());
+  }
+ }
+}
 // The card at `index` made again, in its place; what it held (its list's scroll, the control that had the keyboard) is put back once the board is laid out.
 void SpacesPage::ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* profile,BrowserWindowInterface* target,const base::DictValue& record) {
  TRACE_EVENT0("views","Crescent.Library.ReplaceCard");
@@ -4397,6 +4441,11 @@ void SpacesPage::ReplaceCard(size_t index,const SpaceRowEntry& slot,Profile* pro
 bool IsInLibraryPanel(const views::View* view) {
  for(;view;view=view->parent()) if(views::AsViewClass<LibraryPanel>(view)) return true;
  return false;
+}
+bool SpacesPageInFront() {
+ auto* front=DialogBrowserFor(nullptr);
+ auto* view=front?BrowserView::GetBrowserViewForBrowser(front):nullptr;
+ return view && FindLibraryControl<SpacesPage>(view->crescent_sidebar());
 }
 // The page built again now (a held card has been let go of, or none was held).
 void RebuildLibrarySpaces(BrowserWindowInterface* browser) {
