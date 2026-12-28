@@ -1929,7 +1929,7 @@ portable_cpp("default_browser_trial_smoke") {
 portable_cpp("sidebar_outline_smoke") {
   kind = "executable"
   testonly = true
-  sources = [ "sidebar_outline_model.h", "sidebar_refresh_policy.h", "sidebar_row_list_policy.h" ]
+  sources = [ "row_block.h", "sidebar_outline_model.h", "sidebar_refresh_policy.h", "sidebar_row_list_policy.h", "sidebar_row_metrics.h" ]
   sources += [ "sidebar_outline_smoke.cc" ]
   include_dirs = [ "." ]
 }

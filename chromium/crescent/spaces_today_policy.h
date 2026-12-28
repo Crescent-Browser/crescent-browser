@@ -47,9 +47,9 @@ inline TodaySlot TodaySlotAt(const std::vector<gfx::Rect>& rows, int y) {
 }
 
 // The line shown for a slot (a 3 px bar, as the pinned rows' lines are): the sidebar's insertion line for the slot among the rows, or, in a Today with no
-// other row, just under the divider.
-inline gfx::Rect TodayInsertionLine(const std::vector<gfx::Rect>& sorted, size_t slot, const gfx::Rect& divider) {
-  if (sorted.empty()) return gfx::Rect(divider.x() + 8, divider.bottom() - 1, std::max(0, divider.width() - 16), 3);
+// other row, just under what is above its rows (`above`: "New Tab").
+inline gfx::Rect TodayInsertionLine(const std::vector<gfx::Rect>& sorted, size_t slot, const gfx::Rect& above) {
+  if (sorted.empty()) return gfx::Rect(above.x() + 8, above.bottom() - 1, std::max(0, above.width() - 16), 3);
   const gfx::Rect box = InsertionLineFor(sorted, slot);
   return gfx::Rect(box.x(), box.CenterPoint().y() - 1, box.width(), 3);
 }
@@ -77,13 +77,16 @@ enum class CardMove {
   kTodayToToday,       // a Today tab, within a Space's Today or to another Space's of its Profile
   kToToday,            // a pin to a Today (this Space's, another Space's)
   kTodayToPinned,      // a Today tab to the pinned rows of a Space of its Profile
-  kAcrossProfiles,     // a pin, a folder or a Today tab to another Profile (Today or pinned there)
+  kToFavorites,        // a pin, a Today tab or a Favorite to a place in the grid. The Favorites are the Profile's: the grid of any of its cards is the same one
+  kAcrossProfiles,     // a pin, a folder, a Today tab or a Favorite to another Profile (its Favorites, Today or pins)
 };
-inline CardMove CardMoveFor(bool from_today, bool to_today, bool same_profile, bool same_space) {
+// `favorite`: the dragged page is a Favorite, which is in no Space's pins: taken to any of them it changes place as a pin of another Space does.
+inline CardMove CardMoveFor(bool from_today, bool to_today, bool same_profile, bool same_space, bool favorite = false, bool to_favorites = false) {
   if (!same_profile) return CardMove::kAcrossProfiles;
+  if (to_favorites) return CardMove::kToFavorites;
   if (to_today) return from_today ? CardMove::kTodayToToday : CardMove::kToToday;
   if (from_today) return CardMove::kTodayToPinned;
-  return same_space ? CardMove::kPinnedPlace : CardMove::kPinnedToSpace;
+  return same_space && !favorite ? CardMove::kPinnedPlace : CardMove::kPinnedToSpace;
 }
 
 }  // namespace crescent

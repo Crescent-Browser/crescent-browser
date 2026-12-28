@@ -16,7 +16,7 @@ const sources = readdirSync(crescent).filter(n => /\.(cc|mm)$/.test(n));
 
 test('every Crescent ScrollView gets the subtle scroll bars', () => {
   // Hidden scroll bars (command bar, Quick Window, Space row) are covered too, so a later change of mode stays subtle.
-  const make = /make_unique<\s*(?:views::ScrollView|SpaceRowScrollView|SpacesBoardScroll)\s*>/g;
+  const make = /make_unique<\s*(?:views::ScrollView|SpaceRowScrollView|BoardListScrollView)\s*>/g;
   let total = 0;
   for (const name of sources.filter(n => n !== 'subtle_scroll.cc')) {
     const text = read(name);
@@ -24,8 +24,9 @@ test('every Crescent ScrollView gets the subtle scroll bars', () => {
     const subclasses = (text.match(/class \w+ : public views::ScrollView\b/g) ?? []).length;
     const used = (text.match(/\b(?:UseSubtleScrollBars|MakeSubtleScrollView)\(/g) ?? []).length;
     total += made;
-    // Each construction (a subclass uses it in its own constructor) is followed by one call.
-    assert.equal(used, made - (name === 'library_views.cc' ? 1 : 0) - (name === 'folder_views.cc' ? 1 : 0) + subclasses,
+    // Each construction (a subclass uses it in its own constructor) is followed by one call. Neither subclass in library_views.cc does: the cards' lists are given it as they are made, and the
+    // board has the bar that stays.
+    assert.equal(used, made - (name === 'library_views.cc' ? 2 : 0) - (name === 'folder_views.cc' ? 1 : 0) + subclasses,
       `${name}: ${made} ScrollViews made (${subclasses} subclasses), ${used} UseSubtleScrollBars calls`);
   }
   assert.ok(total >= 10, 'The scan found no ScrollViews; it is out of date');

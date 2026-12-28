@@ -5198,7 +5198,7 @@ new file mode 100644
 index 0000000000..debb0831c4
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,624 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5530,6 +5530,12 @@ index 0000000000..debb0831c4
 +bool IsFavorite(content::WebContents* contents) {
 +  return contents && Data(contents)->favorite;
 +}
++bool PinNeedsAttention(tabs::TabInterface* tab) {
++  content::WebContents* contents = tab && tab->IsPinned() ? tab->GetContents() : nullptr;
++  if (!contents) return false;
++  return HasUnreadBadge(contents->GetTitle()) ||
++         SnoozeStateAt(SnoozeUntil(contents), base::Time::Now().InMillisecondsSinceUnixEpoch()) == SnoozeState::kDue;
++}
 +void SetFavorite(content::WebContents* contents, bool favorite) {
 +  if (!contents || Data(contents)->favorite == favorite) return;
 +  if (favorite && !Data(contents)->pinned_for_store) return;
@@ -5822,7 +5828,7 @@ new file mode 100644
 index 0000000000..cdf08cc904
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,155 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5909,6 +5915,10 @@ index 0000000000..cdf08cc904
 +void SetPinned(content::WebContents* contents, bool pinned);
 +void SetStashed(content::WebContents* contents, bool stashed);
 +bool IsFavorite(content::WebContents* contents);
++// Whether a pin (a Favorite too) shows the attention dot of its own: a web app
++// announces unread messages in its title (WhatsApp, Mail, Slack…), or its
++// snooze is due.
++bool PinNeedsAttention(tabs::TabInterface* tab);
 +int64_t SnoozeUntil(content::WebContents* contents);
 +// Snoozes a pin until `until_ms`, or wakes it (0). Only a pin that is not a
 +// Favorite or a split pane can sleep; false otherwise.
@@ -6390,38 +6400,29 @@ diff --git a/chrome/browser/ui/tabs/tab_data.cc b/chrome/browser/ui/tabs/tab_dat
 index a7264840a5..96a078dfee 100644
 --- a/chrome/browser/ui/tabs/tab_data.cc
 +++ b/chrome/browser/ui/tabs/tab_data.cc
-@@ -4,6 +4,12 @@
+@@ -4,6 +4,9 @@
  
  #include "chrome/browser/ui/tabs/tab_data.h"
  
-+#include "crescent/pin_state.h"
-+#include "crescent/snooze_policy.h"
 +#include "crescent/split_row.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
-+#include "base/time/time.h"
 +
  #include <string>
  
  #include "base/check.h"
-@@ -45,7 +51,16 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
+@@ -45,7 +48,10 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
    tab_data.is_crashed = tab_ui_helper->IsCrashed();
    tab_data.should_display_url = tab_ui_helper->ShouldDisplayURL();
    tab_data.visible_url = tab_ui_helper->GetVisibleURL();
 -  tab_data.needs_attention = tab_ui_helper->needs_attention();
-+  // Crescent: pinned tabs and Favorites show the attention dot when a web app
-+  // announces unread messages in its title (WhatsApp, Mail, Slack…).
-+  tab_data.needs_attention =
-+      tab_ui_helper->needs_attention() ||
-+      (tab_interface->IsPinned() && tab_interface->GetContents() &&
-+       crescent::HasUnreadBadge(tab_interface->GetContents()->GetTitle())) ||
-+      // A snoozed pin that is due says so with the same dot.
-+      (tab_interface->IsPinned() && tab_interface->GetContents() &&
-+       crescent::SnoozeStateAt(crescent::SnoozeUntil(tab_interface->GetContents()),
-+                               base::Time::Now().InMillisecondsSinceUnixEpoch()) == crescent::SnoozeState::kDue);
++  // Crescent: pinned tabs and Favorites show the attention dot too when their
++  // page has unread messages or their snooze is due.
++  tab_data.needs_attention = tab_ui_helper->needs_attention() ||
++                             crescent::PinNeedsAttention(tab_interface);
    tab_data.should_show_discard_status =
        tab_ui_helper->ShouldShowDiscardStatus();
    tab_data.discarded_memory_savings =
-@@ -53,7 +68,13 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
+@@ -53,7 +59,13 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
    tab_data.network_state = tab_ui_helper->GetTabNetworkState();
    tab_data.is_tab_discarded = tab_ui_helper->IsDiscarded();
    tab_data.last_committed_url = tab_ui_helper->GetLastCommittedURL();
@@ -6436,7 +6437,7 @@ index a7264840a5..96a078dfee 100644
    tab_data.pinned = tab_interface->IsPinned();
    tab_data.blocked = tab_interface->IsBlocked();
  
-@@ -158,6 +179,10 @@ void TabDataObserver::OnTabUIChange() {
+@@ -158,6 +170,10 @@ void TabDataObserver::OnTabUIChange() {
  }
  
  void TabDataObserver::OnAlertsChanged(std::optional<TabAlert> alert_to_show) {
@@ -6649,7 +6650,7 @@ index 001dffea4e..c1b7c61025 100644
 +  // Browser-modal editing is visible even for a background or unloaded pin.
 +  // It neither activates nor reloads that pin; the delegate keeps its identity.
 +  constrained_window::ShowBrowserModal(std::move(model),
-+      tab->GetBrowserWindowInterface()->GetWindow()->GetNativeWindow());
++      crescent::DialogWindowFor(tab->GetBrowserWindowInterface()));
  }
  
 +void SnoozeTabs(const std::vector<base::WeakPtr<tabs::TabInterface>>& weak, int64_t until_ms) {
