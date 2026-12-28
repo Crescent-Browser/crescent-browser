@@ -511,6 +511,7 @@ void PhoneSync::StartIfEnabled() {
       }, enabled, vault, hub_owner_here),
       base::BindOnce([](base::WeakPtr<PhoneSync> self, std::optional<Start> start) {
         if (!self || self->shut_down_) return;
+        if (QaDeletionFile() || QaEditsFile()) self->qa_deletion_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::RunQaDeletions, self));  // (on a joined computer too)
         if (!start.has_value()) {
           self->view_.kind = View::Kind::kError;
           self->view_.error = "CLIENT_DIRECTORY";
@@ -520,7 +521,6 @@ void PhoneSync::StartIfEnabled() {
         // Ordinary host directories also reconcile local Profile deletions while hosting is off.
         self->reconcile_timer_.Start(FROM_HERE, base::Seconds(2),
             base::BindRepeating(&PhoneSync::ReconcileTick, self));
-        if (QaDeletionFile() || QaEditsFile()) self->qa_deletion_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::RunQaDeletions, self));
         // A resumed Hub writes its mark again (the same as a Turn On), so that the next start does not depend on the owner record.
         if (*start != Start::kOff) self->Begin(/*turned_on_by_person=*/*start == Start::kResume, keychain_retry::Ask::kQuietly);
       }, weak_factory_.GetWeakPtr()));
