@@ -586,7 +586,7 @@ class Flow : public std::enable_shared_from_this<Flow> {
   void MoveNext();
   void Ready(size_t index, int polls, size_t last_held);
   void Move(size_t index);
-  void OnMoved(size_t index, bool ok);
+  void OnMoved(size_t index, bool ok, const std::u16string& why);
   void Fail(const std::u16string& message) {
     token_.reset();  // called off: no longer a deletion in progress
     ShowNote(parent_.get(), u"The Profile was not deleted", message);
@@ -809,16 +809,16 @@ void Flow::Move(size_t index) {
   // A move that never answers stops the delete instead of hanging it.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE, base::BindOnce([](std::weak_ptr<Flow> weak, size_t index) {
-                   if (auto flow = weak.lock(); flow && flow->next_ == index) flow->OnMoved(index, false);
+                   if (auto flow = weak.lock(); flow && flow->next_ == index) flow->OnMoved(index, false, std::u16string());
                  }, std::weak_ptr<Flow>(self), index),
       kMoveWait);
 }
 
-void Flow::OnMoved(size_t index, bool ok) {
+void Flow::OnMoved(size_t index, bool ok, const std::u16string& why) {
   if (index != next_ || stopped_) return;
   if (!ok) {
     stopped_ = true;
-    Fail(page_arrived_ ? PageArrivedBeforeMoveNote() : std::u16string(u"A Space could not be moved, so nothing was deleted. Spaces moved so far stay moved."));
+    Fail(page_arrived_ ? PageArrivedBeforeMoveNote() : (why.empty() ? u"A Space could not be moved." : u"A Space was not moved. " + why) + u" Nothing was deleted. Spaces moved so far stay moved.");
     return;
   }
   ++next_;

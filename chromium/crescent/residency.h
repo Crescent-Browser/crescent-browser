@@ -22,6 +22,8 @@ bool PageMayAskBeforeLeaving(content::WebContents* contents);
 // Whether text a person typed is kept with the page's entry in the tab's history: what a page that is not loaded, or that got its forms back after a start, holds. It may come back with the page when that is opened
 // again, and it may not (the page can have changed).
 bool HoldsDraft(content::WebContents* contents);
+// Whether a person typed into the page since it was loaded. Of any page, a tab's or not (a Peek's).
+bool EditedByPerson(content::WebContents* contents);
 
 // The facts the residency rules need, read from the live tab.
 ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab);

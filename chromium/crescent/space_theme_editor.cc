@@ -2998,19 +2998,7 @@ class CreateSpacePanel : public views::View,
     const std::string space = space_;
     Close();
     if (!new_profile.empty()) {
-      // A Space that cannot be moved (a saved page, an imported page never opened) is refused before the Profile is made.
-      if (window && NoteIfSpaceCannotMove(window.get(), space)) return;
-      if (window) AskBeforeSpaceMoves(window.get(), space, new_profile, base::BindOnce(
-          [](Window window, std::string space, std::u16string new_profile, TypedPages agreed) {
-            ProfileManager::CreateMultiProfileAsync(
-                new_profile, profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false,
-                base::BindOnce(
-                    [](Window window, std::string space, TypedPages agreed, Profile* created) {
-                      if (window && created) MoveSpaceToProfile(window.get(), space, created->GetPath(), {}, {}, agreed);
-                    },
-                    window, space, agreed));
-          },
-          window, space, new_profile));
+      MoveSpaceToNewProfile(window.get(), space, new_profile);
     } else if (target != profile->GetPath()) {
       MoveSpaceToProfile(window.get(), space, target);
     }

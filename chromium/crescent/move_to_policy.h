@@ -213,7 +213,7 @@ inline TypedTextQuestion AskAboutTypedText(const std::u16string& what, size_t ta
                        : number(typed) + u" of these pages" + text + u"They open" + anew};
 }
 
-// The pages that may have such text (each its tab), with the keys that were pressed in it so far. Nothing was typed since `agreed` when every page that may have some now was among them, with as many keys.
+// The pages that may have such text (each by a number of its own: a tab's page, or a Peek's), with the keys that were pressed in it so far. Nothing was typed since `agreed` when every page that may have some now was among them, with as many keys.
 using TypedPages = std::map<int, int>;
 inline bool TypedOnlyAsAgreed(const TypedPages& agreed, const TypedPages& now) { return std::ranges::includes(agreed, now); }
 

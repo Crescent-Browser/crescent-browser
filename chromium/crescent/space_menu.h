@@ -75,12 +75,12 @@ void RefreshSpaceTitle(BrowserWindowInterface* browser);
 // way phone sync sends nothing (it is in two Profiles' registries for a moment), and the Space keeps its Hub ids.
 // `may_go_on` (when given) is asked at the start and at each time the Space is read from the old Profile, before anything of it is closed: false stops the move (the delete dialog's: a page was opened in
 // the Profile after the person confirmed, and a move would close it unseen).
-// Text somebody typed into a page and has not sent stays behind: without `agreed` the person is asked first (AskBeforeSpaceMoves), and `done` does not run when they say no. Text typed after that stops the move.
+// Text somebody typed into a page and has not sent stays behind: without `agreed` the person is asked first, and `done` does not run when they say no. Text typed after that stops the move.
+using MoveSpaceDone = base::OnceCallback<void(bool moved, const std::u16string& why)>;  // `why`: what to tell the person when it was not moved, empty when nothing more is known
 void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id,
-                        const base::FilePath& target, base::OnceCallback<void(bool)> done = {}, base::RepeatingCallback<bool()> may_go_on = {}, std::optional<TypedPages> agreed = std::nullopt);
-// Asks whether the Space is to move when pages of it may have such text, and runs `go_on` with those pages when the person says yes, or at once when there are none. For the flows that make a Profile for the
-// move: they ask first, so that none is made for a move that is called off.
-void AskBeforeSpaceMoves(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& to_profile, base::OnceCallback<void(TypedPages)> go_on);
+                        const base::FilePath& target, MoveSpaceDone done = {}, base::RepeatingCallback<bool()> may_go_on = {}, std::optional<TypedPages> agreed = std::nullopt);
+// Makes a Profile called `name` and moves the Space there: asks first, so that none is made for a move that is refused or called off.
+void MoveSpaceToNewProfile(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& name);
 TypedPages TypedPagesOfSpace(Profile* profile, const std::string& space_id);
 
 // At the start of the browser: a move that was interrupted (the browser quit or crashed after the receiving Profile had the Space and before the old one lost it) is taken back, so that no
