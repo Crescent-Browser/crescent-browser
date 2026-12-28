@@ -2156,6 +2156,13 @@ void RehomeLeftovers(Profile* profile, const std::string& from, const std::strin
   RehomeRetainedPins(profile, from, to, moved);
 }
 
+// The Profile has the Space no more, and a tab that a later start brings back with it is not its page either (SweepDeadSpacesIn).
+void MarkSpaceDead(PrefService* prefs, const std::string& space) {
+  base::ListValue list;
+  for (const std::string& id : DeadSpacesAfterRollback(DeadSpaces(prefs), space)) list.Append(id);
+  prefs->SetList(kDeadSpacesPref, std::move(list));
+}
+
 // The Space a move wrote into the receiving Profile's registry, taken out again (its folders with it) by the id it has there: a move that did not finish leaves the old Profile's Space as
 // it was. True when the receiving Profile no longer has it (or never had it) in memory; false when it could not be written.
 // `stays`: a page somebody typed into stays in the receiving Profile.
@@ -2187,10 +2194,7 @@ bool UndoAdoption(const base::FilePath& target, const std::string& adopted, cons
   SetSpaceRegistry(prefs, std::move(registry), removals::Why::kMoveTakenBack);
   // In the same write: the Space's id is dead. Its pins may be in the Profile's session already (its timer, or the forced write), and a tab restored with a Space the registry does not have is shown
   // in Home: the sweep closes them (SweepDeadSpaces), so a move taken back leaves no duplicates of what the old Profile still has.
-  std::vector<std::string> dead = DeadSpaces(prefs);
-  base::ListValue list;
-  for (const std::string& id : DeadSpacesAfterRollback(std::move(dead), adopted)) list.Append(id);
-  prefs->SetList(kDeadSpacesPref, std::move(list));
+  MarkSpaceDead(prefs, adopted);
   StartDeadSpaceSweep();
   DeadSpaceWatcher::Get()->ScheduleSweep(profile);
   return true;
@@ -2858,10 +2862,19 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
   // The first REAL Space (RemoveSpace guarantees one): a window never goes into a draft another window is still making.
   const std::string first = MainSpaceExcept(registry, "");
   SetSpaceRegistry(prefs, std::move(registry), removals::Why::kSameIdElsewhere);
+  // In the same write: this Profile's session has the tabs until it is saved. If the browser ends before that, the next start brings them back, and the pages would be in both Profiles.
+  MarkSpaceDead(prefs, move->space_id);
   // Windows that showed it open another Space before its tabs close, so
   // they keep a tab.
   for (auto* browser : showing) SwitchSpace(browser, first);
   CloseTabs(move->closing, removals::Why::kSameIdElsewhere);
+  // One that is still there asks the person first. If they stay on it, it is a page of this Profile, of its own: the one that moved has its old identity.
+  for (const auto& page : move->closing) {
+    auto* tab = page ? tabs::TabInterface::MaybeGetFromContents(page.get()) : nullptr;
+    if (!tab || !tab->GetBrowserWindowInterface()) continue;
+    RenewIdentity(page.get());
+    SetTabSpace(page.get(), first);
+  }
   HoldRowMoveForQa("space-closed");
   RetireImportedSpace(source, move->space_id, {}, removals::Why::kSameIdElsewhere);
   // Pins the Profile keeps for it that no window holds now (their window closed) leave with it too.
