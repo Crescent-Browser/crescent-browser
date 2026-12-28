@@ -34,6 +34,7 @@
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/focus/focus_manager.h"
+#include "ui/views/style/platform_style.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
@@ -246,7 +247,7 @@ END_METADATA
 
 CardFavoriteTile::CardFavoriteTile(CardFavorites* grid)
     : grid_(grid), icon_(base::BindRepeating(&views::View::SchedulePaint, base::Unretained(this))) {
-  SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+  SetFocusBehavior(views::PlatformStyle::kDefaultFocusBehavior);
   GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
   GetViewAccessibility().SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
   set_context_menu_controller(this);

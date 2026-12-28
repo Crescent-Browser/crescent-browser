@@ -83,6 +83,7 @@
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/button/image_button_factory.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/style/platform_style.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/controls/webview/webview.h"
@@ -726,7 +727,7 @@ class SyncStatusButton : public views::Button {
             },
             browser->GetWeakPtr())),
         browser_(browser->GetWeakPtr()) {
-    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+    SetFocusBehavior(views::PlatformStyle::kDefaultFocusBehavior);
     GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
     // Changes come as the sync services announce them (MacSync, the connection, the account): the same notifications Settings > Account redraws on.
     const auto changed = base::BindRepeating(&SyncStatusButton::Changed, weak_.GetWeakPtr());
