@@ -5971,6 +5971,10 @@ void MoveToPolicy() {
       CHECK(folder.title == u"Move “Recipes” to Work?" && folder.text == u"One of these pages may have text you typed that isn't sent or saved. It opens anew in Work, without that text.");
       const auto tabs = AskAboutTypedText(u"", 4, 4, 3, u"Work");
       CHECK(tabs.title == u"Move 4 tabs to Work?" && tabs.text == u"3 of these pages may have text you typed that isn't sent or saved. They open anew in Work, without that text.");
+      // What was agreed to, and what was typed since (a Space's move): a page that was loaded again has none any more, another page or more keys in the same one stop it.
+      using crescent::TypedOnlyAsAgreed;
+      CHECK(TypedOnlyAsAgreed({}, {}) && TypedOnlyAsAgreed({{3, 5}, {7, 0}}, {{3, 5}}) && TypedOnlyAsAgreed({{3, 5}}, {}));
+      CHECK(!TypedOnlyAsAgreed({}, {{3, 1}}) && !TypedOnlyAsAgreed({{3, 5}}, {{3, 6}}) && !TypedOnlyAsAgreed({{3, 5}}, {{3, 5}, {7, 0}}));
     }
     const auto with = [](HeldPage page, int entry, std::string more, bool going) { page.entry = entry; page.more = std::move(more); page.going = going; return page; };
     CHECK(!HoldersAsTheyWere({first}, {with(first, 0, "", true)}));  // somebody pressed a link, and the answer has not come: it still shows the old address

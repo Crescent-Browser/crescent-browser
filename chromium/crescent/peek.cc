@@ -313,6 +313,10 @@ class PeekController : public TabStripModelObserver {
   // The source of the Peek shown for the active tab, if any.
   tabs::TabInterface* ShowingSource();
   bool Has(tabs::TabInterface* source) const { return peeks_.contains(source); }
+  content::WebContents* PageOf(tabs::TabInterface* source) const {
+    const auto it = peeks_.find(source);
+    return it == peeks_.end() ? nullptr : it->second->contents.get();
+  }
   PeekView* ViewFor(tabs::TabInterface* source) {
     auto it = peeks_.find(source);
     return it == peeks_.end() ? nullptr : it->second->view();
@@ -1112,6 +1116,10 @@ content::WebContents* ShownPeekPage(BrowserWindowInterface* browser) {
 bool TabOwnsPeek(tabs::TabInterface* tab) {
   PeekController* controller = tab ? PeekController::For(tab->GetBrowserWindowInterface(), false) : nullptr;
   return controller && controller->Has(tab);
+}
+content::WebContents* PeekPageOf(tabs::TabInterface* tab) {
+  PeekController* controller = tab ? PeekController::For(tab->GetBrowserWindowInterface(), false) : nullptr;
+  return controller ? controller->PageOf(tab) : nullptr;
 }
 
 }  // namespace crescent

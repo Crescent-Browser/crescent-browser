@@ -76,5 +76,7 @@ content::WebContents* ShownPeekPage(BrowserWindowInterface* browser);
 
 // Whether a Peek is open over this tab's page, shown or not. It closes when the page is replaced, as unloading the tab does.
 bool TabOwnsPeek(tabs::TabInterface* tab);
+// That Peek's page, null when there is none. It goes when the tab closes, with what somebody typed into it.
+content::WebContents* PeekPageOf(tabs::TabInterface* tab);
 
 }  // namespace crescent

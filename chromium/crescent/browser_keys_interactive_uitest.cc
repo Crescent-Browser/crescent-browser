@@ -282,9 +282,9 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASpaceMovesIntoAProfileJustMade) {
   Profile& profile = profiles::testing::CreateProfileSync(manager, manager->GenerateNextProfileDirectoryPath());
   base::ScopedAllowBlockingForTesting allow_blocking;
   ASSERT_FALSE(base::PathExists(profile.GetPath().AppendASCII("Preferences")));
-  base::test::TestFuture<bool> moved;
+  base::test::TestFuture<bool, const std::u16string&> moved;
   MoveSpaceToProfile(browser(), second, profile.GetPath(), moved.GetCallback());
-  EXPECT_TRUE(moved.Get());
+  EXPECT_TRUE(moved.Get<0>());
   const auto has = [&](Profile* of) { return base::ToString(of->GetPrefs()->GetDict(kWorkspaceRegistryPref)).contains("\"Second\""); };
   EXPECT_TRUE(has(&profile));
   EXPECT_FALSE(has(browser()->GetProfile()));
