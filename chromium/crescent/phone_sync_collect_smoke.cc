@@ -110,6 +110,7 @@ void Mapping() {
   Check(Find(s, Id(full, "pin-2"))->parent == Id(full, "f2"), "a pin in a folder is under the folder");
   Check(Find(s, Id(full, "pin-3"))->parent == std::string("fav:") + kProfile, "a Favorite is under its Profile's Favorites, whatever Space it keeps");
   Check(Find(s, Id(full, "pin-2"))->title == "My B" && Find(s, Id(full, "pin-1"))->title == "A page", "a pin is called what the person called it, or its page's title");
+  Check(!Find(s, Id(full, "pin-2"))->page_title && Find(s, Id(full, "pin-1"))->page_title, "and it is said which of the two it is");
   Check(Find(s, Id(full, "pin-1"))->url == "https://example.com/a", "and its saved address");
 
   // What the planner makes of it: nothing is skipped, and every node is made.

@@ -10126,6 +10126,129 @@ void ManyDeletionsArePlannedFast() {
   Check(seconds[1] < 4 * 6 * std::max(seconds[0], 0.05), "four times the deletions take far less than sixteen times as long");
 }
 
+// A page's own title and the name somebody gave a pin (PublishNode::page_title): the Hub has one title for both, and a page's own never replaces one that is known for its address.
+void NamesAndPageTitles() {
+  g_scenario = "names and page titles";
+  Host host;
+  Published record;
+  PublishSnapshot snap;
+  snap.nodes = {Group("p", "profile", "root", "P"), Group("s", "space", "p", "S"), Pin("a", "s", "https://example.com/a", "z"), Pin("b", "s", "https://example.com/b", "")};
+  const auto page = [&snap](size_t i, const std::string& title) { snap.nodes[i].title = title; snap.nodes[i].page_title = true; };
+  const auto name = [&snap](size_t i, const std::string& title) { snap.nodes[i].title = title; snap.nodes[i].page_title = false; };
+  const auto title_of = [&host](const std::string& id) {
+    for (const Json& n : host.Nodes()) if (S(n, "id") == id) return S(*n.Get("content"), "title");
+    return std::string("(none)");
+  };
+  const auto send = [&](const std::string& what) {  // as between two starts: the record goes through its text
+    const size_t ops = PlanAndApply(&host, snap, &record, what).ops;
+    record = Published::Parse(record.Serialize());
+    Check(PlanPublish(snap, record, "br0wser1", nullptr).ops == 0, what + ": the next look, or start, sends nothing");
+    return ops;
+  };
+  snap.nodes[3].page_title = true;
+  send("first");
+  Check(title_of("a") == "z" && title_of("b") == "https://example.com/b", "a name, and the address of a page whose title is not known");
+  page(3, "B");
+  Check(send("the page's title is known") == 1 && title_of("b") == "B", "it takes the address's place");
+  page(3, "B (4)");
+  Check(send("the page calls itself something else") == 0 && title_of("b") == "B", "which is not sent");
+  name(3, "mine");
+  Check(send("named") == 1 && title_of("b") == "mine", "a name is sent");
+  name(3, "mine too");
+  Check(send("named again") == 1 && title_of("b") == "mine too", "and another one");
+  page(3, "");
+  Check(send("the name is taken away, the page's title is not known") == 0 && title_of("b") == "mine too", "nothing takes its place yet");
+  page(3, "B (5)");
+  Check(send("and then it is") == 1 && title_of("b") == "B (5)", "the page's own title takes the place of a name that was taken away here");
+  page(3, "B (6)");
+  Check(send("once") == 0 && title_of("b") == "B (5)", "and stays");
+  snap.nodes[3].url = "https://example.com/other";
+  page(3, "Other");
+  Check(send("another address") == 1 && title_of("b") == "Other", "a new address does not keep the old page's title");
+  snap.nodes[3].url = "https://www.example.com/third/";
+  page(3, "");
+  send("another, its title not known");
+  Check(title_of("b") == "https://www.example.com/third/", "nor when its own is not known: " + title_of("b"));
+  page(3, "Third");
+  Check(send("then known") == 1 && title_of("b") == "Third", "its own then takes the address's place");
+  // The address as an older build, or a person who reads it, writes it.
+  for (const char* only : {"https://www.example.com/third", "example.com/third", "www.example.com/third/", "   "}) {
+    Published told = record;
+    told.entries.at("b").content = CanonicalJson([&] { Json c = Json::MakeObject(); c.Set("url", "https://www.example.com/third/"); c.Set("title", only); return c; }());
+    const PublishPlan plan = PlanPublish(snap, told, "br0wser1", nullptr);
+    Check(plan.ops == 1 && plan.after.entries.at("b").content.find("\"Third\"") != std::string::npos, std::string("a title that is only the address, or blank, does not stay: ") + only);
+  }
+
+  // The name came from another computer, into a pin whose address this browser writes another way, and its page is not loaded: the first look after it was taken (adopt), and all later ones.
+  Published taken = record;
+  Published::Entry& e = taken.entries.at("a");
+  e.content = "{\"title\":\"z\",\"url\":\"https://example.com\"}";
+  e.named = false;
+  e.adopt = 2;
+  snap.nodes[2].url = "https://example.com/";
+  page(2, "");
+  PublishPlan plan = PlanPublish(snap, taken, "br0wser1", nullptr);
+  Check(plan.ops == 0, "taken from the Hub: nothing is sent");
+  taken = Published::Parse(plan.after.Serialize());
+  page(2, "Example");
+  plan = PlanPublish(snap, taken, "br0wser1", nullptr);
+  Check(plan.ops == 0 && plan.after.entries.at("a").content.find("\"z\"") != std::string::npos, "nor when the page is loaded: the name stays: " + plan.after.entries.at("a").content);
+  // As a build before this one left it: the browser's form has the address for a title.
+  taken.entries.at("a").seen_content = "{\"title\":\"https://example.com/\",\"url\":\"https://example.com/\"}";
+  Check(PlanPublish(snap, taken, "br0wser1", nullptr).ops == 0, "nor from an older record");
+
+  snap.nodes[2].url = "https://example.com/a";
+  name(2, "z");
+  // The Hub does not take it when a name goes: it is still known for one, and the page's title is sent again.
+  Published named = record;
+  named.entries.at("b").named = true;
+  page(3, "Third again");
+  plan = PlanPublish(snap, named, "br0wser1", nullptr);
+  const Published refused = Confirm(plan, named, HubNodes(host.hub->Call("tree", Json::MakeObject())));
+  Check(plan.after.entries.at("b").content != named.entries.at("b").content && refused.entries.at("b").named && refused.entries.at("b").content == named.entries.at("b").content, "a name that did not go is still one");
+  // Another computer took the name away, and the browser took that over: its page's title from then on is not one that takes a name's place.
+  named.entries.at("b").adopt = 2;
+  page(3, "Third");
+  named = AdoptBrowserForms(snap, named);
+  page(3, "Third (4)");
+  Check(!named.entries.at("b").named && PlanPublish(snap, named, "br0wser1", nullptr).ops == 0, "a name that went elsewhere is none here either");
+
+  // The record is lost: what the Hub has for the pin is known from the Hub.
+  page(2, "Example");
+  Published lost;
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  plan = PlanPublish(snap, lost, "br0wser1", &parents, &nodes);
+  Check(plan.after.entries.at("a").content.find("\"z\"") != std::string::npos, "the record is lost: the Hub's name stays");
+}
+
+// A whole library after the update: the record is one of a build that knew nothing of names, and half of the pages call themselves something else by now.
+void ManyTitlesSendNothing() {
+  g_scenario = "many titles";
+  Host host;
+  Published record;
+  PublishSnapshot snap;
+  snap.nodes = {Group("p", "profile", "root", "P"), Group("s", "space", "p", "S")};
+  for (int i = 0; i < 3000; ++i) snap.nodes.push_back(Pin("m" + std::to_string(i), "s", "https://example.com/" + std::to_string(i), (i % 3 ? "Page " : "Name ") + std::to_string(i)));
+  PlanAndApply(&host, snap, &record, "an older build's");
+  for (auto& [id, entry] : record.entries) entry.named = false;
+  Check(record.Serialize().find("\"nm\"") == std::string::npos, "a record as an older build writes it");
+  for (int i = 0; i < 3000; ++i) {
+    if (i % 3 == 0) continue;
+    snap.nodes[static_cast<size_t>(i) + 2].page_title = true;
+    if (i % 2) snap.nodes[static_cast<size_t>(i) + 2].title += " (4)";
+  }
+  const PublishPlan plan = PlanAndApply(&host, snap, &record, "the first round after the update");
+  Check(plan.ops == 0, "nothing is sent for 3000 pins: " + std::to_string(plan.ops));
+  Check(record.entries.at("m0").named && !record.entries.at("m1").named, "and the names are known for names from now on");
+  // A name that was taken away before this build knew it for one stays on the Hub.
+  record.entries.at("m3").named = false;
+  snap.nodes[5].page_title = true;
+  snap.nodes[5].title = "Its own";
+  Check(PlanPublish(snap, record, "br0wser1", nullptr).ops == 0, "an older record does not say that it was a name: nothing changes");
+}
+
 int main() {
   if (std::getenv("CRESCENT_ONLY_REMOVALS")) {  // the removals-without-questions scenarios alone
     try {
@@ -10264,6 +10387,8 @@ int main() {
   FixingConfirm();
   UnreadableAndForgotten();
   PinsWithoutATitle();
+  NamesAndPageTitles();
+  ManyTitlesSendNothing();
   NoPasswordsInAddresses();
   SpeakingForSomeProfiles();
   PublishingInOneCall();

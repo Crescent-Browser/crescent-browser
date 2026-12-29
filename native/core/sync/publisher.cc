@@ -100,6 +100,7 @@ bool MayHold(const std::string& parent_type, const std::string& child_type) {
 struct Item {
   PublishNode node;
   std::string meta, content;  // canonical JSON of the group
+  bool named = false;         // for the record (Published::Entry::named)
 };
 
 Json MetaOf(const PublishNode& n) {
@@ -175,27 +176,35 @@ std::string WithSnooze(const std::string& content, int64_t snooze) {
   return CanonicalJson(out);
 }
 
-// The title the Hub was last given for a pin ("" when it was never told one).
-// The title the Hub was last given for this pin, while it is still the same page: one given for another address (an old address used as the title, or the old page's) is not this one's.
-std::string KnownTitle(const Published& before, const std::string& id, const std::string& url) {
-  const auto old = before.entries.find(id);
-  if (old == before.entries.end() || old->second.content.empty()) return std::string();
-  try {
-    // The browser's own form of it first, when it has one (an address it writes another way than the phone did): its title is the one the browser last had for that address.
-    if (!old->second.seen_content.empty()) {
-      const Json seen = ParseJson(old->second.seen_content);
-      const Json* was = seen.Get("url");
-      const Json* title = seen.Get("title");
-      if (was && was->is_string() && was->as_string() == url && title && title->is_string()) return title->as_string();
+std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
+// Whether a title says no more than the address: what a pin is called while its page's title is not known, in any of the forms an address is shown in.
+bool IsOnlyTheAddress(const std::string& title, const std::string& url) {
+  const auto plain = [](std::string text) {
+    for (const char* start : {"https://", "http://", "www."}) {
+      if (text.compare(0, std::string(start).size(), start) == 0) text.erase(0, std::string(start).size());
     }
-    const Json content = ParseJson(old->second.content);
-    const Json* was = content.Get("url");
-    if (!was || !was->is_string() || was->as_string() != url) return std::string();
-    const Json* title = content.Get("title");
-    return title && title->is_string() ? title->as_string() : std::string();
-  } catch (const ProtocolError&) {
-    return std::string();
+    if (!text.empty() && text.back() == '/') text.pop_back();
+    return text;
+  };
+  return title == CutUtf8(url, kMaxTitle) || plain(title) == plain(url);
+}
+
+// The title the Hub was last given for this pin ("" when it was never told one), while it is still the same page: one given for another address (an old address used as the title, or the old page's) is not this
+// one's. From the record, or from the Hub (`hub`, when it is known) for a pin the record does not have.
+std::string KnownTitle(const Published& before, const std::map<std::string, HubNode>* hub, const std::string& id, const std::string& url) {
+  const auto old = before.entries.find(id);
+  if (old == before.entries.end()) {
+    const auto there = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
+    if (!hub || there == hub->end() || there->second.type != "pin") return std::string();
+    const Json content = ObjectOf(there->second.content);
+    return StringOf(content, "url") == url ? StringOf(content, "title") : std::string();
   }
+  const Published::Entry& e = old->second;
+  const Json seen = ObjectOf(e.seen_content), content = ObjectOf(e.content);
+  // The browser's own form of it first, when it has one (an address it writes another way than the phone did): its title is the one the browser last had for that address.
+  const bool seen_here = !e.seen_content.empty() && StringOf(seen, "url") == url;
+  if (const std::string title = seen_here ? StringOf(seen, "title") : std::string(); !Blank(title) && !IsOnlyTheAddress(title, url)) return title;
+  return seen_here || StringOf(content, "url") == url ? StringOf(content, "title") : std::string();
 }
 
 // A Favorites list is under its profile.
@@ -448,6 +457,7 @@ bool ReadRecord(const std::string& text, Published* out) {
       if (const Json* x = n.Get("x"); x && x->is_int() && x->as_int() > 0) e.gone_at = static_cast<uint64_t>(x->as_int());
       if (const std::string* sm = str(n, "sm")) e.seen_meta = *sm;
       if (const std::string* sc = str(n, "sc")) e.seen_content = *sc;
+      if (const Json* nm = n.Get("nm"); nm && nm->is_int() && nm->as_int() == 1 && e.type == "pin") e.named = true;
       if (const Json* a = n.Get("a"); a && a->is_int() && a->as_int() > 0 && a->as_int() < 4) e.adopt = static_cast<int>(a->as_int());
       if (const Json* d = n.Get("d"); d && d->is_int() && d->as_int() == 1) e.deleted_profile = true;
       if (const Json* un = n.Get("un"); un && un->is_int() && un->as_int() == 1) e.unsent = true;
@@ -526,6 +536,7 @@ std::string Published::Serialize() const {
     if (e.gone_at) n.Set("x", static_cast<int64_t>(e.gone_at));
     if (!e.seen_meta.empty()) n.Set("sm", e.seen_meta);
     if (!e.seen_content.empty()) n.Set("sc", e.seen_content);
+    if (e.named && e.type == "pin") n.Set("nm", 1);
     if (e.adopt) n.Set("a", static_cast<int64_t>(e.adopt));
     if (e.deleted_profile) n.Set("d", 1);
     if (e.unsent) n.Set("un", 1);
@@ -841,7 +852,6 @@ void EraseDroppedProfiles(Published* record) {
   }
   for (const std::string& id : dropped) EraseProfile(record, id, {}, /*dropped_only=*/true);
 }
-std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
 // In the Trash, or under something that is.
 bool HiddenIn(const std::map<std::string, HubNode>& hub, const std::string& id) {
   std::string at = id;
@@ -964,6 +974,7 @@ Published Confirm(const PublishPlan& plan, const Published& before, const std::m
     if (!content.empty() && (at == hub.end() || at->second.content != content)) {
       fixed.content = o.content;
       fixed.seen_content = o.seen_content;
+      fixed.named = o.named;
       fixed.adopt = (fixed.adopt & ~2) | (o.adopt & 2);
     }
     result.entries[id] = std::move(fixed);
@@ -1759,9 +1770,17 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     }
     // A pin with no title is one whose title is not known (an unloaded pin has not got its page's yet): it keeps the one the Hub was last given for the same address, and is called by its
     // address when there is none. An unknown title must not overwrite a known one.
-    if (item.node.type == "pin" && Blank(item.node.title)) {
-      item.node.title = KnownTitle(before, item.node.id, item.node.url);
-      if (item.node.title.empty()) item.node.title = CutUtf8(item.node.url, kMaxTitle);
+    // Nor does a page's own title (PublishNode::page_title), unless the known one is no more than the address, or was a name that was taken away here.
+    if (item.node.type == "pin") {
+      const bool unknown = Blank(item.node.title);
+      const auto old = before.entries.find(item.node.id);
+      const bool was_named = old != before.entries.end() && old->second.named;
+      item.named = item.node.page_title ? was_named && unknown : !unknown;
+      if (unknown || (item.node.page_title && !was_named)) {
+        const std::string known = KnownTitle(before, hub, item.node.id, item.node.url);
+        if (unknown || (!Blank(known) && !IsOnlyTheAddress(known, item.node.url))) item.node.title = known;
+        if (Blank(item.node.title)) item.node.title = CutUtf8(item.node.url, kMaxTitle);
+      }
     }
     item.meta = IsGroupType(item.node.type) ? CanonicalJson(MetaOf(item.node)) : std::string();
     item.content = item.node.type == "pin" ? CanonicalJson(ContentOf(item.node)) : std::string();
@@ -2353,6 +2372,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
         entry.seen_meta = settled_seen_meta;
         entry.seen_content = settled_seen_content;
       }
+      entry.named = item.named;
       const std::string owner = entry.owner;
       after.entries[item.node.id] = std::move(entry);
       if (releasing) {
@@ -2842,7 +2862,10 @@ Published AdoptBrowserForms(const PublishSnapshot& now, const Published& record)
       // Not in the browser now, or not looked at (a Profile this snapshot does not speak for: the plan copies its entries as they are, flag and all): left for later.
       if (settled == plan.after.entries.end() || settled->second.gone_at || settled->second.type != e.type || settled->second.adopt) continue;
       if (e.adopt & 1) e.seen_meta = settled->second.seen_meta;
-      if (e.adopt & 2) e.seen_content = settled->second.seen_content;
+      if (e.adopt & 2) {
+        e.seen_content = settled->second.seen_content;
+        e.named = settled->second.named;
+      }
       e.adopt = 0;
     }
     return out;

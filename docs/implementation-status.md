@@ -1,5 +1,14 @@
 # Implementation status — 2026-11-13
 
+## A pin keeps the name somebody gave it, on every computer (2026-12-29, branch `desktop/pin-names-kept`)
+
+The Hub has one `title` for a pin and refuses any field it does not know (`native/core/sync/model.cc`), so the text can be a name somebody gave the pin or the page's own title, and nothing there says which. A computer that got a named pin new had the name as the page's title; when the page was opened, its real title was sent over the name, and the computer where it was given dropped it. And a title a page gave itself ("Inbox (4)") became the pin's name on the other computers.
+
+- **A page's own title never replaces a title that is known for the same address** (`PublishNode::page_title`, `KnownTitle` in `publisher.cc`; the phone has the same rule, `Node.savedTitle`). It is sent when the Hub has none, or no more than the address in any form it is shown in, or when the pin has another address. A name is always sent. Open Today tabs follow their page as before.
+- **A name that is taken away** travels: the record of this computer says that it had the title as a name (`Published::Entry::named`), and then the page's title takes its place. A record of an older build does not say so, and nothing changes. No Hub, phone or Cloud sees the mark.
+- **Known.** A computer that gets a named pin new shows the page's own title once it has opened the page; the name stays on the Hub and wherever it was given. The Hub and the phones keep the first title a page had after it was pinned: one that says "Loading" for longer than it takes to send a new pin (ten seconds or more) stays, and so does the title of a document that is renamed later. A page's title that takes the address's place is still a name on a computer that already has the pin, as before. A computer with an older build still writes page titles over names until it is updated. Two libraries that are linked with the same pins in both take the Hub's title for a name where the two differ.
+- **Tests.** `NamesAndPageTitles` and `ManyTitlesSendNothing` in `publisher_test.cc`; `NamesOnTwoComputers` and random histories in `two_desktop_test.cc` (`CRESCENT_TWO_DESKTOP_NAMES=N` for N of them, only those).
+
 ## The cards of the Spaces page are the sidebar's column, Favorites included, and anything can be dropped anywhere (2026-12-27, branch `desktop/spaces-page-favorites`)
 
 **A card, top to bottom, is the Space's sidebar:** the Favorites (`card_favorites.{h,cc}`), the Space's title (`CardTitleRow`), folders and pins, Snoozed, the line, "New Tab", Today. What only the page has (the drag handle, the Profile chip, the theme button, "⋯") is in the card's footer. A card with room is as wide as the sidebar starts out (240).
