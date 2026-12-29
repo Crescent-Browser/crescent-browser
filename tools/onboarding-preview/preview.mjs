@@ -303,10 +303,10 @@ try {
   await until("crescentWelcome.step === 9 && !document.getElementById('plan-go-free').disabled", 'page 2 again after going back');
   await page("__scenario.cloudSetup.cloud = 'cloudReady'; __scenario.accountExtra = {}");
 
-  // 15e: a second Mac: the account's library is on Crescent Cloud, and this Mac is let in by itself.
-  await page("__scenario.account = 'cloudWaiting'; __scenario.accountExtra = {hosted: true}; crescentWelcome.show(1)");
+  // 15e: a second Mac: the account's library is on Crescent Cloud, and this Mac waits for Allow there.
+  await page("__scenario.account = 'cloudWaiting'; __scenario.accountExtra = {hosted: true, hostedNumber: '482 913'}; crescentWelcome.show(1)");
   await until("crescentWelcome.step === 11 && document.getElementById('title-11').textContent === 'Waiting for your other computer.'", 'the waiting Mac');
-  assert.match(await text('#client-message'), /There is nothing to approve\./);
+  assert.match(await text('#client-message'), /shows 482 913, then choose Allow, and your library comes over\./);
   assert.ok(!(await visible('#client-network')), 'No Personal Hub notice on Crescent Cloud');
   assert.ok(!(await visible('#route-panel-client')), 'No VPN route on Crescent Cloud');
   assert.deepEqual(await overflowing(), []);

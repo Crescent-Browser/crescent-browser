@@ -126,7 +126,7 @@ let hostFlags;
 async function start(folder, addresses = ['about:blank']) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
   await rm(files.trace, {force: true});
-  browser = launchTestBrowser(binary, profileDir, null, folder, [`--crescent-accounts-origin=https://${ACCOUNTS}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', ...hostFlags,
+  browser = launchTestBrowser(binary, profileDir, null, folder, [`--crescent-accounts-origin=https://${ACCOUNTS}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-join-prompt-qa=allow', '--headless=new', ...hostFlags,
     '--no-proxy-server', '--crescent-allow-welcome-tab', `--crescent-config-dir=${join(dir, 'config')}`, '--disable-features=SystemNotifications,MacAppCodeSignClone', `--crescent-import-source-root=${join(dir, 'sources')}`], addresses);
 }
 const debuggerAt = async () => (await until(async () => { const text = await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8'); return text.includes('\n') && text; }, 'the debugger')).trim().split('\n');

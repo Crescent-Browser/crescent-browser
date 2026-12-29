@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -112,8 +113,10 @@ class CloudAccount : public base::SupportsUserData::Data {
   std::string HostedProblem() const;
   // This Mac asked to join the account's vault, and no computer of the vault has answered yet.
   bool HostedJoinWaiting() const { return !hosted_enrollment_.empty(); }
-  // A device asks to join the vault (the sync service's hint, hosted_watch_socket.h): the computers of the vault look now instead of at their next minute. Any of them lets it in, with nobody
-  // asked, as long as the plan has room (owner decision 2026-12-19): the key stays with the person's devices, so one of them has to do it.
+  // The number the other computer shows beside Allow while this Mac waits ("" when it does not wait).
+  std::u16string HostedJoinNumberHere() const { return HostedJoinWaiting() ? hosted_join_number_ : std::u16string(); }
+  // A device asks to join the vault (the sync service's hint, hosted_watch_socket.h): the computers of the vault look now instead of at their next minute. Each asks the person, and the one where
+  // Allow is chosen lets it in, as long as the plan has room: the key stays with the person's devices, so one of them has to do it. (From 2026-12-19 to 2026-12-29 nobody was asked.)
   static void LookForJoiningDevices();
   // Said in Settings on the Mac that let a device in, until it is dismissed. "" when there is nothing to say.
   std::u16string HostedJoinedNote() const;
@@ -194,7 +197,16 @@ class CloudAccount : public base::SupportsUserData::Data {
   // (0: no answer) and the body; with 0 and "" when this Profile is not signed in.
   void HubMoveCall(std::string body, base::OnceCallback<void(int status, std::string body)> done);
   // Looks at the account service's answer about the Hub at once (the same step that runs once a minute), so that a computer that has just become the Hub, or stopped being it, says so now.
-  void CheckSetupNow() { ContinueSetup(); }
+  void CheckSetupNow() {
+    AskToJoinAgain();
+    ContinueSetup();
+  }
+  // Somebody at this computer asks for a look ("Check now", "Check again"): a Mac that was turned away may then ask to join once more.
+  void AskToJoinAgain() {
+#if BUILDFLAG(IS_MAC)
+    if (hosted_refusal_ == kJoinTurnedAway) hosted_refusal_.clear();
+#endif
+  }
   // The Hub’s person didn’t allow this Mac (the state "hubDenied"): it asks again only when this Mac’s person says so.
   void AskHubAgain();
   bool HubDenied() const;
@@ -340,6 +352,11 @@ class CloudAccount : public base::SupportsUserData::Data {
   void LetDevicesIn(base::OnceClosure done);
   void LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int tries, base::OnceClosure done);
   void LetDeviceIn(HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done);
+  void TurnDeviceAway(std::string id, std::vector<HostedJoinRequest> waiting, base::OnceClosure done);
+  // The question about one waiting device. It holds nothing up: the answer starts another look (LetDevicesIn), which carries it out.
+  void AskAboutDevice(const HostedJoinRequest& request, size_t waiting);
+  void AnswerAboutDevice(std::string id, std::string device, bool allow);
+  void ForgetJoinQuestions();
   void WithdrawHostedEnrollment();
   void AbandonHosted(std::string next, SetupReply done);
   void HostedMoved(SetupReply done);
@@ -453,7 +470,12 @@ class CloudAccount : public base::SupportsUserData::Data {
   std::string hosted_problem_;
   std::string hosted_enrollment_;
   std::string hosted_refusal_;  // why a computer of the vault turned this Mac away ("no room"), kept until it is let in or the person tries again
+  std::u16string hosted_join_number_;  // HostedJoinNumber of the key this Mac asks with
   int hosted_joined_ = 0;       // how many devices this Mac let in since the note about it was dismissed
+  // Devices that ask to join here (AskAboutDevice): the request on screen, the requests the person allowed or turned away, and how often each device was turned away since Crescent started.
+  std::string hosted_asking_;
+  std::set<std::string> hosted_allowed_, hosted_refused_;
+  std::map<std::string, int> hosted_turned_away_;
   std::unique_ptr<network::SimpleURLLoader> hosted_loader_;
   std::unique_ptr<network::SimpleURLLoader> withdraw_loader_;  // DELETE /api/hosted-hub/enroll/<id>
   std::unique_ptr<network::SimpleURLLoader> entitlement_loader_;

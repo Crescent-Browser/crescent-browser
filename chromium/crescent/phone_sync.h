@@ -51,6 +51,9 @@ class OtherComputersFeed;
 
 namespace crescent::phone_sync {
 
+// The answer a test gives in place of the person (--crescent-join-prompt-qa=allow or deny, with --use-mock-keychain); never in an official build. Also for CloudAccount's question.
+std::optional<bool> QaJoinAnswer();
+
 // Whether this computer shares its open tabs and what it is called (docs/device-open-tabs.md): ONE choice for the whole browser, whichever of a Hub computer and a joined one it is (a move of the
 // Hub changes that, never the choice). It is kept in <user data>/Crescent Share/share.json (phone_sync_collect.h: kShareFolder), outside the folder a move of the Hub swaps. The file is read once;
 // the person's choices after that are held in memory (ShareState) and written, in order, on one sequence, so that a read that is late never undoes a choice and a write that fails can be told.

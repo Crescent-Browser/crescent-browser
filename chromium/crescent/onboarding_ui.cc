@@ -473,6 +473,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     auto* account = SyncAccount();
     if (!account) return result;
     result.Set("hosted", account->UsesHostedSync());
+    // What the window on the other computer shows, while this Mac waits to be let in.
+    if (const std::u16string number = account->HostedJoinNumberHere(); !number.empty()) result.Set("hostedNumber", number);
     result.Set("personalHub", account->AccountHasPersonalHub());
     result.Set("hostedFounder", account->IsHostedFounder());
     if (const std::string problem = account->HostedProblem(); !problem.empty())
@@ -909,6 +911,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         std::move(reply).Run("hubOffline");
         return;
       }
+      if (action == "retry") account->AskToJoinAgain();  // (a Mac that was turned away has its pairing already, so before either way on)
       if (account->HasAccountReplica()) {
         account->RetryOnboardingRoute(endpoint ? *endpoint : std::string(), std::move(reply));
       } else if (action == "retry") {

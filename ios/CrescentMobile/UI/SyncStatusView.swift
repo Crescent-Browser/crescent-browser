@@ -158,8 +158,8 @@ struct SyncStatus: Equatable {
             return SyncStatus(id: "cloudLooking", title: "Looking for your library…", tone: .working)
         case .waiting:
             return SyncStatus(id: "cloudWaiting", title: "Waiting for your Mac",
-                              detail: "Open Crescent Browser on a Mac that is already on your plan. It lets this iPhone in by itself, with nothing to approve, "
-                                + "and your library comes over. If that Mac has an older version of Crescent, update it first.",
+                              detail: "Open Crescent Browser on a Mac that is already on your plan and choose Allow in the window that opens there. "
+                                + "Then your library comes over. If no window opens, update Crescent on that Mac first.",
                               tone: .working, actions: [.cancelJoin])
         case .joining:
             return SyncStatus(id: "cloudJoining", title: "Setting up sync…", tone: .working)

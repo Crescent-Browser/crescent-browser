@@ -3508,7 +3508,6 @@ void PhoneSync::WithdrawLinkRequest() {
   if (PersonCodeIdle()) Call("cancelPairing", "{}", base::BindOnce([](std::string) {}));
 }
 
-namespace {
 // Tests with two browsers on one computer cannot press the window's buttons: --crescent-join-prompt-qa=allow (or deny) answers it a second after it opens. Like the other QA switches, never in an
 // official (release) build, and only with --use-mock-keychain, under which no vault made with the real Keychain opens.
 std::optional<bool> QaJoinAnswer() {
@@ -3518,7 +3517,6 @@ std::optional<bool> QaJoinAnswer() {
 #endif
   return std::nullopt;
 }
-}  // namespace
 
 void PhoneSync::UpdateJoinPrompt() {
   const std::string wanted = link_state_ == LinkState::kAsking && view_.request && !shut_down_ ? view_.request->id : std::string();
