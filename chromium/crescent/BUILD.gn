@@ -186,14 +186,17 @@ source_set("download_indicator_public") {
 source_set("download_choices") {
   sources = [ "download_choices_chromium.cc" ]
   public = [ "download_choices.h", "download_choices_chromium.h" ]
-  public_deps = [ "//base", "//chrome/browser/download", "//components/download/public/common:public", "//components/webapps/common", "//ui/color:color_headers", "//ui/views" ]
+  public_deps = [ "//base", "//chrome/browser/download", "//components/download/public/common:public", "//components/webapps/common", "//ui/color:color_headers", "//ui/views", "//url" ]
   deps = [
     ":download_names",
     "//net",
     "//chrome/app:generated_resources",
+    "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/download/bubble",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/download",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//content/public/browser",
     "//ui/base",
     "//ui/events",
@@ -232,6 +235,7 @@ executable("download_choices_smoke") {
     "//base",
     "//base/test:test_support",
     "//chrome/browser:chrome_content_browser_client",
+    "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/download",
     "//chrome/browser/download:impl",
     "//chrome/browser/download/bubble:impl",
@@ -243,6 +247,8 @@ executable("download_choices_smoke") {
     "//chrome/test/base:testing_browser_process_impl",
     "//chrome/test/base:testing_profile_impl",
     "//chrome/utility",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
     "//components/download/public/common:test_support",
     "//components/enterprise/common/proto:connectors_proto",
     "//components/enterprise/connectors/core",
