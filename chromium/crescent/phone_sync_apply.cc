@@ -543,6 +543,7 @@ class Executor {
     spec.identity = raw;
     spec.url = url.spec();
     spec.title = a.title;
+    if (a.named) spec.name = base::UTF8ToUTF16(a.title);
     spec.folder = to->folder;
     spec.pinned = true;
     spec.favorite = to->favorite;

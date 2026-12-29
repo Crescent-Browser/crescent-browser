@@ -3954,7 +3954,7 @@ struct Called {
   explicit Called(Mac* mac) : m(mac) {
     for (const PublishNode& n : m->snap.nodes) if (n.type == "pin") pins[n.id] = {n.title, std::string()};
     m->called = [this](const ApplyAction& a) {
-      if (a.kind == ApplyAction::Kind::kCreate) pins[a.id] = {a.title, std::string()};
+      if (a.kind == ApplyAction::Kind::kCreate) pins[a.id] = {a.title, a.named ? a.title : std::string()};
       if (a.kind == ApplyAction::Kind::kSetContent && a.title_changed) pins[a.id].name = a.title == pins[a.id].page ? std::string() : a.title;
       Tell(a.id);
     };
@@ -4256,7 +4256,46 @@ void SplitViews(uint64_t seeds) {
   for (uint64_t i = 1; i <= seeds && !g_failures; ++i) SplitsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull);
 }
 
+// A Space with a named page and a page with a saved copy (a phone made it) goes to another Profile: the other computer has the name as a name, also when it opens the page, and the saved copy goes along.
+void ASpaceTakesNamesAndSavedPages(bool on_hub, bool closed_there, bool twice) {
+  Pair p(std::string("a Space with a named page and a saved one goes to another Profile") + (closed_there ? ", closed on the other computer" : "") + (twice ? ", and on to a third before it is sent" : ""), on_hub, true, true);
+  p.here->snap.nodes.push_back(Pin("pa_v", "pa_s2", "https://example.com/v", "V"));
+  Settle(p.scene.get(), "both have the Space");
+  Called here(p.here), there(p.other);
+  Settle(p.scene.get(), "both know their titles");
+  here.Name("pa_w", "mine");
+  Settle(p.scene.get(), "a page is named");
+  Check(there.pins["pa_w"].name == "mine", "the other computer has the name");
+  const std::string saved = R"({"bytes":10,"capturedAt":5,"hash":")" + std::string(64, 'a') + R"(","key":")" + std::string(43, 'A') + R"(=","mode":"reader"})";
+  Json capture = ParseJson(R"({"op":"node.setCapture","id":"pa_v"})");
+  capture.Set("capture", ParseJson(saved));
+  Check(p.w().Command(PhoneCommand({capture})), "a phone saves a page");
+  if (closed_there) p.other->closed = {"pb", "pc"};
+  std::map<std::string, std::string> now = {{"pa_w", "pa_w"}, {"pa_v", "pa_v"}, {"pa_s2", "pa_s2"}};
+  for (const std::string to : {"pb", "pc"}) {
+    if (to == "pc" && !twice) break;
+    const auto given = MoveAway(p.here, now.at("pa_s2"), to);
+    for (auto& [id, at] : now) {
+      if (id != "pa_s2") here.pins[given.at(at)] = here.pins[at];
+      at = given.at(at);
+    }
+  }
+  Settle(p.scene.get(), "the Space moves");
+  p.other->closed.clear();
+  Settle(p.scene.get(), "everything is open");
+  Check(there.pins[now.at("pa_w")].name == "mine", "the other computer has the name as a name in the new place");
+  Check(there.pins[now.at("pa_v")].name.empty(), "and no name for a page that has none");
+  there.Page(now.at("pa_w"), "W (2)");
+  there.Page(now.at("pa_v"), "V (2)");
+  Settle(p.scene.get(), "the pages are opened there");
+  Check(TitleOnHub(&p.w(), now.at("pa_w")) == "mine" && here.pins[now.at("pa_w")].name == "mine", "the name stays on the Hub and where it was given");
+  const std::map<std::string, HubNode> hub = p.w().HubTree();
+  Check(hub.count(now.at("pa_v")) && hub.at(now.at("pa_v")).capture == CanonicalJson(ParseJson(saved)) && hub.at(now.at("pa_w")).capture.empty(), "the saved page is on the pin it was saved for, in its new place");
+  Check(!LiveOnHub(&p.w(), "pa_v") && !LiveOnHub(&p.w(), "pa_w") && p.w().refused == 0, "and the old ones are gone");
+}
+
 void PinNames(uint64_t seeds) {
+  for (const bool on_hub : {false, true}) for (const bool closed_there : {false, true}) for (const bool twice : {false, true}) ASpaceTakesNamesAndSavedPages(on_hub, closed_there, twice);
   for (const bool on_hub : {false, true}) for (const bool other : {false, true}) {
     NamesOnTwoComputers(on_hub, other);
     ANameGivenMeanwhile(on_hub, other);
