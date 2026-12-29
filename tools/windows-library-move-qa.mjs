@@ -19,6 +19,7 @@
 //
 // Usage: node tools/windows-library-move-qa.mjs <chrome.exe> <scratch folder> <crescent_hosted_replica.exe> <crescent-cloud apps/accounts folder> <deps> [checks, comma-separated]
 // <deps> as for windows-cloud-sync-qa.mjs. With CRESCENT_QA_PAUSE_FILE=<file>, no browser is started while that file exists. The run's folder is left in the scratch folder.
+// CRESCENT_QA_HEADLESS=1: no window is shown, for a run beside a person at the computer.
 // With CRESCENT_QA_REAL_RETIREMENT=1 the service's own wait is kept: each move to Crescent Cloud after a move home then takes about half an hour.
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
@@ -71,7 +72,7 @@ first.switches = ['--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', '--c
 for (const pc of [second, third]) pc.switches = ['--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', '--crescent-hub-move-qa=' + at(pc.name + '-hub-move.txt')];
 
 const switches = pc => [
-  '--user-data-dir=' + pc.data, '--use-mock-keychain', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
+  ...(process.env.CRESCENT_QA_HEADLESS ? ['--headless=new'] : []), '--user-data-dir=' + pc.data, '--use-mock-keychain', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
   '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider',  // (looking for cast devices opens a listener, which the firewall asks about)
   '--no-proxy-server', '--crescent-safe-browsing-proxy=off', '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
   '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr', '--crescent-import-source-root=' + at('no-other-browsers'),

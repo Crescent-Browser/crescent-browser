@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Windows only. A library on Crescent Cloud used from PCs, end to end, with everything on this computer: the accounts Worker (crescent-cloud/apps/accounts, only read) and the sync Worker
-// (packages/cloud/worker) run under local workerd behind two servers on 127.0.0.1, with accounts made up for the run. A PC makes no library, so a computer that does (the native driver
-// crescent_hosted_replica, the same core as a Mac's) founds one first; then real browsers use it. No host name resolves, the Workers can make no outside request, and nothing listens anywhere but 127.0.0.1.
+// (packages/cloud/worker) run under local workerd behind two servers on 127.0.0.1, with accounts made up for the run. Another computer (the native driver
+// crescent_hosted_replica, the same core as a Mac's) founds a library first; then real browsers use it (a PC that founds one itself: windows-cloud-founding-qa.mjs). No host name resolves, the Workers can make no outside request, and nothing listens anywhere but 127.0.0.1.
 // A build that is not official only: it reaches a sync service here by --crescent-sync-origin-qa (chromium/crescent/sync_cloud_qa.h) and is read and told what to do by --crescent-mac-sync-qa(-edits).
 // What it checks:
 //   1. a PC signs in on Welcome with an email and a password, asks to join and is let in;

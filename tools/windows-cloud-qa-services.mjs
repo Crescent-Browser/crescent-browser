@@ -1,11 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The accounts and sync services on this computer, for the Windows checks of Crescent Cloud (windows-cloud-sync-qa.mjs, windows-library-move-qa.mjs): the accounts Worker (crescent-cloud/apps/accounts,
+// The accounts and sync services on this computer, for the Windows checks of Crescent Cloud (windows-cloud-sync-qa.mjs, windows-library-move-qa.mjs, windows-cloud-founding-qa.mjs): the accounts Worker (crescent-cloud/apps/accounts,
 // only read) and the sync Worker (packages/cloud/worker) under local workerd behind servers on 127.0.0.1, which make no outside request. Also an account made up for a run, the native driver that stands for
 // a computer of it, and the small DevTools client both checks drive their browsers with.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {randomBytes, randomUUID} from 'node:crypto';
-import {createWriteStream} from 'node:fs';
+import {appendFileSync, createWriteStream} from 'node:fs';
 import {readdir, readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {builtinModules, createRequire} from 'node:module';
@@ -68,7 +68,9 @@ export async function cloudServices({accounts, deps, output, quickRetirement = f
     local.close();
   }
 
-  async function startWorkers() {
+  // `bindings`, `outbound` (what answers a request the accounts Worker makes out) and `assets` are for a check that sells a plan: without them the accounts service gives every account a preview of
+  // Crescent Cloud, makes no request at all and serves no page.
+  async function startWorkers({bindings = {}, outbound, assets} = {}) {
     const refuse = () => new Response('No outside requests in a test', {status: 599});
     const common = {compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'], outboundService: refuse};
     // (what the Workers print, the made-up confirmation mail among it, goes to a file of the run)
@@ -79,8 +81,9 @@ export async function cloudServices({accounts, deps, output, quickRetirement = f
       durableObjects: {VAULTS: {className: 'HostedVault', useSQLite: true}}, r2Buckets: ['FILES'],
     }, {
       ...common, name: 'crescent-accounts', modules: await bundle(join(accounts, 'src/index.ts')),
-      bindings: {ENVIRONMENT: 'local', HOSTED_PREVIEW: true, ACCOUNTS_ORIGIN: 'http://127.0.0.1', BETTER_AUTH_SECRET: randomBytes(32).toString('hex')},
-      d1Databases: {DB: 'crescent-accounts-qa'}, serviceBindings: {HOSTED_SYNC: {name: 'crescent-sync', entrypoint: 'AccountProvisioning'}, ASSETS: () => new Response('', {status: 404})},
+      bindings: {ENVIRONMENT: 'local', HOSTED_PREVIEW: true, ACCOUNTS_ORIGIN: 'http://127.0.0.1', BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), ...bindings},
+      ...(outbound ? {outboundService: outbound} : {}),
+      d1Databases: {DB: 'crescent-accounts-qa'}, serviceBindings: {HOSTED_SYNC: {name: 'crescent-sync', entrypoint: 'AccountProvisioning'}, ASSETS: assets ?? (() => new Response('', {status: 404}))},
     }]});
     await mf.ready;
     const database = await mf.getD1Database('DB', 'crescent-accounts');
@@ -190,9 +193,10 @@ export async function devtools(url) {
   return {
     close: () => socket.close(),
     send: (method, params = {}, sessionId) => new Promise((done, fail) => {
-      pending.set(++next, message => message.error ? fail(Error(method + ': ' + message.error.message)) : done(message.result));
-      socket.send(JSON.stringify({id: next, method, params, ...(sessionId ? {sessionId} : {})}));
-      setTimeout(() => { if (pending.delete(next)) fail(Error(method + ' did not answer')); }, 30000).unref();
+      const id = ++next;
+      pending.set(id, message => message.error ? fail(Error(method + ': ' + message.error.message)) : done(message.result));
+      socket.send(JSON.stringify({id, method, params, ...(sessionId ? {sessionId} : {})}));
+      setTimeout(() => { if (pending.delete(id)) fail(Error(method + ' did not answer')); }, 30000).unref();
     }),
   };
 }
@@ -254,7 +258,10 @@ export function nativeDriver(binary, output, mf) {
       const sent = Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase().startsWith('crescent-')));
       if (body) sent['Content-Type'] = 'application/json';
       const answer = await mf.dispatchFetch(SYNC + target, {method, headers: sent, ...(body ? {body} : {})});
-      child.stdin.write(JSON.stringify({status: answer.status, body: await answer.text(), signature: answer.headers.get('Crescent-Hub-Signature') ?? ''}) + '\n');
+      const text = await answer.text(), signature = answer.headers.get('Crescent-Hub-Signature') ?? '';
+      // (the driver only says it could not believe an answer that is not signed: which answer it was is written down)
+      if (answer.status >= 400 || !signature) appendFileSync(output, `${method} ${target} answered ${answer.status}${signature ? '' : ', unsigned'}: ${text.slice(0, 200)}\n`);
+      child.stdin.write(JSON.stringify({status: answer.status, body: text, signature}) + '\n');
     }
   }
   // (one command at a time: the lines of two would mix)
