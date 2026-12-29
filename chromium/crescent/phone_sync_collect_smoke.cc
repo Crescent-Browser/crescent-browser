@@ -242,7 +242,13 @@ void UnknownTitles() {
   PublishSnapshot u;
   AppendProfile(p, &u);
   const crescent::sync::PublishPlan third = crescent::sync::PlanPublish(u, first.after, "phsync01");
-  Check(third.ops == 1, "and a title that is known and changed is sent");
+  Check(third.ops == 0, "nor when the page calls itself something else");
+  p.pins[0].name = "A name";
+  p.pins[1].title = "Fresh";
+  PublishSnapshot named;
+  AppendProfile(p, &named);
+  const crescent::sync::PublishPlan fourth = crescent::sync::PlanPublish(named, first.after, "phsync01");
+  Check(fourth.ops == 2 && title_of(fourth.after, Id(p, "known")) == "A name" && title_of(fourth.after, Id(p, "fresh")) == "Fresh", "a name is sent, and a page's title in place of its address");
 }
 
 void NoSpacesYet() {
