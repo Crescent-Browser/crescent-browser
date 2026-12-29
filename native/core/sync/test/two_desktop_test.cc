@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "crescent/phone_sync_strip.h"
 #include "native/core/sync/apply.h"
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/desktop_replica.h"
@@ -422,6 +423,8 @@ struct Mac {
   std::map<std::string, std::string> own_move;               // where this computer's person has moved a thing that was not sent yet
   bool binds_late = false;                                   // the marker of a Profile that is not loaded is not in the first send that finds it: its Hub id is written down first (phone_sync_collector.cc)
   std::set<std::string> bound;                               // the markers that are
+  std::vector<std::vector<std::string>> splits;             // the split views of this computer (not synced)
+  std::map<std::string, std::string> going;                 // the pins the round that is made moves, and where to
   std::function<void(const ApplyAction&)> called;            // told of every pin the browser makes or changes for the Hub (NamesOnTwoComputers)
   void Bind() { for (const auto& [id, removal] : removals) bound.insert(removal.marker); }
   std::map<std::string, PublishSnapshot::Removal> OpenMarkers() const {
@@ -723,6 +726,39 @@ size_t RescueRound(Mac* m, const std::function<std::string(const std::string&, c
 // One action as a computer makes it. Delete Space moves what the Archive had of the Space to another (space_menu.cc): the one the plan names (ArchiveSpaceOf), else the browser's own main Space,
 // the Profile's first that stays, a Space not finished among them. Putting the Spaces in an order leaves such a Space last (phone_sync_apply.cc: OrderSpaces).
 bool Make(Mac* m, const ApplyAction& a) {
+  // The pages of a split view, as phone_sync_apply.cc has them: they move together only when all of them go there (SplitMovesWhole), and an order that needs one moved is not made (StripMoves).
+  const auto split_of = [m](const std::string& id) {
+    for (size_t i = 0; i < m->splits.size(); ++i) if (std::count(m->splits[i].begin(), m->splits[i].end(), id)) return static_cast<int>(i);
+    return -1;
+  };
+  const auto take_out = [m](const std::string& id) {
+    for (std::vector<std::string>& split : m->splits) std::erase(split, id);
+    std::erase_if(m->splits, [](const std::vector<std::string>& split) { return split.size() < 2; });
+  };
+  if (const int split = a.kind == ApplyAction::Kind::kMove && a.type == "pin" ? split_of(a.id) : -1; split >= 0) {
+    std::vector<std::pair<std::string, bool>> others;
+    for (const std::string& id : m->splits[static_cast<size_t>(split)]) {
+      const PublishNode* page = Find(&m->snap, id);
+      if (page && id != a.id) others.push_back({id, page->parent == a.parent});
+    }
+    if (crescent::phone_sync::SplitMovesWhole(others, m->going, a.parent)) {
+      for (const auto& [id, there] : others) {
+        PublishNode* page = Find(&m->snap, id);
+        page->parent = a.parent;
+        if (IsFav(a.parent)) page->snooze = 0;
+      }
+    } else {
+      take_out(a.id);
+    }
+  }
+  if (a.kind == ApplyAction::Kind::kOrder && a.type != "profile" && !m->splits.empty()) {
+    std::vector<crescent::phone_sync::StripTab> strip;
+    for (const PublishNode& n : m->snap.nodes) if (n.type == "pin") strip.push_back({n.id, split_of(n.id), IsFav(n.parent)});
+    std::vector<std::string> pins;
+    for (const std::string& id : a.order) if (const PublishNode* n = Find(&m->snap, id); n && n->type == "pin") pins.push_back(id);
+    if (!crescent::phone_sync::StripMoves(strip, pins, a.type == "fav")) return false;
+  }
+  if ((a.kind == ApplyAction::Kind::kRemove || a.kind == ApplyAction::Kind::kUnpin) && a.type == "pin") take_out(a.id);
   const bool unsent_folder = a.kind == ApplyAction::Kind::kRemoveEmpty && a.type == "folder" && !Published::Parse(m->record).entries.count(a.id);
   std::string into;
   if (a.kind == ApplyAction::Kind::kRemove && a.type == "space") {
@@ -839,6 +875,8 @@ Counts HubRound(World* w, Mac* m, bool failing) {
       for (const ApplySkip& k : plan.skipped) std::fprintf(stderr, "PLAN %s skip %s %s\n", m->tag.c_str(), k.id.c_str(), k.reason.c_str());
     }
     std::vector<bool> done;
+    m->going.clear();
+    for (const ApplyAction& a : plan.actions) if (a.kind == ApplyAction::Kind::kMove && a.type == "pin") m->going[a.id] = a.parent;
     for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back(!(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
     c.actions += plan.actions.size();
     for (const ApplyAction& a : plan.actions) g_space_removals += a.kind == ApplyAction::Kind::kRemove && a.type == "space";
@@ -894,6 +932,8 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     const ApplyPlan plan = m->NoWindowAtAll() ? ApplyPlan() : PlanApply(snap, rec, nodes, options);
     Check(plan.error.empty(), m->tag + ": the plan is made");
     std::vector<bool> done;
+    m->going.clear();
+    for (const ApplyAction& a : plan.actions) if (a.kind == ApplyAction::Kind::kMove && a.type == "pin") m->going[a.id] = a.parent;
     for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back(!(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
     if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (size_t i = 0; i < plan.actions.size(); ++i) std::fprintf(stderr, "PLAN %s kind %d %s %s -> %s %s\n", m->tag.c_str(), static_cast<int>(plan.actions[i].kind), plan.actions[i].type.c_str(), plan.actions[i].id.c_str(), plan.actions[i].parent.c_str(), done[i] ? "done" : "NOT DONE");
     if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (const ApplySkip& k : plan.skipped) std::fprintf(stderr, "PLAN %s skip %s %s\n", m->tag.c_str(), k.id.c_str(), k.reason.c_str());
@@ -3978,6 +4018,111 @@ void NamesRandom(uint64_t seed) {
   }
 }
 
+// Split views do not sync: a pin that is a page of one here is a pin of its own on the other computer. (`Put`: the person's own move, which takes the whole split along.)
+void Put(Mac* m, const std::string& id, const std::string& parent) {
+  std::vector<std::string> pages = {id};
+  for (const std::vector<std::string>& split : m->splits) if (std::count(split.begin(), split.end(), id)) pages = split;
+  for (const std::string& page : pages) Find(&m->snap, page)->parent = parent;
+}
+std::string PlaceOf(const Mac& m, const std::string& id) {
+  for (const PublishNode& n : m.snap.nodes) if (n.id == id) return n.parent;
+  return "nowhere";
+}
+void SplitsAndMoves(bool on_hub) {
+  const auto everywhere = [](Pair* p, const std::string& id, const std::string& parent, const std::string& what) {
+    Check(PlaceOf(*p->here, id) == parent && PlaceOf(*p->other, id) == parent && p->ParentOnHub(id) == parent, what + ": " + id + " is in " + PlaceOf(*p->here, id) + " here, " + PlaceOf(*p->other, id) + " there");
+  };
+  for (const std::string to : {"pa_s1", "pa_s2", "fav:pa"}) {
+    Pair p("a page of a split view moved to " + to, on_hub);
+    p.here->splits = {{"pa_p1", "pa_p2"}};
+    Put(p.other, "pa_p1", to);
+    Settle(p.scene.get(), "one page is moved on the other computer");
+    everywhere(&p, "pa_p1", to, "the page that was moved");
+    everywhere(&p, "pa_p2", "pa_f", "the page that nobody moved stays");
+    Check(p.here->splits.empty(), "and is a pin of its own");
+    Put(p.other, "pa_p1", "pa_f");
+    Settle(p.scene.get(), "and put back");
+    everywhere(&p, "pa_p1", "pa_f", "put back");
+    everywhere(&p, "pa_p2", "pa_f", "and the other one still there");
+    p.here->splits = {{"pa_p1", "pa_p2"}};
+    Put(p.other, "pa_p1", to);
+    Put(p.other, "pa_p2", to);
+    Settle(p.scene.get(), "both pages are moved");
+    everywhere(&p, "pa_p1", to, "both pages");
+    everywhere(&p, "pa_p2", to, "both pages");
+    Check(p.here->splits.size() == 1, "and they are one split view still");
+  }
+  {
+    Pair p("a page of a split view of three moved", on_hub);
+    for (Mac* m : {p.here, p.other}) m->snap.nodes.push_back(Pin("pa_p3", "pa_f", "https://example.com/p3", "P3"));
+    Settle(p.scene.get(), "three pins");
+    p.here->splits = {{"pa_p1", "pa_p2", "pa_p3"}};
+    Put(p.other, "pa_p2", "pa_s2");
+    Settle(p.scene.get(), "one of three is moved");
+    everywhere(&p, "pa_p2", "pa_s2", "the one that was moved");
+    everywhere(&p, "pa_p1", "pa_f", "the others stay");
+    everywhere(&p, "pa_p3", "pa_f", "the others stay");
+    Check(p.here->splits == std::vector<std::vector<std::string>>{{"pa_p1", "pa_p3"}}, "as a split view of two");
+  }
+  {
+    Pair p("a split view in a folder that is deleted elsewhere", on_hub);
+    for (const char* id : {"pa_n1", "pa_n2"}) p.here->snap.nodes.push_back(Pin(id, "pa_f", std::string("https://example.com/") + id, id));
+    p.here->splits = {{"pa_n1", "pa_n2"}};
+    RemoveFrom(p.other, {"pa_f"});
+    p.Round(p.here);  // (its two pages are sent, and the other computer deletes the folder without having heard of them)
+    Settle(p.scene.get(), "the folder is deleted");
+    Check(!LiveOnHub(&p.w(), "pa_f") && LiveOnHub(&p.w(), "pa_n1") && LiveOnHub(&p.w(), "pa_n2") && PlaceOf(*p.here, "pa_n1") == PlaceOf(*p.here, "pa_n2") && PlaceOf(*p.here, "pa_n1") != "pa_f",
+          "the split view leaves the folder with both its pages: " + PlaceOf(*p.here, "pa_n1") + ", " + PlaceOf(*p.here, "pa_n2"));
+    Check(p.here->splits.size() == 1, "as one split view");
+  }
+  {
+    Pair p("a page of a split view unpinned", on_hub);
+    p.here->splits = {{"pa_p1", "pa_p2"}};
+    RemoveFrom(p.other, {"pa_p1"});
+    Settle(p.scene.get(), "one page is unpinned on the other computer");
+    Check(!LiveOnHub(&p.w(), "pa_p1") && !Find(&p.here->snap, "pa_p1"), "it is a pin no more");
+    everywhere(&p, "pa_p2", "pa_f", "the other page stays a pin");
+  }
+}
+// Different split views on the two computers, and moves by both, some at once: they come to rest, and a page that nobody moved (nor the split view it is in) is where it was.
+void SplitsRandom(uint64_t seed) {
+  Pair p("splits, seed " + std::to_string(seed), seed % 2 == 0);
+  for (Mac* m : {p.here, p.other}) for (int i = 1; i <= 4; ++i) m->snap.nodes.push_back(Pin("pa_e" + std::to_string(i), "pa_f", "https://example.com/e" + std::to_string(i), "E"));
+  Settle(p.scene.get(), "more pins");
+  g_rng = seed;
+  p.here->splits = {{"pa_p1", "pa_p2"}, {"pa_e1", "pa_e2", "pa_e3"}};
+  p.other->splits = {{"pa_p2", "pa_e1"}};
+  std::set<std::string> asked;
+  for (int step = 0; step < 6; ++step) {
+    Mac* m = Pick(2) ? p.here : p.other;
+    const std::string id = OneOf(std::vector<std::string>{"pa_p1", "pa_p2", "pa_e1", "pa_e2", "pa_e3", "pa_e4", "pa_x"}), to = OneOf(std::vector<std::string>{"pa_f", "pa_s1", "pa_s2", "fav:pa"});
+    for (const std::vector<std::string>& split : m->splits) if (std::count(split.begin(), split.end(), id)) asked.insert(split.begin(), split.end());
+    asked.insert(id);
+    Put(m, id, to);
+    if (Pick(3) == 0) p.Round(Pick(2) ? p.here : p.other);
+  }
+  // At rest: nothing is sent, and nothing moves. (An order that a split view stands in the way of is planned again in every round, and not made: StripMoves.)
+  const auto places = [&p] {
+    std::string out;
+    for (const Mac* m : {p.here, p.other}) for (const PublishNode& n : m->snap.nodes) out += n.id + " " + n.parent + "\n";
+    return out;
+  };
+  bool rests = false;
+  for (int i = 0; i < 20 && !rests; ++i) {
+    const std::string before = places();
+    rests = p.Round(p.here).ops + p.Round(p.other).ops == 0 && places() == before;
+  }
+  Check(rests, "moves with split views come to rest");
+  for (const char* id : {"pa_p1", "pa_p2", "pa_e1", "pa_e2", "pa_e3", "pa_e4"}) {
+    Check(PlaceOf(*p.here, id) == PlaceOf(*p.other, id) && p.ParentOnHub(id) == PlaceOf(*p.here, id), std::string(id) + " is in one place");
+    Check(asked.count(id) || PlaceOf(*p.other, id) == "pa_f", std::string("nobody moved ") + id + ", and it is in " + PlaceOf(*p.other, id));
+  }
+}
+void SplitViews(uint64_t seeds) {
+  for (const bool on_hub : {false, true}) SplitsAndMoves(on_hub);
+  for (uint64_t i = 1; i <= seeds && !g_failures; ++i) SplitsRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull);
+}
+
 void PinNames(uint64_t seeds) {
   for (const bool on_hub : {false, true}) for (const bool other : {false, true}) {
     NamesOnTwoComputers(on_hub, other);
@@ -5108,7 +5253,7 @@ void RefuseUnknownVariables() {
   static const char* const kKnown[] = {"CRESCENT_TWO_DESKTOP_DEBUG", "CRESCENT_TWO_DESKTOP_DEBUG_END", "CRESCENT_TWO_DESKTOP_PLAN", "CRESCENT_TWO_DESKTOP_TRACE", "CRESCENT_TWO_DESKTOP_BACK", "CRESCENT_TWO_DESKTOP_WATCH",
                                        "CRESCENT_TWO_DESKTOP_SEEDS", "CRESCENT_TWO_DESKTOP_TABS", "CRESCENT_TWO_DESKTOP_ONE", "CRESCENT_TWO_DESKTOP_ADDED", "CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE", "CRESCENT_TWO_DESKTOP_REMOVALS",
                                        "CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL2_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL_ONE",
-                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING", "CRESCENT_TWO_DESKTOP_NAMES", "CRESCENT_TWO_DESKTOP_MOVES", "CRESCENT_TWO_DESKTOP_MOVES_FROM", "CRESCENT_TWO_DESKTOP_MOVES_TO", "CRESCENT_TWO_DESKTOP_CLOSED", "CRESCENT_TWO_DESKTOP_CLOSED_ONE"};
+                                       "CRESCENT_TWO_DESKTOP_KEEP_GOING", "CRESCENT_TWO_DESKTOP_NAMES", "CRESCENT_TWO_DESKTOP_SPLITS", "CRESCENT_TWO_DESKTOP_MOVES", "CRESCENT_TWO_DESKTOP_MOVES_FROM", "CRESCENT_TWO_DESKTOP_MOVES_TO", "CRESCENT_TWO_DESKTOP_CLOSED", "CRESCENT_TWO_DESKTOP_CLOSED_ONE"};
   for (char** at = environ; at && *at; ++at) {
     const std::string entry = *at, name = entry.substr(0, entry.find('='));
     if (name.rfind("CRESCENT_TWO_DESKTOP_", 0) != 0) continue;
@@ -5126,6 +5271,11 @@ int main() {
   g_apply.last_space_follows_trash = true;
   OpenTabsOnBothComputers();
   RevokedMemberSeenByAnotherMember();
+  if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_SPLITS")) {  // (=N: only split views, with N histories)
+    SplitViews(std::strtoull(more, nullptr, 10));
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
   if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_NAMES")) {  // (=N: only the pins' names, with N histories)
     PinNames(std::strtoull(more, nullptr, 10));
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
@@ -5282,6 +5432,7 @@ int main() {
   }
   RemovalsWithoutQuestions();
   PinNames(60);
+  SplitViews(100);
   AddedProfile(false, false);
   AddedProfile(true, false);
   AddedProfile(true, true);

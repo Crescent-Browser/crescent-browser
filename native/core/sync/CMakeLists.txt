@@ -159,6 +159,7 @@ if(OpenSSL_FOUND AND NOT WIN32)
     add_executable(crescent_sync_two_desktop_test test/two_desktop_test.cc)
     target_link_libraries(crescent_sync_two_desktop_test PRIVATE crescent_sync_test_crypto)
     target_compile_options(crescent_sync_two_desktop_test PRIVATE ${CRESCENT_STRICT})
+    target_include_directories(crescent_sync_two_desktop_test PRIVATE ${CRESCENT_REPO_ROOT}/chromium)  # (crescent/phone_sync_strip.h: the browser's rules for split views)
     add_test(NAME crescent_sync_two_desktop COMMAND crescent_sync_two_desktop_test)
 
     # Moving the Hub from one computer to another (docs/design/hub-switch.md): the real calls, the Hub as oracle.

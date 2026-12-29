@@ -1285,6 +1285,10 @@ void StripOrder() {
   moves = StripMoves(split, {"S1", "S2", "B", "A"}, false);
   Check(moves && Replay(split, *moves) == std::vector<std::string>({"S1", "S2", "B", "A"}), "pins after a split view are reordered, the split stays");
   Check(!StripMoves(split, {"A", "S1", "S2", "B"}, false), "an order that needs the split view moved is refused");
+  const std::map<std::string, std::string> going = {{"S1", "folder"}, {"S2", "folder"}, {"S3", "space"}};
+  Check(SplitMovesWhole({{"S2", false}}, going, "folder") && SplitMovesWhole({{"S2", false}, {"S4", true}}, going, "folder"), "a split view whose pages all go to one place, or stand there, moves as a whole");
+  Check(!SplitMovesWhole({{"S4", false}}, going, "folder") && !SplitMovesWhole({{"S2", false}, {"S4", false}}, going, "folder"), "a page that nobody moved does not go along");
+  Check(!SplitMovesWhole({{"S3", false}}, going, "folder") && !SplitMovesWhole({{"S3", true}}, going, "folder"), "nor one that goes elsewhere, also from there");
   Check(!StripMoves(split, {"B", "A", "S1", "S2"}, false), "so is one that would put pins before it");
   // A window that lacks a copy orders what it has.
   moves = StripMoves(plain, {"C", "X", "A"}, false);
