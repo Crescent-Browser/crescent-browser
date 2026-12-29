@@ -33,6 +33,7 @@ struct PublishNode {
   std::string theme;   // profile, space, folder: optional, at most 64 bytes (longer is left out)
   std::string url;     // pin: an http or https address of at most 8192 bytes (a user name and password in it are left out: a password is never sent)
   std::string title;   // pin: at most 2048 bytes (longer is cut at a character); empty or blank: not known, so the title the Hub was last given, else the address
+  bool page_title = false;  // pin: `title` is the page's own (or not known), nobody called the pin that. The Hub has one title and cannot say which it is, so a page's own never replaces one the Hub was given for this address
   bool imported = false;  // pin: an import made it, so the command that first creates it in the Hub is the import's (SPEC 3.4, actor "import"); every later change is the person's
   // pin: its snooze, in milliseconds since the Unix epoch (SPEC 6.1): a time to come is asleep, one that has passed is due, 0 is awake (never snoozed, or woken: opened, Dismiss, Wake
   // Now). Not set: the browser cannot say (it has no tab of this pin to read it from), and nothing about the snooze is changed. A host that does not set it never wakes a pin. Only a
@@ -201,6 +202,9 @@ struct Published {
     // icon it has no picture for) or be kept in another form (an address the browser writes with a trailing slash, a name it cuts at 256 characters). Only the fields the browser
     // changes from this form are sent, over the Hub's: what it cannot hold stays as the phone has it. "" when the browser has the group as the Hub does.
     std::string seen_meta, seen_content;
+    // Type "pin": the title is a name somebody gave the pin, and the browser had it as one. Only then does a page's own title take its place, when the browser has no name for the pin any more. (Not known in an
+    // older record: the name stays.)
+    bool named = false;
     // Groups the browser has just taken from the Hub (1 meta, 2 content): the next plan takes the browser's form of them, whatever it is, as `seen_*`, and sends nothing for them.
     int adopt = 0;
     // The Profile (its node id) the browser has the node in, or had it in: kept even when the places above stop saying (apply.h can leave an entry pointing into the Trash). "" only for
