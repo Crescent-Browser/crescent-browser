@@ -1190,7 +1190,7 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index a4a5b8cfcc..6034d5526a 100644
+index a4a5b8cfcc..3fc4c79078 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1259,6 +1259,31 @@ index a4a5b8cfcc..6034d5526a 100644
    views::CloseRequestResult result = views::CloseRequestResult::kCanClose;
    if (!browser_->GetTabStripModel()->empty()) {
      // Tab strip isn't empty.  Hide the frame (so it appears to have closed
+@@ -6677,6 +6705,7 @@ namespace crescent {
+ namespace {
+ DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentWindowSpaces, kWindowSpaces)
+ DEFINE_UI_CLASS_PROPERTY_KEY(bool, kSpaceHidden, false)
++DEFINE_UI_CLASS_PROPERTY_KEY(bool, kSpaceFavorite, false)
+ bool WindowIsClosing(BrowserWindowInterface* browser) {
+   const auto* unload = UnloadController::From(browser);
+   return browser->GetTabStripModel()->closing_all() ||
+@@ -6737,7 +6766,15 @@ bool FilterSpaceNode(BrowserWindowInterface* browser, TabCollectionNode* node,
+     // A split view inside a folder shows in the folder, as one row.
+     const bool folder_pin = tab->IsPinned() && folder_ids.contains(TabFolder(tab->GetContents()));
+     // Favorites sit in the grid at the top of every Space.
+-    visible = (tab->IsPinned() && IsFavorite(tab->GetContents())) ||
++    const bool favorite = tab->IsPinned() && IsFavorite(tab->GetContents());
++    // A tab made a Favorite, or no longer one, where it stands in the strip (the last Favorite, the first pin) tells
++    // its view nothing: it is laid out again from here, as a tile or as a row.
++    if (auto* view = node->view(); view && view->GetProperty(kSpaceFavorite) != favorite) {
++      view->SetProperty(kSpaceFavorite, favorite);
++      view->InvalidateLayout();
++      pass.changed = true;
++    }
++    visible = favorite ||
+         (InShownSpace(pass, tab) && !folder_pin && !filler &&
+          !(tab->IsPinned() && imported_ids.contains(TabArchiveIdentity(tab->GetContents()))) &&
+          // A snoozed pin is in the Snoozed section until it wakes.
 diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
 index 77b14e7145..7f76f40d08 100644
 --- a/chrome/browser/ui/views/frame/browser_widget.cc
@@ -1659,7 +1684,7 @@ index 2e0fd2be9d..107945677a 100644
    }
  
 diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
-index 432dd10978..49d4d81f13 100644
+index 432dd10978..dbbb766c68 100644
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
 @@ -286,6 +286,9 @@ source_set("interactive_ui_tests") {
@@ -1672,14 +1697,21 @@ index 432dd10978..49d4d81f13 100644
      "split_tab_view_interactive_uitest.cc",
      "tab_collection_animating_layout_manager_interactive_uitest.cc",
      "tab_collection_node_interactive_uitest.cc",
-@@ -318,6 +321,12 @@ source_set("interactive_ui_tests") {
+@@ -318,6 +321,19 @@ source_set("interactive_ui_tests") {
      "//ui/views",
    ]
  
 +  if (is_win) {
-+    # Crescent: its keys as Windows has them (Ctrl where macOS has Command).
-+    sources += [ "//crescent/browser_keys_interactive_uitest.cc" ]
-+    deps += [ "//ui/base/clipboard:clipboard_test_support" ]
++    # Crescent: its keys as Windows has them (Ctrl where macOS has Command), and the Spaces page worked with the mouse.
++    sources += [
++      "//crescent/browser_keys_interactive_uitest.cc",
++      "//crescent/spaces_page_interactive_uitest.cc",
++    ]
++    deps += [
++      "//skia",
++      "//ui/base/clipboard:clipboard_test_support",
++      "//ui/gfx/codec",
++    ]
 +  }
 +
    if (use_ozone) {
