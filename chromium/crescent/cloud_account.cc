@@ -1272,6 +1272,7 @@ void CloudAccount::Forget() {
   personal_hub_ = false;
   hosted_sync_ = hosted_flow_ = false;
   hosted_problem_.clear();
+  hosted_elsewhere_.clear();
   hosted_enrollment_.clear();
   hosted_refusal_.clear();
   // Not while another Profile of this computer is still signed in to the same account: that Profile still uses the pairing.
@@ -2071,6 +2072,10 @@ void CloudAccount::LookupHosted(SetupReply done) {
   auto* local = g_browser_process->local_state();
   if (local->GetString(kHubInstallationPref).empty())
     local->SetString(kHubInstallationPref, base::Uuid::GenerateRandomV4().AsLowercaseString());
+#if BUILDFLAG(IS_WIN)
+  // This computer's proof is on disk before the service has a row that names it (as before a Hub's claim): the service holds its session to it.
+  local->CommitPendingWrite();
+#endif
   base::DictValue args;
   args.Set("founder", HostedChosen());
   client->HostedAction("prepare", base::WriteJson(args).value_or("{}"),
@@ -2174,6 +2179,23 @@ void CloudAccount::ClaimHostedVault(SetupReply done) {
                 return;
               }
               const std::string error = ErrorCode(response);
+#if BUILDFLAG(IS_WIN)
+              // Another computer's claim came first: its vault is looked up at once (and only once), so that this PC lets its unused founding go and joins (OnHostedBound), with no error in between.
+              if (status == 409 && error == "hub_conflict") {
+                self->SendHostedAccount("GET", kHostedHubPath, std::nullopt,
+                    base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done, int status, std::string vault) {
+                      if (!self) return;
+                      if (status != 200) {
+                        self->FailHosted("hub_conflict", std::move(done));
+                        return;
+                      }
+                      base::DictValue identity;
+                      identity.Set("founder", true);
+                      self->OnHostedVault(std::move(identity), std::move(done), status, std::move(vault));
+                    }, self, std::move(done)));
+                return;
+              }
+#endif
               self->FailHosted(!error.empty() ? error : status == 429 ? "too_many_requests" : "offline",
                                std::move(done));
             }, self, std::move(done)));
@@ -2186,6 +2208,9 @@ void CloudAccount::OnHostedBound(base::DictValue identity, bool first_binding, S
   if (!binding || !binding->FindBool("ok").value_or(false)) {
     if (founder && first_binding && ErrorCode(body) == "RELATIONSHIP_MISMATCH") {
       // Another computer of the account made the vault first: this Mac's unused founder state is set aside and it asks to join that vault.
+#if BUILDFLAG(IS_WIN)
+      hosted_elsewhere_ = AccountId();
+#endif
       AbandonHosted("lookup", std::move(done));
     } else {
       HostedMoved(std::move(done));
@@ -2567,6 +2592,10 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
     std::move(done).Run("busy");
     return;
   }
+#if BUILDFLAG(IS_WIN)
+  // Welcome asks again while the setup is busy. Once another computer made the library (OnHostedBound) that only looks: the choice to make one stays let go, and this PC goes on as one that joins.
+  if (action == "cloud" && !hosted_elsewhere_.empty() && hosted_elsewhere_ == AccountId()) action = "lookup";
+#endif
   if (action == "cloud") {
     if (!HostedChosen() && !HostedSlot() && !MayChooseHostedSync()) {
       std::move(done).Run("conflict");
@@ -2574,6 +2603,9 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
     }
     // The choice is written first, so that a browser quit in the middle of the setup goes on with it.
     profile_->GetPrefs()->SetString(kCloudHostedPref, AccountId());
+#if BUILDFLAG(IS_WIN)
+    profile_->GetPrefs()->CommitPendingWrite();  // (also when the browser is ended by force a moment later)
+#endif
     hosted_problem_.clear();
     hosted_refusal_.clear();
     action = "lookup";
@@ -3041,6 +3073,9 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
   setup_initialized_ = *row->FindBool("initialized");
   setup_ready_ = *row->FindBool("ready");
   if (*role == "none") {
+#if BUILDFLAG(IS_WIN)
+    hosted_elsewhere_.clear();  // (the account has no library any more: one may be made here)
+#endif
     setup_request_.clear();
     last_replica_pull_ = {};
     std::move(done).Run("choose");

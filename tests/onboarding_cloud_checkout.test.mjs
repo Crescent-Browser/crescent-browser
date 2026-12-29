@@ -180,3 +180,15 @@ test('checkout opens in a window of this browser, for the account that is signed
   assert.match(js, /signInAgainForCloud/);
   assert.match(js, /so checkout wasn’t opened\. Sign out/);
 });
+
+test('a PC that another computer overtakes while making the library goes on as one that joins', () => {
+  const account = read('chromium/crescent/cloud_account.cc');
+  // Welcome asks 'cloud' again while the setup is busy: once another computer's library was found, that only looks and the choice to make one is not written again.
+  const setup = account.slice(account.indexOf('void CloudAccount::OnboardingSetup('));
+  assert.ok(setup.indexOf('hosted_elsewhere_ == AccountId()) action = "lookup";') < setup.indexOf('SetString(kCloudHostedPref, AccountId())'));
+  assert.match(account, /hosted_elsewhere_ = AccountId\(\);\r?\n#endif\r?\n\s+AbandonHosted\("lookup"/);
+  // A claim that lost says nothing of a Hub: the vault that won is looked up, once.
+  const claim = account.slice(account.indexOf('void CloudAccount::ClaimHostedVault('), account.indexOf('void CloudAccount::OnHostedBound('));
+  assert.match(claim, /status == 409 && error == "hub_conflict"\) \{\r?\n\s+self->SendHostedAccount\("GET", kHostedHubPath/);
+  assert.equal(claim.split('ClaimHostedVault(').length, 2, 'a lost claim is never claimed again from here');
+});
