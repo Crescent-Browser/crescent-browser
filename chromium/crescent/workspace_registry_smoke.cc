@@ -1206,6 +1206,18 @@ int main(int argc, char** argv) {
     CHECK((*target_registry.FindList("spaces")).size() == 1);
     CHECK(crescent::IsValidSidebarFolders(target_folders, target_registry));
     CHECK(*crescent::FindSidebarFolder(target_folders, adopted->folder_ids.at(m_inner))->FindString("parent_id") == adopted->folder_ids.at(m_top));
+    // What the old Space was to sync does not go along: another thing on the Hub, and a Space of the person's.
+    {
+      auto noted = (*m_registry.FindList("spaces"))[1].GetDict().Clone();
+      noted.Set(crescent::kSpaceHubIdKey, "of-the-old-one");
+      noted.Set(crescent::kSpaceStandInKey, true);
+      noted.Set(crescent::kSpaceStandInPinsKey, base::ListValue().Append("pin"));
+      base::DictValue empty_registry, no_folders;
+      const auto plain = crescent::AdoptSpace(empty_registry, no_folders, noted, base::ListValue());
+      CHECK(plain);
+      const auto& record = empty_registry.FindList("spaces")->front().GetDict();
+      CHECK(!record.contains(crescent::kSpaceHubIdKey) && !record.contains(crescent::kSpaceStandInKey) && !record.contains(crescent::kSpaceStandInPinsKey));
+    }
     // Adopting the same Space again: new ids again, same shape.
     const auto again = crescent::AdoptSpace(target_registry, target_folders,
         (*m_registry.FindList("spaces"))[1].GetDict(), crescent::SpaceFolders(m_folders, m_work));

@@ -273,6 +273,7 @@ inline std::optional<AdoptedSpace> AdoptSpace(base::DictValue& registry, base::D
   if (!source_id) return std::nullopt;
   out.space_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   record.Set("id", out.space_id);
+  for (const char* key : {kSpaceHubIdKey, kSpaceStandInKey, kSpaceStandInPinsKey}) record.Remove(key);  // (they say what the old one was to sync)
   spaces.FindList("spaces")->Append(std::move(record));
   if (!IsValidWorkspaceRegistry(spaces)) return std::nullopt;
   auto draft = folders.Clone();
