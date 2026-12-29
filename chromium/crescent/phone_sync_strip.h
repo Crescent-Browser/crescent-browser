@@ -5,6 +5,7 @@
 #define CRESCENT_PHONE_SYNC_STRIP_H_
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -18,6 +19,15 @@ struct StripTab {
   int split = -1;
   bool favorite = false;
 };
+
+// Whether a split view moves as a whole when a round moves one of its pages to `to`: when every other page (`others`: its identity, and whether it stands there already) goes there in the same round (`going`: the
+// place each pin the round moves goes to). Split views do not sync, so elsewhere the pages are pins of their own: one of them that is moved alone leaves the split, and nothing is said of the others.
+inline bool SplitMovesWhole(const std::vector<std::pair<std::string, bool>>& others, const std::map<std::string, std::string>& going, const std::string& to) {
+  return std::all_of(others.begin(), others.end(), [&](const std::pair<std::string, bool>& page) {
+    const auto goes = going.find(page.first);
+    return goes != going.end() ? goes->second == to : page.second;
+  });
+}
 
 // The moves (from, to: TabStripModel::MoveWebContentsAt's indexes, in order) that put the pins `order` names in that order in `strip`, the way the sidebar's drags place a pin: each
 // just after the one before it, a page of a split view never moved itself (the next pin goes after its split), the first Favorite at the front, the first other pin after the

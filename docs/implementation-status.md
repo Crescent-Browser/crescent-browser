@@ -1,5 +1,15 @@
 # Implementation status — 2026-11-13
 
+## A page of a split view that another computer moves leaves it alone (2026-12-29, branch `desktop/split-moves-alone`)
+
+Split views do not sync: elsewhere their pages are pins of their own. When another computer moved one of them, this one moved the whole split view (since #167; before, it refused) and sent the other pages' new place as a change made here, so pages that nobody moved went along on every computer, and two of them could not be kept apart.
+
+- **A split view moves as a whole only when one round takes all its pages to the same place**, or they stand there already (`SplitMovesWhole` in `phone_sync_strip.h`): one that is moved page by page together, or whose folder or Space was deleted elsewhere, stays one split view.
+- **Otherwise the page that is moved leaves it first** (`TakeOutOfSplit`) and moves alone. The others stay where they are, as a smaller split view or a pin of its own, and nothing is sent for them. No page loads and no tab comes to the front; when the page that goes was in front, the page beside it is, and the window stays in its Space. In every window alike.
+- **A page that is unpinned elsewhere** goes alone too: `SetTabPinned` takes the one tab, and a split view of three or four is made again from the others.
+- **Known.** Two computers with different split views can keep a list in a different order: an order that a split view stands in the way of is not made, and is planned again in each round (nothing is sent for it). A pin deleted or unpinned while "Restore pages?" is open can come back with the pages. A pin whose title changes all the time starts a round each time, also when nothing is sent for it.
+- **Tests.** `SplitsAndMoves` and random histories in `two_desktop_test.cc` (`CRESCENT_TWO_DESKTOP_SPLITS=N` for N of them, only those), with the browser's own rules from `phone_sync_strip.h`; `StripOrder` in `phone_sync_collect_smoke`.
+
 ## A pin keeps the name somebody gave it, on every computer (2026-12-29, branch `desktop/pin-names-kept`)
 
 The Hub has one `title` for a pin and refuses any field it does not know (`native/core/sync/model.cc`), so the text can be a name somebody gave the pin or the page's own title, and nothing there says which. A computer that got a named pin new had the name as the page's title; when the page was opened, its real title was sent over the name, and the computer where it was given dropped it. And a title a page gave itself ("Inbox (4)") became the pin's name on the other computers.

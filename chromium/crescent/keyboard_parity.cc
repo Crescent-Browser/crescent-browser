@@ -467,6 +467,14 @@ bool MoveSplitPane(BrowserWindowInterface* browser, tabs::TabInterface* tab, boo
 void SeparateSplitPane(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   if (!browser || !tab || !tab->IsSplit()) return;
   TabStripModel* model = browser->GetTabStripModel();
+  const bool pair = model->GetSplitData(*tab->GetSplit())->ListTabs().size() <= 2;
+  TakeOutOfSplit(browser, tab);
+  if (!pair) model->ActivateTabAt(model->GetIndexOfTab(tab));
+}
+
+void TakeOutOfSplit(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  if (!browser || !tab || !tab->IsSplit()) return;
+  TabStripModel* model = browser->GetTabStripModel();
   const split_tabs::SplitTabId split = *tab->GetSplit();
   const std::vector<tabs::TabInterface*> members = model->GetSplitData(split)->ListTabs();
   if (members.size() <= 2) {
@@ -490,7 +498,6 @@ void SeparateSplitPane(BrowserWindowInterface* browser, tabs::TabInterface* tab)
     SaveSplitWidths(browser, remaining, RemovePane(widths, static_cast<int>(position)));
   visual.set_split_ratio(0.5);
   model->AddToNewSplit(indices, visual, split_tabs::SplitTabCreatedSource::kTabContextMenu);
-  model->ActivateTabAt(model->GetIndexOfTab(tab));
 }
 
 void CopySplitLinks(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
