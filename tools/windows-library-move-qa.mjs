@@ -451,7 +451,12 @@ async function onHub(label) {
   // (the state file is written when the library changes, so a change asks for it)
   const one = newId();
   await rm(first.hub.state, {force: true});
-  await ask(first.hub.edits, [pinOp(one, homes[0], 'on-the-hub/' + label, 'On the Hub: ' + label)]);
+  // After a forced end the browser first brings its pins and windows back (profile_restoring.h) and changes nothing in such a Profile meanwhile; the test hook drops a change it cannot make, so it is
+  // asked again until the library has it.
+  await until(async () => {
+    await ask(first.hub.edits, [pinOp(one, homes[0], 'on-the-hub/' + label, 'On the Hub: ' + label)]);
+    return until(async () => (await hubRead())?.rows.has(one), 'not yet', 30000).catch(() => false);
+  }, `the Hub took no change (${label})`);
   want = await grown(hubRead, want, [one], `the Hub differs (${label})`);
 }
 
