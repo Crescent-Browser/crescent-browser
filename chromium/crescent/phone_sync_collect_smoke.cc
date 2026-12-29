@@ -247,7 +247,15 @@ void UnknownTitles() {
   p.pins[1].title = "Fresh";
   PublishSnapshot named;
   AppendProfile(p, &named);
-  const crescent::sync::PublishPlan fourth = crescent::sync::PlanPublish(named, first.after, "phsync01");
+  std::map<std::string, crescent::sync::HubNode> hub;  // as the first send left it
+  for (const auto& [id, entry] : first.after.entries) {
+    hub[id].type = entry.type;
+    hub[id].parent = entry.parent;
+    hub[id].pos = entry.pos;
+    hub[id].meta = entry.meta;
+    hub[id].content = entry.content;
+  }
+  const crescent::sync::PublishPlan fourth = crescent::sync::PlanPublish(named, first.after, "phsync01", nullptr, &hub);
   Check(fourth.ops == 2 && title_of(fourth.after, Id(p, "known")) == "A name" && title_of(fourth.after, Id(p, "fresh")) == "Fresh", "a name is sent, and a page's title in place of its address");
 }
 

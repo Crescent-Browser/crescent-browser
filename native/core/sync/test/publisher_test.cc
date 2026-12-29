@@ -10175,7 +10175,13 @@ void NamesAndPageTitles() {
   for (const char* only : {"https://www.example.com/third", "example.com/third", "www.example.com/third/", "   "}) {
     Published told = record;
     told.entries.at("b").content = CanonicalJson([&] { Json c = Json::MakeObject(); c.Set("url", "https://www.example.com/third/"); c.Set("title", only); return c; }());
-    const PublishPlan plan = PlanPublish(snap, told, "br0wser1", nullptr);
+    std::map<std::string, HubNode> hub = HubNodes(host.hub->Call("tree", Json::MakeObject()));
+    if (std::string(only) != "   ") {
+      Check(PlanPublish(snap, told, "br0wser1", nullptr, &hub).ops == 0, "a title the record does not know, somebody else's, is not written over");
+      Check(PlanPublish(snap, told, "br0wser1", nullptr).ops == 0, "nor is anything while the Hub's tree is not at hand");
+    }
+    hub.at("b").content = told.entries.at("b").content;
+    const PublishPlan plan = PlanPublish(snap, told, "br0wser1", nullptr, &hub);
     Check(plan.ops == 1 && plan.after.entries.at("b").content.find("\"Third\"") != std::string::npos, std::string("a title that is only the address, or blank, does not stay: ") + only);
   }
 
@@ -10203,9 +10209,15 @@ void NamesAndPageTitles() {
   Published named = record;
   named.entries.at("b").named = true;
   page(3, "Third again");
-  plan = PlanPublish(snap, named, "br0wser1", nullptr);
+  const std::map<std::string, HubNode> shown = HubNodes(host.hub->Call("tree", Json::MakeObject()));
+  plan = PlanPublish(snap, named, "br0wser1", nullptr, &shown);
   const Published refused = Confirm(plan, named, HubNodes(host.hub->Call("tree", Json::MakeObject())));
-  Check(plan.after.entries.at("b").content != named.entries.at("b").content && refused.entries.at("b").named && refused.entries.at("b").content == named.entries.at("b").content, "a name that did not go is still one");
+  Check(plan.after.entries.at("b").content != named.entries.at("b").content && !plan.after.entries.at("b").named && refused.entries.at("b").named && refused.entries.at("b").content == named.entries.at("b").content, "a name that did not go is still one");
+  // Somebody gave it another name since: that one was not taken away here, and stays.
+  std::map<std::string, HubNode> renamed = shown;
+  renamed.at("b").content = "{\"title\":\"Important\",\"url\":\"https://www.example.com/third/\"}";
+  plan = PlanPublish(snap, named, "br0wser1", nullptr, &renamed);
+  Check(plan.ops == 0 && !plan.after.entries.at("b").named, "a name that somebody changed since is not the one that was taken away");
   // Another computer took the name away, and the browser took that over: its page's title from then on is not one that takes a name's place.
   named.entries.at("b").adopt = 2;
   page(3, "Third");

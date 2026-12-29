@@ -3860,8 +3860,66 @@ void NamesOnTwoComputers(bool on_hub, bool older) {
   Settle(scene.get(), "loaded");
   Check(TitleOnHub(w, "slow") == "Slow page", "and by its title once that is known");
 }
-// Names given and taken away, pages that call themselves something else, other addresses, new pins and lost records, on both computers, some at once: they always come to rest, and the Hub's title is a name a
-// computer has, when one has any.
+// Somebody names a pin while another computer, which has not heard of it, learns its page's title or has just taken the older name away: the name given last stays (`cleared`: the second of the two).
+void ANameGivenMeanwhile(bool on_hub, bool cleared) {
+  g_scenario = std::string("a name given meanwhile, on ") + (on_hub ? "the Hub's computer" : "the joined computer") + (cleared ? ", over one that was taken away" : "");
+  const auto scene = RemovalScene(true);
+  Called here(on_hub ? &scene->hub_mac : &scene->joined), there(on_hub ? &scene->joined : &scene->hub_mac);
+  World* w = &scene->w;
+  const auto round = [&](Called& c) { if (c.m == &scene->hub_mac) HubRound(w, c.m, false); else JoinedRound(w, c.m, false); };
+  here.m->snap.nodes.push_back(Pin("bare", "pa_s1", "https://example.com/bare", ""));
+  here.pins["bare"] = {"", cleared ? "Budget" : ""};
+  here.Tell("bare");
+  Settle(scene.get(), "both have the pin");
+  if (cleared) {
+    there.Name("bare", "Costs");
+    Settle(scene.get(), "both have its name");
+    there.pins["bare"].page.clear();
+    there.Name("bare", "");
+    round(there);
+    Check(TitleOnHub(w, "bare") == "Costs", "the name is taken away, and the page's title is not known: it waits");
+  }
+  here.Name("bare", "Important");
+  round(here);
+  there.Page("bare", "Home");
+  round(there);
+  Settle(scene.get(), "both know of it");
+  Check(TitleOnHub(w, "bare") == "Important" && here.pins["bare"].name == "Important" && there.pins["bare"].name == "Important", "the name that was given meanwhile stays: " + TitleOnHub(w, "bare"));
+  there.Page("bare", "Home (2)");
+  here.Page("bare", "Home");
+  Settle(scene.get(), "and later");
+  Check(TitleOnHub(w, "bare") == "Important" && here.pins["bare"].name == "Important" && there.pins["bare"].name == "Important", "and stays from then on");
+}
+// A computer whose pages call themselves something else by now loses its record, or leaves the library and joins again: no title becomes a name.
+void NoNamesFromANewLink(bool on_hub, bool joins) {
+  g_scenario = std::string("titles after ") + (joins ? "joining again" : "a lost record") + (on_hub ? ", on the Hub's computer" : ", on the joined computer");
+  const auto scene = RemovalScene(true);
+  Called a(&scene->hub_mac), b(&scene->joined);
+  Called& c = on_hub ? a : b;
+  World* w = &scene->w;
+  for (int i = 0; i < 40; ++i) {
+    const std::string id = "t" + std::to_string(i);
+    c.m->snap.nodes.push_back(Pin(id, "pa_s1", "https://example.com/" + id, ""));
+    c.pins[id] = {"Page " + id, i == 7 ? "named" : ""};
+    c.Tell(id);
+  }
+  Settle(scene.get(), "forty pins");
+  for (int i = 0; i < 40; ++i) c.Page("t" + std::to_string(i), "Page (" + std::to_string(i) + ")");
+  Settle(scene.get(), "their pages call themselves something else");
+  if (joins) {
+    const std::map<std::string, HubNode> hub = w->HubTree();
+    c.m->record = LinkBaseline("", "pa", c.m->View(&hub), hub).record;
+  } else {
+    c.m->record.clear();
+  }
+  Settle(scene.get(), "linked again");
+  size_t names = 0;
+  for (int i = 0; i < 40; ++i) for (const Called* one : {&a, &b}) names += i != 7 && !one->pins.at("t" + std::to_string(i)).name.empty();
+  Check(names == 0, "no title is a name: " + std::to_string(names));
+  Check(c.pins.at("t7").name == "named" && TitleOnHub(w, "t7") == "named" && TitleOnHub(w, "t3") == "Page t3", "the name is one still, and the Hub has what it had");
+}
+// Names given and taken away, pages that call themselves something else, other addresses, new pins and lost records, on both computers, some at once: they always come to rest, the Hub's title is a name a
+// computer has, when one has any, and a name that nobody took away or changed is not lost everywhere.
 void NamesRandom(uint64_t seed) {
   g_scenario = "names, seed " + std::to_string(seed);
   const auto scene = RemovalScene(true);
@@ -3869,6 +3927,18 @@ void NamesRandom(uint64_t seed) {
   Called a(&scene->hub_mac), b(&scene->joined);
   a.older = seed % 5 == 0;
   int next = 0;
+  std::map<std::string, std::set<std::string>> given;  // by pin: the names it may end with
+  std::set<std::string> ended;                         // what had its name taken away, or another address, since both were at rest: whichever is sent last stands
+  const auto kept = [&] {
+    for (auto& [id, names] : given) {
+      const std::string title = TitleOnHub(&scene->w, id);
+      if (a.older || ended.count(id)) continue;
+      Check(names.count(title) > 0, id + " was given a name, and nobody has it: the Hub has \"" + title + "\"");
+      names = {title};
+    }
+    for (const std::string& id : ended) given.erase(id);
+    ended.clear();
+  };
   for (int step = 0; step < 40 && !g_failures; ++step) {
     for (int edits = 1 + static_cast<int>(Pick(3)); edits > 0; --edits) {
       Called& c = Pick(2) ? a : b;
@@ -3878,22 +3948,28 @@ void NamesRandom(uint64_t seed) {
       switch (Pick(7)) {
         case 0: case 1: c.Page(id, "Page " + n); break;
         case 2: c.Page(id, ""); break;
-        case 3: c.Name(id, "name " + n); break;
-        case 4: c.Name(id, ""); break;
-        case 5: Find(&c.m->snap, id)->url = "https://example.com/other" + n; c.Page(id, Pick(2) ? "Other " + n : std::string()); break;
+        case 3: c.Name(id, "name " + n); given[id].insert("name " + n); if (c.m->record.empty()) ended.insert(id); break;  // (a new link takes the Hub's)
+        case 4: if (!c.pins[id].name.empty()) ended.insert(id); c.Name(id, ""); break;
+        case 5: ended.insert(id); Find(&c.m->snap, id)->url = "https://example.com/other" + n; c.Page(id, Pick(2) ? "Other " + n : std::string()); break;
         default: {
           const std::string made = "made" + n;
           c.m->snap.nodes.push_back(Pin(made, "pa_s1", "https://example.com/" + made, ""));
           c.pins[made] = {Pick(2) ? "Made " + n : std::string(), Pick(2) ? "name " + n : std::string()};
           c.Tell(made);
+          if (!c.pins[made].name.empty()) given[made].insert(c.pins[made].name);
         }
       }
     }
     if (Pick(2)) HubRound(&scene->w, &scene->hub_mac, Pick(4) == 0);
     if (Pick(2)) JoinedRound(&scene->w, &scene->joined, Pick(4) == 0);
-    if (Pick(4) == 0) Settle(scene.get(), "names");
+    if (Pick(4) == 0) {
+      Settle(scene.get(), "names");
+      kept();
+      if (Pick(3) == 0) (Pick(2) ? a : b).m->record.clear();  // (its file is lost)
+    }
   }
   Settle(scene.get(), "names, at the end");
+  kept();
   for (const auto& [id, node] : scene->w.HubTree()) {
     if (node.type != "pin" || !a.pins.count(id) || !b.pins.count(id)) continue;
     const std::string title = TitleOnHub(&scene->w, id);
@@ -3903,7 +3979,11 @@ void NamesRandom(uint64_t seed) {
 }
 
 void PinNames(uint64_t seeds) {
-  for (const bool on_hub : {false, true}) for (const bool older : {false, true}) NamesOnTwoComputers(on_hub, older);
+  for (const bool on_hub : {false, true}) for (const bool other : {false, true}) {
+    NamesOnTwoComputers(on_hub, other);
+    ANameGivenMeanwhile(on_hub, other);
+    NoNamesFromANewLink(on_hub, other);
+  }
   for (uint64_t i = 1; i <= seeds && !g_failures; ++i) NamesRandom(0x9e3779b97f4a7c15ull * i + 0x632be59bd9b4e019ull);
 }
 

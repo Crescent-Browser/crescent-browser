@@ -189,22 +189,20 @@ bool IsOnlyTheAddress(const std::string& title, const std::string& url) {
   return title == CutUtf8(url, kMaxTitle) || plain(title) == plain(url);
 }
 
-// The title the Hub was last given for this pin ("" when it was never told one), while it is still the same page: one given for another address (an old address used as the title, or the old page's) is not this
-// one's. From the record, or from the Hub (`hub`, when it is known) for a pin the record does not have.
-std::string KnownTitle(const Published& before, const std::map<std::string, HubNode>* hub, const std::string& id, const std::string& url) {
-  const auto old = before.entries.find(id);
-  if (old == before.entries.end()) {
-    const auto there = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
-    if (!hub || there == hub->end() || there->second.type != "pin") return std::string();
-    const Json content = ObjectOf(there->second.content);
-    return StringOf(content, "url") == url ? StringOf(content, "title") : std::string();
+// The title the Hub was last given for this pin, while it is still the same page: one given for another address (an old address used as the title, or the old page's) is not this one's, and nothing is known then.
+// From the record (`told`), or from the Hub (`there`) for a pin the record does not have; null when there is none.
+std::optional<std::string> KnownTitle(const Published::Entry* told, const HubNode* there, const std::string& url) {
+  if (!told) {
+    const Json content = ObjectOf(there ? there->content : std::string());
+    if (StringOf(content, "url") != url) return std::nullopt;
+    return StringOf(content, "title");
   }
-  const Published::Entry& e = old->second;
-  const Json seen = ObjectOf(e.seen_content), content = ObjectOf(e.content);
+  const Json seen = ObjectOf(told->seen_content), content = ObjectOf(told->content);
   // The browser's own form of it first, when it has one (an address it writes another way than the phone did): its title is the one the browser last had for that address.
-  const bool seen_here = !e.seen_content.empty() && StringOf(seen, "url") == url;
+  const bool seen_here = StringOf(seen, "url") == url;
   if (const std::string title = seen_here ? StringOf(seen, "title") : std::string(); !Blank(title) && !IsOnlyTheAddress(title, url)) return title;
-  return seen_here || StringOf(content, "url") == url ? StringOf(content, "title") : std::string();
+  if (!seen_here && StringOf(content, "url") != url) return std::nullopt;
+  return StringOf(content, "title");
 }
 
 // A Favorites list is under its profile.
@@ -1770,15 +1768,25 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
     }
     // A pin with no title is one whose title is not known (an unloaded pin has not got its page's yet): it keeps the one the Hub was last given for the same address, and is called by its
     // address when there is none. An unknown title must not overwrite a known one.
-    // Nor does a page's own title (PublishNode::page_title), unless the known one is no more than the address, or was a name that was taken away here.
+    // Nor does a page's own title (PublishNode::page_title), unless the known one is no more than the address, or was a name that was taken away here; and only while the Hub still has what the record says. Somebody
+    // has given it another title since, else, which an apply round takes; and without the Hub's tree there is no telling, so it waits.
     if (item.node.type == "pin") {
       const bool unknown = Blank(item.node.title);
-      const auto old = before.entries.find(item.node.id);
-      const bool was_named = old != before.entries.end() && old->second.named;
-      item.named = item.node.page_title ? was_named && unknown : !unknown;
-      if (unknown || (item.node.page_title && !was_named)) {
-        const std::string known = KnownTitle(before, hub, item.node.id, item.node.url);
-        if (unknown || (!Blank(known) && !IsOnlyTheAddress(known, item.node.url))) item.node.title = known;
+      const auto at = before.entries.find(item.node.id);
+      const Published::Entry* old = at != before.entries.end() ? &at->second : nullptr;
+      const auto node = hub ? hub->find(item.node.id) : std::map<std::string, HubNode>::const_iterator();
+      const HubNode* there = hub && node != hub->end() && node->second.type == "pin" ? &node->second : nullptr;
+      const Json on_hub = ObjectOf(there ? there->content : std::string()), told = ObjectOf(old ? old->content : std::string());
+      const bool as_told = !old || (there && StringOf(on_hub, "title") == StringOf(told, "title") && StringOf(on_hub, "url") == StringOf(told, "url"));
+      const bool was_named = old && old->named && !(old->adopt & 2) && (as_told || !hub);  // (a title just taken from the Hub, or changed there since, is not the name that was taken away)
+      item.named = item.node.page_title ? was_named : !unknown;
+      if (unknown || item.node.page_title) {
+        const std::optional<std::string> known = KnownTitle(old, there, item.node.url);
+        if (!unknown && (!known || (as_told && (was_named || Blank(*known) || IsOnlyTheAddress(*known, item.node.url))))) {
+          item.named = false;
+        } else {
+          item.node.title = known.value_or(std::string());
+        }
         if (Blank(item.node.title)) item.node.title = CutUtf8(item.node.url, kMaxTitle);
       }
     }
@@ -3450,6 +3458,11 @@ LinkResult LinkBaseline(const std::string& record_text, const std::string& profi
       Item item;
       item.node = given;
       if (!Clean(&item.node).empty()) continue;
+      // A page's own title is not what the Hub has against it (it would come back as a name): the Hub's is this pin's, for the same address.
+      if (const auto there = hub.find(item.node.id); item.node.type == "pin" && item.node.page_title && there != hub.end() && there->second.type == "pin") {
+        const Json content = ObjectOf(there->second.content);
+        if (IsOnlyTheAddress(StringOf(content, "url"), item.node.url)) item.node.title = StringOf(content, "title");
+      }
       // A pin with no title yet is called by its address, as a plan does for a pin it has no title for.
       if (item.node.type == "pin" && Blank(item.node.title)) item.node.title = CutUtf8(item.node.url, kMaxTitle);
       item.meta = IsGroupType(item.node.type) ? CanonicalJson(MetaOf(item.node)) : std::string();
