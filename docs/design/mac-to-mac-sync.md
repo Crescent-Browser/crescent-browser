@@ -108,7 +108,7 @@ What starts a round: the long-poll returning entries, a look at the browser ever
 | Snooze and wake | `ApplyAction::snooze` (`apply.h:50-54`) | A Favorite never snoozes. |
 | Removed pins and folders | `kRemove`; a folder goes only with everything in it | The pages go where a local delete puts them. |
 | Removed Spaces | **P** new: `kRemove` for a Space (section 5.3) | Through the browser's own Delete Space, so the pages are in the Archive of the Profile's main Space (the first Space that is not the one going; owner decision 2026-12-06). *(Extended 2026-12-12 for a Delete Space made by the person on this computer: with pins in it they may choose to move its tabs and folders to another Space of the Profile instead; a Space removed by sync always archives.)* |
-| Split views | Each page is a separate pin; the layout is not carried | A pin that is in a split here is not moved by sync (`phone_sync_apply.cc:436-440`). |
+| Split views | Each page is a separate pin; the layout is not carried | A split here moves as a whole only when one round takes all its pages to the same place. A page that is moved alone leaves the split first, and nothing is said of the others (`SplitMovesWhole` in `phone_sync_strip.h`). An order that needs a page of a split moved is not made. |
 | Today tabs | Section 4.5 | New work. |
 
 Order inside a plan is already right: parents first, removals after the moves out of them, orders last (`apply.h:79`).

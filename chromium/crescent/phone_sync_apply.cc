@@ -39,6 +39,7 @@
 #include "crescent/removal_prefs.h"
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
+#include "crescent/keyboard_parity.h"
 #include "crescent/last_tab_navigation.h"
 #include "crescent/sidebar_outline.h"
 #include "crescent/sidebar_row_drop.h"
@@ -112,8 +113,14 @@ struct PinPlace {
 
 class Executor {
  public:
-  Executor(NodeIds* ids, crescent::mass_removal::ArchivedSpaces* archived, const std::set<std::string>* excluded_folders, removals::Why why)
-      : ids_(ids), archived_(archived), why_(why), places_(Places(excluded_folders)) { PauseSpaceRefresh(true); }
+  Executor(const ApplyPlan& plan, NodeIds* ids, crescent::mass_removal::ArchivedSpaces* archived, const std::set<std::string>* excluded_folders, removals::Why why)
+      : ids_(ids), archived_(archived), why_(why), places_(Places(excluded_folders)) {
+    PauseSpaceRefresh(true);
+    for (const ApplyAction& a : plan.actions) {
+      if (a.kind != Kind::kMove || a.type != "pin") continue;
+      if (const std::optional<std::string> raw = Raw(a, a.id)) going_[a.profile][*raw] = a.parent;
+    }
+  }
   ~Executor() {
     PauseSpaceRefresh(false);
     // Every window shows the Spaces of every Profile (its footer, the Library): all of them are refreshed. A window whose open page a phone moved to another Space follows it.
@@ -555,17 +562,29 @@ class Executor {
     if (!to || copies.empty()) {
       return false;  // a pin no window holds (an import's that has not been made yet) is not moved
     }
-    // A page of a split view moves with the whole split: all its pages go to the new place together, and it stays a split (the others' own actions then find them there already).
+    const auto stands_there = [&to](content::WebContents* contents) {
+      return IsFavorite(contents) == to->favorite && (to->favorite || (TabSpace(contents) == to->space && TabFolder(contents) == to->folder));
+    };
+    // The pages of a split view that all go there move together, and it stays a split (the others' own actions then find them there already). A page that goes alone leaves its split first: the others stay
+    // where they are, as a smaller split or a pin of its own (SplitMovesWhole). The page beside it stays in front when the page that goes was.
     std::vector<tabs::TabInterface*> pages;
     for (tabs::TabInterface* copy : copies) {
-      pages.push_back(copy);
-      if (!copy->IsSplit()) continue;
-      BrowserWindowInterface* window = copy->GetBrowserWindowInterface();
-      const std::optional<split_tabs::SplitTabId> split = copy->GetSplit();
-      if (!window || !split || !window->GetTabStripModel()->ContainsSplit(*split)) return false;
-      for (tabs::TabInterface* page : window->GetTabStripModel()->GetSplitData(*split)->ListTabs()) {
-        if (page && page->IsPinned() && std::find(pages.begin(), pages.end(), page) == pages.end()) pages.push_back(page);
+      if (copy->IsSplit()) {
+        BrowserWindowInterface* window = copy->GetBrowserWindowInterface();
+        TabStripModel* model = window ? window->GetTabStripModel() : nullptr;
+        if (!model || !model->ContainsSplit(*copy->GetSplit())) return false;
+        std::vector<tabs::TabInterface*> others = model->GetSplitData(*copy->GetSplit())->ListTabs();
+        std::erase(others, copy);
+        std::vector<std::pair<std::string, bool>> facts;
+        for (tabs::TabInterface* page : others) facts.push_back({TabArchiveIdentity(page->GetContents()), stands_there(page->GetContents())});
+        if (SplitMovesWhole(facts, going_[a.profile], a.parent)) {
+          pages.insert(pages.end(), others.begin(), others.end());
+        } else {
+          if (model->GetActiveTab() == copy) model->ActivateTabAt(model->GetIndexOfTab(others.front()));
+          TakeOutOfSplit(window, copy);
+        }
       }
+      pages.push_back(copy);
     }
     std::vector<tabs::TabHandle> handles;
     for (tabs::TabInterface* copy : pages) handles.push_back(copy->GetHandle());
@@ -595,9 +614,7 @@ class Executor {
     for (const tabs::TabHandle& handle : handles) {
       tabs::TabInterface* copy = handle.Get();
       if (!copy) return false;
-      content::WebContents* contents = copy->GetContents();
-      if (IsFavorite(contents) != to->favorite) return false;
-      if (!to->favorite && (TabSpace(contents) != to->space || TabFolder(contents) != to->folder)) return false;
+      if (!stands_there(copy->GetContents())) return false;
     }
     return true;
   }
@@ -755,7 +772,7 @@ class Executor {
       const int index = tab ? model->GetIndexOfTab(tab) : TabStripModel::kNoTab;
       if (index == TabStripModel::kNoTab) return false;
       if (tab->IsPinned()) {
-        const ScopedPinReason reason(why_);  // (the other windows' copies and every pane of a split follow under this reason, not the person's)
+        const ScopedPinReason reason(why_);  // (the other windows' copies follow under this reason, not the person's; the other pages of a split view stay pins)
         model->SetTabPinned(index, false);  // as the person's Unpin (the sidebar's, archive_views.cc): the other windows' copies follow in window_pins' pass
         tab = copies[plan.copy].tab.Get();  // (the call may have moved it)
         if (!tab || tab->IsPinned()) return false;  // refused (or gone): not done
@@ -930,6 +947,7 @@ class Executor {
   raw_ptr<crescent::mass_removal::ArchivedSpaces> archived_;
   const removals::Why why_;  // whose removals these are: the apply round's (kApplied: no marker), or, for the QA edits that stand for the person, the person's
   std::map<std::string, Place> places_;
+  std::map<std::string, std::map<std::string, std::string>> going_;  // by Profile: the pins this round moves, by identity, and where to (their new parents on the Hub)
   std::set<raw_ptr<BrowserWindowInterface>> follow_;
 };
 
@@ -940,7 +958,7 @@ std::vector<bool> ApplyToBrowser(const ApplyPlan& plan, const crescent::sync::Pu
   if (plan.actions.empty()) {
     return {};
   }
-  Executor executor(ids, archived, excluded_folders, why);
+  Executor executor(plan, ids, archived, excluded_folders, why);
   return RunApplyActions(plan, snapshot, [&executor](const ApplyAction& action) { return executor.Run(action); }, refused, limit);
 }
 
