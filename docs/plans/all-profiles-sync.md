@@ -334,3 +334,44 @@ A move between Profiles is not one write: two Profiles have two Preferences file
 - A click that the page has not handed to the browser yet, in the few milliseconds of a move, cannot be seen.
 - A move is refused while either Profile asks "Restore pages?" or is still opening its windows, and while the other Profile has no sync id yet.
 - An older version does not know `to`: it sends the deletion at once.
+
+## 13. A whole Space moved to another Profile (2026-12-29)
+
+After the move there is one Space, on every computer (owner). It is made anew in the other Profile, and the old one is deleted: section 12, for a Space with all that is in it. The Space, its folders, its pins and its Today pages get new ids there; no id is ever in two Profiles. Before this the Space kept its ids, and only the Hub's own computer could tell the Hub so: from any other computer the Space came back in the old Profile and was doubled everywhere.
+
+**On this computer** (`space_menu.cc`: `MoveSpaceToProfile` to `CommitOldProfile`).
+
+| Step | What is on the disk | A kill after it: the next start |
+|---|---|---|
+| 1. written down | An entry in Local State: both Profiles, the Space's id in each | Clears the entry |
+| 2. taken in | The other Profile's Preferences: the Space and its folders | Takes the Space out of the other Profile again |
+| 3. made | The other Profile's session: the pages | The same. Pages that its session brings back stay, in its first Space |
+| 4. let go | After a last look at the old Profile, its Preferences: without the Space, with a deletion marker for each thing that says where it went | Clears the entry. A page that the old session brings back stays, in the first Space |
+
+Sync holds still from step 1 until the entry is cleared. A move that is taken back closes only the copies that nobody has used, and deletes the new Space with a marker, in case the Hub has heard of it. A page that asks "Leave site?" and stays is left where it is, in the Profile's first Space; it does not go along with the next Space that moves. A move that an earlier version had finished without clearing its entry gets the markers that it lacks.
+
+**On other computers.** The copy goes first and the old Space last, as in section 12. Two things are different for a Space:
+
+- **A new name or color that the old Space gets elsewhere meanwhile does not keep it.** It stays only when somebody has put it in yet another Profile. What is in it is looked at thing by thing, by the table of section 12.
+- **Names and saved pages go along.** The Hub has one title for a pin and cannot say whether somebody gave it. A computer that makes a pin with the address and the name of one that it has, or had, takes the title for a name (`ApplyAction::named`). A page that a phone saved for the old pin is given to the new one (`node.create` with `capture`; the file stays while a node names it).
+
+**The other Profile may not sync** (`mac_sync.h`: `Library`).
+
+- It comes into the library by itself, on Crescent Cloud a moment after it was made: the old Space waits for that (`PublishSnapshot::library`).
+- It never does (it is kept on this computer, managed, signed in to another account; and every new Profile on a computer that joined a Hub): the person is asked before anything is touched. "“Work” is only on this computer. “Home” will leave your Hub, your other computers and your phones.", Move or Cancel (the default).
+- That cannot be told (signed out, or the lists cannot be read): the same question, and it says so.
+- An empty Space, as one just made for another Profile, is moved without a question.
+
+**Delete Profile with its Spaces moved.** The markers are in the Profile that goes. The computer that holds the Hub tells it directly. A joined computer waits for the Hub, 30 seconds at most, and else keeps the Profile: "The Spaces were moved. The Profile could not be deleted yet, because your Hub does not answer. Try again later." When the Hub does not answer as the dialog opens, moving is not offered, and the dialog says so.
+
+**Known.**
+
+- Another computer's own open tabs of the Space go to its Archive there, as when a Space is deleted. They cannot go to the other Profile, where their sign-ins and typed text are not.
+- Another computer that has the new Profile closed shows the Space once that Profile has a window. Until then it is out of sight there, in the Hub all the time.
+- A phone keeps the pages that it had open or archived in the old Space.
+- Two computers that move the same Space to two Profiles before either has heard of the other: two Spaces, and both are whole.
+- A window that was closed before the move and is opened again after it brings its old pins back, in the old Profile's first Space. After a kill in the middle of a move, pages can be in both Profiles, in the first Space of one of them. Nothing is closed for that: a page may have been used.
+- Something added to the old Space on another computer while the move is on its way goes to the old Profile's first Space. When that Profile is deleted then, it goes with it.
+- Spaces that were doubled by an earlier version stay as they are. Deleting one deletes that one, everywhere.
+- A computer with v0.1.5 or older still doubles a Space that is moved on it. As the other computer it follows a move, but takes a name for the page's own title.
+- When the Hub is full it does not take the copy; the old Space stays there and on the other computers until it does.

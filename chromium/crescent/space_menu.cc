@@ -2967,7 +2967,10 @@ void AdoptMovedSpaceAfterCapture(Window from, std::shared_ptr<SpaceMove> move, b
   for (const auto& entry : CurrentSpaceRow()) shown.push_back({SpaceRowProfileName(entry.profile), entry.space});
   const auto pre_profiles = SpaceRowProfiles();
   const SpaceRowItem from_item{SpaceRowProfileName(move->source), move->space_id};
-  const auto adopted = AdoptSpaceInRow(registry, folders, move->record, move->folders, shown, from_item, SpaceRowProfileName(target->GetPath()));
+  // (The folders name some of the pages, which have new ids there: the pin a folder stands before, and the pages a live folder has made.)
+  base::ListValue space_folders = move->folders.Clone();
+  for (base::Value& record : space_folders) RenamePinsInFolderRecord(record.GetDict(), move->now_called);
+  const auto adopted = AdoptSpaceInRow(registry, folders, move->record, space_folders, shown, from_item, SpaceRowProfileName(target->GetPath()));
   {
     const auto saved = SavedSpaceRowOrder();
     if (const auto pre_row = PreMoveRow(pre_profiles, saved, from_item)) {
