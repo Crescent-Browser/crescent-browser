@@ -2050,6 +2050,9 @@
     "spaces_board_policy.h": {
       "provenance": "crescent"
     },
+    "spaces_page_interactive_uitest.cc": {
+      "provenance": "crescent"
+    },
     "spaces_page_policy.h": {
       "provenance": "crescent"
     },

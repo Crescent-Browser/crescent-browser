@@ -31,6 +31,8 @@
 
 **Known, not new:** with Keyboard navigation on in macOS, Tab does not stop at a card's rows (they are out of the accessibility tree, which has a node for each instead, and Chromium's Tab only stops at what is in it). The tiles, the title and the footer are stops.
 
+**On Windows** (2026-12-29, `windows/sync`): the same code. `spaces_page_interactive_uitest.cc` works the page with the real mouse and keyboard and compares the cards, the tab strip and the sidebar after each step: every kind of row and tile to each place, on its card, on another and in another Profile; what is refused; Escape; several selected; a long card scrolled during a drag; the menus; the folders; 700 and 1270 px, light and dark. Two faults came out of it. (1) The rows, their small buttons and the Favorites' tiles took the keyboard only by the Mac's rule, so Tab and the arrow keys did not reach them; they follow the platform's rule now (`views::PlatformStyle::kDefaultFocusBehavior`; nothing changes on a Mac), as do the pins' buttons in the sidebar, the page bar's buttons and the sync button. (2) In shared code: a pin made the last Favorite, or the last Favorite made the first pin, does not move in the tab strip, so the sidebar kept drawing it as it was until something else changed (`FilterSpaceNode`). Not covered: a snoozed pin dragged out of Snoozed, a real screen reader.
+
 ## A move between Profiles that a crash, a full disk or another computer cannot break (2026-12-27, branch `desktop/move-between-profiles`)
 
 For Move To and for rows dragged between the cards of the Spaces page. The rules, every ending and the limits: `docs/plans/all-profiles-sync.md`, section 12.

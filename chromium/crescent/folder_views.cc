@@ -6452,7 +6452,12 @@ void ShowSidebarFolderMenu(BrowserWindowInterface* window, const std::string& fo
   static base::NoDestructor<std::unique_ptr<FolderOptionsMenu>> menu;
   if (*menu && (*menu)->open()) return;
   *menu = std::make_unique<FolderOptionsMenu>(window, folder);
-  (*menu)->Show(over, point, source, base::DoNothing(), base::DoNothing());
+  (*menu)->Show(over, point, source, base::DoNothing(), base::BindRepeating([] {
+    // Let go once it has closed (not from inside its own call), so that no menu's views stay behind.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([] {
+      if (*menu && !(*menu)->open()) menu->reset();
+    }));
+  }));
 }
 
 std::vector<SpaceOutlineRow> SpaceFavorites(Profile* profile, BrowserWindowInterface* window) {
