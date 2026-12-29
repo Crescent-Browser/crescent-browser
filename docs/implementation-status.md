@@ -1,5 +1,15 @@
 # Implementation status — 2026-11-13
 
+## A file sent without HTTPS says so, and its site can be allowed for good (2026-12-29, branch `desktop/http-download-words`)
+
+Chromium holds a file that came over plain `http://` unless its type is on a short list (pictures, sound, video, `.txt`, `.csv`, `.json`). Only this computer's own addresses are exempt, so a `.blend` from a computer at home or on Tailscale was held each time as "Insecure download blocked", with the button "Keep". Google Chrome does the same.
+
+- **Words.** The row says "Not sent over HTTPS" and its button "Download anyway", as does the button in its warning; Chromium's explanation stays. A file that was sent with HTTPS but linked from a page without it keeps Chromium's status line. Chromium's Downloads page and every other warning keep Chromium's words.
+- **"Always allow from this site"**, in the opened warning, saves the site's "Insecure content" setting as allowed in that Profile, and keeps the file. It is the setting Chromium's own check reads, so nothing in that check is changed, and it is taken back in the site's settings.
+- **Not offered** (`OriginToAlwaysAllow`, `SiteToAlwaysAllow`): on a page with HTTPS, where the setting would also let scripts sent without it run; when the file comes from, or by way of, another host, port or scheme than the page; when the file has a warning of its own; when an organization or an extension has set the setting.
+- **Known.** Without HTTPS nobody can tell the site from another that answers at its address, for instance on another network. An allowed site can also link to a file elsewhere without this warning. The checks of file types and of addresses on the malware list stay. Private addresses are deliberately not exempt.
+- **Tests.** `download_choices_smoke` (`TheSiteToAlwaysAllow`, `AFileSentWithoutHttpsAndItsSite`, which asks Chromium's own check before and after).
+
 ## A pin keeps the name somebody gave it, on every computer (2026-12-29, branch `desktop/pin-names-kept`)
 
 The Hub has one `title` for a pin and refuses any field it does not know (`native/core/sync/model.cc`), so the text can be a name somebody gave the pin or the page's own title, and nothing there says which. A computer that got a named pin new had the name as the page's title; when the page was opened, its real title was sent over the name, and the computer where it was given dropped it. And a title a page gave itself ("Inbox (4)") became the pin's name on the other computers.
