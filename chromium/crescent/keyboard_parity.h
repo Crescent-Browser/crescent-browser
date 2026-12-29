@@ -51,6 +51,8 @@ int GoToSpaceCommandFor(BrowserWindowInterface* browser, const base::FilePath& p
 bool MoveSplitPane(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool later);
 // Takes `tab` out of its split; the other pages stay split (a pair separates).
 void SeparateSplitPane(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+// The same, and nothing comes to the front (phone sync: another computer moved the page).
+void TakeOutOfSplit(BrowserWindowInterface* browser, tabs::TabInterface* tab);
 // The clean link of every page of `tab`'s split, one per line.
 void CopySplitLinks(BrowserWindowInterface* browser, tabs::TabInterface* tab);
 }  // namespace crescent
