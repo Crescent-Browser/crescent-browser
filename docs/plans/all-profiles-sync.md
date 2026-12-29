@@ -362,7 +362,7 @@ Sync holds still from step 1 until the entry is cleared. A move that is taken ba
 - That cannot be told (signed out, or the lists cannot be read): the same question, and it says so.
 - An empty Space, as one just made for another Profile, is moved without a question.
 
-**Delete Profile with its Spaces moved.** The markers are in the Profile that goes. The computer that holds the Hub tells it directly. A joined computer waits for the Hub, 30 seconds at most, and else keeps the Profile: "The Spaces were moved. The Profile could not be deleted yet, because your Hub does not answer. Try again later." When the Hub does not answer as the dialog opens, moving is not offered, and the dialog says so.
+**Delete Profile with its Spaces moved.** Profiles that sync come first in the list, and one that does not is asked about as above. The markers are in the Profile that goes. The computer that holds the Hub tells it directly. A joined computer waits for the Hub, 30 seconds at most, and else keeps the Profile: "The Spaces were moved. The Profile could not be deleted yet, because your Hub does not answer. Try again later." When the Hub does not answer as the dialog opens, moving is not offered, and the dialog says so.
 
 **Known.**
 

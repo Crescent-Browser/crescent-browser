@@ -558,7 +558,7 @@ class Flow : public std::enable_shared_from_this<Flow> {
         // Asked for itself: the dialog is about what is deleted, and this is about what is kept, and where.
         const std::u16string& to = others_[choice.profile].name;
         constrained_window::ShowBrowserModal(ui::DialogModel::Builder()
-                                                 .SetTitle(u"Move the Spaces to " + to + u"?")
+                                                 .SetTitle((space_count() == 1 ? u"Move the Space to " : u"Move the Spaces to ") + to + u"?")
                                                  .AddParagraph(ui::DialogModelLabel(LeavesTheLibrary(space_count() == 1 ? u"The Space" : u"The Spaces", to, /*made=*/false, there.has_value(), DesktopSyncJoin::Get()->view().hosted)))
                                                  .AddOkButton(base::BindOnce(&Flow::Begin, shared_from_this()), ui::DialogModel::Button::Params().SetLabel(u"Move"))
                                                  .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))
@@ -646,6 +646,9 @@ class Flow : public std::enable_shared_from_this<Flow> {
       if (!unloaded || std::find(readable.begin(), readable.end(), other.path) != readable.end()) others_.push_back(std::move(other));
     }
     pending_others_.clear();
+    // The first is chosen when the dialog opens: for a Profile that syncs one that does too, so that its Spaces stay on the other computers.
+    if (library_.Has(path_.BaseName().AsUTF8Unsafe()) != false)
+      std::ranges::stable_partition(others_, [this](const OtherProfile& other) { return library_.Has(other.path.BaseName().AsUTF8Unsafe()) == true; });
     // The password store answers on its own time: the dialog waits for it a few seconds, and says so when it did not answer.
     if (Profile* profile = profile_.get()) {
       if (auto* statistics = ProfileStatisticsFactory::GetForProfile(profile)) {
