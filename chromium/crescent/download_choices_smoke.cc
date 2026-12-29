@@ -26,6 +26,7 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/chrome_content_browser_client.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/download/bubble/download_bubble_prefs.h"
 #include "chrome/browser/download/bubble/download_bubble_update_service.h"
 #include "chrome/browser/download/bubble/download_bubble_utils.h"
@@ -38,6 +39,7 @@
 #include "chrome/browser/download/download_target_determiner.h"
 #include "chrome/browser/download/download_target_determiner_delegate.h"
 #include "chrome/browser/download/download_ui_model.h"
+#include "chrome/browser/download/insecure_download_blocking.h"
 #include "chrome/browser/download/offline_item_utils.h"
 #include "chrome/browser/safe_browsing/download_protection/download_protection_service.h"
 #include "chrome/browser/ui/download/download_bubble_contents_view_info.h"
@@ -47,6 +49,9 @@
 #include "chrome/test/base/chrome_unit_test_suite.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/utility/chrome_content_utility_client.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
 #include "components/enterprise/common/proto/connectors.pb.h"
 #include "components/enterprise/connectors/core/common.h"
 #include "components/download/public/common/download_features.h"
@@ -171,6 +176,7 @@ class DownloadChoicesTest : public ::testing::Test {
     ON_CALL(*item, GetUrlChain()).WillByDefault(ReturnRefOfCopy(std::vector<GURL>{url}));
     ON_CALL(*item, GetTabUrl()).WillByDefault(ReturnRefOfCopy(GURL()));
     ON_CALL(*item, GetReferrerUrl()).WillByDefault(ReturnRefOfCopy(GURL()));
+    ON_CALL(*item, GetRequestInitiator()).WillByDefault(ReturnRefOfCopy(std::optional<url::Origin>()));
     ON_CALL(*item, GetTargetFilePath()).WillByDefault(ReturnRefOfCopy(path));
     ON_CALL(*item, GetFullPath()).WillByDefault(ReturnRefOfCopy(path));
     ON_CALL(*item, GetFileNameToReportUser())
@@ -263,7 +269,7 @@ class DownloadChoicesTest : public ::testing::Test {
     SCOPED_TRACE(s.Describe());
     ++compared_;
     auto item = Make(s);
-    const Popup popup = AskChromium(item.get());
+    Popup popup = AskChromium(item.get());
     const DownloadReading reading = ReadDownload(item.get());
     const DownloadRowPlan plan = PlanDownloadRow(reading.facts);
     const DownloadMenu menu = PlanDownloadMenu(reading.facts, plan);
@@ -291,6 +297,11 @@ class DownloadChoicesTest : public ::testing::Test {
         std::vector<std::tuple<DownloadCommands::Command, std::u16string, bool>> shown;
         for (const DownloadChoice& choice : plan.warning)
           shown.emplace_back(choice.command, choice.label, choice.prominent);
+        // A file held for its connection is kept with Crescent's words.
+        if (s.insecure == DownloadItem::WARN || s.insecure == DownloadItem::BLOCK) {
+          for (auto& [command, label, prominent] : popup.page)
+            if (command == DownloadCommands::KEEP) label = u"Download anyway";
+        }
         EXPECT_EQ(popup.page, shown);
       }
       if (dialog) {
@@ -777,6 +788,94 @@ TEST_F(DownloadChoicesTest, AnExpiredWarningLeadsToTheDownloadsPage) {
   EXPECT_EQ(PlanDownloadRow(ReadDownload(blocked.get()).facts).click, DownloadRowClick::kNothing);
   auto safe = Make({.state = DownloadItem::COMPLETE, .age = base::Hours(25)});
   EXPECT_EQ(PlanDownloadRow(ReadDownload(safe.get()).facts).click, DownloadRowClick::kOpen);
+}
+
+// Which site "Always allow from this site" is about, and when it isn't offered.
+TEST_F(DownloadChoicesTest, TheSiteToAlwaysAllow) {
+  const GURL page("http://100.95.17.44:47330/list"), file("http://100.95.17.44:47330/a.blend"), none;
+  const auto site = url::Origin::Create(page);
+  EXPECT_EQ(OriginToAlwaysAllow(site, none, {file}), site);
+  // Typed into the command bar: the tab's address stands for the page.
+  EXPECT_EQ(OriginToAlwaysAllow(std::nullopt, page, {file}), site);
+  EXPECT_EQ(OriginToAlwaysAllow(site, none, {page, file}), site);
+  // The page comes before the tab, as in Chromium's check.
+  EXPECT_FALSE(OriginToAlwaysAllow(url::Origin::Create(GURL("http://other.test/")), page, {file}));
+  // A page with HTTPS: the setting would let it run scripts without it.
+  EXPECT_FALSE(OriginToAlwaysAllow(url::Origin::Create(GURL("https://100.95.17.44:47330/")), page, {file}));
+  // A file from, or by way of, somewhere else: another host, port or scheme.
+  for (const char* other : {"http://other.test/a.blend", "http://100.95.17.44:8080/a.blend",
+                            "https://100.95.17.44:47330/a.blend", "data:text/plain,a"}) {
+    EXPECT_FALSE(OriginToAlwaysAllow(site, none, {GURL(other)})) << other;
+    EXPECT_FALSE(OriginToAlwaysAllow(site, none, {GURL(other), file})) << other;
+  }
+  EXPECT_FALSE(OriginToAlwaysAllow(site, none, {}));
+  EXPECT_FALSE(OriginToAlwaysAllow(std::nullopt, none, {file}));
+  EXPECT_FALSE(OriginToAlwaysAllow(url::Origin(), page, {file}));
+}
+
+// A file held for its connection: what its row says, and what "Always allow
+// from this site" saves.
+TEST_F(DownloadChoicesTest, AFileSentWithoutHttpsAndItsSite) {
+  const GURL page("http://files.test/");
+  const auto held = [&](Scenario s) {
+    if (s.insecure == DownloadItem::SAFE) s.insecure = DownloadItem::BLOCK;
+    auto item = Make(s);
+    ON_CALL(*item, GetTabUrl()).WillByDefault(ReturnRefOfCopy(page));
+    return item;
+  };
+  auto item = held({});
+  const DownloadReading reading = ReadDownload(item.get());
+  const DownloadRowPlan plan = PlanDownloadRow(reading.facts);
+  EXPECT_EQ(reading.status, u"Not sent over HTTPS");
+  ASSERT_TRUE(plan.row_button);
+  EXPECT_EQ(plan.row_button->label, u"Download anyway");
+  EXPECT_EQ(reading.row_button_name, u"Download anyway: report.dmg");
+  EXPECT_TRUE(plan.always_allow);
+  EXPECT_TRUE(plan.needs_choice);
+
+  // Not for a file with a warning of its own, one no longer waiting or listed,
+  // or one that came with HTTPS.
+  for (const Scenario& s : {Scenario{.danger = download::DOWNLOAD_DANGER_TYPE_DANGEROUS_CONTENT},
+                            Scenario{.danger = download::DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE},
+                            Scenario{.state = DownloadItem::COMPLETE}, Scenario{.age = base::Hours(25)}}) {
+    SCOPED_TRACE(s.Describe());
+    auto other = held(s);
+    const DownloadFacts facts = ReadDownload(other.get()).facts;
+    EXPECT_FALSE(PlanDownloadRow(facts).always_allow);
+    EXPECT_FALSE(AlwaysAllowDownloadSite(other.get(), facts));
+  }
+  auto safe = Make({});
+  EXPECT_FALSE(PlanDownloadRow(ReadDownload(safe.get()).facts).always_allow);
+
+  // Linked from a page without HTTPS, but sent with it: Chromium's own words.
+  auto with_https = held({});
+  ON_CALL(*with_https, GetUrlChain())
+      .WillByDefault(ReturnRefOfCopy(std::vector<GURL>{GURL("https://files.test/report.dmg")}));
+  const DownloadReading other_words = ReadDownload(with_https.get());
+  EXPECT_NE(other_words.status, u"Not sent over HTTPS");
+  EXPECT_FALSE(other_words.status.empty());
+  EXPECT_FALSE(PlanDownloadRow(other_words.facts).always_allow);
+
+  // Chromium's own check, before and after.
+  auto* settings = HostContentSettingsMapFactory::GetForProfile(&profile_);
+  const auto chromium_says = [&](DownloadItem* asked) {
+    return GetInsecureDownloadStatusForDownload(&profile_, base::FilePath(FILE_PATH_LITERAL("/scratch/a.blend")),
+                                                asked);
+  };
+  EXPECT_EQ(chromium_says(item.get()), DownloadItem::BLOCK);
+  // A button made for another warning saves nothing.
+  DownloadFacts stale = reading.facts;
+  stale.danger = download::DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE;
+  EXPECT_FALSE(AlwaysAllowDownloadSite(item.get(), stale));
+  EXPECT_EQ(chromium_says(item.get()), DownloadItem::BLOCK);
+  EXPECT_TRUE(AlwaysAllowDownloadSite(item.get(), reading.facts));
+  EXPECT_EQ(chromium_says(item.get()), DownloadItem::SAFE);
+  // That site only, and this file can still be kept.
+  EXPECT_EQ(settings->GetContentSetting(GURL("http://other.test/"), GURL("http://other.test/"),
+                                        ContentSettingsType::MIXEDSCRIPT),
+            CONTENT_SETTING_BLOCK);
+  EXPECT_TRUE(MayPressDownloadChoice(item.get(), reading.facts, DownloadCommands::KEEP));
+  EXPECT_FALSE(PlanDownloadRow(ReadDownload(item.get()).facts).always_allow);
 }
 
 // A button answers only the warning it was made for.
