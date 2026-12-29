@@ -461,7 +461,7 @@ class SpacesPageTest : public SidebarInteractiveTest {
     ASSERT_TRUE(Soon([&] {
       const gfx::Vector2d off = display::Screen::Get()->GetCursorScreenPoint() - at;
       return std::abs(off.x()) <= 2 && std::abs(off.y()) <= 2;
-    }));
+    })) << "the pointer is at " << display::Screen::Get()->GetCursorScreenPoint().ToString() << ", not at " << at.ToString() << ": does somebody else use the mouse?";
     Pause(base::Milliseconds(30));
   }
   static void Button(int state, ui_controls::MouseButton button = ui_controls::LEFT) { ASSERT_TRUE(ui_controls::SendMouseEvents(button, state)); }
@@ -1142,7 +1142,10 @@ IN_PROC_BROWSER_TEST_F(SpacesPageTest, ClosingAPinFromItsMenuKeepsThePin) {
   Picture("close-menu");
   const std::string menu = MenuItems() + " command " + base::NumberToString(close->GetCommand()) + " at " + close->GetBoundsInScreen().ToString();
   SCOPED_TRACE(menu);
-  Click(close->GetBoundsInScreen().CenterPoint());
+  // On a low screen the menu is longer than what shows of it, with "Close" below: the arrow keys reach it there too.
+  for (int i = 0; i < 40 && !close->IsSelected(); ++i) Press(ui::VKEY_UP);
+  ASSERT_TRUE(close->IsSelected());
+  Press(ui::VKEY_RETURN);
   EXPECT_TRUE(Soon([] { return !MenuOpen(); }));
   // (looked for each time: closing may put another tab in its place)
   const auto kept = [&]() -> tabs::TabInterface* {
@@ -1224,13 +1227,19 @@ IN_PROC_BROWSER_TEST_F(SpacesPageTest, AClickOnAFolderShutsAndOpensItHereAndInTh
   Verify("F: Fav1 Fav2 | P: Reading-( Nest1 Nest2 ) Pin1 Pin2 | T: Start Day1 Day2", kWork);
   for (const auto& shown : List("Home")->ShownRows()) EXPECT_NE(List("Home")->rows()[shown.index].title, u"Nest1");
   ClosePage();
-  EXPECT_TRUE(FindByName(browser_view().tab_strip_view(), u"Expand folder: Reading"));
+  EXPECT_TRUE(Soon([&] {
+    views::test::RunScheduledLayout(&browser_view());
+    return FindByName(browser_view().tab_strip_view(), u"Expand folder: Reading") != nullptr;
+  }));
   OpenPage();
   Click(On("Home", "Reading"));
   Verify(kHome, kWork);
   Row("Home", "Nest1");
   ClosePage();
-  EXPECT_TRUE(FindByName(browser_view().tab_strip_view(), u"Collapse folder: Reading"));
+  EXPECT_TRUE(Soon([&] {
+    views::test::RunScheduledLayout(&browser_view());
+    return FindByName(browser_view().tab_strip_view(), u"Collapse folder: Reading") != nullptr;
+  })) << "still to expand: " << (FindByName(browser_view().tab_strip_view(), u"Expand folder: Reading") != nullptr);
 }
 
 IN_PROC_BROWSER_TEST_F(SpacesPageTest, NarrowAndWideInLightAndDark) {
@@ -1318,6 +1327,9 @@ IN_PROC_BROWSER_TEST_F(SpacesPageTest, PagesGoToTheCardOfAnotherProfile) {
   ASSERT_TRUE(content::WaitForLoadStop(form));
   form->Focus();
   ASSERT_TRUE(content::ExecJs(form, "t.focus()"));
+  // (a page takes no keys before it has the focus and is painted)
+  for (int i = 0; i < 100 && !content::EvalJs(form, "document.hasFocus()").ExtractBool(); ++i) Pause(base::Milliseconds(50));
+  ASSERT_TRUE(content::ExecJs(form, "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"));
   for (ui::KeyboardCode key : {ui::VKEY_H, ui::VKEY_I}) Press(key);
   ASSERT_EQ(content::EvalJs(form, "t.value").ExtractString(), "hi");
   model()->SetTabPinned(model()->GetIndexOfWebContents(form), true);
