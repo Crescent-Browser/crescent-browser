@@ -5984,6 +5984,10 @@ void MoveToPolicy() {
     CHECK(!HoldersAsTheyWere({first}, {first, opened_since}));
     {
       using crescent::AskAboutTypedText;
+      using crescent::LeavesTheLibrary;
+      CHECK(LeavesTheLibrary(u"“Home”", u"Work", false, true, false) == u"“Work” is only on this computer. “Home” will leave your Hub, your other computers and your phones.");
+      CHECK(LeavesTheLibrary(u"“Home”", u"Work", true, true, true) == u"“Work” will only be on this computer. “Home” will leave Crescent Cloud, your other computers and your phones.");
+      CHECK(LeavesTheLibrary(u"“Home”", u"Work", false, false, false) == u"Crescent can’t tell right now whether “Work” syncs. If it does not, “Home” will leave your Hub, your other computers and your phones.");
       const auto one = AskAboutTypedText(u"Tickets", 1, 1, 1, u"Work");
       CHECK(one.title == u"Move “Tickets” to Work?" && one.text == u"It may have text you typed that isn't sent or saved. The page opens anew in Work, without that text.");
       const auto folder = AskAboutTypedText(u"Recipes", 0, 5, 1, u"Work");

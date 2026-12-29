@@ -2336,6 +2336,11 @@ std::string PhoneSync::VerifiedIdOf(const base::FilePath& path) const {
   return VerifiedProfileId(loaded ? loaded->GetPrefs()->GetString(kProfileSyncIdPref) : std::string(), from_prefs, from_file);
 }
 
+std::optional<bool> PhoneSync::InLibrary(const std::string& folder) const {
+  if (!profile_folders_loaded_ || held_unreadable_ || link_unreadable_) return std::nullopt;
+  return !IsHeldFolder(folder) || crescent::hub_link::HeldByState(hub_link_state_).contains(folder);  // (one whose link is being made comes into it)
+}
+
 // Whether this host keeps the folder out of the shared library, or cannot say yet (the lists are not read, or cannot be read): then nothing of the Hub is its to delete. One question, asked by the press, the
 // certainty and the start alike.
 bool PhoneSync::HeldOrUnknown(const std::string& folder) const {

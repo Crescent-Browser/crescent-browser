@@ -204,6 +204,14 @@ removals::Marker NewMarker(const char* type, const std::string& thing, const Pre
 namespace {
 enum class SyncKnown { kUnknown, kNone, kInUse };
 SyncKnown g_sync_known = SyncKnown::kUnknown;
+std::vector<base::OnceClosure>& WaitForSyncKnown() {
+  static base::NoDestructor<std::vector<base::OnceClosure>> waiting;
+  return *waiting;
+}
+void SetSyncKnown(SyncKnown known) {
+  g_sync_known = known;
+  for (base::OnceClosure& then : std::exchange(WaitForSyncKnown(), {})) std::move(then).Run();
+}
 RemovalLedger::PrefsSource& Source();  // (defined with the ledger below)
 }  // namespace
 
@@ -211,13 +219,18 @@ bool MarkersAreWanted() {
   return g_sync_known != SyncKnown::kNone;
 }
 
+void WhenSyncIsKnown(base::OnceClosure then) {
+  if (g_sync_known != SyncKnown::kUnknown) std::move(then).Run();
+  else WaitForSyncKnown().push_back(std::move(then));
+}
+
 void NoteSyncInUse() {
-  g_sync_known = SyncKnown::kInUse;
+  SetSyncKnown(SyncKnown::kInUse);
 }
 
 void NoteThisComputerDoesNotSync() {
   if (g_sync_known == SyncKnown::kInUse) return;  // a role started meanwhile
-  g_sync_known = SyncKnown::kNone;
+  SetSyncKnown(SyncKnown::kNone);
   // Markers written before this was known (the start) are cleared: nothing will ever read them.
   if (Source())
     for (PrefService* prefs : Source().Run()) {

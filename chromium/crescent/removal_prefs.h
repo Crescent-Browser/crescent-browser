@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/values.h"
 #include "crescent/removal_markers.h"
 #include "crescent/workspace_registry.h"
@@ -32,6 +33,8 @@ inline constexpr size_t kMaxMarkers = 4096;
 void NoteThisComputerDoesNotSync();
 void NoteSyncInUse();
 bool MarkersAreWanted();
+// Runs `then` once MarkersAreWanted is an answer and no longer only the careful one: at once when it is, else as soon as the disk was looked at (mac_sync.h starts that look: mac_sync::WhenSyncIsKnown).
+void WhenSyncIsKnown(base::OnceClosure then);
 // Writes the list (no commit). An entry of the stored list that is not a whole marker stays in it.
 void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
 

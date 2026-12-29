@@ -941,6 +941,11 @@ void RollbackKeepsWhatIsTheirs() {
     Check(disagreements == 0, "for every entry the verification finds exactly what the parser reads: the two cannot disagree on a legacy entry, a field of the wrong type, or an unknown field");
   }
 
+  // A joined computer whose Hub does not answer.
+  Check(SpacesCannotMoveWithoutHubNote(false) == u"Its Spaces can’t be moved to another Profile while your Hub does not answer. They are deleted from this computer. Only what has already synced stays on your other computers.", "why the Spaces cannot be moved, and what becomes of them");
+  Check(Has(SpacesCannotMoveWithoutHubNote(true), u"Crescent Cloud does not answer") && Has(SpacesCannotMoveWithoutHubNote(true), u"stays in Crescent Cloud and on your other computers."), "the same with Crescent Cloud");
+  Check(Has(MovedButNotDeletedNote(false), u"The Spaces were moved. The Profile could not be deleted yet, because your Hub does not answer.") && Has(MovedButNotDeletedNote(true), u"because Crescent Cloud does not answer"), "and a Profile that has to stay a little longer");
+
   // S4: the words for a pinned page that cannot be carried (the check before a Profile is made says them, as the capture's stop does).
   {
     const std::u16string note = UncarriablePinNote();

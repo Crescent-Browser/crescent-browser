@@ -46,8 +46,12 @@
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
+#include "crescent/desktop_sync_join.h"
 #include "crescent/folder_registry.h"
+#include "crescent/mac_sync.h"
+#include "crescent/move_to_policy.h"
 #include "crescent/phone_sync.h"
+#include "crescent/removal_prefs.h"
 #include "crescent/window_pins.h"
 #include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
@@ -89,6 +93,7 @@ namespace {
 constexpr int kDialogWidth = 480;
 constexpr int kDialogInset = 20;
 constexpr base::TimeDelta kStatisticsWait = base::Seconds(4);
+constexpr base::TimeDelta kHubWait = base::Seconds(30);  // for the deletions of what was moved out of the Profile
 constexpr base::TimeDelta kMoveWait = base::Seconds(45);  // the watchdog of a move (space_menu.cc) is shorter: it rolls the move back first
 
 // The window a deletion was started from, kept while the deletion runs and for minutes after it. On Aura a gfx::NativeWindow is a plain pointer that dangles when the window closes, so the window
@@ -248,11 +253,40 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
       : parent_(parent), path_(std::move(path)), token_(std::move(token)), unchanged_(std::move(unchanged)), done_(std::move(done)) {}
 
   void Start() {
+    mac_sync::WhenLibraryIsKnown(base::BindOnce(&Deleting::AfterLibrary, shared_from_this()));
+  }
+
+ private:
+  // What was moved out of the Profile is deleted in it, and the Profile holds the word of that: a joined computer lets the Hub know before the Profile goes, or the Hub would keep all of it. (The computer that holds the
+  // Hub tells it directly, below.) Signed out nothing can be told, and nothing is waited for.
+  void AfterLibrary(mac_sync::Library library) {
+    if (library.syncs && !library.hub && !DesktopSyncJoin::Get()->view().vault.empty() && library.Has(path_.BaseName().AsUTF8Unsafe()) != false) {
+      mac_sync::MacSync::Get()->SyncNow();
+      WaitForHub(base::TimeTicks::Now() + kHubWait);
+      return;
+    }
+    Send();
+  }
+
+  void WaitForHub(base::TimeTicks until) {
+    Profile* profile = LoadedAt(path_);
+    if (!profile || std::ranges::none_of(ReadRemovalMarkers(profile->GetPrefs()), [](const removals::Marker& marker) { return !marker.to.empty(); })) {
+      Send();
+      return;
+    }
+    if (base::TimeTicks::Now() > until) {
+      ShowNote(parent_.get(), u"The Profile was not deleted", MovedButNotDeletedNote(DesktopSyncJoin::Get()->view().hosted));
+      Finish(false);
+      return;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&Deleting::WaitForHub, shared_from_this(), until), base::Milliseconds(250));
+  }
+
+  void Send() {
     // Sent first, so that a page moved into the Profile a moment ago, and never sent, is not left to the Profile that is deleted.
     phone_sync::PhoneSync::Get()->SendBeforeDeletion(base::BindOnce(&Deleting::AfterSend, shared_from_this()));
   }
 
- private:
   void AfterSend(BeforeDelete what, const std::string& error) {
     // A send that keeps failing does not stop the delete (docs/plans/profile-delete-and-snooze-integration.md, step 0): it goes on, and the person is told that phone sync is behind once the
     // Profile is gone.
@@ -377,6 +411,7 @@ struct State {
   std::vector<std::string> spaces;
   size_t folders = 0;
   bool offers_choice = false;
+  bool without_hub = false;  // they would hold something to move, and the Hub does not answer (Flow::LookAtSync)
   TypedPages typed;  // the pages of its Spaces with typed text that would not go along
   ProfileCounts counts;
   Content content;  // what a move would carry and a delete would remove unseen: Spaces, folders and pins (Favorites are counted apart)
@@ -470,7 +505,10 @@ class Flow : public std::enable_shared_from_this<Flow> {
 
   void Start() {
     self_ = shared_from_this();
-    profiles::LoadProfileAsync(path_, base::BindOnce(&Flow::OnLoaded, shared_from_this()));
+    mac_sync::WhenLibraryIsKnown(base::BindOnce([](std::shared_ptr<Flow> self, mac_sync::Library library) {
+      self->library_ = library;
+      profiles::LoadProfileAsync(self->path_, base::BindOnce(&Flow::OnLoaded, self));
+    }, self_));
   }
 
   const std::u16string& name() const { return name_; }
@@ -480,11 +518,19 @@ class Flow : public std::enable_shared_from_this<Flow> {
   size_t space_count() const { return state_.counts.spaces; }
 
   // The person typed the name and said yes. What the Profile holds now is read again: if it is not what the dialog showed, the dialog is shown again with what is there.
+  // Who holds the Hub is read from the disk again first: this computer may have become it since.
   void Confirmed(const SpaceChoice& choice) {
+    mac_sync::WhenLibraryIsKnown(base::BindOnce(&Flow::OnConfirmed, shared_from_this(), choice));
+  }
+
+ private:
+  void OnConfirmed(const SpaceChoice& choice, mac_sync::Library library) {
     Profile* profile = profile_.get();
     if (!profile) return;
+    library_ = library;
     State fresh = ReadState(profile);
     fresh.counts.passwords = state_.counts.passwords;
+    LookAtSync(&fresh);
     if (!(fresh == state_)) {
       state_ = fresh;
       shown_ = false;
@@ -495,7 +541,26 @@ class Flow : public std::enable_shared_from_this<Flow> {
     if (state_.offers_choice && choice.move && choice.profile < others_.size()) {
       target_ = others_[choice.profile].path;
       move_ids_ = state_.spaces;
+      const std::optional<bool> there = library_.Has(target_.BaseName().AsUTF8Unsafe());
+      if (there != true && library_.Has(path_.BaseName().AsUTF8Unsafe()) != false) {
+        if (!parent_.get()) return;  // (no window to ask in any more)
+        // Asked for itself: the dialog is about what is deleted, and this is about what is kept, and where.
+        const std::u16string& to = others_[choice.profile].name;
+        constrained_window::ShowBrowserModal(ui::DialogModel::Builder()
+                                                 .SetTitle(u"Move the Spaces to " + to + u"?")
+                                                 .AddParagraph(ui::DialogModelLabel(LeavesTheLibrary(space_count() == 1 ? u"The Space" : u"The Spaces", to, /*made=*/false, there.has_value(), DesktopSyncJoin::Get()->view().hosted)))
+                                                 .AddOkButton(base::BindOnce(&Flow::Begin, shared_from_this()), ui::DialogModel::Button::Params().SetLabel(u"Move"))
+                                                 .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))
+                                                 .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
+                                                 .Build(),
+                                             parent_.get());
+        return;
+      }
     }
+    Begin();
+  }
+
+  void Begin() {
     // The last Profile is counted now, when the person says yes, and not when the dialog opened: two dialogs on the last two Profiles must not both pass, and a Profile an import is still
     // making is not one to stay with. A Profile the person is about to move Spaces into must not be one whose deletion has been confirmed since.
     if (!OthersRemain()) {
@@ -517,7 +582,13 @@ class Flow : public std::enable_shared_from_this<Flow> {
     MoveNext();
   }
 
- private:
+  // A joined computer that cannot reach its Hub now: the Spaces stay where they are (SpacesCannotMoveWithoutHubNote).
+  void LookAtSync(State* state) const {
+    if (!state->offers_choice || !library_.syncs || library_.hub || library_.Has(path_.BaseName().AsUTF8Unsafe()) == false) return;
+    state->without_hub = DesktopSyncJoin::Get()->view().reach != DesktopSyncJoin::View::Reach::kAnswering;
+    state->offers_choice = !state->without_hub;
+  }
+
   void OnLoaded(Profile* profile) {
     auto* manager = g_browser_process->profile_manager();
     ProfileAttributesEntry* entry = manager && profile ? manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path_) : nullptr;
@@ -528,6 +599,7 @@ class Flow : public std::enable_shared_from_this<Flow> {
     profile_ = profile->GetWeakPtr();
     name_ = ProfileDisplayName(entry->GetLocalProfileName());
     state_ = ReadState(profile);
+    LookAtSync(&state_);
     // The Profiles that can take Spaces: not this one, not one still being made or being deleted, and one whose registry can be read (a loaded one that can be edited, else the
     // Preferences file read: a registry that cannot be read means the move is not offered to that Profile).
     std::vector<OtherProfile> candidates;
@@ -599,6 +671,7 @@ class Flow : public std::enable_shared_from_this<Flow> {
   std::unique_ptr<ScopedProfileKeepAlive> keep_alive_;
   std::u16string name_;
   State state_;
+  mac_sync::Library library_;
   std::vector<OtherProfile> pending_others_, others_;
   bool shown_ = false;
   base::FilePath target_;           // where the Spaces go; empty: they are deleted with the Profile
@@ -638,8 +711,10 @@ class DeleteView : public views::View, public views::TextfieldController {
         typed->SetHorizontalAlignment(gfx::ALIGN_LEFT);
       }
     }
-    if (!MayMoveSpaces(flow_->state().counts.snapshots, flow_->state().counts.imported)) {
-      auto* refusal = AddChildView(std::make_unique<views::Label>(SpacesCannotMoveNote(flow_->state().counts.snapshots, flow_->state().counts.imported, /*deleting_a_profile=*/true)));
+    const bool cannot = !MayMoveSpaces(flow_->state().counts.snapshots, flow_->state().counts.imported);
+    if (cannot || flow_->state().without_hub) {
+      auto* refusal = AddChildView(std::make_unique<views::Label>(cannot ? SpacesCannotMoveNote(flow_->state().counts.snapshots, flow_->state().counts.imported, /*deleting_a_profile=*/true)
+                                                                         : SpacesCannotMoveWithoutHubNote(DesktopSyncJoin::Get()->view().hosted)));
       refusal->SetMultiLine(true);
       refusal->SetMaximumWidth(kDialogWidth - 2 * kDialogInset);
       refusal->SetHorizontalAlignment(gfx::ALIGN_LEFT);

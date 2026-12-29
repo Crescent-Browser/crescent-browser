@@ -217,6 +217,10 @@ class PhoneSync : private ProfileDeletionObserver {
   // Whether the folder holds a Hub Profile's id and is neither linked nor Hub-owned (a pending or rejoin pair, a guarded kept-apart folder, or, while the lists cannot be read, a folder the Hub does not
   // know: mac_sync_policy.h, the invariant): its deletion sends no id to the Hub's list of deleted Profiles. Only asked once the lists are loaded (WhenFoldersLoaded): until then nothing is judged.
   bool IsHeldFolder(const std::string& folder) const;
+  // The Hub's own computer: whether the Profile in this folder is in the library, or comes into it by itself (mac_sync.h: Library).
+  std::optional<bool> InLibrary(const std::string& folder) const;
+  // Runs `then` now when the folders are loaded, else when they are (and starts the load): nothing that needs to know which folders are held is judged before.
+  void WhenFoldersLoaded(base::OnceClosure then);
   // The delete was not started after all (something arrived since the person confirmed): the entry made for it comes off the list.
   void AbandonDeletion(const Deletion& deletion);
   // Whether another folder holds the Profile id (copy of a folder): one function for the press, the moment a deletion is certain and the recovery at start (other_computers_rules.h: HeldByAnotherFolder).
@@ -469,8 +473,6 @@ class PhoneSync : private ProfileDeletionObserver {
   uint64_t profile_folders_generation_ = 0;  // which load of the folders is the current one: the reply of an older one is dropped
   // The folders this Hub keeps out of what it collects and applies right now (see above). UI thread.
   std::set<std::string> ExcludedFolders() const;
-  // Runs `then` now when the folders are loaded, else when they are (and starts the load): nothing that needs to know which folders are held is judged before.
-  void WhenFoldersLoaded(base::OnceClosure then);
   std::vector<base::OnceClosure> after_folders_loaded_;
   // Paths of deletions the person confirmed that NoteDeletionBeforeIt decided are held folders: remembered, so that the same decision is made at ExpectDeletion, JudgeDeletionCertain and AbandonDeletion
   // whatever was loaded in between. The only copy of the decision: it goes when the deletion is judged, abandoned or called off.

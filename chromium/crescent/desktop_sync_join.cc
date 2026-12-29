@@ -134,6 +134,20 @@ bool DesktopSyncJoin::HasHostDataOnDisk() {
 #endif
 }
 
+bool DesktopSyncJoin::AnySyncOnDisk() {
+#if BUILDFLAG(IS_MAC)
+  if (HasHostDataOnDisk() || BlocksHosting()) return true;
+  base::FileEnumerator folders(UserDataDirectory(), /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
+    const std::string name = folder.BaseName().MaybeAsASCII();
+    if (name.starts_with(cloud::RetiredClientFolder("")) || (cloud::IsClientFolderName(name) && ExistsOrCannotRead(folder.AppendASCII(mac_sync::kRelinkFile)))) return true;
+  }
+  return folders.GetError() != base::File::FILE_OK;
+#else
+  return false;
+#endif
+}
+
 DesktopSyncJoin* DesktopSyncJoin::Get() {
   static base::NoDestructor<DesktopSyncJoin> instance;
   return instance.get();

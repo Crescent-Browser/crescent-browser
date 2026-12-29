@@ -177,7 +177,14 @@ void EveryThingGetsItsOwnMarker() {
     prefs->ClearPref(crescent::kRemovalMarkersPref);
     crescent::AddMarkers(prefs.get(), {crescent::NewMarker("pin", "early")});
     Check(crescent::MarkersAreWanted() && crescent::ReadRemovalMarkers(prefs.get()).size() == 1, "not known yet whether this computer syncs: the marker is written");
+    int told = 0;
+    bool wanted_then = true;
+    crescent::WhenSyncIsKnown(base::BindOnce([](int* told, bool* wanted) { ++*told; *wanted = crescent::MarkersAreWanted(); }, &told, &wanted_then));
+    Check(told == 0, "who asks before the disk was looked at waits");
     crescent::NoteThisComputerDoesNotSync();
+    Check(told == 1 && !wanted_then, "and is told once, with the answer");
+    crescent::WhenSyncIsKnown(base::BindOnce([](int* told) { ++*told; }, &told));
+    Check(told == 2, "from then on at once");
     Check(!crescent::MarkersAreWanted() && crescent::ReadRemovalMarkers(prefs.get()).empty(), "known that it does not: what was written early is cleared");
     for (int i = 0; i < 20; ++i) crescent::AddMarkers(prefs.get(), {crescent::NewMarker("pin", "p" + std::to_string(i))});
     Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), "and 20 deletions write none (a person who never set up sync ends up with no marker)");

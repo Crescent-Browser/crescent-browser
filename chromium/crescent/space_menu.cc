@@ -100,6 +100,8 @@
 #include "base/command_line.h"
 #include "base/threading/platform_thread.h"
 #include "chrome/common/chrome_constants.h"
+#include "crescent/command_bar.h"
+#include "crescent/desktop_sync_join.h"
 #include "crescent/keep_loaded.h"
 #include "crescent/kept_pins.h"
 #include "crescent/live_folders.h"
@@ -5048,28 +5050,46 @@ std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::v
 
 TypedPages TypedPagesOfSpace(Profile* profile, const std::string& space_id) { return TypedPagesAmong(CaptureSpace(profile, space_id).closing); }
 
-// Asks whether the Space is to move when pages of it may have typed text, and runs `go_on` with those pages when the person says yes, or at once when there are none.
-static void AskBeforeSpaceMoves(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& to_profile, base::OnceCallback<void(TypedPages)> go_on) {
-  const Captured captured = CaptureSpace(window->GetProfile(), space_id);
-  const TypedPages typed = TypedPagesAmong(captured.closing);
-  if (typed.empty()) {
-    std::move(go_on).Run(typed);
-    return;
-  }
-  const TypedTextQuestion question = AskAboutTypedText(SpaceName(window->GetProfile()->GetPrefs(), space_id), 0, captured.closing.size(), typed.size(), to_profile);
-  constrained_window::ShowBrowserModal(ui::DialogModel::Builder()
-                                           .SetTitle(question.title)
-                                           .AddParagraph(ui::DialogModelLabel(question.text))
-                                           .AddOkButton(base::BindOnce(std::move(go_on), typed), ui::DialogModel::Button::Params().SetLabel(u"Move"))
-                                           .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))
-                                           .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
-                                           .Build(),
-                                       window->GetWindow()->GetNativeWindow());
+// A Space with nothing in it: no pin, no folder, and no page but an empty new tab.
+static bool SpaceIsEmpty(const Captured& captured) {
+  return captured.tabs.empty() && captured.folders.empty() && std::ranges::all_of(captured.closing, [](const auto& page) {
+    const auto* tab = page ? tabs::TabInterface::MaybeGetFromContents(page.get()) : nullptr;
+    return !tab || IsSpaceFiller(tab);
+  });
+}
+
+// Asks whether the Space is to move when pages of it may have typed text, or when it would leave the other computers (`folder` is the other Profile's, "" for one that is about to be made and called `to_profile`). Runs
+// `go_on` with the pages that may have such text when the person says yes, or when there is nothing to ask.
+static void AskBeforeSpaceMoves(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& to_profile, const std::string& folder, base::OnceCallback<void(TypedPages)> go_on) {
+  mac_sync::WhenLibraryIsKnown(base::BindOnce(
+      [](Window window, std::string space_id, std::u16string to_profile, std::string folder, base::OnceCallback<void(TypedPages)> go_on, mac_sync::Library library) {
+        if (!window || !window->GetWindow() || NoteIfSpaceCannotMove(window.get(), space_id)) return;
+        Profile* profile = window->GetProfile();
+        const Captured captured = CaptureSpace(profile, space_id);
+        const TypedPages typed = TypedPagesAmong(captured.closing);
+        const std::optional<bool> there = library.Has(folder);
+        const bool leaves = there != true && !SpaceIsEmpty(captured) && library.Has(profile->GetPath().BaseName().AsUTF8Unsafe()) != false;
+        if (typed.empty() && !leaves) {
+          std::move(go_on).Run(typed);
+          return;
+        }
+        const std::u16string name = SpaceName(profile->GetPrefs(), space_id);
+        const TypedTextQuestion question = AskAboutTypedText(name, 0, captured.closing.size(), typed.size(), to_profile);
+        ui::DialogModel::Builder dialog;
+        dialog.SetTitle(question.title);
+        if (leaves) dialog.AddParagraph(ui::DialogModelLabel(LeavesTheLibrary(u"“" + name + u"”", to_profile, folder.empty(), there.has_value(), DesktopSyncJoin::Get()->view().hosted)));
+        if (!typed.empty()) dialog.AddParagraph(ui::DialogModelLabel(question.text));
+        dialog.AddOkButton(base::BindOnce(std::move(go_on), typed), ui::DialogModel::Button::Params().SetLabel(u"Move"))
+            .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))
+            .OverrideDefaultButton(ui::mojom::DialogButton::kCancel);
+        constrained_window::ShowBrowserModal(dialog.Build(), window->GetWindow()->GetNativeWindow());
+      },
+      window->GetWeakPtr(), space_id, to_profile, folder, std::move(go_on)));
 }
 
 void MoveSpaceToNewProfile(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& name) {
   if (!window || NoteIfSpaceCannotMove(window, space_id)) return;
-  AskBeforeSpaceMoves(window, space_id, name, base::BindOnce(
+  AskBeforeSpaceMoves(window, space_id, name, std::string(), base::BindOnce(
       [](base::WeakPtr<BrowserWindowInterface> window, std::string space, std::u16string name, TypedPages agreed) {
         // (The question may have been open for a while: the Space may be gone, and more typed.)
         if (!window || NoteIfSpaceCannotMove(window.get(), space)) return;
@@ -5125,7 +5145,7 @@ void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space
     return;
   }
   if (!agreed) {
-    AskBeforeSpaceMoves(window, space_id, ProfileShownName(target), base::BindOnce(
+    AskBeforeSpaceMoves(window, space_id, ProfileShownName(target), target.BaseName().AsUTF8Unsafe(), base::BindOnce(
         [](base::WeakPtr<BrowserWindowInterface> window, std::string space_id, base::FilePath target, MoveSpaceDone done, base::RepeatingCallback<bool()> may_go_on, TypedPages agreed) {
           MoveSpaceToProfile(window.get(), space_id, target, std::move(done), std::move(may_go_on), std::move(agreed));
         },

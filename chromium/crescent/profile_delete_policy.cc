@@ -337,6 +337,14 @@ std::u16string ConfirmationText(const ProfileCounts& c) {
   return text + u" Nothing can bring it back.";
 }
 
+std::u16string SpacesCannotMoveWithoutHubNote(bool cloud) {
+  return u"Its Spaces can’t be moved to another Profile while " + std::u16string(cloud ? u"Crescent Cloud" : u"your Hub") + u" does not answer. They are deleted from this computer. Only what has already synced stays " +
+         (cloud ? u"in Crescent Cloud and on your other computers." : u"on your other computers.");
+}
+std::u16string MovedButNotDeletedNote(bool cloud) {
+  return u"The Spaces were moved. The Profile could not be deleted yet, because " + std::u16string(cloud ? u"Crescent Cloud" : u"your Hub") + u" does not answer. Try again later.";
+}
+
 bool MayMoveSpaces(size_t snapshots, size_t imported) {
   return snapshots == 0 && imported == 0;
 }
