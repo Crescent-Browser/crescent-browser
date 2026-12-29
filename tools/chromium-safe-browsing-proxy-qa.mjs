@@ -25,6 +25,7 @@ import {join} from 'node:path';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, launchTestBrowser, onlyLocalHosts, removeAfterExit} from './chromium-test-process.mjs';
 import {createProxy} from '../packages/safe-browsing/src/proxy.mjs';
+import {clientKey} from '../packages/safe-browsing/src/client-key.mjs';
 import {LedgerCore} from '../packages/safe-browsing/src/ledger.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -68,6 +69,7 @@ const memory = () => { const m = new Map(); return {get: async k => m.get(k), pu
 const store = new Map();
 const ledger = new LedgerCore({
   budget: 100,
+  clientKey: clientKey('a secret of the test'),
   storage: {
     get: async k => store.get(k), put: async (k, v) => { store.set(k, v); },
     delete: async ks => { for (const k of [].concat(ks)) store.delete(k); },

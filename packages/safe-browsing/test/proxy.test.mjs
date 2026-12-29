@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { locationCache } from '../src/cache.mjs';
-import { LedgerCore } from '../src/ledger.mjs';
+import { clientKey } from '../src/client-key.mjs';
+import { LedgerCore, limits } from '../src/ledger.mjs';
 import { Writer, all, decode, first, varints } from '../src/proto.mjs';
-import { EMPTY_LIST_STATE, createProxy } from '../src/proxy.mjs';
+import { clientNetwork, createProxy, EMPTY_LIST_STATE } from '../src/proxy.mjs';
 import { ResponseType, ThreatType } from '../src/v4.mjs';
 import { answerUsage } from '../src/usage.mjs';
 import { WebRiskError, createWebRisk, parseDiff } from '../src/webrisk.mjs';
@@ -20,6 +21,8 @@ const EXTENSION_ENTRY = 4;
 const text = (value) => new TextEncoder().encode(value);
 const sha256 = (value) => new Uint8Array(createHash('sha256').update(value).digest());
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
+
+const KEYED = clientKey('a secret of the test');
 
 function memoryCache() {
   const entries = new Map();
@@ -54,7 +57,7 @@ function setup({ budget = 100, limit = true, diff, search } = {}) {
       return search(prefix, types, clock.now);
     },
   };
-  const ledger = new LedgerCore({ storage: memoryStorage(), budget, now: () => clock.now });
+  const ledger = new LedgerCore({ storage: memoryStorage(), budget, clientKey: KEYED, now: () => clock.now });
   const handle = createProxy({
     webRisk,
     diffCache: memoryCache(),
@@ -66,8 +69,9 @@ function setup({ budget = 100, limit = true, diff, search } = {}) {
   return { clock, calls, ledger, handle };
 }
 
-const get = (handle, method, body) =>
-  handle(new Request(`${ORIGIN}/v4/${method}?$req=${Buffer.from(body).toString('base64url')}=&$ct=application/x-protobuf`));
+const get = (handle, method, body, address) =>
+  handle(new Request(`${ORIGIN}/v4/${method}?$req=${Buffer.from(body).toString('base64url')}=&$ct=application/x-protobuf`,
+    { headers: address ? { 'cf-connecting-ip': address } : {} }));
 
 function updateRequest(lists) {
   const request = new Writer();
@@ -344,6 +348,95 @@ test('lookups stop at the daily budget and the per-client limit', async () => {
   assert.equal(await limited.ledger.usedToday(), 0);
 });
 
+// A made-up prefix for each number, as somebody who wants the budget gone would send.
+const junk = (n) => new Uint8Array([7, n >> 16, n >> 8, n].map((byte) => byte & 0xff));
+const lookup = (handle, prefixes, address) => get(handle, 'fullHashes:find',
+  hashRequest({ threatTypes: [ThreatType.MALWARE_THREAT], prefixes }), address);
+
+test('one client cannot spend the day for everybody', async () => {
+  const { calls, ledger, handle } = setup({ budget: 1000, search: malwareSearch });
+  const { client } = limits(1000);
+  // Requests full of prefixes, then one at a time, from one address: it gets its own part and no more.
+  for (let i = 0; i < 20; i++) await lookup(handle, Array.from({ length: 64 }, (_, k) => junk(i * 64 + k)), '203.0.113.9');
+  assert.equal(await ledger.usedToday(), 0);
+  let refused = 0;
+  for (let i = 0; i < client + 30; i++) refused += (await lookup(handle, [junk(5000 + i)], '203.0.113.9')).status === 503;
+  assert.equal(refused, 30);
+  assert.equal(calls.search.length, client);
+  // Another address in the same /56 is the same client; a person anywhere else is still protected.
+  assert.equal((await lookup(handle, [PREFIX], '198.51.100.20')).status, 200);
+  assert.equal(await ledger.usedToday(), client + 1);
+});
+
+test('a client keeps its count when the ledger forgets, and the ledger never holds its address', async () => {
+  let now = Date.parse('2026-12-31T22:00:00Z');
+  const storage = memoryStorage();
+  // Cloudflare drops the object's memory after ten idle seconds: every call here meets a new one.
+  const reserve = (count, client) => new LedgerCore({ storage, budget: 1000, clientKey: KEYED, now: () => now }).reserve(count, client);
+  const { client } = limits(1000);
+  for (let i = 0; i < client; i++) assert.equal(await reserve(1, '203.0.113.9'), true);
+  assert.equal(await reserve(1, '203.0.113.9'), false);
+  assert.equal(await reserve(1, '198.51.100.20'), true);
+  const counts = () => [...storage.map.keys()].filter((key) => key.startsWith('c:'));
+  assert.equal(counts().length, 2);
+  assert.ok(!JSON.stringify([...storage.map]).includes('203.0.113'));
+  // Another name the next day, and with another secret; the day's counts go once it is over.
+  assert.notEqual(KEYED('2026-12-31', 'a'), KEYED('2027-01-01', 'a'));
+  assert.notEqual(KEYED('2026-12-31', 'a'), clientKey('another secret')('2026-12-31', 'a'));
+  assert.throws(() => clientKey(''));
+  const sweep = () => new LedgerCore({ storage, budget: 1000, clientKey: KEYED, now: () => now }).sweep();
+  await sweep();
+  assert.equal(counts().length, 2);
+  now += 3 * 3600 * 1000;
+  assert.equal(await reserve(1, '203.0.113.9'), true);
+  await sweep();
+  assert.deepEqual(counts(), [`c:2027-01-01:${KEYED('2027-01-01', '203.0.113.9')}`]);
+});
+
+test('many clients cannot take the whole day in an hour, and what is left goes further', async () => {
+  const { clock, ledger, handle } = setup({ budget: 1000, search: malwareSearch });
+  const { client, clientLate, hour } = limits(1000);
+  let n = 0;
+  const flood = async (from, clients, each) => {
+    for (let c = 0; c < clients; c++) for (let i = 0; i < each; i++) await lookup(handle, [junk(n++)], `10.${from}.${c >> 8}.${c & 255}`);
+  };
+  await flood(1, 10, client);
+  assert.equal(await ledger.usedToday(), hour);
+  assert.equal((await lookup(handle, [PREFIX], '198.51.100.20')).status, 503);
+  clock.now += 3600 * 1000;
+  assert.equal((await lookup(handle, [PREFIX], '198.51.100.20')).status, 200);
+  await flood(2, 10, client);
+  assert.equal(await ledger.usedToday(), 2 * hour);
+  // Half the day's budget is gone: from here a client gets a few, and one that had more gets none.
+  clock.now += 3600 * 1000;
+  assert.equal((await lookup(handle, [junk(n++)], '10.1.0.0')).status, 503);
+  const before = await ledger.usedToday();
+  await flood(3, 1, client);
+  assert.equal(await ledger.usedToday(), before + clientLate);
+  // The next UTC day starts afresh for everybody.
+  clock.now += 24 * 3600 * 1000;
+  assert.equal((await lookup(handle, [junk(n++)], '10.1.0.0')).status, 200);
+});
+
+test('a client over its limit does not reach the ledger', async () => {
+  const { ledger, handle } = setup({ limit: false, search: malwareSearch });
+  let asked = 0;
+  const own = ledger.lookup.bind(ledger);
+  ledger.lookup = (key) => { asked++; return own(key); };
+  assert.equal((await lookup(handle, Array.from({ length: 64 }, (_, k) => junk(k)), '203.0.113.9')).status, 429);
+  assert.equal(asked, 0);
+});
+
+test('an IPv6 client is its /56', () => {
+  assert.equal(clientNetwork('203.0.113.9'), '203.0.113.9');
+  assert.equal(clientNetwork('::ffff:203.0.113.9'), '203.0.113.9');
+  assert.equal(clientNetwork(null), 'unknown');
+  const home = clientNetwork('2001:db8:1:22aa::1');
+  assert.equal(home, '2001:db8:1:2200::/56');
+  for (const same of ['2001:db8:1:22ff:1:2:3:4', '2001:DB8:1:2200::', '2001:0db8:0001:22aa:0:0:0:1']) assert.equal(clientNetwork(same), home);
+  for (const other of ['2001:db8:1:23aa::1', '2001:db8:2:22aa::1', '2001:db8::1', '::1']) assert.notEqual(clientNetwork(other), home);
+});
+
 test('lists Web Risk does not have cost nothing to look up', async () => {
   const { calls, handle } = setup({ search: malwareSearch });
   const found = readHashes(new Uint8Array(await (await get(handle, 'fullHashes:find',
@@ -420,27 +513,29 @@ test('diffs are checked before they are passed on', () => {
 test('the ledger reserves all or nothing and sweeps what expired', async () => {
   let now = Date.parse('2026-12-18T23:59:00Z');
   const storage = memoryStorage();
-  const ledger = new LedgerCore({ storage, budget: 3, now: () => now });
-  assert.equal(await ledger.reserve(2), true);
-  assert.equal(await ledger.reserve(2), false);
+  const ledger = new LedgerCore({ storage, budget: 3, clientKey: KEYED, now: () => now });
+  assert.equal(await ledger.reserve(2, 'a'), true);
+  assert.equal(await ledger.reserve(2, 'a'), false);
   assert.equal(await ledger.usedToday(), 2);
-  assert.equal(await ledger.reserve(1), true);
+  assert.equal(await ledger.reserve(1, 'a'), true);
   await ledger.store('a', 'x', now + 30_000);
   await ledger.store('gone', 'x', now - 1);
   assert.equal(await ledger.lookup('a'), 'x');
   assert.equal(await ledger.lookup('gone'), undefined);
   now += 60_000;
   assert.equal(await ledger.lookup('a'), undefined);
-  assert.equal(await ledger.reserve(3), true);
+  assert.equal(await ledger.reserve(3, 'a'), true);
   assert.deepEqual(await ledger.usage(), { budget: 3, days: { '2026-12-18': 3, '2026-12-19': 3 } });
   now += 30 * 24 * 3600 * 1000;
   await ledger.sweep();
-  assert.deepEqual([...storage.map.keys()].sort(), ['b:2026-12-18', 'b:2026-12-19']);
+  assert.deepEqual([...storage.map.keys()].sort(), ['b:2026-12-18', 'b:2026-12-19', 'hour']);
   now += 6 * 24 * 3600 * 1000;
   await ledger.sweep();
-  assert.deepEqual([...storage.map.keys()], []);
-  await assert.rejects(ledger.reserve(0));
-  assert.throws(() => new LedgerCore({ storage, budget: -1 }));
+  assert.deepEqual([...storage.map.keys()], ['hour']);
+  await assert.rejects(ledger.reserve(0, 'a'));
+  await assert.rejects(ledger.reserve(1));
+  assert.throws(() => new LedgerCore({ storage, budget: -1, clientKey: KEYED }));
+  assert.throws(() => new LedgerCore({ storage, budget: 3 }));
 });
 
 test('the daily counts are only for whoever holds the usage key', async () => {

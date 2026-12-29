@@ -32,8 +32,10 @@ Where Safe Browsing's lists come from decides what it does
   list updates and hash lookups (Chromium's v4 protocol) go to Crescent's
   server, which answers from Google Cloud Web Risk. The browser sends no Google
   key; Google sees only the proxy, and only 4-byte hash prefixes; the proxy
-  logs nothing and keeps only shared per-prefix answers and one number a day,
-  its billed lookups in total. Standard protection
+  logs nothing and stores only shared per-prefix answers and how many billed
+  lookups there were in total, by day and in the current hour. It counts each
+  address's lookups of the day in memory, so that nobody can use up everyone's,
+  and never writes them down. Standard protection
   only: pages and download addresses are checked against the malware, phishing
   and unwanted-software lists. `GoogleSafeBrowsingServicesAvailable()` is false,
   so Enhanced protection, extended reporting, download and File System Access

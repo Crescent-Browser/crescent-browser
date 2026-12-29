@@ -139,10 +139,24 @@ async function requestBytes(request) {
   return null;
 }
 
+// Who a limit counts: an IPv4 address, or the /56 an IPv6 address is in, because one home or one
+// rented server has at least that many addresses to choose from.
+export function clientNetwork(address) {
+  if (!address) return 'unknown';
+  if (!address.includes(':')) return address;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped) return mapped[1];
+  const [left, right] = address.split('::').map((part) => (part ? part.split(':') : []));
+  const groups = right ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+  const [a, b, c, d] = groups.map((group) => parseInt(group, 16) || 0);
+  return `${[a, b, c, d & 0xff00].map((group) => (group ?? 0).toString(16)).join(':')}::/56`;
+}
+
 // diffCache and hashCache: this location's cache, { get(key) -> text | undefined,
 // put(key, text, seconds) }. ledger: the global one, { lookup(key) -> text | undefined,
-// store(key, text, untilMs), reserve(count) -> boolean (false once today's budget is spent) }.
-// limiter: { limit(key) -> boolean }, per client, for lookups that would reach Web Risk.
+// store(key, text, untilMs), reserve(count, client) -> boolean (false once today's budget, or
+// this client's or this hour's part of it, is spent) }.
+// limiter: { limit(key) -> boolean }, per client, for requests this location cannot answer.
 export function createProxy({ webRisk, diffCache, hashCache, ledger, limiter, now = Date.now }) {
   // Billed lookups still waiting for Web Risk, by cache key. A browser asks about the same
   // prefix in requests that arrive together; the later ones wait for the first answer
@@ -253,31 +267,38 @@ export function createProxy({ webRisk, diffCache, hashCache, ledger, limiter, no
 
     const at = now();
     const results = new Map();
-    const missing = [];
+    const elsewhere = [];
     for (const prefix of prefixes) {
       const key = `hash/${types.join('+')}/${b64url(prefix)}`;
-      let text = await hashCache.get(key);
-      let result = text ? deserializeSearch(text) : undefined;
-      if (!result || searchValidUntil(result) <= at) {
-        text = await ledger.lookup(key);
-        result = text ? deserializeSearch(text) : undefined;
-        if (result && searchValidUntil(result) > at) {
-          await hashCache.put(key, text, Math.floor((searchValidUntil(result) - at) / 1000));
-        }
-      }
+      const text = await hashCache.get(key);
+      const result = text ? deserializeSearch(text) : undefined;
       if (result && searchValidUntil(result) > at) results.set(key, { prefix, result });
-      else missing.push({ key, prefix });
+      else elsewhere.push({ key, prefix });
+    }
+
+    // The client's limit comes before the ledger, which is one object for everyone: otherwise a
+    // flood of made-up prefixes would keep it busy without ever costing a call.
+    // Joining a lookup already on its way costs neither the client's limit nor the budget.
+    if (elsewhere.some(({ key }) => !searching.has(key)) && !(await limiter.limit(client))) {
+      return reply(429, null, { 'retry-after': '60' });
+    }
+    const missing = [];
+    for (const { key, prefix } of elsewhere) {
+      const text = await ledger.lookup(key);
+      const result = text ? deserializeSearch(text) : undefined;
+      if (result && searchValidUntil(result) > at) {
+        await hashCache.put(key, text, Math.floor((searchValidUntil(result) - at) / 1000));
+        results.set(key, { prefix, result });
+      } else {
+        missing.push({ key, prefix });
+      }
     }
 
     if (missing.length) {
-      // Joining a lookup already on its way costs neither the client's limit nor the budget.
       const joined = new Map();
       for (const { key } of missing) if (searching.has(key)) joined.set(key, searching.get(key));
       const fresh = missing.length - joined.size;
-      if (fresh) {
-        if (!(await limiter.limit(client))) return reply(429, null, { 'retry-after': '60' });
-        if (!(await ledger.reserve(fresh))) return reply(503, null, { 'retry-after': '3600' });
-      }
+      if (fresh && !(await ledger.reserve(fresh, client))) return reply(503, null, { 'retry-after': '3600' });
       const answers = await Promise.all(missing.map(({ key, prefix }) =>
         joined.get(key) ?? searching.get(key) ?? search(key, prefix, types)));
       missing.forEach(({ key, prefix }, index) => results.set(key, { prefix, result: answers[index] }));
@@ -316,8 +337,8 @@ export function createProxy({ webRisk, diffCache, hashCache, ledger, limiter, no
     try {
       const bytes = await requestBytes(request);
       if (!bytes) return reply(405, null, { allow: 'GET, POST' });
-      // Only for the per-client limit; never stored or logged.
-      const client = request.headers.get('cf-connecting-ip') ?? 'unknown';
+      // Only for the per-client limits; never stored or logged.
+      const client = clientNetwork(request.headers.get('cf-connecting-ip'));
       return await method(bytes, client);
     } catch (error) {
       if (error instanceof ProtoError) return reply(400, null);
