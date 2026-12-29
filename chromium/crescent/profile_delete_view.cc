@@ -596,7 +596,7 @@ class Flow : public std::enable_shared_from_this<Flow> {
   // A joined computer that cannot reach its Hub now: the Spaces stay where they are (SpacesCannotMoveWithoutHubNote).
   void LookAtSync(State* state) const {
     if (!state->offers_choice || !library_.syncs || library_.hub || library_.Has(path_.BaseName().AsUTF8Unsafe()) == false) return;
-    state->without_hub = DesktopSyncJoin::Get()->view().reach != DesktopSyncJoin::View::Reach::kAnswering;
+    state->without_hub = !mac_sync::MacSync::Get()->HubAnswers();
     state->offers_choice = !state->without_hub;
   }
 

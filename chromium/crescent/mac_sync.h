@@ -195,8 +195,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::optional<bool> InLibrary(const std::string& folder) const;
   // Runs `then` once that can be told, as far as it can: until the Hub has answered in this run, from the lists that the replica keeps.
   void WhenListsAreKnown(base::OnceClosure then);
-  // A round that was asked for (SyncNow) is still to come, or under way.
-  bool RoundAskedFor() const { return requested_ || round_; }
+  // A joined computer: whether the Hub answered when it was asked last, and takes what this computer has to say.
+  bool HubAnswers() const;
   std::set<std::string> SourceFolders() const;
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }

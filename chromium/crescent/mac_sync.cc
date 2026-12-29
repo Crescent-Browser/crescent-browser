@@ -1227,6 +1227,11 @@ std::optional<bool> MacSync::InLibrary(const std::string& folder) const {
   return !memory.local_only.contains(folder) && !kept_folders_.contains(folder) && !pull_.kept_apart.contains(folder) && (lists_known_ || !stored_lists_->second.contains(folder));
 }
 
+bool MacSync::HubAnswers() const {
+  using Phase = View::Phase;
+  return lists_known_ && (view_.phase == Phase::kUpToDate || view_.phase == Phase::kSyncing || view_.phase == Phase::kLinking || view_.phase == Phase::kNeedsWindow);
+}
+
 void MacSync::WhenListsAreKnown(base::OnceClosure then) {
   if (lists_known_ || stored_lists_ || DesktopSyncJoin::Get()->view().vault.empty()) {
     std::move(then).Run();
