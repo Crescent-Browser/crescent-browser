@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {appendFileSync, createWriteStream} from 'node:fs';
-import {readdir, readFile} from 'node:fs/promises';
+import {readdir, readFile, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {builtinModules, createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
@@ -179,6 +179,17 @@ export async function cloudServices({accounts, deps, output, quickRetirement = f
   return {startWorkers, front};
 }
 
+// Headless, a second command line does not reach the running browser (it ends at once and opens nothing), so a window of another Profile cannot be asked for that way. A browser started with no
+// --profile-directory opens every Profile it lists as last used: this lists them all. Returns whether there is more than one, and the start is then to name none.
+export async function openEveryProfile(data) {
+  const file = join(data, 'Local State');
+  const local = JSON.parse(await readFile(file, 'utf8').catch(() => '{}'));
+  const folders = Object.keys(local.profile?.info_cache ?? {});
+  if (folders.length < 2) return false;
+  local.profile.last_active_profiles = folders;
+  await writeFile(file, JSON.stringify(local));
+  return true;
+}
 export async function devtools(url) {
   const socket = new WebSocket(url);
   await new Promise((done, fail) => { socket.addEventListener('open', done, {once: true}); socket.addEventListener('error', fail, {once: true}); });

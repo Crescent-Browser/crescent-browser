@@ -25,7 +25,7 @@ import {access, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/p
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
-import {cloudServices, devtools, nativeDriver, SYNC, testAccount} from './windows-cloud-qa-services.mjs';
+import {cloudServices, devtools, nativeDriver, openEveryProfile, SYNC, testAccount} from './windows-cloud-qa-services.mjs';
 
 const [browserArg, scratchArg, replicaArg, accountsArg, depsArg] = process.argv.slice(2);
 if (process.platform !== 'win32' || !depsArg) {
@@ -163,8 +163,9 @@ const environment = pc => ({...process.env, CRESCENT_CONFIG_DIR: at(pc.name + '-
 
 async function start(pc) {
   await rm(join(pc.data, 'DevToolsActivePort'), {force: true});
+  const all = !pc.welcome && !!process.env.CRESCENT_QA_HEADLESS && await openEveryProfile(pc.data);
   const log = createWriteStream(at(pc.name + '-output.txt'), {flags: 'a'});
-  const child = spawn(binary, [...switches(pc), ...(pc.welcome ? ['--force-first-run'] : ['--no-first-run', '--profile-directory=Default']), 'about:blank'],
+  const child = spawn(binary, [...switches(pc), ...(pc.welcome ? ['--force-first-run'] : ['--no-first-run', ...(all ? [] : ['--profile-directory=Default'])]), 'about:blank'],
     {stdio: ['ignore', 'pipe', 'pipe'], env: environment(pc)});
   child.stdout.pipe(log, {end: false});
   child.stderr.pipe(log, {end: false});
@@ -172,6 +173,7 @@ async function start(pc) {
   pc.exited = new Promise(done => { child.once('exit', done); child.once('error', done); });
   const [port, path] = (await until(() => readFile(join(pc.data, 'DevToolsActivePort'), 'utf8').then(text => text.includes('\n') && text, () => ''), `no DevTools of ${pc.name}`)).trim().split('\n');
   pc.devtools = await devtools(`ws://127.0.0.1:${Number(port)}${path.trim()}`);
+  return all;
 }
 
 const running = child => child && child.exitCode === null && child.signalCode === null;
@@ -445,7 +447,7 @@ async function withBrowsers() {
     preferences.crescent = {...preferences.crescent, onboarding: {...preferences.crescent?.onboarding, completed: true}};
     await writeFile(file, JSON.stringify(preferences));
     pc.welcome = false;
-    await start(pc);
+    if (await start(pc)) return;  // (headless, the start opens every Profile itself)
     const folders = Object.keys(JSON.parse(await readFile(join(pc.data, 'Local State'), 'utf8')).profile?.info_cache ?? {}).filter(folder => folder !== 'Default');
     for (const folder of folders) spawn(binary, [...switches(pc), '--profile-directory=' + folder, 'about:blank'], {stdio: 'ignore', env: environment(pc)});
   };
