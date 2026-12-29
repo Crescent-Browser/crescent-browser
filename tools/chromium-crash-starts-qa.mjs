@@ -528,6 +528,7 @@ const CASES = [
     person.shown = true;
     await person.begun('Profile 3');
     await until(() => look(person).questions === 1, 'no question on the screen');
+    await until(async () => (await person.live()).includes('d-pin'), 'the pin did not open');  // (the question can be there first)
     const pin = await person.show('d-pin');
     await person.loaded('d-pin');
     await person.evaluate(pin, "void window.open('/popup-1', 'p', 'width=700,height=500')");
