@@ -224,7 +224,7 @@ struct MoveJournalEntry {
   std::string source, target;  // the two Profiles' folders in the user data directory
   std::string space;           // the Space's id in the old Profile
   std::string adopted;         // its id in the receiving Profile
-  std::string binding;         // the Hub ids that go with the Space when the move is final (crescent/phone_sync_collect.h: MovedSpaceToJson), "" when there is none to move
+  std::string binding = {};    // of an older version only, which kept the Space's ids and wrote here what of it the Hub had (LeftByAnOlderMove)
   bool operator==(const MoveJournalEntry&) const = default;
 };
 // Whether an entry that was read from Local State can be acted on: plain folder names, two different Profiles, both ids named.
@@ -233,6 +233,9 @@ bool IsValidMoveJournalEntry(const MoveJournalEntry& entry);
 // acted on: an `adopted` that is not text must not be taken for the old Space's id, or a repair could take out a Space the receiving Profile had). An entry of an earlier build has no `adopted`
 // and holds the Space under the one id; any other field (a list of snapshot files an earlier build wrote) is read past.
 std::optional<MoveJournalEntry> ParseMoveJournalEntry(const base::Value& value);
+
+// What a finished move of an older version left on the Hub, from the `binding` of its entry: the Space, its folders and pins (type and id: "space", "folder", "pin"). Empty for an entry of this one, or a text that is not one.
+std::vector<std::pair<std::string, std::string>> LeftByAnOlderMove(const std::string& binding);
 
 // What the start does for an entry, from the two registries as the disk has them, by the ids each holds the Space under. Both hold it: the move is taken back (the old Profile has all of
 // it). Otherwise the entry is only cleared (the move was done, or never got as far as the receiving Profile). Never both removed: the receiving Profile's own Space (one with the old
@@ -328,30 +331,9 @@ class MoveWrites {
 // these steps, and RecoveryAfterUnheldCommit is made from them, so what the smoke walks is what the browser does.
 std::vector<MoveStep> SettleSteps(const MoveWrites& writes, bool ok, bool keep_journal);
 
-// ---- A move taken back leaves nothing of its pins behind ----
-// The moved pins are in the receiving Profile's session under the Space's new id (its timer, or the move's forced write, saved them). A move taken back removes that Space from the receiving
-// Profile's registry, and a pin restored with a Space the registry does not have is shown in Home: duplicates of the pins the old Profile still has. So the same write that removes the
-// Space records its id as dead (a list in the Profile's Preferences), and a tab restored with a dead Space's id is closed and forgotten by the sweep that runs whenever a window of the Profile
-// appears or gains tabs (space_menu.cc: DeadSpaceWatcher). The ids are never dropped: each is one UUID, and an id dropped would let a tab of that Space come back into Home.
-// The list after a rollback of `adopted`: the id last, once. An empty id changes nothing.
-std::vector<std::string> DeadSpacesAfterRollback(std::vector<std::string> dead, const std::string& adopted);
-// The list once a Space with this id is adopted again (a Space keeps its id in the Profile it moves to unless that has it): it is not dead any more, or its pins would be swept as they arrive.
-std::vector<std::string> DeadSpacesAfterAdoption(std::vector<std::string> dead, const std::string& adopted);
-
-// Where what is left in a Space that a rollback removes goes: the receiving Profile's first Space that is not the one removed (its Home), kept and not closed. "" when there is none.
+// ---- What a move that is taken back leaves in the receiving Profile ----
+// Where what is left in the Space it removes goes: the Profile's first Space that is not the one removed (its Home). "" when there is none.
 std::string SpaceToRehomeInto(const std::vector<std::string>& registry_space_ids, const std::string& removed);
-// What a move that is taken back leaves in the Space it removes: the tabs and the kept pins it did not make. One the person made there while the move waited has another identity than the pages it carried.
-// The rest, which a rollback that removes the Space keeps (re-homed to the receiving Profile's Home, never closed): the tabs and the kept pins the move did NOT add. The two lists are a partition of
-// what is in the Space: what the move added is closed and forgotten (a copy of what the old Profile still has), and what is left is the person's. A move that stops in a path that knows what it moved
-// (a failure, the watchdog) uses both; the start's repair knows only the journal, so it keeps nothing and the sweep closes what is restored with the dead id.
-// Whether a pin the Profile keeps (by identity and Space) is re-homed when a rollback removes Space `from`: it is in that Space and the move did not add it.
-bool RehomeKeptPin(const std::string& identity, const std::string& space, std::string_view from, const std::set<std::string>& moved_identities);
-std::vector<size_t> TabsLeftByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities);
-std::vector<std::string> PinsLeftByAMove(const std::vector<std::string>& kept_in_space, const std::set<std::string>& moved_identities);
-bool IsDeadSpace(const std::vector<std::string>& dead, const std::string& id);
-// Which of a Profile's tabs a sweep closes: those whose Space id is dead and that the registry does not have again (`registry_ids`). It has no notion of time: it is asked whenever a window of the
-// Profile restores or gains tabs, however long after the rollback that is.
-std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const std::set<std::string>& registry_ids, const std::vector<std::string>& tab_spaces);
 
 // What a forced session write means (the answer of SessionServiceBase::SaveNowAndReply): the backend answered and reported no write error, and nothing that was passed to it is waiting in memory
 // for the encryptor (an encrypted session's append is queued until the key is ready: the backend can then answer with no error while nothing is on disk). Only then are the pins on disk.

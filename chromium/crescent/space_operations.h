@@ -253,7 +253,7 @@ inline std::optional<std::map<std::string, std::string>> MoveSpaceFoldersInto(ba
 }
 
 // A Space moved in from another Profile: its record (name, icon, colours) and
-// folders join this Profile. Ids are kept unless already taken here.
+// folders join this Profile, each under a new id: an id is one thing in one Profile, on every computer.
 struct AdoptedSpace {
   std::string space_id;
   std::map<std::string, std::string> folder_ids;  // Source folder id -> id here.
@@ -271,9 +271,7 @@ inline std::optional<AdoptedSpace> AdoptSpace(base::DictValue& registry, base::D
   auto record = space.Clone();
   const auto* source_id = space.FindString("id");
   if (!source_id) return std::nullopt;
-  out.space_id = *source_id;
-  if (HasSpaceID(spaces, out.space_id) || !base::Uuid::ParseLowercase(out.space_id).is_valid())
-    out.space_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  out.space_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
   record.Set("id", out.space_id);
   spaces.FindList("spaces")->Append(std::move(record));
   if (!IsValidWorkspaceRegistry(spaces)) return std::nullopt;
@@ -282,11 +280,10 @@ inline std::optional<AdoptedSpace> AdoptSpace(base::DictValue& registry, base::D
     draft.Set("version", 1);
     draft.Set("folders", base::ListValue());
   }
-  const auto taken = IndexSidebarFolders(draft);
   for (const auto& value : space_folders) {
     const auto* id = value.GetDict().FindString("id");
     if (!id) return std::nullopt;
-    out.folder_ids[*id] = taken.contains(*id) ? base::Uuid::GenerateRandomV4().AsLowercaseString() : *id;
+    out.folder_ids[*id] = base::Uuid::GenerateRandomV4().AsLowercaseString();
   }
   for (const auto& value : space_folders) {
     auto folder = value.GetDict().Clone();

@@ -1198,18 +1198,18 @@ int main(int argc, char** argv) {
     CHECK(crescent::SetSpaceColor(m_registry, m_work, ""));
     CHECK(!(*m_registry.FindList("spaces"))[1].GetDict().FindString("color"));
 
-    // Adopt into an empty Profile: ids kept, m_folders follow.
+    // Adopt into an empty Profile: new ids, m_folders follow.
     base::DictValue target_registry, target_folders;
     const auto adopted = crescent::AdoptSpace(target_registry, target_folders,
         (*m_registry.FindList("spaces"))[1].GetDict(), crescent::SpaceFolders(m_folders, m_work));
-    CHECK(adopted && adopted->space_id == m_work);
+    CHECK(adopted && adopted->space_id != m_work && adopted->folder_ids.at(m_top) != m_top && adopted->folder_ids.at(m_inner) != m_inner);
     CHECK((*target_registry.FindList("spaces")).size() == 1);
     CHECK(crescent::IsValidSidebarFolders(target_folders, target_registry));
-    CHECK(*crescent::FindSidebarFolder(target_folders, m_inner)->FindString("parent_id") == m_top);
-    // Adopting the same Space again: new ids, same shape.
+    CHECK(*crescent::FindSidebarFolder(target_folders, adopted->folder_ids.at(m_inner))->FindString("parent_id") == adopted->folder_ids.at(m_top));
+    // Adopting the same Space again: new ids again, same shape.
     const auto again = crescent::AdoptSpace(target_registry, target_folders,
         (*m_registry.FindList("spaces"))[1].GetDict(), crescent::SpaceFolders(m_folders, m_work));
-    CHECK(again && again->space_id != m_work && again->folder_ids.at(m_top) != m_top);
+    CHECK(again && again->space_id != adopted->space_id && again->folder_ids.at(m_top) != adopted->folder_ids.at(m_top));
     CHECK(*crescent::FindSidebarFolder(target_folders, again->folder_ids.at(m_inner))->FindString("parent_id") ==
           again->folder_ids.at(m_top));
     CHECK(crescent::IsValidSidebarFolders(target_folders, target_registry));

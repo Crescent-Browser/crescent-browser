@@ -232,11 +232,6 @@ class PhoneSync : private ProfileDeletionObserver {
   bool SpaceMoveUnderWay() const { return !space_moves_.empty(); }
   uint64_t SpaceMovesBegun() const { return last_move_token_; }  // (one that began and ended while something was waited for)
   void SetSpaceMovesEnded(base::RepeatingClosure on_ended) { space_moves_ended_ = std::move(on_ended); }
-  // The move is final: the Space's Hub ids go with it to the receiving Profile. `done` (when given) runs with whether the ids file, read back, holds them: the move's entry is cleared only then.
-  void NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(bool)> done = base::OnceCallback<void(bool)>());
-  // Before a move is written down: the Hub id each of the Space's nodes has in the old Profile now (ResolveMovedHubs), read from the ids in memory or, when they are not loaded (phone sync is
-  // off or starting), from their file. `then` gets the move with them; one whose ids cannot be read comes back without (its transfer then looks at the ids as they are, when it is made).
-  void ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(MovedSpace)> then);
 
   // One line in Settings' phone sync card, for what the person has to be told (a deletion that replaced the record, a delete that went on with phone sync behind).
   void Tell(const std::u16string& message);
@@ -398,7 +393,6 @@ class PhoneSync : private ProfileDeletionObserver {
   // An imported Profile nobody has opened yet is read through a window that is never shown, so that the Hub has its Spaces too (mac_sync_policy.h: "The whole library on every Mac"). One at a time.
   void PrepareLibraryWindow(const std::set<std::string>& excluded);
   void RegenerateProfileIds(const std::set<std::string>& profile_ids);
-  void ApplyMovedSpaces();
   void OnDeletionCertain(Pending pending);
   void ExpireMoveHolds();
   // ProfileDeletionObserver (chrome/browser/profiles/nuke_profile_directory_utils.h)
@@ -608,11 +602,6 @@ class PhoneSync : private ProfileDeletionObserver {
   std::set<std::string> forgotten_;  // Profiles passed to ForgetDeletedProfile at this start: not again until a result asks for it
   base::RepeatingTimer reconcile_timer_;  // waits until the browser can be read, then walks the list once
   base::RepeatingTimer purge_timer_;      // PurgeNow once an hour while the Hub runs
-  struct PendingMove {
-    MovedSpace moved;
-    base::OnceCallback<void(bool)> done;
-  };
-  std::vector<PendingMove> pending_moves_;  // Spaces moved while the ids were not loaded
   base::CallbackListSubscription on_terminating_;  // Shutdown() as the app terminates (from the first start)
   base::WeakPtrFactory<PhoneSync> weak_factory_{this};
 };

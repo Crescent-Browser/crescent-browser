@@ -829,7 +829,6 @@ void PhoneSync::OnNodeIdsRead(std::optional<std::string> text, std::string recor
   node_ids_.set_lost(lost);
   node_ids_loaded_ = true;
   ids_file_missing_ = text && text->empty();
-  ApplyMovedSpaces();  // Spaces moved while these were not read keep their Hub ids
   ApplyRound();  // what a phone sent before the browser last quit, and was not brought in yet
 }
 
@@ -2137,73 +2136,6 @@ void PhoneSync::ExpireMoveHolds() {
     LOG(WARNING) << "phone sync: a Space move did not report; its hold is let go";
     EndSpaceMove(token);
   }
-}
-
-// ---------------------------------------------------------------- Spaces moved --
-
-void PhoneSync::NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(bool)> done) {
-  pending_moves_.push_back({std::move(moved), std::move(done)});
-  ApplyMovedSpaces();
-}
-
-void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(MovedSpace)> then) {
-  if (node_ids_loaded_) {
-    ResolveMovedHubs(&moved, node_ids_);
-    std::move(then).Run(std::move(moved));
-    return;
-  }
-  runner_->PostTaskAndReplyWithResult(
-      FROM_HERE,
-      base::BindOnce(
-          [](base::FilePath file, MovedSpace moved) {
-            const std::optional<std::string> text = ReadIdsFile(file);  // (both copies)
-            if (const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt) ResolveMovedHubs(&moved, *ids);
-            return moved;
-          },
-          Directory().AppendASCII(kIdsFile), std::move(moved)),
-      std::move(then));
-}
-
-namespace {
-void RunAll(std::vector<base::OnceCallback<void(bool)>> dones, bool ok) {
-  for (base::OnceCallback<void(bool)>& done : dones) {
-    if (done) std::move(done).Run(ok);
-  }
-}
-}  // namespace
-
-void PhoneSync::ApplyMovedSpaces() {
-  if (pending_moves_.empty()) {
-    return;
-  }
-  if (node_ids_loaded_) {
-    std::vector<MovedSpace> moves;
-    std::vector<base::OnceCallback<void(bool)>> dones;
-    for (PendingMove& pending : pending_moves_) {
-      KeepMovedSpace(pending.moved, &node_ids_);
-      moves.push_back(std::move(pending.moved));
-      dones.push_back(std::move(pending.done));
-    }
-    pending_moves_.clear();
-    SaveNodeIds();  // posted to the sequence; the check below is posted after it, so it reads what was written
-    runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&IdsFileHolds, Directory().AppendASCII(kIdsFile), moves), base::BindOnce(&RunAll, std::move(dones)));
-    return;
-  }
-  if (view_.kind == View::Kind::kOff || view_.kind == View::Kind::kError) {
-    // Phone sync is off: the ids are in their file, which is read when it starts. Written there, on the sequence, so that they are bound whenever it does, and read back.
-    std::vector<MovedSpace> moves;
-    std::vector<base::OnceCallback<void(bool)>> dones;
-    for (PendingMove& pending : pending_moves_) {
-      moves.push_back(std::move(pending.moved));
-      dones.push_back(std::move(pending.done));
-    }
-    pending_moves_.clear();
-    runner_->PostTaskAndReplyWithResult(
-        FROM_HERE,
-        base::BindOnce(&KeepMovedSpacesInFile, Directory().AppendASCII(kIdsFile), moves),
-        base::BindOnce(&RunAll, std::move(dones)));
-  }
-  // Else the ids are being read (phone sync is starting): OnNodeIdsRead binds them.
 }
 
 // ---------------------------------------------------------------- the host's list of deleted Profiles --

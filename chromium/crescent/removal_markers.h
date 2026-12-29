@@ -29,7 +29,6 @@ inline constexpr char kSpace[] = "space";
 enum class Why {
   kPersonDeleted,   // the person deleted it here, or a command made for them (also a move that makes the thing again under a new id: the old id is deleted)
   kApplied,         // the apply round took what another computer removed or moved
-  kSameIdElsewhere, // the same Hub id lives on in another list (the journaled Space move)
   kMoveTakenBack,   // a move that was taken back
   kLinking,         // linking a Profile to the Hub's, or the link's undo
   kImported,        // an import, or its rollback
@@ -41,7 +40,6 @@ constexpr const char* WhyName(Why why) {
   switch (why) {
     case Why::kPersonDeleted: return "deleted";
     case Why::kApplied: return "applied";
-    case Why::kSameIdElsewhere: return "same-id-elsewhere";
     case Why::kMoveTakenBack: return "move-taken-back";
     case Why::kLinking: return "linking";
     case Why::kImported: return "imported";

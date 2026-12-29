@@ -1672,9 +1672,9 @@ void RetainPin(Profile* profile, const RetainedPin& pin) {
   ScheduleKeptSave(profile);
 }
 
-void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_view to, const std::set<std::string>& moved_identities) {
+void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_view to) {
   for (RetainedPin& pin : CarriedPins(profile)) {
-    if (!RehomeKeptPin(pin.identity, pin.space, from, moved_identities)) continue;
+    if (pin.space != from) continue;
     pin.space = std::string(to);
     pin.folder.clear();
   }
@@ -1682,7 +1682,7 @@ void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_vie
   const auto it = Snapshots().find(profile->GetPath());
   if (it == Snapshots().end()) return;
   for (PinCopy& copy : it->second.unique) {
-    if (!RehomeKeptPin(copy.identity, copy.space, from, moved_identities)) continue;
+    if (copy.space != from) continue;
     copy.space = std::string(to);
     if (const auto spec = it->second.specs.find(copy.identity); spec != it->second.specs.end()) spec->second.folder.clear();
   }

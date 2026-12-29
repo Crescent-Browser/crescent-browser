@@ -150,8 +150,8 @@ void EveryThingGetsItsOwnMarker() {
   crescent::SetSidebarFolders(prefs.get(), Records("folders", {{"f1", "s1"}}), Why::kPersonDeleted);
   Check(Things(prefs.get(), "folder") == std::set<std::string>({"f2", "f3"}) && Things(prefs.get(), "space").empty(), "Delete Folder: a marker for the folder and each one inside it");
 
-  // The same drops for any other reason write none (the apply round, a move taken back, linking, an import, a draft, the journaled Space move).
-  for (const Why why : {Why::kApplied, Why::kSameIdElsewhere, Why::kMoveTakenBack, Why::kLinking, Why::kImported, Why::kDraft, Why::kRepaired}) {
+  // The same drops for any other reason write none (the apply round, a move taken back, linking, an import, a draft).
+  for (const Why why : {Why::kApplied, Why::kMoveTakenBack, Why::kLinking, Why::kImported, Why::kDraft, Why::kRepaired}) {
     prefs->ClearPref(crescent::kRemovalMarkersPref);
     prefs->SetDict(crescent::kSidebarFoldersPref, Records("folders", {{"f1", "s1"}, {"f2", "s1"}}));
     prefs->SetDict(crescent::kWorkspaceRegistryPref, spaces({"s1", "s3"}));
@@ -211,7 +211,7 @@ void EveryThingGetsItsOwnMarker() {
       return base::DictValue().Set("version", 1).Set("spaces", std::move(spaces)).Set("nodes", std::move(nodes));
     };
     Check(crescent::IsValidImportedLibrary(library(false, false)), "the import fixture is a library");
-    for (const Why why : {Why::kApplied, Why::kImported, Why::kSameIdElsewhere}) {
+    for (const Why why : {Why::kApplied, Why::kImported}) {
       prefs->ClearPref(crescent::kRemovalMarkersPref);
       prefs->SetDict(crescent::kImportedLibraryPref, library(false, false));
       crescent::SetImportedLibrary(prefs.get(), library(true, false), why);
