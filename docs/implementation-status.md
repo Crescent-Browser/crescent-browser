@@ -1,6 +1,6 @@
 # Implementation status — 2026-11-13
 
-## Windows: a PC starts a library on Crescent Cloud and buys its plan (2026-12-29, branch `t3/windows-cloud-founding`, #103)
+## Windows: a PC starts a library on Crescent Cloud and buys its plan (2026-12-29, branch `windows/cloud-founding`, #103)
 
 Welcome on a PC offers the Crescent Cloud plans as on a Mac: Stripe's page in a small window beside Welcome, then the library is made on that PC and Import follows. Settings offers "Open setup" to a signed-in account that has no library yet. What `docs/plans/onboarding-cloud-checkout.md` says of the checkout and of the founding Mac holds on Windows too.
 
