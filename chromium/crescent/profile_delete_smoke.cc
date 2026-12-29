@@ -562,7 +562,7 @@ void TheWritesOfAMove() {
   bad.space = "";
   Check(!IsValidMoveJournalEntry(bad), "an entry that does not name the Space is refused");
   Check(RepairOf(true, true) == MoveRepair::kRollBack && RepairOf(true, false) == MoveRepair::kClear && RepairOf(false, true) == MoveRepair::kComplete && RepairOf(false, false) == MoveRepair::kClear,
-        "a move is taken back only when both Profiles hold the Space; it is completed (its Hub ids move) only when the old Profile has lost it and the receiving one has it");
+        "a move is taken back only when both Profiles hold the Space; it is completed only when the old Profile has lost it and the receiving one has it");
 }
 
 // ---------------------------------------------------------------- the pages a move carries --

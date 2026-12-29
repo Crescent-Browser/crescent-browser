@@ -94,8 +94,8 @@ bool LocalStateHasEntry(std::string_view local_state, const MoveJournalEntry& en
   const base::DictValue* dict = root ? root->GetIfDict() : nullptr;
   const base::ListValue* list = dict ? dict->FindListByDottedPath("crescent.pending_space_moves") : nullptr;
   if (!list) return false;
-  // The whole entry as the start would read it (ParseMoveJournalEntry: the one reading, typed, an entry of an earlier build with no `adopted` holding the Space under the one id), not only its ids: the
-  // Hub ids it carries are what a start acts on, and an entry with the same ids and another payload is not this one.
+  // The whole entry as the start would read it (ParseMoveJournalEntry: the one reading, typed, an entry of an earlier build with no `adopted` holding the Space under the one id), not only its ids:
+  // an older version's carries what a start acts on (LeftByAnOlderMove).
   for (const base::Value& value : *list) {
     if (const std::optional<MoveJournalEntry> written = ParseMoveJournalEntry(value); written && *written == entry) return true;
   }

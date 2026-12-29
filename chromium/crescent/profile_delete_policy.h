@@ -224,7 +224,7 @@ MovePage RetainedPinInAMove(bool favorite, bool is_pin_address);
 // takes the move back (the old Profile has all of it).
 // KNOWN LIMIT (written down, not fixed): the session is made to write and the write is checked for an error; it is not read back from the file, and a disk that accepts a write and loses it
 // (a failure after the write call) is outside what a process can see.
-// The journal names the Space under both ids: `space` in the old Profile and `adopted` in the receiving one (which is not the old one when the receiving Profile already had that id).
+// The journal names the Space under both ids: `space` in the old Profile and `adopted` in the receiving one (always another one; an older version kept the id when it was free there).
 struct MoveJournalEntry {
   std::string source, target;  // the two Profiles' folders in the user data directory
   std::string space;           // the Space's id in the old Profile
@@ -245,8 +245,8 @@ std::vector<std::pair<std::string, std::string>> LeftByAnOlderMove(const std::st
 // What the start does for an entry, from the two registries as the disk has them, by the ids each holds the Space under. Both hold it: the move is taken back (the old Profile has all of
 // it). Otherwise the entry is only cleared (the move was done, or never got as far as the receiving Profile). Never both removed: the receiving Profile's own Space (one with the old
 // Space's id, when `adopted` is another) is never touched, because only `adopted` is removed from it.
-// kComplete: the old Profile has lost the Space and the receiving one has it (the move was done and the entry not yet cleared): the Hub ids that go with the Space are moved now, and the entry is
-// cleared. They are moved only when a move is final (never on a move that is taken back), and the entry carries them so that a crash right after cannot lose them.
+// kComplete: the old Profile has lost the Space and the receiving one has it (the move was done and the entry not yet cleared): what an older version's move left on the Hub gets its deletion markers now (LeftByAnOlderMove), and the entry is
+// cleared.
 enum class MoveRepair { kClear, kRollBack, kComplete };
 MoveRepair RepairOf(bool old_profile_has_space, bool receiving_profile_has_adopted);
 // The same for a journal entry and the ids of the Spaces each Profile's registry holds on disk: the old Profile is asked for `space`, the receiving one for `adopted`.
