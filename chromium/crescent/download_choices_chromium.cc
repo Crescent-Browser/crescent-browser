@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/strings/strcat.h"
 #include "base/time/time.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/download/bubble/download_bubble_prefs.h"
 #include "chrome/browser/download/bubble/download_bubble_update_service.h"
 #include "chrome/browser/download/bubble/download_bubble_utils.h"
@@ -15,6 +17,9 @@
 #include "chrome/browser/ui/download/download_bubble_row_view_info.h"
 #include "chrome/browser/ui/download/download_bubble_security_view_info.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
 #include "components/download/public/common/download_item.h"
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/download_manager.h"
@@ -68,6 +73,36 @@ DownloadChoice SubpageChoice(const DownloadBubbleSecurityViewInfo::SubpageButton
           .label = button.label,
           .prominent = button.is_prominent,
           .warning = button.text_color.has_value()};
+}
+
+// A file held for its connection. Chromium says "Insecure download blocked" and
+// "Keep"; the connection is all it found, so the row says that instead.
+constexpr char16_t kNotOverHttps[] = u"Not sent over HTTPS";
+constexpr char16_t kDownloadAnyway[] = u"Download anyway";
+
+bool HeldForItsConnection(const download::DownloadItem* item) {
+  const auto status = item->GetInsecureDownloadStatus();
+  return status == download::DownloadItem::InsecureDownloadStatus::WARN ||
+         status == download::DownloadItem::InsecureDownloadStatus::BLOCK;
+}
+
+// Whether any of the file's addresses is plain HTTP. One with HTTPS throughout
+// is held too when the page that linked it has none.
+bool SentOverHttp(const download::DownloadItem* item) {
+  return std::ranges::any_of(item->GetUrlChain(), [](const GURL& url) { return url.SchemeIs(url::kHttpScheme); });
+}
+
+// The site whose setting would let `item` through, if the person may change it:
+// not one an organization or an extension has set.
+std::optional<url::Origin> SiteToAlwaysAllow(Profile* profile, const download::DownloadItem* item) {
+  if (!profile || !HeldForItsConnection(item)) return std::nullopt;
+  const auto site = OriginToAlwaysAllow(item->GetRequestInitiator(), item->GetTabUrl(), item->GetUrlChain());
+  if (!site) return std::nullopt;
+  content_settings::SettingInfo info;
+  const ContentSetting setting = HostContentSettingsMapFactory::GetForProfile(profile)->GetContentSetting(
+      site->GetURL(), site->GetURL(), ContentSettingsType::MIXEDSCRIPT, &info);
+  return setting != CONTENT_SETTING_ALLOW && info.source == content_settings::SettingSource::kUser ? site
+                                                                                                    : std::nullopt;
 }
 
 }  // namespace
@@ -124,6 +159,10 @@ DownloadReading ReadDownload(download::DownloadItem* item) {
     if (text.label) {
       facts.row_button = DownloadChoice{.command = *command, .label = l10n_util::GetStringUTF16(text.label)};
       reading.row_button_name = l10n_util::GetStringFUTF16(text.name, name);
+      if (*command == DownloadCommands::KEEP && HeldForItsConnection(item)) {
+        facts.row_button->label = kDownloadAnyway;
+        reading.row_button_name = base::StrCat({kDownloadAnyway, u": ", name});
+      }
     }
   }
   DownloadCommands commands(model->GetWeakPtr());
@@ -132,6 +171,10 @@ DownloadReading ReadDownload(download::DownloadItem* item) {
   });
 
   reading.status = model->GetStatusText();
+  if (HeldForItsConnection(item) && SentOverHttp(item) &&
+      reading.status == l10n_util::GetStringUTF16(IDS_DOWNLOAD_BUBBLE_STATUS_WARNING_INSECURE)) {
+    reading.status = kNotOverHttps;
+  }
   reading.icon = row.icon_override();
   reading.icon_color = row.secondary_color();
   reading.text_color = row.secondary_text_color();
@@ -143,6 +186,12 @@ DownloadReading ReadDownload(download::DownloadItem* item) {
   page.InitializeForDownload(*model);
   if (page.has_primary_button()) facts.subpage.push_back(SubpageChoice(page.primary_button()));
   if (page.has_secondary_button()) facts.subpage.push_back(SubpageChoice(page.secondary_button()));
+  if (HeldForItsConnection(item)) {
+    for (DownloadChoice& choice : facts.subpage)
+      if (choice.command == DownloadCommands::KEEP) choice.label = kDownloadAnyway;
+    // Asked only of a file waiting for nothing else: the site's setting is read.
+    facts.can_always_allow = facts.in_progress && !facts.dangerous && SiteToAlwaysAllow(profile, item).has_value();
+  }
   reading.summary = page.warning_summary();
   reading.secondary = page.warning_secondary_text();
   reading.scanning = page.has_progress_bar();
@@ -162,6 +211,18 @@ bool MayPressDownloadChoice(download::DownloadItem* item,
   const DownloadRowPlan plan = PlanDownloadRow(reading.facts);
   const bool link = plan.click == DownloadRowClick::kShowWarning && reading.link_command == command;
   return SameWarning(shown, reading.facts) && (PlanOffers(plan, command) || link);
+}
+
+bool AlwaysAllowDownloadSite(download::DownloadItem* item, const DownloadFacts& shown) {
+  const DownloadFacts now = ReadDownload(item).facts;
+  if (!SameWarning(shown, now) || !PlanDownloadRow(now).always_allow) return false;
+  auto* profile = Profile::FromBrowserContext(content::DownloadItemUtils::GetBrowserContext(item));
+  const auto site = SiteToAlwaysAllow(profile, item);
+  if (!site) return false;
+  // As the site's own settings page saves it, where it can be taken back.
+  HostContentSettingsMapFactory::GetForProfile(profile)->SetContentSettingDefaultScope(
+      site->GetURL(), site->GetURL(), ContentSettingsType::MIXEDSCRIPT, CONTENT_SETTING_ALLOW);
+  return true;
 }
 
 DownloadEntryState EntryStateOf(download::DownloadItem* item,
