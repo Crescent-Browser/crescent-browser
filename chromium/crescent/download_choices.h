@@ -5,9 +5,11 @@
 // row and which behind the warning the row opens, what is answered in
 // Chromium's own dialog, and what is never opened. Every choice comes from
 // Chromium's model (crescent/download_choices_chromium.h reads the popup's row
-// and warning page); nothing here adds one. These are the rules for showing
-// them. Pure; tested by download_choices_smoke, against Chromium's model for
-// every danger type, insecure status and scanning state.
+// and warning page); nothing here adds one, but for a file sent without HTTPS:
+// "Always allow from this site" (OriginToAlwaysAllow), which saves the site
+// setting Chromium's own check reads. These are the rules for showing them.
+// Pure; tested by download_choices_smoke, against Chromium's model for every
+// danger type, insecure status and scanning state.
 #pragma once
 
 #include <algorithm>
@@ -18,6 +20,9 @@
 #include "chrome/browser/download/download_commands.h"
 #include "components/download/public/common/download_danger_type.h"
 #include "components/download/public/common/download_item.h"
+#include "url/gurl.h"
+#include "url/origin.h"
+#include "url/url_constants.h"
 
 namespace crescent {
 
@@ -50,8 +55,30 @@ struct DownloadFacts {
   bool row_cancel = false;  // The row offers Cancel.
   // The warning page's buttons, in Chromium's order.
   std::vector<DownloadChoice> subpage;
+  // Held only for its connection, from a site whose setting the person may
+  // change (OriginToAlwaysAllow).
+  bool can_always_allow = false;
   bool operator==(const DownloadFacts&) const = default;
 };
+
+// The site "Always allow from this site" is about, for a file held because it
+// came without HTTPS; none where the choice is not offered. Chromium's check
+// (chrome/browser/download/insecure_download_blocking.cc) reads the "Insecure
+// content" setting of the page the download began on: `initiator`, or the tab's
+// address where it has none. So the choice is offered only when
+// - that page itself has no HTTPS: on a page with HTTPS the same setting would
+//   also let the page run scripts sent without it; and
+// - every address of the file is that same site, the one the person is asked
+//   about, and not another it sent them on to.
+inline std::optional<url::Origin> OriginToAlwaysAllow(const std::optional<url::Origin>& initiator,
+                                                      const GURL& tab_url,
+                                                      const std::vector<GURL>& file_urls) {
+  const url::Origin site = initiator ? *initiator : url::Origin::Create(tab_url);
+  if (site.opaque() || site.scheme() != url::kHttpScheme || file_urls.empty()) return std::nullopt;
+  for (const GURL& url : file_urls)
+    if (!site.IsSameOriginWith(url)) return std::nullopt;
+  return site;
+}
 
 // Warnings whose answer needs Chromium's own dialog: the ones that take the
 // file's password, and the scan with it that is under way (Chromium handles
@@ -91,6 +118,7 @@ struct DownloadRowPlan {
   DownloadRowClick click = DownloadRowClick::kNothing;
   std::optional<DownloadChoice> row_button;
   std::vector<DownloadChoice> warning;  // The buttons of the row's warning.
+  bool always_allow = false;            // And "Always allow from this site" under them.
   bool chromium_dialog = false;         // The warning is answered in Chromium's dialog.
   bool cancel = false;                  // The row's ×.
   bool operator==(const DownloadRowPlan&) const = default;
@@ -118,6 +146,11 @@ inline DownloadRowPlan PlanDownloadRow(const DownloadFacts& facts) {
   if (facts.has_subpage) {
     plan.chromium_dialog = NeedsChromiumDialog(facts);
     if (!plan.chromium_dialog) plan.warning = facts.subpage;
+    // It also keeps this file, so only where the warning offers that.
+    plan.always_allow = facts.can_always_allow && facts.in_progress && facts.insecure && !facts.dangerous &&
+                        std::ranges::any_of(plan.warning, [](const DownloadChoice& choice) {
+                          return choice.command == DownloadCommands::KEEP;
+                        });
     plan.click = DownloadRowClick::kShowWarning;
   } else {
     plan.click = plan.held || plan.preparing ? DownloadRowClick::kNothing : DownloadRowClick::kOpen;

@@ -35,6 +35,12 @@ void RunDownloadChoice(base::WeakPtr<BrowserWindowInterface> window,
                        DownloadCommands::Command command,
                        bool from_warning);
 
+// "Always allow from this site": saves that for the site `guid` came from
+// (AlwaysAllowDownloadSite) and keeps this file, if its warning still offers it.
+void RunAlwaysAllowSite(base::WeakPtr<BrowserWindowInterface> window,
+                        const std::string& guid,
+                        const DownloadFacts& shown);
+
 // Chromium's own warning dialog for `guid`, for the warnings answered there: in
 // `window`, or in the web app's window a download of its app came from. Where
 // neither has it in its popup's list (past the newest thirty, or the app's
