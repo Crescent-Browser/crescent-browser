@@ -11,6 +11,16 @@ What the three sections below say of a Mac ("Moving the library to Crescent Clou
 - **Known limit, the same by its code on macOS.** A new Hub that goes away while it prepares or copies does not tell the old one at its next start (`HubMove::Resume`; `docs/design/hub-switch.md` 4.4 said it would). Nothing is lost and there is one Hub throughout, but the old Hub takes no changes until its offer runs out (about five minutes), or a move it only prepared (30 minutes).
 - **Tests:** `hub_move_smoke`, `plan_end_text_smoke`, `hosted_move_text_smoke`, and live on one PC `tools/chromium-hub-move-qa.mjs` (two browsers, with the Windows cases in `tools/windows-hub-move-checks.mjs`: either side killed at each stage, files held open) and `tools/windows-library-move-qa.mjs` (to Crescent Cloud and home, against the real Workers run locally). **Not run:** two real PCs with their firewalls, the live accounts service, phones that follow a move.
 
+## A page of a split view that another computer moves leaves it alone (2026-12-29, branch `desktop/split-moves-alone`)
+
+Split views do not sync: elsewhere their pages are pins of their own. When another computer moved one of them, this one moved the whole split view (since #167; before, it refused) and sent the other pages' new place as a change made here, so pages that nobody moved went along on every computer, and two of them could not be kept apart.
+
+- **A split view moves as a whole only when one round takes all its pages to the same place**, or they stand there already (`SplitMovesWhole` in `phone_sync_strip.h`): one that is moved page by page together, or whose folder or Space was deleted elsewhere, stays one split view.
+- **Otherwise the page that is moved leaves it first** (`TakeOutOfSplit`) and moves alone. The others stay where they are, as a smaller split view or a pin of its own, and nothing is sent for them. No page loads and no tab comes to the front; when the page that goes was in front, the page beside it is, and the window stays in its Space. In every window alike.
+- **A page that is unpinned elsewhere** goes alone too: `SetTabPinned` takes the one tab, and a split view of three or four is made again from the others.
+- **Known.** Two computers with different split views can keep a list in a different order: an order that a split view stands in the way of is not made, and is planned again in each round (nothing is sent for it). A pin deleted or unpinned while "Restore pages?" is open can come back with the pages. A pin whose title changes all the time starts a round each time, also when nothing is sent for it.
+- **Tests.** `SplitsAndMoves` and random histories in `two_desktop_test.cc` (`CRESCENT_TWO_DESKTOP_SPLITS=N` for N of them, only those), with the browser's own rules from `phone_sync_strip.h`; `StripOrder` in `phone_sync_collect_smoke`.
+
 ## A file sent without HTTPS says so, and its site can be allowed for good (2026-12-29, branch `desktop/http-download-words`)
 
 Chromium holds a file that came over plain `http://` unless its type is on a short list (pictures, sound, video, `.txt`, `.csv`, `.json`). Only this computer's own addresses are exempt, so a `.blend` from a computer at home or on Tailscale was held each time as "Insecure download blocked", with the button "Keep". Google Chrome does the same.
