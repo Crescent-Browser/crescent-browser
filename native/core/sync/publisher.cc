@@ -863,8 +863,10 @@ bool HiddenIn(const std::map<std::string, HubNode>& hub, const std::string& id) 
 }
 // Whether somebody has changed a thing on the Hub since this computer told it, so that the person's work there would go with it when it is trashed because it was moved here. A pin: its address, its snooze, its place. Not its
 // title: a page gives itself another one at any time (an inbox's count), every computer that shows it sends that, and the Hub's text cannot say whether it is a name somebody gave. Its place is the one a browser can
-// show: a split view that only the Hub has is no place, what holds the split is; and when what held it is gone, nobody need have put it into `brought_out` (where RescueOrphans takes what was in it). A folder or Space: its name and looks; where it is says nothing about the pages in it, which are looked at one by one.
+// show: a split view that only the Hub has is no place, what holds the split is; and when what held it is gone, nobody need have put it into `brought_out` (where RescueOrphans takes what was in it). A folder: its name and looks; where it is says nothing about the pages in it, which are looked at one by one.
+// A Space: only that it is in another Profile by now. There is one Space after a move, and a name or color that it got meanwhile does not make two of it.
 bool ChangedElsewhere(const Published::Entry& told, const HubNode& there, const std::map<std::string, HubNode>& hub, const std::string& brought_out) {
+  if (told.type == "space") return there.parent != told.parent;
   if (told.type != "pin") return there.meta != told.meta;
   std::string parent = there.parent;
   for (auto up = hub.find(parent); up != hub.end() && up->second.type == "split"; up = hub.find(parent)) parent = up->second.parent;

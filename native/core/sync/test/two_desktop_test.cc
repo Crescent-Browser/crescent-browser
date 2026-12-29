@@ -3360,7 +3360,134 @@ void PagesOfAFolderToTwoProfiles(bool on_hub) {
 // (some never open again until the very end), the network goes, a browser is killed between the two halves of a move, and files are lost or from before. Every page has an address of its own, which it keeps, so a page is
 // followed through all its ids. Asked: never nowhere (on the Hub, after every round, and on both computers at the end), twice only when two people's work met or a file was lost, and nothing that waits when nothing can
 // come any more.
-struct MoveTotals { size_t moves = 0, folders = 0, chained = 0, kills = 0, losses = 0, met = 0, twice = 0, pages = 0, waited = 0, alone = 0, titles = 0, spaces = 0, stores = 0, placed = 0; } g_moves;
+// ---- A whole Space moved to another Profile ----
+
+const char kW[] = "https://example.com/w";
+// The Spaces of this name that are live: on the Hub, and on one computer.
+size_t LiveSpaces(World* w, const std::string& name) {
+  const std::map<std::string, HubNode> hub = w->HubTree();
+  return static_cast<size_t>(std::count_if(hub.begin(), hub.end(), [&](const auto& n) {
+    return n.second.type == "space" && S(ParseJson(n.second.meta), "name") == name && hub.count(n.second.parent) && hub.at(n.second.parent).parent == "root";
+  }));
+}
+size_t SpacesHere(const Mac& m, const std::string& name) { return static_cast<size_t>(std::count_if(m.snap.nodes.begin(), m.snap.nodes.end(), [&](const PublishNode& n) { return n.type == "space" && n.name == name; })); }
+// The Space that is moved: "Reading" (pa_s2), with a page and a folder with one in it.
+void FillTheSpace(Pair* p) {
+  p->here->snap.nodes.push_back(Group("pa_sf", "folder", "pa_s2", "Later"));
+  p->here->snap.nodes.push_back(Pin("pa_sp", "pa_sf", "https://example.com/in-folder", "In the folder"));
+  Settle(p->scene.get(), "the Space is filled");
+}
+// Once everywhere: the Space, its folder and its pages.
+void TheSpaceIsThereOnce(Pair* p, const std::string& id, const std::string& profile, const std::string& what) {
+  Check(LiveSpaces(&p->w(), "Reading") == 1 && p->ParentOnHub(id) == profile, what + ": the Space is on the Hub once, in its new Profile");
+  for (const Mac* m : {p->here, p->other}) {
+    const PublishNode* space = Find(const_cast<PublishSnapshot*>(&m->snap), id);
+    Check(SpacesHere(*m, "Reading") == 1 && space && space->parent == profile, what + ": once on computer " + m->tag);
+    for (const std::string& url : std::vector<std::string>{kW, "https://example.com/in-folder"}) Check(PagesHere(*m, url) == 1 && LivePages(&p->w(), url) == 1, what + ": " + url + " is there once, on computer " + m->tag);
+    Check(m->OpenMarkers().empty(), what + ": no deletion is left open on computer " + m->tag);
+  }
+  Check(p->w().refused == 0, what + ": nothing was refused");
+}
+
+// The new Profile can speak for it or not, here or on the other computer. Nobody ever sees less than one, and it does not come back in the old Profile for a moment.
+void ASpaceToAnotherProfile(bool on_hub, Target how, bool closed_there) {
+  Pair p(std::string("a Space goes to another Profile that is ") + (how == Target::kOpen ? "open" : how == Target::kClosed ? "closed" : how == Target::kUnreadable ? "only listed" : "not settled") + (closed_there ? ", and closed on the other computer" : ""), on_hub, true);
+  FillTheSpace(&p);
+  const std::string id = MoveAway(p.here, "pa_s2", "pb").at("pa_s2");
+  Shut(p.here, "pb", how);
+  if (closed_there) p.other->closed = {"pb"};
+  const bool speaks = how == Target::kOpen || how == Target::kClosed;
+  for (int i = 0; i < 4; ++i) {
+    const Counts c = p.Round(p.here);
+    // (Of a Profile that is only listed the Hub has the Spaces: the new one is there already, empty, and the old one goes when its pages may.)
+    Check(LiveSpaces(&p.w(), "Reading") == (how == Target::kUnreadable ? 2 : 1) && LivePages(&p.w(), kW) == 1, "the Space is on the Hub once, at every moment");
+    Check(p.ParentOnHub(speaks ? id : "pa_s2") == (speaks ? "pb" : "pa"), speaks ? "in its new Profile at once" : "in its old one while the copy waits");
+    Check(!Find(&p.here->snap, "pa_s2") && SpacesHere(*p.here, "Reading") == 1, "and here it does not come back in the old one");
+    if (i == 3) Check(c.ops == 0 && c.actions == 0, "and there is an end to it");
+    p.Round(p.other);
+    Check(SpacesHere(*p.other, "Reading") == (closed_there && speaks ? 0u : how == Target::kUnreadable && !closed_there ? 2u : 1u) && PagesHere(*p.other, kW) == (closed_there && speaks ? 0u : 1u), closed_there && speaks ? "the other computer shows it once its new Profile has a window" : "the other computer has it once");
+  }
+  Open(p.here, "pb");
+  Open(p.other, "pb");
+  Settle(p.scene.get(), "everything is open");
+  TheSpaceIsThereOnce(&p, id, "pb", "at the end");
+}
+
+// The same with no Hub in reach for a while, with a send whose answer is lost, and there and back, sent in between or not.
+void ASpaceOnBadDays(bool on_hub, int what) {
+  static const char* const kNames[] = {"with no Hub in reach", "with every second answer lost", "with requests that fail", "and back before anything is sent", "and back, sent in between", "and back while its new Profile cannot be read"};
+  Pair p(std::string("a Space goes to another Profile ") + kNames[what], on_hub, true);
+  FillTheSpace(&p);
+  std::string id = MoveAway(p.here, "pa_s2", "pb").at("pa_s2");
+  p.w().up = what != 0;
+  p.w().lose_acks = what == 1 ? 2 : 0;
+  p.w().fail_every = what == 2 ? 3 : 0;
+  if (what == 5) Shut(p.here, "pb", Target::kUnreadable);
+  if (what != 3) for (int i = 0; i < 3; ++i) { p.Round(p.here); p.Round(p.other); Check(SpacesHere(*p.here, "Reading") == 1 && SpacesHere(*p.other, "Reading") >= 1, "the Space is never nowhere"); }
+  p.w().up = true;
+  p.w().lose_acks = p.w().fail_every = 0;
+  if (what >= 3) {
+    Open(p.here, "pb");
+    id = MoveAway(p.here, id, "pa").at(id);
+  }
+  Settle(p.scene.get(), "a good day");
+  TheSpaceIsThereOnce(&p, id, what >= 3 ? "pa" : "pb", "at the end");
+}
+
+// While the copy waits, somebody works on the old Space on the other computer. Its name and look are nothing that keeps it: the copy has the one it had. What is in it is kept, each thing for itself.
+enum class InTheSpace { kRenamed, kColored, kPageAdded, kFolderAdded, kPageAddress, kPageMovedOut, kPageDeleted, kFolderRenamed, kSpaceDeleted, kSpaceReordered, kSpaceMovedToo, kPhoneAddsAPage, kCount };
+void TheOldSpaceIsChangedElsewhere(bool on_hub, InTheSpace what) {
+  static const char* const kNames[] = {"renamed", "given another color", "given a page", "given a folder", "changed in a page's address", "left by a page", "left by a page that is deleted", "changed in a folder's name", "deleted", "moved in the list", "moved to a third Profile", "given a page by a phone"};
+  Pair p(std::string("the old Space is ") + kNames[static_cast<int>(what)] + " elsewhere while its copy waits", on_hub, true, true);
+  FillTheSpace(&p);
+  const auto given = MoveAway(p.here, "pa_s2", "pb");
+  Shut(p.here, "pb", Target::kUnreadable);
+  p.Round(p.here);
+  p.Round(p.other);
+  PublishSnapshot& there = p.other->snap;
+  std::string third;
+  switch (what) {
+    case InTheSpace::kRenamed: Find(&there, "pa_s2")->name = "Named elsewhere"; break;
+    case InTheSpace::kColored: Find(&there, "pa_s2")->theme = "blue"; break;
+    case InTheSpace::kPageAdded: there.nodes.push_back(Pin("pa_added", "pa_s2", "https://example.com/added", "Added elsewhere")); break;
+    case InTheSpace::kFolderAdded:
+      there.nodes.push_back(Group("pa_gadded", "folder", "pa_s2", "New there"));
+      there.nodes.push_back(Pin("pa_added", "pa_gadded", "https://example.com/added", "Added elsewhere"));
+      break;
+    case InTheSpace::kPageAddress: Find(&there, "pa_w")->url = "https://example.com/other"; break;
+    case InTheSpace::kPageMovedOut: Find(&there, "pa_w")->parent = "pa_s1"; break;
+    case InTheSpace::kPageDeleted: RemoveFrom(p.other, {"pa_w"}); break;
+    case InTheSpace::kFolderRenamed: Find(&there, "pa_sf")->name = "Named elsewhere"; break;
+    case InTheSpace::kSpaceDeleted: RemoveFrom(p.other, {"pa_s2"}); break;
+    case InTheSpace::kSpaceReordered: {
+      const PublishNode moved = *Find(&there, "pa_s2");
+      std::erase_if(there.nodes, [](const PublishNode& n) { return n.id == "pa_s2"; });
+      there.nodes.insert(there.nodes.begin(), moved);
+      break;
+    }
+    case InTheSpace::kSpaceMovedToo: third = MoveAway(p.other, "pa_s2", "pc").at("pa_s2"); break;
+    case InTheSpace::kPhoneAddsAPage: Check(p.w().Command(PhoneCommand({CreateOp("phone-page", "pin", "pa_s2", "m", Content("https://example.com/added", "Added elsewhere"))})), "a phone adds a page"); break;
+    case InTheSpace::kCount: break;
+  }
+  for (int i = 0; i < 3; ++i) { p.Round(p.other); p.Round(p.here); }
+  Open(p.here, "pb");
+  Settle(p.scene.get(), "the new Profile opens");
+  const std::string id = given.at("pa_s2");
+  const size_t spaces = what == InTheSpace::kSpaceMovedToo ? 2 : 1;  // (nobody can refuse that: one in each place, and both are whole)
+  Check(LiveSpaces(&p.w(), "Reading") == spaces && LiveSpaces(&p.w(), "Named elsewhere") == 0 && p.ParentOnHub(id) == "pb", "the Space is on the Hub once, in its new Profile");
+  Check(!LiveOnHub(&p.w(), "pa_s2") && (third.empty() || p.ParentOnHub(third) == "pc"), "and not in its old one");
+  for (const Mac* m : {p.here, p.other}) {
+    Check(SpacesHere(*m, "Reading") == spaces && SpacesHere(*m, "Named elsewhere") == 0, "nor on computer " + m->tag);
+    Check(m->OpenMarkers().empty(), "no deletion is left open on computer " + m->tag);
+    if (what == InTheSpace::kPageAdded || what == InTheSpace::kFolderAdded || what == InTheSpace::kPhoneAddsAPage) Check(PagesHere(*m, "https://example.com/added") == 1, "what was added to the old one is still there, on computer " + m->tag);
+    if (what == InTheSpace::kPageAddress) Check(PagesHere(*m, "https://example.com/other") == 1 && PagesHere(*m, kW) == 1, "the page with its other address is there, beside the one that went along");
+    else Check(PagesHere(*m, kW) == (what == InTheSpace::kPageMovedOut ? 2 : spaces), "its page is there as often as somebody put it somewhere, on computer " + m->tag);
+    Check(PagesHere(*m, "https://example.com/in-folder") == spaces, "the page in its folder too");
+  }
+  Check(p.w().refused == 0, "nothing was refused");
+}
+
+struct MoveTotals { size_t moves = 0, folders = 0, chained = 0, kills = 0, losses = 0, met = 0, twice = 0, pages = 0, waited = 0, alone = 0, titles = 0, spaces = 0, whole_spaces = 0, stores = 0, placed = 0; } g_moves;
 void MovesRandom(uint64_t seed) {
   g_world_seed = seed;
   Pair p("moves between three Profiles, history " + std::to_string(seed), seed % 2 == 0, true, true);
@@ -3449,11 +3576,14 @@ void MovesRandom(uint64_t seed) {
       std::vector<std::string> there;
       for (const PublishNode& x : m->snap.nodes) if ((x.type == "space" || x.type == "folder") && IsBelow(m->snap, x.id, other)) there.push_back(x.id);
       const bool whole = kind == 5;
-      const std::vector<std::string>& of = whole ? folders : pins;
+      std::vector<std::string> spaces;
+      for (const std::string& x : holders) if (Find(&m->snap, x)->type == "space" && x != home + "_s1") spaces.push_back(x);
+      const bool space = whole && !spaces.empty() && Pick(2);
+      const std::vector<std::string>& of = space ? spaces : whole ? folders : pins;
       if (of.empty() || there.empty()) return;
-      const std::string id = OneOf(of), dest = OneOf(there);
+      const std::string id = OneOf(of), dest = space ? other : OneOf(there);
       for (const std::string& url : pages_below(m, id)) touch(m, url);
-      ++(whole ? g_moves.folders : g_moves.moves);
+      ++(space ? g_moves.whole_spaces : whole ? g_moves.folders : g_moves.moves);
       for (const auto& [old_id, removal] : m->OpenMarkers()) g_moves.chained += removal.to == id;
       const bool killed = !alone && Pick(12) == 0;
       const PublishSnapshot before = m->snap;
@@ -3766,6 +3896,9 @@ void MovesBetweenProfiles() {
     TheHubAndTheCopy(on_hub);
     OneProfileStaysUnread(on_hub);
     for (const bool whole : {false, true}) SomebodyPutsItElsewhereAndTheOldFolderGoes(on_hub, whole);
+    for (const Target how : {Target::kOpen, Target::kClosed, Target::kUnreadable, Target::kUnsettled}) for (const bool closed_there : {false, true}) ASpaceToAnotherProfile(on_hub, how, closed_there);
+    for (int what = 0; what < 6; ++what) ASpaceOnBadDays(on_hub, what);
+    for (int what = 0; what < static_cast<int>(InTheSpace::kCount); ++what) TheOldSpaceIsChangedElsewhere(on_hub, static_cast<InTheSpace>(what));
   }
   TheCopyIsOnlyInTheQueue();
   ALostDeletion(false);
@@ -5305,8 +5438,8 @@ int main() {
     } else {
       MovesBetweenProfiles();
     }
-    std::printf("%zu moves of pages, %zu of folders, %zu of a copy not told yet, %zu kills, %zu files lost or old; deletions that waited, by round: %zu; pages %zu, of those two things met at %zu, there twice %zu; %zu histories of one person alone; %zu titles that changed by themselves, %zu Spaces deleted, %zu stores put back, %zu pages looked for where the last one put them\n", g_moves.moves,
-                g_moves.folders, g_moves.chained, g_moves.kills, g_moves.losses, g_moves.waited, g_moves.pages, g_moves.met, g_moves.twice, g_moves.alone, g_moves.titles, g_moves.spaces, g_moves.stores, g_moves.placed);
+    std::printf("%zu moves of pages, %zu of folders, %zu of Spaces, %zu of a copy not told yet, %zu kills, %zu files lost or old; deletions that waited, by round: %zu; pages %zu, of those two things met at %zu, there twice %zu; %zu histories of one person alone; %zu titles that changed by themselves, %zu Spaces deleted, %zu stores put back, %zu pages looked for where the last one put them\n", g_moves.moves,
+                g_moves.folders, g_moves.whole_spaces, g_moves.chained, g_moves.kills, g_moves.losses, g_moves.waited, g_moves.pages, g_moves.met, g_moves.twice, g_moves.alone, g_moves.titles, g_moves.spaces, g_moves.stores, g_moves.placed);
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
   }
