@@ -94,8 +94,8 @@ bool LocalStateHasEntry(std::string_view local_state, const MoveJournalEntry& en
   const base::DictValue* dict = root ? root->GetIfDict() : nullptr;
   const base::ListValue* list = dict ? dict->FindListByDottedPath("crescent.pending_space_moves") : nullptr;
   if (!list) return false;
-  // The whole entry as the start would read it (ParseMoveJournalEntry: the one reading, typed, an entry of an earlier build with no `adopted` holding the Space under the one id), not only its ids: the
-  // Hub ids it carries are what a start acts on, and an entry with the same ids and another payload is not this one.
+  // The whole entry as the start would read it (ParseMoveJournalEntry: the one reading, typed, an entry of an earlier build with no `adopted` holding the Space under the one id), not only its ids:
+  // an older version's carries what a start acts on (LeftByAnOlderMove).
   for (const base::Value& value : *list) {
     if (const std::optional<MoveJournalEntry> written = ParseMoveJournalEntry(value); written && *written == entry) return true;
   }
@@ -187,6 +187,20 @@ std::optional<MoveJournalEntry> ParseMoveJournalEntry(const base::Value& value) 
 MoveRepair RepairOf(bool old_profile_has_space, bool receiving_profile_has_adopted) {
   if (MoveNeedsRollBack(old_profile_has_space, receiving_profile_has_adopted)) return MoveRepair::kRollBack;
   return !old_profile_has_space && receiving_profile_has_adopted ? MoveRepair::kComplete : MoveRepair::kClear;
+}
+
+std::vector<std::pair<std::string, std::string>> LeftByAnOlderMove(const std::string& binding) {
+  std::vector<std::pair<std::string, std::string>> left;
+  const std::optional<base::DictValue> dict = binding.empty() ? std::nullopt : base::JSONReader::ReadDict(binding, base::JSON_PARSE_RFC);
+  if (!dict) return left;
+  if (const std::string* space = dict->FindString("space_from")) left.emplace_back("space", *space);
+  if (const base::ListValue* folders = dict->FindList("folders"))
+    for (const base::Value& pair : *folders)
+      if (const base::ListValue* ids = pair.GetIfList(); ids && !ids->empty() && ids->front().is_string()) left.emplace_back("folder", ids->front().GetString());
+  if (const base::ListValue* pins = dict->FindList("pins"))
+    for (const base::Value& pin : *pins)
+      if (pin.is_string()) left.emplace_back("pin", pin.GetString());
+  return left;
 }
 
 MoveRepair RepairEntryOf(const MoveJournalEntry& entry, const std::set<std::string>& old_profile_space_ids, const std::set<std::string>& receiving_profile_space_ids) {
@@ -321,6 +335,19 @@ std::u16string ConfirmationText(const ProfileCounts& c) {
     text += u" Favorites belong to their Profile and are not moved with its Spaces, so " + std::u16string(*c.favorites == 1 ? u"its Favorite is" : u"its Favorites are") + u" removed with it.";
   }
   return text + u" Nothing can bring it back.";
+}
+
+std::u16string SpacesStayNote(SpacesStay why, const std::u16string& library) {
+  if (why == SpacesStay::kNo) return std::u16string();
+  const bool signed_out = why == SpacesStay::kSignedOut;
+  return u"Its Spaces can’t be moved to another Profile while " + (signed_out ? std::u16string(u"you are signed out. Sign in first to move them. If you delete the Profile now, they") : library + u" does not answer. They") +
+         u" are deleted from this computer. Only what has already synced stays on your other computers.";
+}
+std::u16string ProfileKeptNote(bool moved, ProfileKept why, const std::u16string& library) {
+  if (moved && why == ProfileKept::kHubSilent) return u"The Spaces were moved. The Profile could not be deleted yet, because " + library + u" does not answer. Try again later.";
+  return std::u16string(moved ? u"The Spaces were moved. That has not reached your other computers yet, so the Profile was kept. "
+                              : u"Something that was moved out of this Profile has not reached your other computers yet, so the Profile was kept. ") +
+         (why == ProfileKept::kSignedOut ? u"Sign in first, then try again." : why == ProfileKept::kSyncOff ? u"Turn sync on first, then try again." : u"Try again later.");
 }
 
 bool MayMoveSpaces(size_t snapshots, size_t imported) {
@@ -501,13 +528,6 @@ DeletedList DeletedByAbsence(const std::set<std::string>& record_profile_ids, co
   return out;
 }
 
-std::vector<std::string> DeadSpacesAfterRollback(std::vector<std::string> dead, const std::string& adopted) {
-  if (adopted.empty()) return dead;
-  std::erase(dead, adopted);
-  dead.push_back(adopted);
-  return dead;
-}
-
 std::string SpaceToRehomeInto(const std::vector<std::string>& registry_space_ids, const std::string& removed) {
   for (const std::string& id : registry_space_ids) {
     if (id != removed) return id;
@@ -515,46 +535,9 @@ std::string SpaceToRehomeInto(const std::vector<std::string>& registry_space_ids
   return std::string();
 }
 
-bool RehomeKeptPin(const std::string& identity, const std::string& space, std::string_view from, const std::set<std::string>& moved_identities) {
-  return space == from && !moved_identities.count(identity);
-}
-
-std::vector<size_t> TabsLeftByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities) {
-  std::vector<size_t> left;
-  for (size_t i = 0; i < tab_identities.size(); ++i) {
-    if (tab_identities[i].empty() || !moved_identities.count(tab_identities[i])) left.push_back(i);
-  }
-  return left;
-}
-
-std::vector<std::string> PinsLeftByAMove(const std::vector<std::string>& kept_in_space, const std::set<std::string>& moved_identities) {
-  std::vector<std::string> left;
-  for (const std::string& identity : kept_in_space) {
-    if (!moved_identities.count(identity)) left.push_back(identity);
-  }
-  return left;
-}
-
-std::vector<std::string> DeadSpacesAfterAdoption(std::vector<std::string> dead, const std::string& adopted) {
-  std::erase(dead, adopted);
-  return dead;
-}
-
-std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const std::set<std::string>& registry_ids, const std::vector<std::string>& tab_spaces) {
-  std::vector<size_t> out;
-  for (size_t i = 0; i < tab_spaces.size(); ++i) {
-    if (IsDeadSpace(dead, tab_spaces[i]) && !registry_ids.count(tab_spaces[i])) out.push_back(i);  // (a Space the registry has again is not dead)
-  }
-  return out;
-}
-
 bool IsJsonObjectText(std::string_view text) {
   const std::optional<base::Value> root = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   return root && root->GetIfDict();
-}
-
-bool IsDeadSpace(const std::vector<std::string>& dead, const std::string& id) {
-  return !id.empty() && std::find(dead.begin(), dead.end(), id) != dead.end();
 }
 
 bool SessionWriteHeld(bool backend_clean, bool append_waiting_for_encryptor) {

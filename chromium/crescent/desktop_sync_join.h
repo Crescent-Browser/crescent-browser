@@ -104,6 +104,8 @@ class DesktopSyncJoin {
   static bool BlocksHosting();
   // This Mac holds a Hub of its own (its Crescent Sync folder has the Hub's vault or an enabled marker). Blocking: a worker.
   static bool HasHostDataOnDisk();
+  // Whether anything on disk says that this computer syncs, or did and waits to join again: a Hub, a pairing of any account, one that was set aside, or what a rejoin keeps. A folder that cannot be listed may hold one.
+  static bool AnySyncOnDisk();
 
   View view() const { return view_; }
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback);

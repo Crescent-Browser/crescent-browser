@@ -2015,10 +2015,12 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
                          opened_at_start, first_restore, browser->GetWeakPtr())));
 }
 
-void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target) {
+void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target, base::OnceClosure settled) {
+  base::ScopedClosureRunner settle(std::move(settled));  // (also when the switch is dropped before it starts)
   if (!IsHandOffWindow(from) || !IsHandOffWindow(target)) return;
   if (auto* pager = SwipeHandler::ForWindow(from)) pager->SupersedeIconSelection();
   Selection select;
+  select.settled = std::move(settle);
   if (from != target) {
     select.trace = std::make_shared<SwitchTrace>();
     TraceSwitch(target->GetWindow()->IsVisible() ? "window-visible" : "window-hidden", select.trace.get());

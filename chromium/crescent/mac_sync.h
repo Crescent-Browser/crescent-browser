@@ -105,6 +105,20 @@ struct View {
   bool local_network_denied = false;
 };
 
+// Runs `then` once it is known whether this computer syncs (removal_prefs.h), and looks at the disk for that if nobody has yet. Asked with the first window: a computer that never had an account has to find out too.
+void WhenSyncIsKnown(base::OnceClosure then);
+
+// The Profiles that this computer syncs, to know what becomes of a Space that goes to another one.
+struct Library {
+  bool syncs = false;  // this computer syncs, or will when somebody signs in: it holds the Hub, or a pairing (one that was set aside is none)
+  bool hub = false;    // it holds the Hub, running or not
+  // Whether the Profile in this folder is in the library, or comes into it by itself ("": a Profile that is about to be made). Nothing while that cannot be told. As it is now.
+  std::optional<bool> Has(const std::string& folder) const;
+  // What it is called in a sentence: "your Hub", "Crescent Cloud", or "" while this computer is signed out and cannot tell.
+  std::u16string Name() const;
+};
+void WhenLibraryIsKnown(base::OnceCallback<void(Library)> then);
+
 class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, private base::PowerSuspendObserver {
  public:
   static MacSync* Get();
@@ -179,6 +193,14 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   Profile* AccountProfile() const { return SignedInProfile(); }
   // The folders (names in the user data directory) of the Profiles this Mac keeps in step with its Hub: the only ones it reads and sends (site icon sync asks, on every pass).
   std::set<std::string> LinkedFolders() const;
+  // A joined computer: whether the Profile in this folder is in the library, or comes into it by itself (see Library).
+  std::optional<bool> InLibrary(const std::string& folder) const;
+  // Runs `then` once that can be told, as far as it can: until the Hub has answered in this run, from the lists that the replica keeps.
+  void WhenListsAreKnown(base::OnceClosure then);
+  // A joined computer: whether the Hub answered when it was asked last, and takes what this computer has to say.
+  bool HubAnswers() const;
+  // Nobody is signed in who could sync this computer.
+  bool SignedOut() const { return !SignedInProfile(); }
   std::set<std::string> SourceFolders() const;
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }
@@ -485,6 +507,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::map<std::string, std::string> pull_marker_owner_;   // folder -> the Hub Profile id its marker names
   std::map<std::string, std::string> pull_folder_id_;      // folder -> the id in its Preferences file (crescent.profile_id), read with the markers: for a Profile that is not loaded (a rejoin's old one)
   bool lists_known_ = false;                               // a round read the replica's pending list and rejoin pairs since this pairing began (first_pull::CreationFacts::lists_known)
+  using StoredLists = std::pair<std::set<std::string>, std::set<std::string>>;  // the folders that are linked or wait to be, and those kept apart
+  std::optional<StoredLists> stored_lists_;  // as the replica had them before the Hub answered (WhenListsAreKnown)
   std::vector<std::pair<std::string, std::string>> relink_pairs_;  // (folder, Hub Profile id) of the rejoin pairs the last round read
   std::set<std::string> live_hub_profiles_;                // the Hub Profile ids that are live as of the last read of the Hub's tree (empty until one was read)
   bool pull_marker_reading_ = false;

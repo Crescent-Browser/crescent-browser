@@ -213,6 +213,15 @@ inline TypedTextQuestion AskAboutTypedText(const std::u16string& what, size_t ta
                        : number(typed) + u" of these pages" + text + u"They open" + anew};
 }
 
+// Asked before a Space goes to a Profile that does not sync, from one that does: it is then on this computer alone. `what`: the Space's name in quotes, or "the Space" or "the Spaces" of a Profile. `made`: the Profile is
+// about to be made. `certain`: false while it cannot be told whether it syncs. `library`: what holds the library, "" when that is not known.
+inline std::u16string LeavesTheLibrary(std::u16string what, const std::u16string& profile, bool made, bool certain, const std::u16string& library) {
+  const std::u16string leaves = u" will leave " + (library.empty() ? std::u16string() : library + u", ") + u"your other computers and your phones.";
+  if (!certain) return u"Crescent can’t tell right now whether “" + profile + u"” syncs. If it does not, " + what + leaves;
+  if (what.starts_with(u't')) what[0] = u'T';
+  return u"“" + profile + (made ? u"” will only be on this computer. " : u"” is only on this computer. ") + what + leaves;
+}
+
 // The pages that may have such text (each by a number of its own: a tab's page, or a Peek's), with the keys that were pressed in it so far. Nothing was typed since `agreed` when every page that may have some now was among them, with as many keys.
 using TypedPages = std::map<int, int>;
 inline bool TypedOnlyAsAgreed(const TypedPages& agreed, const TypedPages& now) { return std::ranges::includes(agreed, now); }

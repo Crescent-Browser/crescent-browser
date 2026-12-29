@@ -100,6 +100,8 @@
 #include "base/command_line.h"
 #include "base/threading/platform_thread.h"
 #include "chrome/common/chrome_constants.h"
+#include "crescent/command_bar.h"
+#include "crescent/desktop_sync_join.h"
 #include "crescent/keep_loaded.h"
 #include "crescent/kept_pins.h"
 #include "crescent/live_folders.h"
@@ -1857,14 +1859,6 @@ std::string MoveKey(const base::FilePath& source, const std::string& space) {
   return source.BaseName().AsUTF8Unsafe() + "/" + space;
 }
 
-std::vector<std::string> DeadSpaces(PrefService* prefs) {
-  std::vector<std::string> dead;
-  for (const base::Value& id : prefs->GetList(kDeadSpacesPref)) {
-    if (id.is_string()) dead.push_back(id.GetString());
-  }
-  return dead;
-}
-
 std::set<std::string> SpaceIdsOf(PrefService* prefs) {
   std::set<std::string> ids;
   const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
@@ -1878,131 +1872,36 @@ std::set<std::string> SpaceIdsOf(PrefService* prefs) {
   return ids;
 }
 
-class DeadSpaceWatcher;
-// A page of a move that is taken back (or one that carries a dead Space's id) is asked to close, and its page may ask whether to leave. Answered Stay, it is in the Profile still, under an id the
-// registry does not have: the sweep is asked again, a while later (the person is asked once more, not at once).
-class DeadTabClosing : public content::WebContentsObserver, public content::WebContentsUserData<DeadTabClosing> {
+// A page that leaves a Profile with its Space (a move, or one that is taken back) is asked to close, and it may ask whether to leave. Until that is answered it is on its way out: no other move takes it along (a
+// second close would not wait for the answer). Answered Stay, it is a page of the Profile like any other: its Space is gone, so it is shown in the first one.
+class LeavingPage : public content::WebContentsObserver, public content::WebContentsUserData<LeavingPage> {
  public:
-  ~DeadTabClosing() override = default;
-  void BeforeUnloadFired(bool proceed) override {
-    if (!proceed) Again();
+  ~LeavingPage() override = default;
+  static bool Is(content::WebContents* contents) {
+    const LeavingPage* page = FromWebContents(contents);
+    return page && page->leaving_;
   }
-  void BeforeUnloadDialogCancelled() override { Again(); }
+  static void Begin(content::WebContents* contents) {
+    CreateForWebContents(contents);  // (nothing when it is there already)
+    FromWebContents(contents)->leaving_ = true;
+  }
+  void BeforeUnloadFired(bool proceed) override { leaving_ = proceed; }
+  void BeforeUnloadDialogCancelled() override { leaving_ = false; }
 
  private:
-  friend class content::WebContentsUserData<DeadTabClosing>;
-  DeadTabClosing(content::WebContents* contents, base::FilePath profile) : content::WebContentsObserver(contents), content::WebContentsUserData<DeadTabClosing>(*contents), profile_(std::move(profile)) {}
-  void Again();
-  base::FilePath profile_;
+  friend class content::WebContentsUserData<LeavingPage>;
+  explicit LeavingPage(content::WebContents* contents) : content::WebContentsObserver(contents), content::WebContentsUserData<LeavingPage>(*contents) {}
+  bool leaving_ = false;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
-WEB_CONTENTS_USER_DATA_KEY_IMPL(DeadTabClosing);
-constexpr base::TimeDelta kSweepAgainAfter = base::Seconds(30);
+WEB_CONTENTS_USER_DATA_KEY_IMPL(LeavingPage);
+void CloseMovedTabs(const std::vector<base::WeakPtr<content::WebContents>>& tabs) {
+  for (const base::WeakPtr<content::WebContents>& contents : tabs)
+    if (contents) LeavingPage::Begin(contents.get());
+  CloseTabs(tabs, removals::Why::kPersonDeleted);
+}
 bool MayHaveTypedText(tabs::TabInterface* tab);
-void CloseCopies(Profile* profile, const std::vector<base::WeakPtr<content::WebContents>>& tabs) {
-  if (profile) {
-    for (const base::WeakPtr<content::WebContents>& contents : tabs) {
-      if (contents) DeadTabClosing::CreateForWebContents(contents.get(), profile->GetPath());
-    }
-  }
-  CloseTabs(tabs, removals::Why::kMoveTakenBack);
-}
 
-// Closes the tabs of a Profile that carry the id of a Space a move taken back removed (kDeadSpacesPref): a pin restored from the session with a Space the registry does not have would be shown in Home, a
-// duplicate of the pin the old Profile still has. Which tabs is the policy's (TabsOfDeadSpaces: no notion of time); it is asked whenever a window of the Profile appears or gains tabs
-// (DeadSpaceWatcher), at every start for every loaded Profile, and after a rollback: a window restored a minute or a day after the rollback is swept as it is restored.
-void SweepDeadSpacesIn(Profile* profile) {
-  if (!profile || profile->IsOffTheRecord() || !profile->GetPrefs()) return;
-  const std::vector<std::string> dead = DeadSpaces(profile->GetPrefs());
-  if (dead.empty()) return;
-  const std::set<std::string> registry_ids = SpaceIdsOf(profile->GetPrefs());
-  for (BrowserWindowInterface* browser : ProfileWindows(profile)) {
-    TabStripModel* model = browser->GetTabStripModel();
-    std::vector<base::WeakPtr<content::WebContents>> contents;
-    std::vector<std::string> spaces;
-    for (int i = 0; i < model->count(); ++i) {
-      contents.push_back(model->GetWebContentsAt(i)->GetWeakPtr());
-      spaces.push_back(TabSpace(model->GetWebContentsAt(i)));
-    }
-    std::vector<base::WeakPtr<content::WebContents>> closing;
-    const std::string home = MainSpaceExcept(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), "");
-    for (const size_t i : TabsOfDeadSpaces(dead, registry_ids, spaces)) {
-      // (one that somebody typed into before the browser went away stays, as a page of its own)
-      if (auto* tab = tabs::TabInterface::MaybeGetFromContents(contents[i].get()); tab && !home.empty() && MayHaveTypedText(tab)) {
-        RenewIdentity(contents[i].get());
-        SetTabSpace(contents[i].get(), home);
-      } else {
-        closing.push_back(contents[i]);
-      }
-    }
-    CloseCopies(profile, closing);
-  }
-}
-
-// Watches every window of every Profile: a window that is created, and any tab that is inserted in one (a session restore adds them after the window exists), has its Profile swept once, at the end of
-// the turn. Nothing is polled.
-class DeadSpaceWatcher : public BrowserCollectionObserver, public TabStripModelObserver {
- public:
-  static DeadSpaceWatcher* Get() {
-    static DeadSpaceWatcher* watcher = new DeadSpaceWatcher();  // (lives as long as the browser)
-    return watcher;
-  }
-  // Starts watching (once) the windows there are and the ones that come, and sweeps every loaded Profile now.
-  void Start() {
-    if (!started_) {
-      started_ = true;
-      if (GlobalBrowserCollection* browsers = GlobalBrowserCollection::GetInstance()) {
-        browsers_observation_.Observe(browsers);
-        browsers->ForEach([&](BrowserWindowInterface* browser) {
-          Watch(browser);
-          return true;
-        });
-      }
-    }
-    if (auto* manager = g_browser_process->profile_manager()) {
-      for (Profile* profile : manager->GetLoadedProfiles()) ScheduleSweep(profile);
-    }
-  }
-  void ScheduleSweepAfter(const base::FilePath& path, base::TimeDelta delay) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce([](base::WeakPtr<DeadSpaceWatcher> self, base::FilePath path) {
-                     if (self) self->ScheduleSweep(LoadedProfile(path));
-                   }, weak_factory_.GetWeakPtr(), path),
-        delay);
-  }
-  void ScheduleSweep(Profile* profile) {
-    if (!profile || !pending_.insert(profile->GetPath()).second) return;
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&DeadSpaceWatcher::Sweep, weak_factory_.GetWeakPtr(), profile->GetPath()));
-  }
-
-  // BrowserCollectionObserver:
-  void OnBrowserCreated(BrowserWindowInterface* browser) override {
-    Watch(browser);
-    ScheduleSweep(browser->GetProfile());
-  }
-  // TabStripModelObserver:
-  void OnTabStripModelChanged(TabStripModel* model, const TabStripModelChange& change, const TabStripSelectionChange&) override {
-    if (change.type() == TabStripModelChange::kInserted) ScheduleSweep(model->profile());
-  }
-  void OnTabStripModelDestroyed(TabStripModel* model) override { observed_.erase(model); }
-
- private:
-  DeadSpaceWatcher() = default;
-  void Watch(BrowserWindowInterface* browser) {
-    TabStripModel* model = browser->GetTabStripModel();
-    if (model && observed_.insert(model).second) model->AddObserver(this);
-  }
-  void Sweep(base::FilePath path) {
-    pending_.erase(path);
-    Profile* profile = LoadedProfile(path);
-    SweepDeadSpacesIn(profile);
-  }
-  bool started_ = false;
-  std::set<raw_ptr<TabStripModel>> observed_;
-  std::set<base::FilePath> pending_;
-  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_observation_{this};
-  base::WeakPtrFactory<DeadSpaceWatcher> weak_factory_{this};
-};
 // Every Profile has at least one Space, as in Arc. A Profile made with "Add Profile" starts with an empty registry (the sidebar made it only when something needed it), and a Profile with none has no
 // Space title row, no inline Create Space form, and, to phone and Mac sync, a made-up "Home" that the Hub's other Macs cannot put anything in (a real two-Mac run, 2026-12-06: a page pinned in a
 // new Profile never reached the Mac that added it, and nothing it pinned there came back). So the first window of a regular Profile gives it its first Space, named as every Profile's first Space is.
@@ -2086,12 +1985,10 @@ class FirstSpaceGuard : public BrowserCollectionObserver {
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> observation_{this};
 };
 
-void StartDeadSpaceSweep() {
-  DeadSpaceWatcher::Get()->Start();
+void StartSpaceGuards() {
   FirstSpaceGuard::Get()->Start();
   StartOrphanDraftSweeper();  // (the drafts of a session that ended with its Create a Space panel open)
 }
-void DeadTabClosing::Again() { DeadSpaceWatcher::Get()->ScheduleSweepAfter(profile_, kSweepAgainAfter); }
 
 // The ids of the Profile's Spaces, in the order of its registry.
 std::vector<std::string> SpaceIdsInOrder(PrefService* prefs) {
@@ -2113,7 +2010,6 @@ struct MadeCopy {
 };
 struct MadeCopies {
   std::map<std::string, MadeCopy> pages;
-  std::set<int> before;  // the tabs with one of these identities that were there already
 };
 std::string PinAsKept(const std::string& space, const std::string& folder, const std::string& url, const std::u16string& name, const std::u16string& emoji) {
   return base::JoinString({space, folder, GURL(url).spec(), base::UTF16ToUTF8(name), base::UTF16ToUTF8(emoji)}, "\n");
@@ -2126,8 +2022,9 @@ bool CopyIsAsMade(BrowserWindowInterface* browser, tabs::TabInterface* tab, cons
   return now.rest == made.rest && (now.shown == made.shown || (entry && entry->GetOriginalRequestURL().spec() == made.shown));
 }
 // Every window of a Profile gives up the pages a move made in it that are as they were made (the very tabs, and the copies its other windows got of a pin), and the Profile does not keep the pins it added: a move
-// that stops after its pages arrived leaves them in one Profile only. A page or a pin the person made meanwhile has another identity and is not touched here. Nor is one that somebody has used, gone on from or put
-// elsewhere since, one with typed text, or one that was there before: it gets an identity of its own (its old one is that of the page the old Profile keeps) and is the person's from then on. True when somebody used one.
+// that stops after its pages arrived leaves them in one Profile only. A page or a pin the person made meanwhile is not touched here. Nor is one that somebody has used, gone on from or put elsewhere since, or one with
+// typed text: it stays, and is the person's from then on. True when there is one.
+// (A deletion like any other: should a round have told of the copy, it goes from the Hub too.)
 bool TakeBackCopies(Profile* receiving, const std::set<std::string>& moved, const MadeCopies& made) {
   if (made.pages.empty()) return false;
   bool stays = false;
@@ -2137,62 +2034,41 @@ bool TakeBackCopies(Profile* receiving, const std::set<std::string>& moved, cons
     for (auto* tab : *browser->GetTabStripModel()) {
       content::WebContents* contents = tab->GetContents();
       const std::string identity = TabArchiveIdentity(contents);
+      const auto as_made = made.pages.find(identity);
       if (!moved.contains(identity)) continue;
       with_a_tab.insert(identity);
-      const int handle = tab->GetHandle().raw_value();
-      const bool was_there = made.before.contains(handle);
-      const auto as_made = made.pages.find(identity);
-      if (as_made != made.pages.end() && (as_made->second.tab == handle || (tab->IsPinned() && !was_there)) && !MayHaveTypedText(tab) && CopyIsAsMade(browser, tab, as_made->second)) {
-        ForgetPinWhenClosed(contents, removals::Why::kMoveTakenBack);
+      if (as_made != made.pages.end() && (as_made->second.tab == tab->GetHandle().raw_value() || tab->IsPinned()) && !MayHaveTypedText(tab) && CopyIsAsMade(browser, tab, as_made->second)) {
+        ForgetPinWhenClosed(contents, removals::Why::kPersonDeleted);
+        ForgetQueuedPinReports(receiving, identity);  // (an edit made just before would bring it back)
         closing.push_back(contents->GetWeakPtr());
-        continue;
+      } else {
+        stays = true;
       }
-      RenewIdentity(contents);
-      ForgetQueuedPinReports(receiving, identity);  // (an edit made just before would bring the old one back)
-      if (tab->IsPinned()) NotifyPinChanged(contents, PinChangeKind::kEdit);
-      stays |= !was_there;
     }
   }
-  CloseCopies(receiving, closing);
+  CloseMovedTabs(closing);
   if (const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(receiving)) {
-    for (RetainedPin pin : *kept) {
-      if (!moved.contains(pin.identity)) continue;
-      ForgetRetainedPin(receiving, pin.identity, removals::Why::kMoveTakenBack);
-      // (one that no window has any more, and that somebody changed or put elsewhere before its window closed)
+    for (const RetainedPin& pin : *kept) {
+      // (one that no window has any more stays when somebody changed it or put it elsewhere before its window closed)
+      if (!moved.contains(pin.identity) || with_a_tab.contains(pin.identity)) continue;
       const auto as_made = made.pages.find(pin.identity);
-      if (with_a_tab.contains(pin.identity) || (as_made != made.pages.end() && as_made->second.kept == PinAsKept(pin.space, pin.folder, pin.url, pin.name, pin.emoji))) continue;
-      ForgetQueuedPinReports(receiving, pin.identity);
-      pin.identity = base::Uuid::GenerateRandomV4().AsLowercaseString();
-      RetainPin(receiving, pin);
-      stays = true;
+      if (as_made != made.pages.end() && as_made->second.kept == PinAsKept(pin.space, pin.folder, pin.url, pin.name, pin.emoji)) {
+        ForgetRetainedPin(receiving, pin.identity, removals::Why::kPersonDeleted);
+      } else {
+        stays = true;
+      }
     }
   }
   RefreshAll();
   return stays;
 }
 
-// What a move that is taken back leaves in Space `from` of the receiving Profile. What the move added (`moved`: the identities of the pages it carried) is closed and forgotten here as well (a path that
-// stops without the in-process take-back, the watchdog, reaches this first: a copy of what the old Profile still has must not turn up in Home); what is left is the person's (a pin or a page made in the
-// Space while the move waited) and goes to Space `to`, out of its folder, kept and not closed.
-void RehomeLeftovers(Profile* profile, const std::string& from, const std::string& to, const std::set<std::string>& moved, const MadeCopies& made, bool* stays) {
-  if (to.empty()) return;
-  *stays |= TakeBackCopies(profile, moved, made);
-  // Only what the move did not add, by identity: a page of the move whose close is waiting (its page asked whether to leave, and the person said Stay) is still in the Space, and is NOT kept in Home
-  // beside the original the old Profile still has. It keeps the Space's id, which is dead now, so the sweep closes it again (it asks again, as the first close did).
-  for (BrowserWindowInterface* browser : ProfileWindows(profile)) {
-    const std::vector<tabs::TabInterface*> in_space = SpaceTabs(browser, from);
-    std::vector<std::string> identities;
-    for (tabs::TabInterface* tab : in_space) identities.push_back(TabArchiveIdentity(tab->GetContents()));
-    for (const size_t i : TabsLeftByAMove(identities, moved)) {
-      SetTabSpace(in_space[i]->GetContents(), to);
-      SetTabFolder(in_space[i]->GetContents(), std::string());  // the folders of the Space go with it
-    }
-  }
-  RehomeRetainedPins(profile, from, to, moved);
-}
-
+void FlushSession(Profile* profile, base::OnceCallback<void(bool)> done);
 // The Space a move wrote into the receiving Profile's registry, taken out again (its folders with it) by the id it has there: a move that did not finish leaves the old Profile's Space as
 // it was. True when the receiving Profile no longer has it (or never had it) in memory; false when it could not be written.
+// `moved`: the pages the move carried, known to a move that stops in this process (a failure, the watchdog): their copies are closed and forgotten. The start's repair knows only the journal (null) and closes nothing.
+// What is in the Space then is kept: a page or a pin the person made in it while the move waited, a copy somebody used, what a session brought back. It goes to the Profile's first Space, out of its folder; a
+// Profile whose only Space is this one (a new one) gets a Home for it first. (What a window restores later is shown there by itself: its Space is gone.)
 // `stays`: a page somebody used stays in the receiving Profile.
 bool UndoAdoption(const base::FilePath& target, const std::string& adopted, const std::set<std::string>* moved, const MadeCopies& made, bool* stays) {
   Profile* profile = LoadedProfile(target);
@@ -2200,34 +2076,31 @@ bool UndoAdoption(const base::FilePath& target, const std::string& adopted, cons
   if (!profile || !CanEditSpaces(profile)) return false;
   PrefService* prefs = profile->GetPrefs();
   if (!FindSpace(prefs, adopted)) return true;
-  // What the move did not add to the Space (a pin or a page the person made in it while the move waited) is KEPT: it goes to the Profile's Home, and is not left with the id of a Space that is
-  // about to be dead (a tab with a dead id is what the sweep closes). A Profile whose only Space is the adopted one (a new Profile) gets its Home first, so that there is somewhere to keep it, and only
-  // then is the id dead. `moved` is what the move carried, known to a move that stops in this process (a failure, the watchdog): its copies are closed and forgotten, the rest is kept. The start's
-  // repair knows only the journal (`moved` is null): it keeps nothing, and the sweep closes what the Profile's session restores under the dead id.
-  if (moved) {
-    std::string home = SpaceToRehomeInto(SpaceIdsInOrder(prefs), adopted);
-    if (home.empty()) {
-      auto with_home = prefs->GetDict(kWorkspaceRegistryPref).Clone();
-      const std::optional<std::string> created = CreateSpace(with_home, u"Home");
-      if (!created) return false;
-      prefs->SetDict(kWorkspaceRegistryPref, std::move(with_home));
-      home = *created;
-    }
-    RehomeLeftovers(profile, adopted, home, *moved, made, stays);
+  std::string home = SpaceToRehomeInto(SpaceIdsInOrder(prefs), adopted);
+  if (home.empty()) {
+    auto with_home = prefs->GetDict(kWorkspaceRegistryPref).Clone();
+    const std::optional<std::string> created = CreateSpace(with_home, u"Home");
+    if (!created) return false;
+    prefs->SetDict(kWorkspaceRegistryPref, std::move(with_home));
+    home = *created;
   }
+  if (moved) *stays |= TakeBackCopies(profile, *moved, made);
+  FlushPinSync();  // (an edit made a moment ago in one window is in them all before anything is reported below)
+  for (BrowserWindowInterface* browser : ProfileWindows(profile)) {
+    for (tabs::TabInterface* tab : SpaceTabs(browser, adopted)) {
+      SetTabSpace(tab->GetContents(), home);  // (which takes it out of its folder: the folders of the Space go with it)
+    }
+  }
+  RehomeRetainedPins(profile, adopted, home);
   auto registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
   auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
   if (!RemoveSpace(registry, folders, adopted, /*allow_last=*/true)) return false;
-  if (!folders.empty() || !prefs->GetDict(kSidebarFoldersPref).empty()) SetSidebarFolders(prefs, std::move(folders), removals::Why::kMoveTakenBack);
-  SetSpaceRegistry(prefs, std::move(registry), removals::Why::kMoveTakenBack);
-  // In the same write: the Space's id is dead. Its pins may be in the Profile's session already (its timer, or the forced write), and a tab restored with a Space the registry does not have is shown
-  // in Home: the sweep closes them (SweepDeadSpaces), so a move taken back leaves no duplicates of what the old Profile still has.
-  std::vector<std::string> dead = DeadSpaces(prefs);
-  base::ListValue list;
-  for (const std::string& id : DeadSpacesAfterRollback(std::move(dead), adopted)) list.Append(id);
-  prefs->SetList(kDeadSpacesPref, std::move(list));
-  StartDeadSpaceSweep();
-  DeadSpaceWatcher::Get()->ScheduleSweep(profile);
+  if (!folders.empty() || !prefs->GetDict(kSidebarFoldersPref).empty()) SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);
+  SetSpaceRegistry(prefs, std::move(registry), removals::Why::kPersonDeleted);
+  if (moved) {  // (its session without the copies: a browser killed from here on does not bring them back)
+    FlushPinSync();
+    FlushSession(profile, base::DoNothing());
+  }
   return true;
 }
 
@@ -2238,7 +2111,6 @@ void WriteMoveJournal(const MoveJournalEntry& entry) {
   if (!local) return;
   ScopedListPrefUpdate update(local, kPendingSpaceMovesPref);
   base::DictValue written = base::DictValue().Set("source", entry.source).Set("target", entry.target).Set("space", entry.space).Set("adopted", entry.adopted);
-  if (!entry.binding.empty()) written.Set("binding", entry.binding);
   update->Append(std::move(written));
 }
 // An entry as it was written (profile_delete_policy.h: ParseMoveJournalEntry: typed; one from an earlier build has no adopted id and holds the Space under the one id).
@@ -2255,20 +2127,13 @@ void ClearMoveJournal(const MoveJournalEntry& entry) {
   });
 }
 
-// The Hub ids of the Space, its folders and its pins go with it to the receiving Profile only when the move is final (the old Profile's loss is on disk), and a start that finds a move that
-// was done and not cleared moves them then: a move that is taken back must leave the old Profile's ids as they were, which they would not if they had been moved before.
-void TransferHubIds(const MoveJournalEntry& entry, base::OnceCallback<void(bool)> then) {
-  if (entry.binding.empty()) {
-    std::move(then).Run(true);  // nothing of it was ever sent
-    return;
-  }
-  std::optional<phone_sync::MovedSpace> moved = phone_sync::MovedSpaceFromJson(entry.binding);
-  if (!moved) {
-    std::move(then).Run(false);  // an entry that names ids that cannot be read is kept, not cleared
-    return;
-  }
-  // Replies when the ids file has been read back and holds the move: the entry is cleared only after that.
-  phone_sync::PhoneSync::Get()->NoteMovedSpace(std::move(*moved), std::move(then));
+// A move of an older version had the Space under its old ids in the new Profile, and its entry names what of it the Hub had. One that had left the old Profile and was not cleared is finished here: what it left has no
+// deletion markers, and without them the other computers would bring it back.
+void MarkWhatAnOlderMoveLeft(Profile* source, const MoveJournalEntry& entry) {
+  if (!source || !MarkersAreWanted()) return;
+  std::vector<removals::Marker> markers;
+  for (const auto& [type, id] : LeftByAnOlderMove(entry.binding)) markers.push_back(NewMarker(type == "space" ? removals::kSpace : type == "folder" ? removals::kFolder : removals::kPin, id, source->GetPrefs()));
+  AddMarkers(source->GetPrefs(), markers);
 }
 
 // Every address a Profile's pages are shown at or kept under: the tabs of ALL its windows, of any kind (a window, a popup, an app window), by the address they show and the one they are saved
@@ -2371,7 +2236,7 @@ void CompleteMove(std::shared_ptr<Settlement> s, bool ok) {
   if (!ok && s->from && s->from->GetWindow() && !s->from->GetWindow()->IsVisible()) {
     // A move that was taken back leaves the person where it started: the window the hand-over hid is shown again (and the one that took over is hidden).
     if (s->shown && s->shown.get() != s->from.get()) {
-      HandOffToProfileSettled(s->shown.get(), s->from->GetProfile()->GetPath(), std::string(), {}, std::move(tell));
+      HandOffToWindow(s->shown.get(), s->from.get(), std::move(tell));
       return;
     }
     ShowHandedOffWindow(s->from.get());
@@ -2439,8 +2304,13 @@ struct Captured {
   bool gone = false;   // the Space is not in the old Profile any more
   bool stops = false;  // a pinned page of it cannot be carried, or it holds a saved page (snapshot) or an imported page never opened
   size_t snapshots = 0, imported = 0;  // the saved pages (snapshots) and the imported pages never opened it holds: it is not moved while it holds one
+  bool too_long = false;         // `stops` because the address of a page is (kLongestAddress)
   bool uncarriable_pin = false;  // `stops` because a pinned page of it has an address that cannot be carried (an open pin, or one the Profile keeps)
 };
+
+// The longest address that is moved: the session of a Profile keeps none of 63 KB or more (base_session_service_commands.cc). It writes an empty one, and says nothing.
+constexpr size_t kLongestAddress = 60 * 1024;
+constexpr char16_t kAddressTooLong[] = u"The address of a page is too long to move it to another Profile.";
 
 Captured CaptureSpace(Profile* source, const std::string& space_id) {
   Captured out;
@@ -2479,6 +2349,7 @@ Captured CaptureSpace(Profile* source, const std::string& space_id) {
   for (auto* browser : windows) {
     for (auto* tab : SpaceTabs(browser, space_id)) {
       auto* contents = tab->GetContents();
+      if (LeavingPage::Is(contents)) continue;  // (of a Space that has left; it is still being asked)
       const GURL url = tab->IsPinned() && SavedURL(contents).is_valid() ? SavedURL(contents) : contents->GetVisibleURL();
       if (PageInAMove(tab->IsPinned(), url.SchemeIsHTTPOrHTTPS(), IsSavablePinURL(url)) == MovePage::kStops) {
         LOG(WARNING) << "a Space is not moved: one of its pinned pages cannot be carried to another Profile";
@@ -2491,6 +2362,7 @@ Captured CaptureSpace(Profile* source, const std::string& space_id) {
   for (auto* browser : windows) {
     for (auto* tab : SpaceTabs(browser, space_id)) {
       auto* contents = tab->GetContents();
+      if (LeavingPage::Is(contents)) continue;  // (of a Space that has left; it is still being asked)
       const GURL url =
           tab->IsPinned() && SavedURL(contents).is_valid() ? SavedURL(contents) : contents->GetVisibleURL();
       const MovePage verdict = PageInAMove(tab->IsPinned(), url.SchemeIsHTTPOrHTTPS(), IsSavablePinURL(url));
@@ -2571,6 +2443,7 @@ Captured CaptureSpace(Profile* source, const std::string& space_id) {
       out.tabs.push_back({pin.id, pin.url, pin.title, pin.folder_id, base::UTF8ToUTF16(pin.custom_name), base::UTF8ToUTF16(pin.emoji), true});
   // Pinned tabs first, in sidebar order; Today tabs after.
   std::stable_partition(out.tabs.begin(), out.tabs.end(), [](const SpaceTabSpec& tab) { return tab.pinned; });
+  if (std::ranges::any_of(out.tabs, [](const SpaceTabSpec& tab) { return tab.url.size() > kLongestAddress; })) out.stops = out.too_long = true;
   return out;
 }
 
@@ -2616,6 +2489,11 @@ struct SpaceMove {
   base::DictValue record;
   base::ListValue folders;
   std::vector<SpaceTabSpec> tabs;
+  // The same pages as they are made in the receiving Profile, each under a new identity: no thing is in two Profiles under one id, not for a moment and not after a browser that ended in the middle. (`now_called`: old to new,
+  // the Space, its folders and its pages.)
+  std::vector<SpaceTabSpec> made_tabs;
+  std::map<std::string, std::string> now_called;
+  std::unique_ptr<ScopedMovedAway> moved_away;  // the old Profile's deletion markers say where each went; held until the last of them is written
   std::vector<base::WeakPtr<content::WebContents>> closing;
   // The split views among the moved pages, each as its pages' identities and its layout.
   std::vector<std::pair<std::vector<std::string>, split_tabs::SplitTabVisualData>> splits;
@@ -2636,6 +2514,20 @@ struct SpaceMove {
     closed = std::move(captured.closed);
     const std::set<std::string> captured_live_titles = std::move(captured.live_titles);
     copied = ContentOf(record, folders, tabs, splits, captured_live_titles);
+    now_called.clear();
+    for (const SpaceTabSpec& tab : tabs)
+      if (!tab.identity.empty()) now_called.emplace(tab.identity, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  }
+  // The Space as it was worked out for the receiving Profile.
+  void TakeNewIds(const AdoptedSpace& adopted) {
+    now_called.emplace(space_id, adopted.space_id);
+    now_called.insert(adopted.folder_ids.begin(), adopted.folder_ids.end());
+    made_tabs = tabs;
+    for (SpaceTabSpec& tab : made_tabs) {
+      if (!tab.identity.empty()) tab.identity = now_called.at(tab.identity);
+      const auto folder = adopted.folder_ids.find(tab.folder);
+      tab.folder = folder == adopted.folder_ids.end() ? std::string() : folder->second;
+    }
   }
   // Reported once, when the move has finished or has failed, what it wrote is on disk and phone sync is not held for it any longer (also when nothing answers: the last reference to the move
   // going away is a failure).
@@ -2648,7 +2540,6 @@ struct SpaceMove {
   std::string key;    // MovesInProgress
   bool finished = false;
   bool persist_failed = false;  // the old Profile's loss of the Space could not be saved: the move stops there, nothing is undone, the entry stays
-  bool transferring = false;    // the Hub ids are being moved and read back: the move waits for that
   // What a failed move takes back: the Space it wrote into the receiving Profile's registry, while the old Profile still has it. Never two registries that both hold a moved Space.
   base::FilePath target;
   MoveJournalEntry journal;
@@ -2656,10 +2547,10 @@ struct SpaceMove {
   Window from, shown;
   base::OneShotTimer watchdog;
   base::RepeatingCallback<bool()> may_go_on;  // asked before anything is closed (the start, each capture): false stops the move (the delete dialog's: a page opened after the person confirmed)
-  // The identities of the pages this move carried (a page or a pin the person made in the Space meanwhile has another one).
+  // The identities of the pages this move made in the receiving Profile (a page or a pin the person made in the Space meanwhile has another one).
   std::set<std::string> MovedIdentities() const {
     std::set<std::string> identities;
-    for (const SpaceTabSpec& spec : tabs) {
+    for (const SpaceTabSpec& spec : made_tabs) {
       if (!spec.identity.empty()) identities.insert(spec.identity);
     }
     return identities;
@@ -2668,7 +2559,7 @@ struct SpaceMove {
     if (finished) return;
     // The old Profile has lost the Space: it is in the receiving Profile only, so the move is done whatever stopped it; and while that write is on its way to disk the move waits for it.
     if (writes.OldProfileLostIt() && !persist_failed) ok = true;
-    if ((writes.last() == MoveStep::kOldRemoved || transferring) && !persist_failed) return;
+    if (writes.last() == MoveStep::kOldRemoved && !persist_failed) return;
     finished = true;
     watchdog.Stop();
     if (GiveEmojiBackWhenMoveEnds(ok, persist_failed, writes.OldProfileLostIt(), !emoji_given.empty())) {
@@ -2705,10 +2596,11 @@ void JoinMovedSplits(BrowserWindowInterface* window, const SpaceMove& move, cons
   TabStripModel* model = window->GetTabStripModel();
   for (const auto& [pages, layout] : move.splits) {
     std::vector<int> indices;
-    for (const std::string& identity : pages) {
-      for (int i = 0; i < model->count(); ++i) {
+    for (const std::string& was : pages) {
+      const auto identity = move.now_called.find(was);
+      for (int i = 0; i < model->count() && identity != move.now_called.end(); ++i) {
         tabs::TabInterface* tab = model->GetTabAtIndex(i);
-        if (!tab->IsSplit() && SpaceForTab(window, tab) == space && TabArchiveIdentity(tab->GetContents()) == identity) {
+        if (!tab->IsSplit() && SpaceForTab(window, tab) == space && TabArchiveIdentity(tab->GetContents()) == identity->second) {
           indices.push_back(i);
           break;
         }
@@ -2744,27 +2636,14 @@ void ForEachMovedPage(Profile* receiving, const SpaceMove& move, base::FunctionR
 void NoteCopies(Profile* receiving, SpaceMove& move) {
   move.made.pages.clear();
   ForEachMovedPage(receiving, move, [&](BrowserWindowInterface* browser, tabs::TabInterface* tab) {
-    if (browser == move.shown.get() && !move.made.before.contains(tab->GetHandle().raw_value())) move.made.pages.emplace(TabArchiveIdentity(tab->GetContents()), CopyAsItIs(browser, tab));
+    if (browser == move.shown.get()) move.made.pages.emplace(TabArchiveIdentity(tab->GetContents()), CopyAsItIs(browser, tab));
   });
 }
 
 void CommitOldProfile(std::shared_ptr<SpaceMove> move, int attempt);
+std::map<base::FilePath, size_t>& MarkersToCome();
 std::string RowMoveQa(std::string_view what);
 void HoldRowMoveForQa(std::string_view step);
-// The Hub ids go with the Space, and the entry is cleared only when the ids file has been read back and holds them (before phone sync's hold on snapshots is let go): if they cannot be saved the move
-// stops here with the entry kept, and the next start moves them (the Space's saved pages stay under the Space on the Hub).
-void TransferHubIdsOfMove(std::shared_ptr<SpaceMove> move) {
-  TransferHubIds(move->journal, base::BindOnce(
-                                    [](std::shared_ptr<SpaceMove> move, bool ok) {
-                                      move->transferring = false;
-                                      if (!ok) {
-                                        LOG(ERROR) << "a Space move's Hub ids could not be saved; the entry is kept for the next start";
-                                        move->persist_failed = true;
-                                      }
-                                      move->Finish(ok);
-                                    },
-                                    move));
-}
 // A move that has succeeded in this process: the Space keeps its place in the footer's row, once. The new key takes the old key's place in the keys as they stand (a drag made meanwhile is kept), and
 // the destination's bare placeholder goes. Never on a failure or a rollback; a restart in the middle of a move leaves the Space after its new Profile's last slot (the old key is then a stale key).
 void FinishMoveRowOnSuccess(const SpaceMove& move) {
@@ -2783,10 +2662,7 @@ void OldProfileCommitted(std::shared_ptr<SpaceMove> move, int attempt, bool held
     move->writes.Take(MoveStep::kOldCommitted);
     HoldRowMoveForQa("space-saved");
     FinishMoveRowOnSuccess(*move);
-    // The move is final. The Hub ids go with the Space now, and the entry is cleared only when the ids file has been read back and holds them (before phone sync's hold on snapshots is let go): if
-    // they cannot be saved the move stops here with the entry kept, and the next start moves them (the Space's saved pages stay under the Space on the Hub).
-    move->transferring = true;
-    TransferHubIdsOfMove(move);
+    move->Finish(true);
     return;
   }
   if (attempt < 3) {
@@ -2860,7 +2736,7 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
   }
   // The session has the pins; the move may not have its window or Profile any more, or the Profile's deletion may have been confirmed while the session was being written.
   if (!ReceivingProfileCanTakeIt(shown != nullptr, shown && shown->GetProfile()->GetPrefs(), IsProfileBeingDeleted(receiving->GetPath()))) return take_back("the receiving Profile can no longer take it");
-  if (!AllPinsArrived(shown.get(), move->tabs) || !move->writes.Take(MoveStep::kReceivingSessionWritten)) return take_back("a pin is not in the receiving Profile");
+  if (!AllPinsArrived(shown.get(), move->made_tabs) || !move->writes.Take(MoveStep::kReceivingSessionWritten)) return take_back("a pin is not in the receiving Profile");
   // The Space leaves its old Profile: a Profile keeps at least one Space.
   Profile* source = LoadedProfile(move->source);
   if (!source || !CanEditSpaces(source)) {
@@ -2887,10 +2763,9 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
       if (move->closing[i]) then.push_back(move->held[i]);
     std::vector<HeldPage> closing = HeldPagesAmong(now.closing);
     // (What a copied page shows is compared above, as far as it was copied: one that goes to another address by itself, or is still on its first load, does not stop the move.)
-    const std::set<std::string> copied = move->MovedIdentities();
     for (std::vector<HeldPage>* pages : {&then, &closing}) {
       for (HeldPage& page : *pages) {
-        if (!copied.contains(page.identity)) continue;
+        if (!move->now_called.contains(page.identity)) continue;
         page.shown = page.saved = std::string();
         page.entry = 0;
         page.going = false;
@@ -2911,23 +2786,27 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
   std::vector<BrowserWindowInterface*> showing;
   for (auto* browser : ProfileWindows(source))
     if (ActiveSpace(browser) == move->space_id) showing.push_back(browser);
-  // (The journaled move: the Space, its folders and pins live on under the same Hub ids in the other Profile, so none of this is a deletion.)
+  // (Made again in the other Profile under that Profile's own ids: the old ones are deleted, and each gets a marker, which names the new one. The Hub lets go of the old when it has the new.)
+  move->moved_away = std::make_unique<ScopedMovedAway>(prefs, move->now_called, phone_sync::ProfileSyncIdOf(receiving->GetPrefs()));
+  // The Space, its folders, its pins and their markers leave in one write. With only some of them gone the old Profile would still have the Space, and the next start would take the copy, the only whole one, back.
+  std::optional<ScopedOneRemoval> together(std::in_place, prefs);
   if (!folders.empty() || !prefs->GetDict(kSidebarFoldersPref).empty())
-    SetSidebarFolders(prefs, std::move(folders), removals::Why::kSameIdElsewhere);
+    SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);
   // The first REAL Space (RemoveSpace guarantees one): a window never goes into a draft another window is still making.
   const std::string first = MainSpaceExcept(registry, "");
-  SetSpaceRegistry(prefs, std::move(registry), removals::Why::kSameIdElsewhere);
+  SetSpaceRegistry(prefs, std::move(registry), removals::Why::kPersonDeleted);
   // Windows that showed it open another Space before its tabs close, so
   // they keep a tab.
   for (auto* browser : showing) SwitchSpace(browser, first);
-  CloseTabs(move->closing, removals::Why::kSameIdElsewhere);
+  CloseMovedTabs(move->closing);
   HoldRowMoveForQa("space-closed");
-  RetireImportedSpace(source, move->space_id, {}, removals::Why::kSameIdElsewhere);
+  RetireImportedSpace(source, move->space_id, {}, removals::Why::kPersonDeleted);
   // Pins the Profile keeps for it that no window holds now (their window closed) leave with it too.
-  ForgetRetainedPins(source, move->space_id, {}, removals::Why::kSameIdElsewhere);
+  ForgetRetainedPins(source, move->space_id, {}, removals::Why::kPersonDeleted);
   // The pins it keeps are written with the Space's loss, not a moment later: a browser that ends in between would bring them back. (An edit still queued would make one its own again.)
-  for (const std::string& identity : move->MovedIdentities()) ForgetQueuedPinReports(source, identity);
+  for (const auto& [was, now] : move->now_called) ForgetQueuedPinReports(source, was);
   FlushPinSync();
+  together.reset();
   RefreshAll();
   // The move is over for whoever waits for it when the old Profile's loss is on disk (read back, tried again a few times), and the entry is cleared after that.
   CommitOldProfile(move, 0);
@@ -2946,12 +2825,7 @@ void FinishMove(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, BrowserWi
   move->shown = shown->GetWeakPtr();
   Profile* receiving = shown->GetProfile();
   {
-    std::vector<SpaceTabSpec> tabs = move->tabs;
-    for (auto& tab : tabs) {
-      const auto it = adopted.folder_ids.find(tab.folder);
-      tab.folder = it == adopted.folder_ids.end() ? std::string() : it->second;
-    }
-    ForEachMovedPage(receiving, *move, [&](BrowserWindowInterface*, tabs::TabInterface* tab) { move->made.before.insert(tab->GetHandle().raw_value()); });
+    const std::vector<SpaceTabSpec>& tabs = move->made_tabs;
     AddUnloadedSpaceTabs(shown, tabs, adopted.space_id);
     NoteCopies(receiving, *move);
     // Nothing is taken from the old Profile (and nothing it keeps is forgotten) until every pin has been seen in the receiving Profile: one that did not arrive stops the move, the Space
@@ -2964,14 +2838,15 @@ void FinishMove(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, BrowserWi
     JoinMovedSplits(shown, *move, adopted.space_id);
     // Selecting the Space before its tabs existed opened an empty New Tab
     // there: show the first moved page instead and close that tab.
-    const auto opens = std::ranges::find_if(tabs, [&](const SpaceTabSpec& tab) {
+    const auto opens = std::ranges::find_if(move->tabs, [&](const SpaceTabSpec& tab) {
       return !tab.identity.empty() && !move->closed.contains(tab.identity);
     });
-    if (opens != tabs.end()) {
+    if (opens != move->tabs.end()) {
+      const std::string& opened = move->now_called.at(opens->identity);
       auto* model = shown->GetTabStripModel();
       int first = TabStripModel::kNoTab;
       for (int i = 0; i < model->count() && first == TabStripModel::kNoTab; ++i)
-        if (TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()) == opens->identity) first = i;
+        if (TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()) == opened) first = i;
       if (first != TabStripModel::kNoTab) {
         std::vector<base::WeakPtr<content::WebContents>> empty;
         for (auto* tab : SpaceTabs(shown, adopted.space_id)) {
@@ -3053,30 +2928,22 @@ void AfterJournalCommitted(Window from, std::shared_ptr<SpaceMove> move, base::W
   }
   prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
   if (!folders.empty()) prefs->SetDict(kSidebarFoldersPref, std::move(folders));
-  // A Space that keeps its id here may be one an earlier move taken back from this Profile: the id is not dead any more (the same write), or its pins would be swept as they arrive.
-  if (const std::vector<std::string> dead = DeadSpaces(prefs); IsDeadSpace(dead, adopted.space_id)) {
-    base::ListValue list;
-    for (const std::string& id : DeadSpacesAfterAdoption(dead, adopted.space_id)) list.Append(id);
-    prefs->SetList(kDeadSpacesPref, std::move(list));
-  }
   CommitVerified(prefs, move->journal, MoveStep::kReceivingCommitted, base::BindOnce(&AfterReceivingCommitted, from, move, std::move(adopted)));
 }
 
-// The journal is written (and committed) before either Profile's Preferences are touched; the Hub ids it carries were resolved once, from the ids as they were (ResolveMovedHubs).
+// The journal is written (and committed) before either Profile's Preferences are touched.
 void WriteJournalAndAdopt(Window from, std::shared_ptr<SpaceMove> move, base::WeakPtr<Profile> target_weak, base::DictValue registry, base::DictValue folders, base::DictValue registry_before,
-                          base::DictValue folders_before, AdoptedSpace adopted, std::optional<phone_sync::MovedSpace> moved) {
+                          base::DictValue folders_before, AdoptedSpace adopted) {
   if (move->finished) return;  // given up while the ids were read
   Profile* target = target_weak.get();
   if (!from || !target || !CanEditSpaces(target) || IsProfileBeingDeleted(target->GetPath())) {
     move->Finish(false);
     return;
   }
-  // The Hub ids that go with the Space when the move is final, written in the entry so that a crash right after cannot lose them. A Profile phone sync never read has no id: nothing of it was sent.
-  const std::string binding = moved ? phone_sync::MovedSpaceToJson(*moved) : std::string();
-  // The entry names the Space under both ids (the receiving Profile may have had the old one already), and is on disk before either Profile is touched. From the next step the Space is in both
+  // The entry names the Space under both ids, and is on disk before either Profile is touched. From the next step the Space is in both
   // Profiles' registries until the old one has lost it: the watchdog started with the move takes it back if it never finishes, and so does the next start.
   move->target = target->GetPath();
-  move->journal = {move->source.BaseName().AsUTF8Unsafe(), move->target.BaseName().AsUTF8Unsafe(), move->space_id, adopted.space_id, binding};
+  move->journal = {move->source.BaseName().AsUTF8Unsafe(), move->target.BaseName().AsUTF8Unsafe(), move->space_id, adopted.space_id};
   if (!IsValidMoveJournalEntry(move->journal) || !move->writes.Take(MoveStep::kJournalWritten)) {
     move->Finish(false);
     return;
@@ -3090,7 +2957,7 @@ void WriteJournalAndAdopt(Window from, std::shared_ptr<SpaceMove> move, base::We
                                            std::move(adopted))));
 }
 
-// The Space is worked out for the receiving Profile and the Hub ids are resolved.
+// The Space is worked out for the receiving Profile.
 void AdoptMovedSpaceAfterCapture(Window from, std::shared_ptr<SpaceMove> move, base::WeakPtr<Profile> target_weak) {
   if (move->finished) return;
   Profile* target = target_weak.get();
@@ -3109,7 +2976,10 @@ void AdoptMovedSpaceAfterCapture(Window from, std::shared_ptr<SpaceMove> move, b
   for (const auto& entry : CurrentSpaceRow()) shown.push_back({SpaceRowProfileName(entry.profile), entry.space});
   const auto pre_profiles = SpaceRowProfiles();
   const SpaceRowItem from_item{SpaceRowProfileName(move->source), move->space_id};
-  const auto adopted = AdoptSpaceInRow(registry, folders, move->record, move->folders, shown, from_item, SpaceRowProfileName(target->GetPath()));
+  // (The folders name some of the pages, which have new ids there: the pin a folder stands before, and the pages a live folder has made.)
+  base::ListValue space_folders = move->folders.Clone();
+  for (base::Value& record : space_folders) RenamePinsInFolderRecord(record.GetDict(), move->now_called);
+  const auto adopted = AdoptSpaceInRow(registry, folders, move->record, space_folders, shown, from_item, SpaceRowProfileName(target->GetPath()));
   {
     const auto saved = SavedSpaceRowOrder();
     if (const auto pre_row = PreMoveRow(pre_profiles, saved, from_item)) {
@@ -3121,30 +2991,8 @@ void AdoptMovedSpaceAfterCapture(Window from, std::shared_ptr<SpaceMove> move, b
     move->Finish(false);
     return;
   }
-  const std::string from_id = old_profile->GetPrefs()->GetString(kProfileSyncIdPref);
-  const std::string to_id = phone_sync::ProfileSyncIdOf(prefs);
-  // (a Profile with no id yet, either side, is not known to the Hub: the Space is moved and the collector finds it where it is)
-  if (!base::Uuid::ParseLowercase(from_id).is_valid() || to_id.empty()) {
-    WriteJournalAndAdopt(from, move, target_weak, std::move(registry), std::move(folders), std::move(registry_before), std::move(folders_before), *adopted, std::nullopt);
-    return;
-  }
-  phone_sync::MovedSpace moved;
-  moved.from_profile = from_id;
-  moved.to_profile = to_id;
-  moved.space_from = move->space_id;
-  moved.space_to = adopted->space_id;
-  for (const auto& [was, now] : adopted->folder_ids) moved.folders.emplace_back(was, now);
-  for (const SpaceTabSpec& spec : move->tabs) {
-    if (spec.pinned && !spec.identity.empty()) moved.pins.push_back(spec.identity);
-  }
-  phone_sync::PhoneSync::Get()->ResolveMovedSpace(
-      std::move(moved), base::BindOnce(
-                            [](Window from, std::shared_ptr<SpaceMove> move, base::WeakPtr<Profile> target_weak, base::DictValue registry, base::DictValue folders, base::DictValue registry_before,
-                               base::DictValue folders_before, AdoptedSpace adopted, phone_sync::MovedSpace resolved) {
-                              WriteJournalAndAdopt(from, move, target_weak, std::move(registry), std::move(folders), std::move(registry_before), std::move(folders_before), std::move(adopted),
-                                                   std::move(resolved));
-                            },
-                            from, move, target_weak, std::move(registry), std::move(folders), std::move(registry_before), std::move(folders_before), *adopted));
+  move->TakeNewIds(*adopted);
+  WriteJournalAndAdopt(from, move, target_weak, std::move(registry), std::move(folders), std::move(registry_before), std::move(folders_before), *adopted);
 }
 
 void AdoptMovedSpace(Window from, std::shared_ptr<SpaceMove> move, Profile* target) {
@@ -3157,6 +3005,16 @@ void AdoptMovedSpace(Window from, std::shared_ptr<SpaceMove> move, Profile* targ
   if (RefuseMoveForCrashAnswer(WaitsForCrashAnswer(target), HasNormalWindow(target))) {
     move->note = RestorePagesFirstNote();
     move->Finish(false);
+    return;
+  }
+  // A Profile that was just made gets its sync id a moment later. Without it a marker could not say where a thing went, and its deletion would not wait for the copy.
+  if (MarkersAreWanted() && phone_sync::ProfileSyncIdOf(target->GetPrefs()).empty()) {
+    phone_sync::WhenProfileHasId(target, base::BindOnce(
+        [](Window from, std::shared_ptr<SpaceMove> move, base::WeakPtr<Profile> target, bool has_id) {
+          if (!has_id) move->note = u"That Profile is still being set up, so nothing was moved. Try again in a moment.";
+          AdoptMovedSpace(from, move, has_id ? target.get() : nullptr);
+        },
+        from, move, target->GetWeakPtr()));
     return;
   }
   // The Space is copied from the old Profile as it is now, after the receiving Profile has loaded: what a person added while it loaded (a folder from another window, a pin) is copied too, and what
@@ -3178,6 +3036,12 @@ void AdoptMovedSpace(Window from, std::shared_ptr<SpaceMove> move, Profile* targ
   }
   move->TakeCapture(std::move(captured));
   move->held = HeldPagesAmong(move->closing);
+  // (Each thing that leaves needs a deletion marker of its own: StartRowMove.)
+  if (MarkersAreWanted() && move->tabs.size() + move->folders.size() + 1 + MarkersToCome()[move->source] + ReadRemovalMarkers(old_profile->GetPrefs()).size() > kMaxMarkers) {
+    move->note = u"That is too much to move to another Profile at once. Move part of it to a Space there first.";
+    move->Finish(false);
+    return;
+  }
   AdoptMovedSpaceAfterCapture(from, move, target->GetWeakPtr());
 }
 
@@ -3930,19 +3794,7 @@ void RepairSettled(std::shared_ptr<Settlement> settlement, MoveRepair what) {
   }
   const std::vector<MoveStep> clear = SettleSteps(settlement->writes, /*ok=*/true, /*keep_journal=*/false);
   if (what == MoveRepair::kComplete) {
-    // The move was done: its Hub ids go with the Space now, and the entry is cleared only when they are on disk (read back); if they cannot be saved it stays for the next start.
-    const MoveJournalEntry binding = entry;
-    TransferHubIds(binding, base::BindOnce(
-                                [](std::shared_ptr<Settlement> s, std::vector<MoveStep> clear, bool ok) {
-                                  if (!ok) {
-                                    LOG(ERROR) << "a Space move's Hub ids could not be saved at the start; the entry is kept";
-                                    CompleteMove(std::move(s), false);
-                                    return;
-                                  }
-                                  RunSettle(std::move(s), std::move(clear), 0, /*ok=*/true);
-                                },
-                                settlement, clear));
-    return;
+    MarkWhatAnOlderMoveLeft(LoadedProfile(settlement->source), entry);
   }
   RunSettle(std::move(settlement), clear, 0, /*ok=*/true);
 }
@@ -3951,7 +3803,7 @@ void RepairInterruptedSpaceMoves() {
   auto* local = g_browser_process->local_state();
   auto* manager = g_browser_process->profile_manager();
   if (!local || !manager) return;
-  StartDeadSpaceSweep();  // (tabs a move that was taken back left in a Profile's session: closed as its windows restore)
+  StartSpaceGuards();
   std::vector<MoveJournalEntry> entries;
   for (const base::Value& value : local->GetList(kPendingSpaceMovesPref)) {
     if (std::optional<MoveJournalEntry> entry = ReadMoveJournalEntry(value)) {
@@ -4035,7 +3887,7 @@ bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& sp
   }
   if (!captured.stops) return false;
   ShowProfileNote(window->GetWindow() ? window->GetWindow()->GetNativeWindow() : gfx::NativeWindow(), u"The Space was not moved",
-                  captured.uncarriable_pin ? UncarriablePinNote() : SpacesCannotMoveNote(captured.snapshots, captured.imported, /*deleting_a_profile=*/false));
+                  captured.too_long ? std::u16string(kAddressTooLong) : captured.uncarriable_pin ? UncarriablePinNote() : SpacesCannotMoveNote(captured.snapshots, captured.imported, /*deleting_a_profile=*/false));
   return true;
 }
 
@@ -4864,16 +4716,16 @@ void LetGoOfRow(std::shared_ptr<RowMoveToProfile> move) {
   RefreshAll();
 }
 
+// The deletion markers that the moves under way will still write, by the Profile they leave.
+std::map<base::FilePath, size_t>& MarkersToCome() {
+  static base::NoDestructor<std::map<base::FilePath, size_t>> things;
+  return *things;
+}
+
 }  // namespace
 
 constexpr char16_t kAnswerRestoreFirst[] = u"One of the Profiles asks “Restore pages?”. Answer that first, then move it.";
 constexpr char16_t kSpaceIsBusy[] = u"One of these Spaces is already part of a move. Try again when it has finished.";
-constexpr size_t kLongestAddress = 60 * 1024;
-// The deletion markers that the moves under way will still write, by the Profile they leave.
-static std::map<base::FilePath, size_t>& MarkersToCome() {
-  static base::NoDestructor<std::map<base::FilePath, size_t>> things;
-  return *things;
-}
 
 // The Favorites of a window's Profile, in the grid's order.
 static std::vector<std::string> FavoriteIds(BrowserWindowInterface* window) {
@@ -5033,8 +4885,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   // What it is on its way to is not what would be copied.
   for (const auto& weak : closing)
     if (weak && GoesOnToAnotherPage(weak.get())) return u"A page is still on its way to another one. Try again in a moment.";
-  // The session of a Profile keeps no address of 63 KB or more (base_session_service_commands.cc): it writes an empty one, and says nothing.
-  if (std::ranges::any_of(specs, [](const SpaceTabSpec& spec) { return spec.url.size() > kLongestAddress; })) return u"The address of a page is too long to move it to another Profile.";
+  if (std::ranges::any_of(specs, [](const SpaceTabSpec& spec) { return spec.url.size() > kLongestAddress; })) return kAddressTooLong;
   // What is copied, as the old Profile holds it now: looked at again before anything leaves (LetGoOfRow).
   const RowNow now = ReadRowNow(source, from, is_folder, folder, tabs);
   if (!now.ok) return u"That can't be moved right now.";
@@ -5209,28 +5060,46 @@ std::u16string MoveTabsToOtherProfile(BrowserWindowInterface* from, const std::v
 
 TypedPages TypedPagesOfSpace(Profile* profile, const std::string& space_id) { return TypedPagesAmong(CaptureSpace(profile, space_id).closing); }
 
-// Asks whether the Space is to move when pages of it may have typed text, and runs `go_on` with those pages when the person says yes, or at once when there are none.
-static void AskBeforeSpaceMoves(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& to_profile, base::OnceCallback<void(TypedPages)> go_on) {
-  const Captured captured = CaptureSpace(window->GetProfile(), space_id);
-  const TypedPages typed = TypedPagesAmong(captured.closing);
-  if (typed.empty()) {
-    std::move(go_on).Run(typed);
-    return;
-  }
-  const TypedTextQuestion question = AskAboutTypedText(SpaceName(window->GetProfile()->GetPrefs(), space_id), 0, captured.closing.size(), typed.size(), to_profile);
-  constrained_window::ShowBrowserModal(ui::DialogModel::Builder()
-                                           .SetTitle(question.title)
-                                           .AddParagraph(ui::DialogModelLabel(question.text))
-                                           .AddOkButton(base::BindOnce(std::move(go_on), typed), ui::DialogModel::Button::Params().SetLabel(u"Move"))
-                                           .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))
-                                           .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
-                                           .Build(),
-                                       window->GetWindow()->GetNativeWindow());
+// A Space with nothing in it: no pin, no folder, and no page but an empty new tab.
+static bool SpaceIsEmpty(const Captured& captured) {
+  return captured.tabs.empty() && captured.folders.empty() && std::ranges::all_of(captured.closing, [](const auto& page) {
+    const auto* tab = page ? tabs::TabInterface::MaybeGetFromContents(page.get()) : nullptr;
+    return !tab || IsSpaceFiller(tab);
+  });
+}
+
+// Asks whether the Space is to move when pages of it may have typed text, or when it would leave the other computers (`folder` is the other Profile's, "" for one that is about to be made and called `to_profile`). Runs
+// `go_on` with the pages that may have such text when the person says yes, or when there is nothing to ask.
+static void AskBeforeSpaceMoves(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& to_profile, const std::string& folder, base::OnceCallback<void(TypedPages)> go_on) {
+  mac_sync::WhenLibraryIsKnown(base::BindOnce(
+      [](Window window, std::string space_id, std::u16string to_profile, std::string folder, base::OnceCallback<void(TypedPages)> go_on, mac_sync::Library library) {
+        if (!window || !window->GetWindow() || NoteIfSpaceCannotMove(window.get(), space_id)) return;
+        Profile* profile = window->GetProfile();
+        const Captured captured = CaptureSpace(profile, space_id);
+        const TypedPages typed = TypedPagesAmong(captured.closing);
+        const std::optional<bool> there = library.Has(folder);
+        const bool leaves = there != true && !SpaceIsEmpty(captured) && library.Has(profile->GetPath().BaseName().AsUTF8Unsafe()) != false;
+        if (typed.empty() && !leaves) {
+          std::move(go_on).Run(typed);
+          return;
+        }
+        const std::u16string name = SpaceName(profile->GetPrefs(), space_id);
+        const TypedTextQuestion question = AskAboutTypedText(name, 0, captured.closing.size(), typed.size(), to_profile);
+        ui::DialogModel::Builder dialog;
+        dialog.SetTitle(question.title);
+        if (leaves) dialog.AddParagraph(ui::DialogModelLabel(LeavesTheLibrary(u"“" + name + u"”", to_profile, folder.empty(), there.has_value(), library.Name())));
+        if (!typed.empty()) dialog.AddParagraph(ui::DialogModelLabel(question.text));
+        dialog.AddOkButton(base::BindOnce(std::move(go_on), typed), ui::DialogModel::Button::Params().SetLabel(u"Move"))
+            .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))
+            .OverrideDefaultButton(ui::mojom::DialogButton::kCancel);
+        constrained_window::ShowBrowserModal(dialog.Build(), window->GetWindow()->GetNativeWindow());
+      },
+      window->GetWeakPtr(), space_id, to_profile, folder, std::move(go_on)));
 }
 
 void MoveSpaceToNewProfile(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& name) {
   if (!window || NoteIfSpaceCannotMove(window, space_id)) return;
-  AskBeforeSpaceMoves(window, space_id, name, base::BindOnce(
+  AskBeforeSpaceMoves(window, space_id, name, std::string(), base::BindOnce(
       [](base::WeakPtr<BrowserWindowInterface> window, std::string space, std::u16string name, TypedPages agreed) {
         // (The question may have been open for a while: the Space may be gone, and more typed.)
         if (!window || NoteIfSpaceCannotMove(window.get(), space)) return;
@@ -5286,7 +5155,7 @@ void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space
     return;
   }
   if (!agreed) {
-    AskBeforeSpaceMoves(window, space_id, ProfileShownName(target), base::BindOnce(
+    AskBeforeSpaceMoves(window, space_id, ProfileShownName(target), target.BaseName().AsUTF8Unsafe(), base::BindOnce(
         [](base::WeakPtr<BrowserWindowInterface> window, std::string space_id, base::FilePath target, MoveSpaceDone done, base::RepeatingCallback<bool()> may_go_on, TypedPages agreed) {
           MoveSpaceToProfile(window.get(), space_id, target, std::move(done), std::move(may_go_on), std::move(agreed));
         },

@@ -1518,7 +1518,7 @@ class TreeGuard {
 };
 
 bool AllowedOp(const std::string& op) {
-  return op == "node.create" || op == "node.move" || op == "node.setMeta" || op == "node.setContent" || op == "node.trash";
+  return op == "node.create" || op == "node.move" || op == "node.setMeta" || op == "node.setContent" || op == "node.setCapture" || op == "node.trash";
 }
 
 // Whether a command is nothing but this computer's own open-tab and label ops (no node is created, moved or written): it needs no linked Profile, since it names none, and takes nothing of
@@ -1612,6 +1612,8 @@ std::string DesktopReplica::GeneralRefusal(const Json& ops, bool at_send) const 
     if (!guard.Has(id)) return "NOT_LINKED";  // a node this device does not know cannot be shown to be inside a link
     const auto here = guard.Locate(id);
     // Never a Profile's place or its Trash. Its NAME is the one thing of it a joined Mac sends (docs/design/mac-to-mac-sync.md section 5): setMeta of a Profile this Mac has linked.
+    // A saved page is only passed on: from a pin that was moved to the one it is now (publisher.cc). What a page is saved as is the phone's to say.
+    if (name == "node.setCapture" && std::none_of(view.nodes.begin(), view.nodes.end(), [&](const auto& node) { return node.second.capture && op.Get("capture") && *node.second.capture == *op.Get("capture"); })) return "UNSAFE_OP";
     if (guard.TypeOf(id) == "profile" && !(name == "node.setMeta" && guard.Linked(here))) return "UNSAFE_OP";
     if (name == "node.move") {
       // Into a linked Profile, from one (or from the Trash: a node coming back).
