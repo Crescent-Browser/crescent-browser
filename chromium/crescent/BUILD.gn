@@ -1825,7 +1825,7 @@ portable_cpp("sync_link_smoke") {
 portable_cpp("sync_two_desktop_smoke") {
   kind = "executable"
   testonly = true
-  sources = [ "native/core/sync/test/two_desktop_test.cc" ]
+  sources = [ "native/core/sync/test/two_desktop_test.cc", "phone_sync_strip.h" ]
   deps = [ ":sync_crypto" ]
 }
 # Moving the Hub from one computer to another (docs/design/hub-switch.md): the real calls, the Hub as oracle.
