@@ -110,6 +110,7 @@ void Mapping() {
   Check(Find(s, Id(full, "pin-2"))->parent == Id(full, "f2"), "a pin in a folder is under the folder");
   Check(Find(s, Id(full, "pin-3"))->parent == std::string("fav:") + kProfile, "a Favorite is under its Profile's Favorites, whatever Space it keeps");
   Check(Find(s, Id(full, "pin-2"))->title == "My B" && Find(s, Id(full, "pin-1"))->title == "A page", "a pin is called what the person called it, or its page's title");
+  Check(!Find(s, Id(full, "pin-2"))->page_title && Find(s, Id(full, "pin-1"))->page_title, "and it is said which of the two it is");
   Check(Find(s, Id(full, "pin-1"))->url == "https://example.com/a", "and its saved address");
 
   // What the planner makes of it: nothing is skipped, and every node is made.
@@ -241,7 +242,21 @@ void UnknownTitles() {
   PublishSnapshot u;
   AppendProfile(p, &u);
   const crescent::sync::PublishPlan third = crescent::sync::PlanPublish(u, first.after, "phsync01");
-  Check(third.ops == 1, "and a title that is known and changed is sent");
+  Check(third.ops == 0, "nor when the page calls itself something else");
+  p.pins[0].name = "A name";
+  p.pins[1].title = "Fresh";
+  PublishSnapshot named;
+  AppendProfile(p, &named);
+  std::map<std::string, crescent::sync::HubNode> hub;  // as the first send left it
+  for (const auto& [id, entry] : first.after.entries) {
+    hub[id].type = entry.type;
+    hub[id].parent = entry.parent;
+    hub[id].pos = entry.pos;
+    hub[id].meta = entry.meta;
+    hub[id].content = entry.content;
+  }
+  const crescent::sync::PublishPlan fourth = crescent::sync::PlanPublish(named, first.after, "phsync01", nullptr, &hub);
+  Check(fourth.ops == 2 && title_of(fourth.after, Id(p, "known")) == "A name" && title_of(fourth.after, Id(p, "fresh")) == "Fresh", "a name is sent, and a page's title in place of its address");
 }
 
 void NoSpacesYet() {

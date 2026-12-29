@@ -612,7 +612,8 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
         node.url = pin.url;
         node.imported = pin.imported;
         node.snooze = pin.snooze;
-        node.title = !Blank(pin.name) ? pin.name : !Blank(pin.title) && !LooksLikeTheAddress(pin.title, pin.url) ? pin.title : std::string();  // not known: the planner keeps the one the Hub has, or uses the address
+        node.page_title = Blank(pin.name);
+        node.title = !node.page_title ? pin.name : !Blank(pin.title) && !LooksLikeTheAddress(pin.title, pin.url) ? pin.title : std::string();  // not known: the planner keeps the one the Hub has, or uses the address
         snapshot->nodes.push_back(std::move(node));
       }
     }
