@@ -117,6 +117,7 @@ class DownloadChoices : public views::View {
   // Too soon, or with a floating window over the entry these are in: asked as
   // each press arrives, since such a window moves without a word.
   bool Ignored(const ui::Event& event) { return guard_.Ignores(event) || IsUnderFloatingWindow(parent()); }
+  const DownloadFacts& shown() const { return shown_; }
   Window window_;
   const std::string guid_;
 
@@ -188,6 +189,13 @@ class DownloadWarningView : public DownloadChoices {
       if (choice.warning) button->SetEnabledTextColors(kColorDownloadItemTextWarning);
       button->GetViewAccessibility().SetDescription(name);
     }
+    if (plan.always_allow) {
+      auto* always = AddChildView(std::make_unique<views::MdTextButton>(
+          base::BindRepeating(&DownloadWarningView::AlwaysAllow, base::Unretained(this)),
+          u"Always allow from this site"));
+      Prepare(always);
+      always->GetViewAccessibility().SetDescription(name);
+    }
   }
 
  private:
@@ -199,6 +207,10 @@ class DownloadWarningView : public DownloadChoices {
     label->SetMaximumWidth(kWarningWidth);
     label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     label->SetSubpixelRenderingEnabled(false);
+  }
+  void AlwaysAllow(const ui::Event& event) {
+    if (Ignored(event)) return;
+    Post(base::BindOnce(&RunAlwaysAllowSite, window_, guid_, shown()));
   }
   void OpenDialog(const ui::Event& event) {
     if (Ignored(event)) return;
@@ -214,7 +226,7 @@ class DownloadWarningView : public DownloadChoices {
 BEGIN_METADATA(DownloadWarningView)
 END_METADATA
 
-// The button Chromium's popup puts on the row ("Keep", "Delete", "Retry").
+// The button Chromium's popup puts on the row ("Download anyway", "Delete", "Retry").
 class DownloadRowButtonView : public DownloadChoices {
   METADATA_HEADER(DownloadRowButtonView, DownloadChoices)
  public:
@@ -244,6 +256,14 @@ void RunDownloadChoice(Window window, const std::string& guid, const DownloadFac
   }
   auto model = DownloadItemModel::Wrap(item, std::make_unique<DownloadUIModel::BubbleStatusTextBuilder>());
   controller->ProcessDownloadButtonPress(model->GetWeakPtr(), command, /*is_main_view=*/!from_warning);
+}
+
+void RunAlwaysAllowSite(Window window, const std::string& guid, const DownloadFacts& shown) {
+  if (!window || !PopupController(window.get())) return;
+  download::DownloadItem* item = FindListedDownload(window->GetProfile(), guid);
+  if (!item || !AlwaysAllowDownloadSite(item, shown)) return;
+  // The file it was asked about has been checked already: kept as "Download anyway" keeps it.
+  RunDownloadChoice(window, guid, shown, DownloadCommands::KEEP, /*from_warning=*/true);
 }
 
 void ShowChromiumDownloadWarning(Window window, const std::string& guid) {
