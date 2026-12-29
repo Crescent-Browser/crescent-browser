@@ -3,7 +3,8 @@
 Status: the page and the native side are built, including hosted sync itself on macOS. The native code has been type-checked against
 the Chromium 160 headers and the browser-free parts are tested (native core, policy smokes, the preview harness, an interop run against the
 sync Worker under local workerd), but **it has not been built into the app or run there yet**, and no real payment or hosted account has
-been used. The page is `chromium/crescent/onboarding/welcome.{html,js,css}`; the native side is `chromium/crescent/onboarding_ui.cc`,
+been used. Windows builds the same checkout and founding since 2026-12-29 (`tools/windows-cloud-founding-qa.mjs` runs them in the browser,
+with Stripe played by the check); what this note says of a Mac there holds for a PC, and the trial and Local Network stay macOS only. The page is `chromium/crescent/onboarding/welcome.{html,js,css}`; the native side is `chromium/crescent/onboarding_ui.cc`,
 `cloud_account.cc` and the hosted replica (`native/core/sync/desktop_replica.cc`, `chromium/crescent/sync_replica_service.cc`).
 
 ## Native now, and what is left
@@ -16,7 +17,7 @@ built and are described below, but **Welcome sends none of them**; it never send
 Built:
 
 - `getState` reports `localNetworkStatusAvailable` (true on macOS), `defaultBrowserTrialAvailable` (true on macOS for a regular
-  Profile) and `cloudCheckoutAvailable` (true on macOS when the accounts origin is the production or the development one, which
+  Profile) and `cloudCheckoutAvailable` (true on macOS and Windows when the accounts origin is the production or the development one, which
   each have their own sync service; false for a local accounts server and in the manual Hub-joining QA mode).
 - `cloudEntitlement` reads `GET /api/auth/get-session` (`user.hostedAccess` alone decides `active`; `preview` counts on the
   development service only) and `GET /api/billing` (plan, and `pending` while a subscription is incomplete), both with the app's
@@ -266,7 +267,7 @@ All prices and limits live in one object, `CLOUD_PRICING`, in `welcome.js`. Plan
 counts and storage agree with `packages/cloud/plans.mjs`; `tests/onboarding_cloud_checkout.test.mjs` fails if they stop agreeing.
 The launch prices ($4.89 and $48.99 for Cloud Plus) are the website's and Stripe's alone; they are not in `plans.mjs`.
 
-The page carries the prices only to draw the plan cards before checkout opens; what is charged is on Stripe's page. On macOS the app may
+The page carries the prices only to draw the plan cards before checkout opens; what is charged is on Stripe's page. On a Mac and a PC the app may
 open that page for a new plan (owner decision, 2026-12-19). Changing, cancelling and paying a failed renewal stay on the accounts site,
 and the iPhone app shows no prices and opens no checkout (`packages/cloud/README.md`).
 
