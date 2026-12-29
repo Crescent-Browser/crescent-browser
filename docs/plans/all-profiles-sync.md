@@ -374,4 +374,5 @@ Sync holds still from step 1 until the entry is cleared. A move that is taken ba
 - Something added to the old Space on another computer while the move is on its way goes to the old Profile's first Space. When that Profile is deleted then, it goes with it.
 - Spaces that were doubled by an earlier version stay as they are. Deleting one deletes that one, everywhere.
 - A computer with v0.1.5 or older still doubles a Space that is moved on it. As the other computer it follows a move, but takes a name for the page's own title.
+- The Archive of the old Profile keeps what it had of the Space. A rule that sends links to the Space is the old Profile's own: it does not go along, and does not find the Space again when it comes back.
 - When the Hub is full it does not take the copy; the old Space stays there and on the other computers until it does.

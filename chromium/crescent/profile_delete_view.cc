@@ -261,16 +261,26 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
   // Hub tells it directly, below.) Signed out nothing can be told, and nothing is waited for.
   void AfterLibrary(mac_sync::Library library) {
     if (library.syncs && !library.hub && !DesktopSyncJoin::Get()->view().vault.empty() && library.Has(path_.BaseName().AsUTF8Unsafe()) != false) {
-      mac_sync::MacSync::Get()->SyncNow();
-      WaitForHub(base::TimeTicks::Now() + kHubWait);
+      profiles::LoadProfileAsync(path_, base::BindOnce(&Deleting::AfterLoad, shared_from_this()));
       return;
     }
     Send();
   }
 
+  void AfterLoad(Profile* profile) {
+    // (Its windows went with its Spaces: it stays loaded for as long as it is waited for.)
+    keep_alive_ = profile ? ScopedProfileKeepAlive::TryAcquire(profile, ProfileKeepAliveOrigin::kProfileCreationFlow) : nullptr;
+    if (!keep_alive_) {
+      Finish(false);
+      return;
+    }
+    mac_sync::MacSync::Get()->SyncNow();
+    WaitForHub(base::TimeTicks::Now() + kHubWait);
+  }
+
   void WaitForHub(base::TimeTicks until) {
-    Profile* profile = LoadedAt(path_);
-    if (!profile || std::ranges::none_of(ReadRemovalMarkers(profile->GetPrefs()), [](const removals::Marker& marker) { return !marker.to.empty(); })) {
+    if (std::ranges::none_of(ReadRemovalMarkers(keep_alive_->profile()->GetPrefs()), [](const removals::Marker& marker) { return !marker.to.empty(); })) {
+      keep_alive_.reset();
       Send();
       return;
     }
@@ -393,6 +403,7 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
   std::shared_ptr<DeletionToken> token_;
   std::function<bool(Profile*)> unchanged_;
   base::OnceCallback<void(bool)> done_;
+  std::unique_ptr<ScopedProfileKeepAlive> keep_alive_;  // while the Hub is waited for
   bool behind_ = false;  // phone sync could not send before the delete
 };
 

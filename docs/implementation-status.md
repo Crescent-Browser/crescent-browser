@@ -1,5 +1,18 @@
 # Implementation status — 2026-11-13
 
+## A Space that moves to another Profile is there once, on every computer (2026-12-29, branch `desktop/space-move-synced`)
+
+Set Profile, New Profile, Create Space for another Profile, and Delete Profile with its Spaces moved. Before, the Space kept its ids, and what tied them to the Hub's was written only on the Hub's own computer: a Space moved on any other one came back in the old Profile and was doubled everywhere. The rules, every ending and what is known: `docs/plans/all-profiles-sync.md`, section 13.
+
+- **New ids in the new Profile** for the Space, its folders and all its pages, and a deletion marker in the old one for each, which says where it went (`SpaceMove::TakeNewIds`, `ScopedMovedAway` in `space_menu.cc`). The Hub and the other computers get the copy first and let the old one go after, as with single pages.
+- **Gone with the old ids:** the Hub ids that went along (`MovedSpace`, `NoteMovedSpace`, the `binding` in a move's entry), and the list of dead Spaces with what closed their tabs. Nothing is closed for its Space's id any more. A page whose Space is gone is shown in the first Space, as after Delete Space.
+- **A Profile that does not sync** is asked about before anything is touched (`mac_sync::Library`, `LeavesTheLibrary` in `move_to_policy.h`). One that comes into the library later is waited for.
+- **Delete Profile** on a joined computer waits until the Hub knows what left the Profile (`Deleting::WaitForHub`). When the Hub does not answer, moving is not offered.
+- **A computer that does not sync knows it from its disk** (`DesktopSyncJoin::AnySyncOnDisk`, asked with the first window): it writes no deletion markers and is not asked about sync. A Profile that is being deleted is not added to Crescent Cloud.
+- **A page that asks "Leave site?"** while its Space leaves is not taken along by the next Space that moves (`LeavingPage`): with Delete Profile it could close without its question.
+- **Names and saved pages** go along to the other computers (`ApplyAction::named`; `capture` in the plan of `publisher.cc`).
+- **Tests.** Core: `ASpaceToAnotherProfile`, `ASpaceOnBadDays`, `TheOldSpaceIsChangedElsewhere`, `ASpaceTakesNamesAndSavedPages` in `two_desktop_test.cc`, and whole Spaces in the random histories of moves. RESULTS
+
 ## A page of a split view that another computer moves leaves it alone (2026-12-29, branch `desktop/split-moves-alone`)
 
 Split views do not sync: elsewhere their pages are pins of their own. When another computer moved one of them, this one moved the whole split view (since #167; before, it refused) and sent the other pages' new place as a change made here, so pages that nobody moved went along on every computer, and two of them could not be kept apart.
