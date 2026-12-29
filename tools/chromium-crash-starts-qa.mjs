@@ -468,9 +468,13 @@ const CASES = [
     const all = await person.targets(), open = today(await person.live()).sort();
     assert.equal(new Set(open).size, open.length, 'a page came twice: ' + open);
     // (on Windows the window of Beta, where nobody has been, still waits with its question and a new tab)
-    const beta = WINDOWS && all.find(t => t.url === origin + 'b-pin')?.browserContextId;
-    const empty = all.filter(t => !t.url.startsWith(origin) && t.browserContextId !== beta);
-    assert.equal(empty.length, 0, 'an empty window stayed');
+    const empties = targets => {
+      const beta = WINDOWS && targets.find(t => t.url === origin + 'b-pin')?.browserContextId;
+      return targets.filter(t => !t.url.startsWith(origin) && t.browserContextId !== beta);
+    };
+    let left = empties(all);
+    for (const end = Date.now() + 8000; left.length && Date.now() < end; await pause(500)) left = empties(await person.targets());
+    assert.equal(left.length, 0, 'an empty window stayed: ' + JSON.stringify([left, all].map(ts => ts.map(t => [t.url, t.browserContextId?.slice(0, 4)]))));
     person.note = `${look(person).big} windows at the end, front one the same throughout`;
     person.done = true;
   }, true],
