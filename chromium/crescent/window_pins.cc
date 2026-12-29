@@ -357,8 +357,7 @@ void SaveKeptPins(Profile* profile) {
     if (noted != prefs->GetList(kRemovedPinsPref)) prefs->SetList(kRemovedPinsPref, std::move(noted));
   }
   if (list != saved) prefs->SetList(kKeptPinsPref, std::move(list));
-  // A removal is written now, not with the next lazy write: a crash in between would bring the pin back.
-  if (removed) prefs->CommitPendingWrite();
+  if (removed) CommitRemoval(prefs);
 }
 
 std::vector<base::WeakPtr<Profile>>& KeptSavesDue() {

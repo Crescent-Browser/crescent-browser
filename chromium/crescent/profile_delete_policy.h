@@ -141,11 +141,13 @@ bool MayMoveSpaces(size_t snapshots, size_t imported);
 bool OffersToMoveSpaces(size_t space_count, bool any_space_has_content, size_t snapshots, size_t imported);
 // What is said when it may not: our own words, the computer (never "Mac"). For the delete dialog and for the menu.
 std::u16string SpacesCannotMoveNote(size_t snapshots, size_t imported, bool deleting_a_profile);
-// A joined computer whose Hub does not answer: the Spaces cannot be moved out of a Profile that is deleted, because their deletion there could not be told before the Profile, which holds it, is gone.
-// `cloud`: the library is in Crescent Cloud.
-std::u16string SpacesCannotMoveWithoutHubNote(bool cloud);
-// The same, found after they were moved: the Profile stays until it is told.
-std::u16string MovedButNotDeletedNote(bool cloud);
+// A joined computer that cannot tell the Hub now what leaves a Profile: its Spaces are not moved out of it before it is deleted (their deletion there is noted in the Profile itself: HoldsMovedThings).
+enum class SpacesStay { kNo, kHubSilent, kSignedOut };
+// What the dialog says of it, "" for kNo. `library`: what holds the library, as in a sentence ("your Hub").
+std::u16string SpacesStayNote(SpacesStay why, const std::u16string& library);
+// The Profile was kept because something that was moved out of it is not over. `moved`: this dialog moved its Spaces. `library` is named when it was asked and did not answer.
+enum class ProfileKept { kNotYet, kHubSilent, kSignedOut, kSyncOff };
+std::u16string ProfileKeptNote(bool moved, ProfileKept why, const std::u16string& library);
 // What is said when a pinned page of the Space has an address that cannot be carried to another Profile (the capture stops there, and so does the check that comes before a Profile is made for it).
 std::u16string UncarriablePinNote();
 // The ids of the imported pages of a library (crescent.imported_library) that were never opened: a page (not a bookmark) that is not removed, was not made a pin and is not a tab of the Profile

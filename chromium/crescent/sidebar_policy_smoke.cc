@@ -5985,9 +5985,10 @@ void MoveToPolicy() {
     {
       using crescent::AskAboutTypedText;
       using crescent::LeavesTheLibrary;
-      CHECK(LeavesTheLibrary(u"“Home”", u"Work", false, true, false) == u"“Work” is only on this computer. “Home” will leave your Hub, your other computers and your phones.");
-      CHECK(LeavesTheLibrary(u"“Home”", u"Work", true, true, true) == u"“Work” will only be on this computer. “Home” will leave Crescent Cloud, your other computers and your phones.");
-      CHECK(LeavesTheLibrary(u"“Home”", u"Work", false, false, false) == u"Crescent can’t tell right now whether “Work” syncs. If it does not, “Home” will leave your Hub, your other computers and your phones.");
+      CHECK(LeavesTheLibrary(u"“Home”", u"Work", false, true, u"your Hub") == u"“Work” is only on this computer. “Home” will leave your Hub, your other computers and your phones.");
+      CHECK(LeavesTheLibrary(u"“Home”", u"Work", true, true, u"Crescent Cloud") == u"“Work” will only be on this computer. “Home” will leave Crescent Cloud, your other computers and your phones.");
+      CHECK(LeavesTheLibrary(u"the Spaces", u"Work", false, true, u"your Hub") == u"“Work” is only on this computer. The Spaces will leave your Hub, your other computers and your phones.");
+      CHECK(LeavesTheLibrary(u"the Spaces", u"Work", false, false, u"") == u"Crescent can’t tell right now whether “Work” syncs. If it does not, the Spaces will leave your other computers and your phones.");
       const auto one = AskAboutTypedText(u"Tickets", 1, 1, 1, u"Work");
       CHECK(one.title == u"Move “Tickets” to Work?" && one.text == u"It may have text you typed that isn't sent or saved. The page opens anew in Work, without that text.");
       const auto folder = AskAboutTypedText(u"Recipes", 0, 5, 1, u"Work");

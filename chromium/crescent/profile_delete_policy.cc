@@ -337,12 +337,17 @@ std::u16string ConfirmationText(const ProfileCounts& c) {
   return text + u" Nothing can bring it back.";
 }
 
-std::u16string SpacesCannotMoveWithoutHubNote(bool cloud) {
-  return u"Its Spaces can’t be moved to another Profile while " + std::u16string(cloud ? u"Crescent Cloud" : u"your Hub") + u" does not answer. They are deleted from this computer. Only what has already synced stays " +
-         (cloud ? u"in Crescent Cloud and on your other computers." : u"on your other computers.");
+std::u16string SpacesStayNote(SpacesStay why, const std::u16string& library) {
+  if (why == SpacesStay::kNo) return std::u16string();
+  const bool signed_out = why == SpacesStay::kSignedOut;
+  return u"Its Spaces can’t be moved to another Profile while " + (signed_out ? std::u16string(u"you are signed out. Sign in first to move them. If you delete the Profile now, they") : library + u" does not answer. They") +
+         u" are deleted from this computer. Only what has already synced stays on your other computers.";
 }
-std::u16string MovedButNotDeletedNote(bool cloud) {
-  return u"The Spaces were moved. The Profile could not be deleted yet, because " + std::u16string(cloud ? u"Crescent Cloud" : u"your Hub") + u" does not answer. Try again later.";
+std::u16string ProfileKeptNote(bool moved, ProfileKept why, const std::u16string& library) {
+  if (moved && why == ProfileKept::kHubSilent) return u"The Spaces were moved. The Profile could not be deleted yet, because " + library + u" does not answer. Try again later.";
+  return std::u16string(moved ? u"The Spaces were moved. That has not reached your other computers yet, so the Profile was kept. "
+                              : u"Something that was moved out of this Profile has not reached your other computers yet, so the Profile was kept. ") +
+         (why == ProfileKept::kSignedOut ? u"Sign in first, then try again." : why == ProfileKept::kSyncOff ? u"Turn sync on first, then try again." : u"Try again later.");
 }
 
 bool MayMoveSpaces(size_t snapshots, size_t imported) {

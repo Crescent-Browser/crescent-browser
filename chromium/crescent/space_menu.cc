@@ -2304,8 +2304,13 @@ struct Captured {
   bool gone = false;   // the Space is not in the old Profile any more
   bool stops = false;  // a pinned page of it cannot be carried, or it holds a saved page (snapshot) or an imported page never opened
   size_t snapshots = 0, imported = 0;  // the saved pages (snapshots) and the imported pages never opened it holds: it is not moved while it holds one
+  bool too_long = false;         // `stops` because the address of a page is (kLongestAddress)
   bool uncarriable_pin = false;  // `stops` because a pinned page of it has an address that cannot be carried (an open pin, or one the Profile keeps)
 };
+
+// The longest address that is moved: the session of a Profile keeps none of 63 KB or more (base_session_service_commands.cc). It writes an empty one, and says nothing.
+constexpr size_t kLongestAddress = 60 * 1024;
+constexpr char16_t kAddressTooLong[] = u"The address of a page is too long to move it to another Profile.";
 
 Captured CaptureSpace(Profile* source, const std::string& space_id) {
   Captured out;
@@ -2438,6 +2443,7 @@ Captured CaptureSpace(Profile* source, const std::string& space_id) {
       out.tabs.push_back({pin.id, pin.url, pin.title, pin.folder_id, base::UTF8ToUTF16(pin.custom_name), base::UTF8ToUTF16(pin.emoji), true});
   // Pinned tabs first, in sidebar order; Today tabs after.
   std::stable_partition(out.tabs.begin(), out.tabs.end(), [](const SpaceTabSpec& tab) { return tab.pinned; });
+  if (std::ranges::any_of(out.tabs, [](const SpaceTabSpec& tab) { return tab.url.size() > kLongestAddress; })) out.stops = out.too_long = true;
   return out;
 }
 
@@ -2782,6 +2788,8 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
     if (ActiveSpace(browser) == move->space_id) showing.push_back(browser);
   // (Made again in the other Profile under that Profile's own ids: the old ones are deleted, and each gets a marker, which names the new one. The Hub lets go of the old when it has the new.)
   move->moved_away = std::make_unique<ScopedMovedAway>(prefs, move->now_called, phone_sync::ProfileSyncIdOf(receiving->GetPrefs()));
+  // The Space, its folders, its pins and their markers leave in one write. With only some of them gone the old Profile would still have the Space, and the next start would take the copy, the only whole one, back.
+  std::optional<ScopedOneRemoval> together(std::in_place, prefs);
   if (!folders.empty() || !prefs->GetDict(kSidebarFoldersPref).empty())
     SetSidebarFolders(prefs, std::move(folders), removals::Why::kPersonDeleted);
   // The first REAL Space (RemoveSpace guarantees one): a window never goes into a draft another window is still making.
@@ -2798,6 +2806,7 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
   // The pins it keeps are written with the Space's loss, not a moment later: a browser that ends in between would bring them back. (An edit still queued would make one its own again.)
   for (const auto& [was, now] : move->now_called) ForgetQueuedPinReports(source, was);
   FlushPinSync();
+  together.reset();
   RefreshAll();
   // The move is over for whoever waits for it when the old Profile's loss is on disk (read back, tried again a few times), and the entry is cleared after that.
   CommitOldProfile(move, 0);
@@ -3878,7 +3887,7 @@ bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& sp
   }
   if (!captured.stops) return false;
   ShowProfileNote(window->GetWindow() ? window->GetWindow()->GetNativeWindow() : gfx::NativeWindow(), u"The Space was not moved",
-                  captured.uncarriable_pin ? UncarriablePinNote() : SpacesCannotMoveNote(captured.snapshots, captured.imported, /*deleting_a_profile=*/false));
+                  captured.too_long ? std::u16string(kAddressTooLong) : captured.uncarriable_pin ? UncarriablePinNote() : SpacesCannotMoveNote(captured.snapshots, captured.imported, /*deleting_a_profile=*/false));
   return true;
 }
 
@@ -4717,7 +4726,6 @@ std::map<base::FilePath, size_t>& MarkersToCome() {
 
 constexpr char16_t kAnswerRestoreFirst[] = u"One of the Profiles asks “Restore pages?”. Answer that first, then move it.";
 constexpr char16_t kSpaceIsBusy[] = u"One of these Spaces is already part of a move. Try again when it has finished.";
-constexpr size_t kLongestAddress = 60 * 1024;
 
 // The Favorites of a window's Profile, in the grid's order.
 static std::vector<std::string> FavoriteIds(BrowserWindowInterface* window) {
@@ -4877,8 +4885,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
   // What it is on its way to is not what would be copied.
   for (const auto& weak : closing)
     if (weak && GoesOnToAnotherPage(weak.get())) return u"A page is still on its way to another one. Try again in a moment.";
-  // The session of a Profile keeps no address of 63 KB or more (base_session_service_commands.cc): it writes an empty one, and says nothing.
-  if (std::ranges::any_of(specs, [](const SpaceTabSpec& spec) { return spec.url.size() > kLongestAddress; })) return u"The address of a page is too long to move it to another Profile.";
+  if (std::ranges::any_of(specs, [](const SpaceTabSpec& spec) { return spec.url.size() > kLongestAddress; })) return kAddressTooLong;
   // What is copied, as the old Profile holds it now: looked at again before anything leaves (LetGoOfRow).
   const RowNow now = ReadRowNow(source, from, is_folder, folder, tabs);
   if (!now.ok) return u"That can't be moved right now.";
@@ -5080,7 +5087,7 @@ static void AskBeforeSpaceMoves(BrowserWindowInterface* window, const std::strin
         const TypedTextQuestion question = AskAboutTypedText(name, 0, captured.closing.size(), typed.size(), to_profile);
         ui::DialogModel::Builder dialog;
         dialog.SetTitle(question.title);
-        if (leaves) dialog.AddParagraph(ui::DialogModelLabel(LeavesTheLibrary(u"“" + name + u"”", to_profile, folder.empty(), there.has_value(), DesktopSyncJoin::Get()->view().hosted)));
+        if (leaves) dialog.AddParagraph(ui::DialogModelLabel(LeavesTheLibrary(u"“" + name + u"”", to_profile, folder.empty(), there.has_value(), library.Name())));
         if (!typed.empty()) dialog.AddParagraph(ui::DialogModelLabel(question.text));
         dialog.AddOkButton(base::BindOnce(std::move(go_on), typed), ui::DialogModel::Button::Params().SetLabel(u"Move"))
             .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))

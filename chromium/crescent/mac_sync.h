@@ -110,10 +110,12 @@ void WhenSyncIsKnown(base::OnceClosure then);
 
 // The Profiles that this computer syncs, to know what becomes of a Space that goes to another one.
 struct Library {
-  bool syncs = false;  // this computer syncs at all
+  bool syncs = false;  // this computer syncs, or will when somebody signs in: it holds the Hub, or a pairing (one that was set aside is none)
   bool hub = false;    // it holds the Hub, running or not
   // Whether the Profile in this folder is in the library, or comes into it by itself ("": a Profile that is about to be made). Nothing while that cannot be told. As it is now.
   std::optional<bool> Has(const std::string& folder) const;
+  // What it is called in a sentence: "your Hub", "Crescent Cloud", or "" while this computer is signed out and cannot tell.
+  std::u16string Name() const;
 };
 void WhenLibraryIsKnown(base::OnceCallback<void(Library)> then);
 
@@ -197,6 +199,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void WhenListsAreKnown(base::OnceClosure then);
   // A joined computer: whether the Hub answered when it was asked last, and takes what this computer has to say.
   bool HubAnswers() const;
+  // Nobody is signed in who could sync this computer.
+  bool SignedOut() const { return !SignedInProfile(); }
   std::set<std::string> SourceFolders() const;
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }

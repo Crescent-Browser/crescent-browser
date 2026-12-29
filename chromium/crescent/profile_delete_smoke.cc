@@ -941,10 +941,15 @@ void RollbackKeepsWhatIsTheirs() {
     Check(disagreements == 0, "for every entry the verification finds exactly what the parser reads: the two cannot disagree on a legacy entry, a field of the wrong type, or an unknown field");
   }
 
-  // A joined computer whose Hub does not answer.
-  Check(SpacesCannotMoveWithoutHubNote(false) == u"Its Spaces can’t be moved to another Profile while your Hub does not answer. They are deleted from this computer. Only what has already synced stays on your other computers.", "why the Spaces cannot be moved, and what becomes of them");
-  Check(Has(SpacesCannotMoveWithoutHubNote(true), u"Crescent Cloud does not answer") && Has(SpacesCannotMoveWithoutHubNote(true), u"stays in Crescent Cloud and on your other computers."), "the same with Crescent Cloud");
-  Check(Has(MovedButNotDeletedNote(false), u"The Spaces were moved. The Profile could not be deleted yet, because your Hub does not answer.") && Has(MovedButNotDeletedNote(true), u"because Crescent Cloud does not answer"), "and a Profile that has to stay a little longer");
+  // Why a Profile's Spaces, or the Profile, stay for now: what is so, and the Hub only when it was asked.
+  Check(SpacesStayNote(SpacesStay::kHubSilent, u"your Hub") == u"Its Spaces can’t be moved to another Profile while your Hub does not answer. They are deleted from this computer. Only what has already synced stays on your other computers.", "a silent Hub");
+  Check(SpacesStayNote(SpacesStay::kSignedOut, u"") == u"Its Spaces can’t be moved to another Profile while you are signed out. Sign in first to move them. If you delete the Profile now, they are deleted from this computer. Only what has already synced stays on your other computers.", "signed out");
+  Check(SpacesStayNote(SpacesStay::kNo, u"your Hub").empty(), "and nothing when they can be moved");
+  Check(ProfileKeptNote(true, ProfileKept::kHubSilent, u"Crescent Cloud") == u"The Spaces were moved. The Profile could not be deleted yet, because Crescent Cloud does not answer. Try again later.", "this dialog moved the Spaces");
+  Check(ProfileKeptNote(true, ProfileKept::kNotYet, u"your Hub") == u"The Spaces were moved. That has not reached your other computers yet, so the Profile was kept. Try again later.", "and the Hub answers");
+  for (const ProfileKept why : {ProfileKept::kNotYet, ProfileKept::kHubSilent})
+    Check(ProfileKeptNote(false, why, u"your Hub") == u"Something that was moved out of this Profile has not reached your other computers yet, so the Profile was kept. Try again later.", "something was moved before");
+  Check(Has(ProfileKeptNote(false, ProfileKept::kSignedOut, u""), u"kept. Sign in first, then try again.") && Has(ProfileKeptNote(true, ProfileKept::kSyncOff, u"your Hub"), u"kept. Turn sync on first, then try again."), "what the person can do about it");
 
   // S4: the words for a pinned page that cannot be carried (the check before a Profile is made says them, as the capture's stop does).
   {

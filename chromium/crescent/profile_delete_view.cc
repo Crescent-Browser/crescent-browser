@@ -46,11 +46,12 @@
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
-#include "crescent/desktop_sync_join.h"
 #include "crescent/folder_registry.h"
 #include "crescent/mac_sync.h"
 #include "crescent/move_to_policy.h"
 #include "crescent/phone_sync.h"
+#include "crescent/removal_ledger.h"
+#include "crescent/removal_markers.h"
 #include "crescent/removal_prefs.h"
 #include "crescent/window_pins.h"
 #include "chrome/browser/sessions/session_restore.h"
@@ -93,7 +94,7 @@ namespace {
 constexpr int kDialogWidth = 480;
 constexpr int kDialogInset = 20;
 constexpr base::TimeDelta kStatisticsWait = base::Seconds(4);
-constexpr base::TimeDelta kHubWait = base::Seconds(30);  // for the deletions of what was moved out of the Profile
+constexpr base::TimeDelta kHubWait = base::Seconds(30);  // for the Hub to let go of what was moved out of the Profile
 constexpr base::TimeDelta kMoveWait = base::Seconds(45);  // the watchdog of a move (space_menu.cc) is shorter: it rolls the move back first
 
 // The window a deletion was started from, kept while the deletion runs and for minutes after it. On Aura a gfx::NativeWindow is a plain pointer that dangles when the window closes, so the window
@@ -248,48 +249,38 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
  public:
   // `token`: the Profile's place among the deletions in progress, kept until the deletion is certain or called off. `unchanged`, when given, says whether the Profile still holds what the person
   // confirmed (nothing arrived since): asked after the send, immediately before the delete, of the Profile as it is loaded then (it may have been unloaded and loaded again since the yes: the
-  // windows that kept it loaded are gone once its Spaces have moved).
-  Deleting(gfx::NativeWindow parent, base::FilePath path, std::shared_ptr<DeletionToken> token, std::function<bool(Profile*)> unchanged, base::OnceCallback<void(bool)> done)
-      : parent_(parent), path_(std::move(path)), token_(std::move(token)), unchanged_(std::move(unchanged)), done_(std::move(done)) {}
+  // windows that kept it loaded are gone once its Spaces have moved). `moved`: the dialog has moved its Spaces.
+  Deleting(gfx::NativeWindow parent, base::FilePath path, std::shared_ptr<DeletionToken> token, std::function<bool(Profile*)> unchanged, bool moved, base::OnceCallback<void(bool)> done)
+      : parent_(parent), path_(std::move(path)), token_(std::move(token)), unchanged_(std::move(unchanged)), moved_(moved), done_(std::move(done)) {}
 
   void Start() {
     mac_sync::WhenLibraryIsKnown(base::BindOnce(&Deleting::AfterLibrary, shared_from_this()));
   }
 
  private:
-  // What was moved out of the Profile is deleted in it, and the Profile holds the word of that: a joined computer lets the Hub know before the Profile goes, or the Hub would keep all of it. (The computer that holds the
-  // Hub tells it directly, below.) Signed out nothing can be told, and nothing is waited for.
+  // One rule, whoever holds the Hub, connected or not, signed in or not: a Profile stays while something that was moved out of it is not over (removal_markers.h: HoldsMovedThings), by this dialog or before. Not one that is
+  // only on this computer: nobody waits to hear of it.
   void AfterLibrary(mac_sync::Library library) {
-    if (library.syncs && !library.hub && !DesktopSyncJoin::Get()->view().vault.empty() && library.Has(path_.BaseName().AsUTF8Unsafe()) != false) {
-      profiles::LoadProfileAsync(path_, base::BindOnce(&Deleting::AfterLoad, shared_from_this()));
-      return;
-    }
-    Send();
-  }
-
-  void AfterLoad(Profile* profile) {
-    // (Its windows went with its Spaces: it stays loaded for as long as it is waited for.)
-    keep_alive_ = profile ? ScopedProfileKeepAlive::TryAcquire(profile, ProfileKeepAliveOrigin::kProfileCreationFlow) : nullptr;
-    if (!keep_alive_) {
-      Finish(false);
-      return;
-    }
-    mac_sync::MacSync::Get()->SyncNow();
-    WaitForHub(base::TimeTicks::Now() + kHubWait);
-  }
-
-  void WaitForHub(base::TimeTicks until) {
-    if (std::ranges::none_of(ReadRemovalMarkers(keep_alive_->profile()->GetPrefs()), [](const removals::Marker& marker) { return !marker.to.empty(); })) {
-      keep_alive_.reset();
+    library_ = library;
+    if (!library_.syncs || library_.Has(path_.BaseName().AsUTF8Unsafe()) == false) {
       Send();
       return;
     }
-    if (base::TimeTicks::Now() > until) {
-      ShowNote(parent_.get(), u"The Profile was not deleted", MovedButNotDeletedNote(DesktopSyncJoin::Get()->view().hosted));
-      Finish(false);
-      return;
-    }
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&Deleting::WaitForHub, shared_from_this(), until), base::Milliseconds(250));
+    profiles::LoadProfileAsync(path_, base::BindOnce([](std::shared_ptr<Deleting> self, Profile* profile) {
+      // (Its windows may have gone with its Spaces: it stays loaded until the deletion begins.)
+      self->keep_alive_ = profile ? ScopedProfileKeepAlive::TryAcquire(profile, ProfileKeepAliveOrigin::kProfileCreationFlow) : nullptr;
+      if (!self->keep_alive_) {
+        self->Finish(false);
+        return;
+      }
+      FlushPinSync();  // (a pin that left a moment ago has its marker)
+      if (!self->library_.hub) mac_sync::MacSync::Get()->SyncNow();
+      self->Send();
+    }, shared_from_this()));
+  }
+
+  bool HoldsMoves() const {
+    return keep_alive_ && removals::HoldsMovedThings(ReadRemovalMarkers(keep_alive_->profile()->GetPrefs()), [](const std::string& id) { return RemovalLedger::Get()->IsEnded(id); });
   }
 
   void Send() {
@@ -301,7 +292,31 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
     // A send that keeps failing does not stop the delete (docs/plans/profile-delete-and-snooze-integration.md, step 0): it goes on, and the person is told that phone sync is behind once the
     // Profile is gone.
     behind_ = what == BeforeDelete::kGoOnBehind;
-    Delete();
+    WaitForMoves(base::TimeTicks::Now() + kHubWait);
+  }
+
+  void WaitForMoves(base::TimeTicks until) {
+    if (!HoldsMoves()) {
+      Delete();
+      return;
+    }
+    // (Nothing to wait for while nobody can be told.)
+    if (Kept() == ProfileKept::kSignedOut || Kept() == ProfileKept::kSyncOff || base::TimeTicks::Now() > until) {
+      Keep();
+      return;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&Deleting::WaitForMoves, shared_from_this(), until), base::Milliseconds(250));
+  }
+
+  ProfileKept Kept() const {
+    if (library_.hub) return phone_sync::PhoneSync::Get()->view().kind == phone_sync::View::Kind::kOff ? ProfileKept::kSyncOff : ProfileKept::kNotYet;
+    const auto* sync = mac_sync::MacSync::Get();
+    return sync->SignedOut() ? ProfileKept::kSignedOut : sync->HubAnswers() ? ProfileKept::kNotYet : ProfileKept::kHubSilent;
+  }
+
+  void Keep() {
+    ShowNote(parent_.get(), u"The Profile was not deleted", ProfileKeptNote(moved_, Kept(), library_.Name()));
+    Finish(false);
   }
 
   void Delete() {
@@ -345,6 +360,12 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
                           self->Finish(false);
                           return;
                         }
+                        if (self->HoldsMoves()) {  // (something was moved out of it while it was waited for)
+                          phone_sync::PhoneSync::Get()->AbandonDeletion(deletion);
+                          self->Keep();
+                          return;
+                        }
+                        self->keep_alive_.reset();
                         phone_sync::PhoneSync::Get()->ExpectDeletion(std::move(deletion), base::BindOnce(&Deleting::Outcome, self));
                         // Chromium closes the Profile's windows (a page whose "Leave site?" is answered Stay stops the delete), then marks the folder for deletion: the point at which phone sync is told.
                         webui::DeleteProfileAtPath(self->path_, ProfileMetrics::DELETE_PROFILE_SETTINGS);
@@ -402,12 +423,14 @@ class Deleting : public std::enable_shared_from_this<Deleting> {
   base::FilePath path_;
   std::shared_ptr<DeletionToken> token_;
   std::function<bool(Profile*)> unchanged_;
+  const bool moved_;
   base::OnceCallback<void(bool)> done_;
-  std::unique_ptr<ScopedProfileKeepAlive> keep_alive_;  // while the Hub is waited for
+  mac_sync::Library library_;
+  std::unique_ptr<ScopedProfileKeepAlive> keep_alive_;  // of a Profile that syncs, until its deletion begins
   bool behind_ = false;  // phone sync could not send before the delete
 };
 
-void RunDeletion(gfx::NativeWindow parent, const base::FilePath& path, std::shared_ptr<DeletionToken> token, std::function<bool(Profile*)> unchanged, base::OnceCallback<void(bool)> done);
+void RunDeletion(gfx::NativeWindow parent, const base::FilePath& path, std::shared_ptr<DeletionToken> token, std::function<bool(Profile*)> unchanged, bool moved, base::OnceCallback<void(bool)> done);
 
 // ------------------------------------------------------------------ the dialog --
 
@@ -422,7 +445,7 @@ struct State {
   std::vector<std::string> spaces;
   size_t folders = 0;
   bool offers_choice = false;
-  bool without_hub = false;  // they would hold something to move, and the Hub does not answer (Flow::LookAtSync)
+  SpacesStay stay = SpacesStay::kNo;  // they hold something to move, and cannot be moved now (Flow::LookAtSync)
   TypedPages typed;  // the pages of its Spaces with typed text that would not go along
   ProfileCounts counts;
   Content content;  // what a move would carry and a delete would remove unseen: Spaces, folders and pins (Favorites are counted apart)
@@ -525,6 +548,7 @@ class Flow : public std::enable_shared_from_this<Flow> {
   const std::u16string& name() const { return name_; }
   const std::u16string& intro() const { return intro_; }
   const State& state() const { return state_; }
+  const mac_sync::Library& library() const { return library_; }
   const std::vector<OtherProfile>& others() const { return others_; }
   size_t space_count() const { return state_.counts.spaces; }
 
@@ -559,7 +583,7 @@ class Flow : public std::enable_shared_from_this<Flow> {
         const std::u16string& to = others_[choice.profile].name;
         constrained_window::ShowBrowserModal(ui::DialogModel::Builder()
                                                  .SetTitle((space_count() == 1 ? u"Move the Space to " : u"Move the Spaces to ") + to + u"?")
-                                                 .AddParagraph(ui::DialogModelLabel(LeavesTheLibrary(space_count() == 1 ? u"The Space" : u"The Spaces", to, /*made=*/false, there.has_value(), DesktopSyncJoin::Get()->view().hosted)))
+                                                 .AddParagraph(ui::DialogModelLabel(LeavesTheLibrary(space_count() == 1 ? u"the Space" : u"the Spaces", to, /*made=*/false, there.has_value(), library_.Name())))
                                                  .AddOkButton(base::BindOnce(&Flow::Begin, shared_from_this()), ui::DialogModel::Button::Params().SetLabel(u"Move"))
                                                  .AddCancelButton(base::DoNothing(), ui::DialogModel::Button::Params().SetLabel(u"Cancel"))
                                                  .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
@@ -593,11 +617,12 @@ class Flow : public std::enable_shared_from_this<Flow> {
     MoveNext();
   }
 
-  // A joined computer that cannot reach its Hub now: the Spaces stay where they are (SpacesCannotMoveWithoutHubNote).
+  // A joined computer that cannot tell the Hub now: the Spaces are not moved (SpacesStay).
   void LookAtSync(State* state) const {
-    if (!state->offers_choice || !library_.syncs || library_.hub || library_.Has(path_.BaseName().AsUTF8Unsafe()) == false) return;
-    state->without_hub = !mac_sync::MacSync::Get()->HubAnswers();
-    state->offers_choice = !state->without_hub;
+    const auto* sync = mac_sync::MacSync::Get();
+    if (!state->offers_choice || !library_.syncs || library_.hub || library_.Has(path_.BaseName().AsUTF8Unsafe()) == false || sync->HubAnswers()) return;
+    state->stay = sync->SignedOut() ? SpacesStay::kSignedOut : SpacesStay::kHubSilent;
+    state->offers_choice = false;
   }
 
   void OnLoaded(Profile* profile) {
@@ -726,9 +751,9 @@ class DeleteView : public views::View, public views::TextfieldController {
       }
     }
     const bool cannot = !MayMoveSpaces(flow_->state().counts.snapshots, flow_->state().counts.imported);
-    if (cannot || flow_->state().without_hub) {
+    if (cannot || flow_->state().stay != SpacesStay::kNo) {
       auto* refusal = AddChildView(std::make_unique<views::Label>(cannot ? SpacesCannotMoveNote(flow_->state().counts.snapshots, flow_->state().counts.imported, /*deleting_a_profile=*/true)
-                                                                         : SpacesCannotMoveWithoutHubNote(DesktopSyncJoin::Get()->view().hosted)));
+                                                                         : SpacesStayNote(flow_->state().stay, flow_->library().Name())));
       refusal->SetMultiLine(true);
       refusal->SetMaximumWidth(kDialogWidth - 2 * kDialogInset);
       refusal->SetHorizontalAlignment(gfx::ALIGN_LEFT);
@@ -827,7 +852,7 @@ void Flow::MoveNext() {
                   // After the moves: nothing of a Space is left (its pages were carried or closed), and no page of any window (a popup's too) is one the person had not confirmed. Without moves: nothing arrived.
                   return moved ? !LeftAfterEveryMove(now, left_space) && !PagesArrivedBeforeMove(confirmed, now.tabs) : !ContentArrived(confirmed, now);
                 },
-                base::DoNothing());
+                moved, base::DoNothing());
     return;
   }
   Ready(next_, 0, 0);
@@ -916,8 +941,8 @@ void Flow::OnMoved(size_t index, bool ok, const std::u16string& why) {
 }
 
 // What follows the confirmation: the send before the delete, the check that nothing arrived, and the delete.
-void RunDeletion(gfx::NativeWindow parent, const base::FilePath& path, std::shared_ptr<DeletionToken> token, std::function<bool(Profile*)> unchanged, base::OnceCallback<void(bool)> done) {
-  std::make_shared<Deleting>(parent, path, std::move(token), std::move(unchanged), std::move(done))->Start();
+void RunDeletion(gfx::NativeWindow parent, const base::FilePath& path, std::shared_ptr<DeletionToken> token, std::function<bool(Profile*)> unchanged, bool moved, base::OnceCallback<void(bool)> done) {
+  std::make_shared<Deleting>(parent, path, std::move(token), std::move(unchanged), moved, std::move(done))->Start();
 }
 
 }  // namespace
@@ -944,7 +969,7 @@ void DeleteProfileAfterConfirmation(gfx::NativeWindow parent, const base::FilePa
     if (done) std::move(done).Run(false);
     return;
   }
-  RunDeletion(parent, profile_path, std::move(token), nullptr, std::move(done));
+  RunDeletion(parent, profile_path, std::move(token), nullptr, /*moved=*/false, std::move(done));
 }
 
 bool IsProfileBeingDeleted(const base::FilePath& profile_path) {

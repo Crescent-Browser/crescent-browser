@@ -77,6 +77,12 @@ inline void SetMovedTo(Marker* m, const std::string& to, const std::string& to_p
   m->to_profile = to_profile;
 }
 
+// Whether some of the markers are of things that were moved to another Profile, and are not over: the Hub has not let go of the old thing yet. These preferences are all that says so, and a Profile is not deleted meanwhile:
+// the Hub would keep the thing in its old place too, or trash it before it has the copy.
+inline bool HoldsMovedThings(const std::vector<Marker>& markers, const std::function<bool(const std::string& id)>& ended) {
+  return std::any_of(markers.begin(), markers.end(), [&](const Marker& m) { return !m.to.empty() && !ended(m.id); });
+}
+
 // Adds `marker` (its id already made). One marker for a thing is enough: the older one stays. True when it was added.
 inline bool AddMarker(std::vector<Marker>* markers, const Marker& marker) {
   if (!MarkerIsWhole(marker)) return false;

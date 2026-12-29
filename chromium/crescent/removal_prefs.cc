@@ -30,6 +30,22 @@
 namespace crescent {
 
 namespace {
+std::set<PrefService*>& RemovedTogether() {
+  static base::NoDestructor<std::set<PrefService*>> prefs;
+  return *prefs;
+}
+}  // namespace
+
+ScopedOneRemoval::ScopedOneRemoval(PrefService* prefs) : prefs_(prefs) { RemovedTogether().insert(prefs); }
+ScopedOneRemoval::~ScopedOneRemoval() {
+  RemovedTogether().erase(prefs_);
+  prefs_->CommitPendingWrite();
+}
+void CommitRemoval(PrefService* prefs) {
+  if (!RemovedTogether().contains(prefs)) prefs->CommitPendingWrite();
+}
+
+namespace {
 
 std::string Text(const base::DictValue& dict, const char* key) {
   const std::string* value = dict.FindString(key);
@@ -110,7 +126,7 @@ void WriteList(PrefService* prefs, const char* key, base::DictValue value, remov
     removals::DropPresent(&markers, present, false, !spaces, spaces, &withdrawn);
     if (!withdrawn.empty()) RemovalLedger::Get()->Ended(withdrawn);
   }
-  if (!added.empty()) prefs->CommitPendingWrite();  // (a deletion is written now, not with the next lazy write: a crash in between would bring the thing back)
+  if (!added.empty()) CommitRemoval(prefs);
 }
 
 }  // namespace
@@ -271,7 +287,7 @@ void SetImportedLibrary(PrefService* prefs, base::DictValue library, removals::W
   if (!added.empty()) AddMarkers(prefs, added);
   if (library.empty()) prefs->ClearPref(kImportedLibraryPref);
   else prefs->SetDict(kImportedLibraryPref, std::move(library));
-  if (!added.empty()) prefs->CommitPendingWrite();  // (as a list's deletion: written now)
+  if (!added.empty()) CommitRemoval(prefs);
 }
 
 void SetSpaceRegistry(PrefService* prefs, base::DictValue registry, removals::Why why) {

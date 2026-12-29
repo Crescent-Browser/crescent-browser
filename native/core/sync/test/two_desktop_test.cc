@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "crescent/phone_sync_strip.h"
+#include "crescent/removal_markers.h"
 #include "native/core/sync/apply.h"
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/desktop_replica.h"
@@ -3487,6 +3488,141 @@ void TheOldSpaceIsChangedElsewhere(bool on_hub, InTheSpace what) {
   Check(p.w().refused == 0, "nothing was refused");
 }
 
+// The saved page of the old pin, and what can come between: the first send after the move does not know the marker yet (the old Profile is not loaded), the old pin gets another address elsewhere with a saved page of that, or
+// the new one gets another address here. A page is never given to a pin of another one.
+enum class BeforeItGoes { kNothing, kMarkerLater, kOldAddress, kNewAddress, kOwnPage };
+Json SavedPage(char hash) { return ParseJson(R"({"bytes":10,"capturedAt":5,"hash":")" + std::string(64, hash) + R"(","key":")" + std::string(43, 'A') + R"(=","mode":"reader"})"); }
+void SaveAPage(Pair* p, const std::string& id, char hash) {
+  Json op = ParseJson(R"({"op":"node.setCapture"})");
+  op.Set("id", id);
+  op.Set("capture", SavedPage(hash));
+  Check(p->w().Command(PhoneCommand({op})), "a phone saves a page");
+}
+void ASavedPageGoesWithItsPin(bool on_hub, BeforeItGoes what) {
+  static const char* const kNames[] = {"nothing", "a send that does not know the marker", "another address for the old pin", "another address for the new pin", "a page saved for the new pin"};
+  Pair p(std::string("a pin with a saved page goes to another Profile, and between: ") + kNames[static_cast<int>(what)], on_hub, true, true);
+  p.here->snap.nodes.push_back(Pin("pa_v", "pa_s2", "https://example.com/v", "V"));
+  Settle(p.scene.get(), "both have the Space");
+  if (what != BeforeItGoes::kOldAddress) SaveAPage(&p, "pa_v", 'a');
+  Settle(p.scene.get(), "everybody knows");
+  const std::string now = MoveAway(p.here, "pa_s2", "pb").at("pa_v");
+  if (what == BeforeItGoes::kMarkerLater) {
+    p.here->binds_late = true;
+    p.here->closed = {"pa"};
+    p.Round(p.here);
+    Check(p.ParentOnHub(now) != "nowhere" && LiveOnHub(&p.w(), "pa_v"), "the new pin is there, and the old one waits");
+  }
+  if (what == BeforeItGoes::kOldAddress) {
+    Find(&p.other->snap, "pa_v")->url = "https://example.com/other";
+    p.Round(p.other);
+    SaveAPage(&p, "pa_v", 'a');
+  }
+  if (what == BeforeItGoes::kNewAddress) Find(&p.here->snap, now)->url = "https://example.com/other";
+  if (what == BeforeItGoes::kOwnPage) {
+    Shut(p.here, "pa", Target::kUnreadable);
+    p.Round(p.here);
+    SaveAPage(&p, now, 'b');
+    Open(p.here, "pa");
+  }
+  Settle(p.scene.get(), "the Space moves");
+  p.here->closed.clear();
+  Settle(p.scene.get(), "everything is open");
+  const std::map<std::string, HubNode> hub = p.w().HubTree();
+  const std::string has = hub.count(now) ? hub.at(now).capture : std::string("(no pin)");
+  const bool none = what == BeforeItGoes::kOldAddress || what == BeforeItGoes::kNewAddress;
+  Check(has == (none ? std::string() : CanonicalJson(SavedPage(what == BeforeItGoes::kOwnPage ? 'b' : 'a'))), none ? "the new pin has no page of another address" : "the new pin has its saved page");
+  Check(LiveOnHub(&p.w(), "pa_v") == (what == BeforeItGoes::kOldAddress), "the old pin is there only when it was changed");
+  Check(p.w().refused == 0 && p.here->OpenMarkers().empty(), "nothing was refused, and no deletion is left open");
+}
+
+// Delete Profile after a move, as the host does it. `rule`: a Profile that holds moves is kept (removal_markers.h: HoldsMovedThings); without it this shows what is lost.
+bool HoldsMoves(const Mac& m, const std::string& profile) {
+  std::vector<crescent::removals::Marker> markers;
+  for (const auto& [id, removal] : m.removals) {
+    if (removal.profile != profile) continue;
+    crescent::removals::Marker marker;
+    marker.id = removal.marker;
+    crescent::removals::SetMovedTo(&marker, removal.to, removal.to_profile);
+    markers.push_back(marker);
+  }
+  return crescent::removals::HoldsMovedThings(markers, [&m](const std::string& id) { return m.ended.count(id) > 0; });
+}
+void DropProfile(Mac* m, const std::string& profile) {
+  const PublishSnapshot before = m->snap;
+  std::erase_if(m->snap.nodes, [&](const PublishNode& n) { return IsBelow(before, n.id, profile); });
+  std::erase_if(m->removals, [&](const auto& removal) { return removal.second.profile == profile; });
+}
+// On a joined computer, signed out or with no Hub in reach: the Space is moved, and its old Profile deleted before anything is sent.
+void AProfileIsDeletedBeforeTheMoveIsTold(bool rule) {
+  Pair p(std::string("a joined computer deletes a Profile before it told what moved out") + (rule ? "" : " (the rule broken once)"), false, true, true);
+  FillTheSpace(&p);
+  p.w().up = false;
+  const std::string id = MoveAway(p.here, "pa_s2", "pb").at("pa_s2");
+  p.Round(p.here);
+  const bool kept = HoldsMoves(*p.here, "pa");
+  Check(kept, "the Profile holds what was moved");
+  if (!rule) {
+    DropProfile(p.here, "pa");
+    p.here->linked.erase("pa");
+    p.here->record = ReleaseProfile(p.here->record, "pa").record;
+    Check(Ok(p.w().join->UnlinkProfile("Default")), "it is unlinked");
+  }
+  p.w().up = true;
+  Settle(p.scene.get(), "signed in again");
+  if (!rule) {
+    Check(LiveSpaces(&p.w(), "Reading") == 2 && SpacesHere(*p.other, "Reading") == 2, "(without the rule the Space is there twice: the test sees it)");
+    return;
+  }
+  TheSpaceIsThereOnce(&p, id, "pb", "at the end");
+  Check(!HoldsMoves(*p.here, "pa"), "and now the Profile can go");
+}
+// On the Hub's computer: its Hub does not take the send before the deletion. The page that a phone saved must not go with the Profile.
+void AProfileIsDeletedOnTheHubBeforeTheMoveIsTold(bool rule) {
+  Pair p(std::string("the Hub's computer deletes a Profile before it told what moved out") + (rule ? "" : " (the rule broken once)"), true, true, true);
+  SaveAPage(&p, "pa_w", 'a');
+  Settle(p.scene.get(), "everybody knows");
+  const std::string now = MoveAway(p.here, "pa_s2", "pb").at("pa_w");
+  Check(HoldsMoves(*p.here, "pa"), "the Profile holds what was moved");
+  if (rule) Settle(p.scene.get(), "the Hub takes it");
+  Check(HoldsMoves(*p.here, "pa") == !rule, "and lets it go when that is over");
+  DropProfile(p.here, "pa");
+  const ForgetResult forgot = ForgetDeletedProfile(p.here->record, "pa", p.here->View(nullptr));
+  Check(forgot.error.empty(), "the deleted Profile is forgotten");
+  p.here->record = forgot.record;
+  for (int i = 0; i < 4; ++i) p.Round(p.here);
+  const std::map<std::string, HubNode> hub = p.w().HubTree();
+  Check(hub.count(now) && hub.at(now).parent != "trash" && !LiveUnder(&p.w(), "pa").count("pa"), "the pin is in its new Profile, and the old one is gone");
+  Check(hub.count(now) && hub.at(now).capture == (rule ? CanonicalJson(SavedPage('a')) : std::string()), rule ? "with its saved page" : "(without the rule its saved page went with the Profile: the test sees it)");
+}
+// Every Space of a Profile moves, and the last one leaves a new Home behind (what Delete Profile does first).
+void EverySpaceOfAProfileMoves(bool on_hub, bool offline, bool closed_there) {
+  Pair p(std::string("every Space of a Profile moves") + (offline ? ", with no Hub in reach" : "") + (closed_there ? ", the new Profile closed on the other computer" : ""), on_hub, true, true);
+  FillTheSpace(&p);
+  std::vector<std::string> spaces, urls;
+  for (const PublishNode& n : p.here->snap.nodes) {
+    if (n.type == "space" && n.parent == "pa") spaces.push_back(n.id);
+    if (n.type == "pin" && IsBelow(p.here->snap, n.id, "pa") && !IsFav(n.parent)) urls.push_back(n.url);
+  }
+  if (closed_there) p.other->closed.insert("pb");
+  p.w().up = !offline;
+  std::map<std::string, std::string> now;
+  for (const std::string& space : spaces) {
+    if (space == spaces.back()) p.here->snap.nodes.push_back(Group("pa_newhome", "space", "pa", "Home"));
+    now[space] = MoveAway(p.here, space, "pb").at(space);
+    if (!offline) { p.Round(p.here); p.Round(p.other); }
+  }
+  p.w().up = true;
+  Settle(p.scene.get(), "sent");
+  Open(p.other, "pb");
+  Settle(p.scene.get(), "everything is open");
+  for (const auto& [was, is] : now) Check(!LiveOnHub(&p.w(), was) && p.ParentOnHub(is) == "pb", was + " is in the new Profile only");
+  for (const Mac* m : {p.here, p.other}) {
+    for (const std::string& url : urls) Check(PagesHere(*m, url) == 1 && LivePages(&p.w(), url) == 1, url + " is there once, on computer " + m->tag);
+    Check(std::count_if(m->snap.nodes.begin(), m->snap.nodes.end(), [](const PublishNode& n) { return n.type == "space" && n.parent == "pa"; }) == 1 && m->OpenMarkers().empty(), "one Space is left in the old Profile, and no deletion is open");
+  }
+  Check(p.w().refused == 0, "nothing was refused");
+}
+
 struct MoveTotals { size_t moves = 0, folders = 0, chained = 0, kills = 0, losses = 0, met = 0, twice = 0, pages = 0, waited = 0, alone = 0, titles = 0, spaces = 0, whole_spaces = 0, stores = 0, placed = 0; } g_moves;
 void MovesRandom(uint64_t seed) {
   g_world_seed = seed;
@@ -3899,6 +4035,12 @@ void MovesBetweenProfiles() {
     for (const Target how : {Target::kOpen, Target::kClosed, Target::kUnreadable, Target::kUnsettled}) for (const bool closed_there : {false, true}) ASpaceToAnotherProfile(on_hub, how, closed_there);
     for (int what = 0; what < 6; ++what) ASpaceOnBadDays(on_hub, what);
     for (int what = 0; what < static_cast<int>(InTheSpace::kCount); ++what) TheOldSpaceIsChangedElsewhere(on_hub, static_cast<InTheSpace>(what));
+    for (const bool offline : {false, true}) for (const bool closed_there : {false, true}) EverySpaceOfAProfileMoves(on_hub, offline, closed_there);
+    for (const BeforeItGoes what : {BeforeItGoes::kNothing, BeforeItGoes::kMarkerLater, BeforeItGoes::kOldAddress, BeforeItGoes::kNewAddress, BeforeItGoes::kOwnPage}) ASavedPageGoesWithItsPin(on_hub, what);
+  }
+  for (const bool rule : {true, false}) {
+    AProfileIsDeletedBeforeTheMoveIsTold(rule);
+    AProfileIsDeletedOnTheHubBeforeTheMoveIsTold(rule);
   }
   TheCopyIsOnlyInTheQueue();
   ALostDeletion(false);

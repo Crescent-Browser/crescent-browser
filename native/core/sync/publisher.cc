@@ -1828,18 +1828,6 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
   std::vector<bool> reached(items.size(), false);
   std::vector<Json> ops;
   std::set<size_t> imports;  // the indexes in `ops` that create a pin an import made
-  // The saved page a phone may have for a pin that was moved here from another Profile, under the id it had there: the new pin is made with it (the page's file stays as long as a node names it).
-  std::map<std::string, std::string> moved_from;
-  for (const auto& [id, removal] : now.removals) if (!removal.to.empty()) moved_from.emplace(removal.to, id);
-  const auto saved_page = [&](std::string id) {
-    for (size_t step = 0; hub && step <= moved_from.size(); ++step) {
-      const auto from = moved_from.find(id);
-      if (from == moved_from.end()) break;
-      id = from->second;
-      if (const auto was = hub->find(id); was != hub->end()) return was->second.capture;
-    }
-    return std::string();
-  };
   Published after;
   after.generation = before.generation;
   after.ids_number = before.ids_number;
@@ -2344,7 +2332,6 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
         op.Set("pos", pos[k]);
         if (!item.meta.empty()) op.Set("meta", ParseJson(item.meta));
         if (!item.content.empty()) op.Set("content", ParseJson(item.content));
-        if (const std::string page = saved_page(item.node.id); !page.empty()) op.Set("capture", ParseJson(page));
         if (item.node.imported && item.node.type == "pin") imports.insert(ops.size());
         ops.push_back(std::move(op));
         view.Move(item.node.id, key);
@@ -2546,6 +2533,16 @@ PublishPlan PlanPublish(const PublishSnapshot& now_given, const Published& recor
       }
       if (!made.empty()) {
         plan.copies.emplace(id, made);
+        // The page that a phone saved for the old pin goes to the new one, when it is still a pin of the same page and has none of its own. Before the old one goes: that is always in a later command.
+        const auto copy_there = hub ? hub->find(made) : std::map<std::string, HubNode>::const_iterator();
+        if (const auto copy = after.entries.find(made); hub && there != hub->end() && !there->second.capture.empty() && copy != after.entries.end() && copy->second.type == "pin" &&
+            (copy_there == hub->end() || copy_there->second.capture.empty()) && StringOf(ObjectOf(there->second.content), "url") == StringOf(ObjectOf(copy->second.content), "url")) {
+          Json op = Json::MakeObject();
+          op.Set("op", "node.setCapture");
+          op.Set("id", made);
+          op.Set("capture", ParseJson(there->second.capture));
+          ops.push_back(std::move(op));
+        }
         std::string at = id;
         while (with_copies.insert(at).second && view.Parent(at, &at)) at = StripFav(at);
       }

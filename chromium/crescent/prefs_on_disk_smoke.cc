@@ -15,6 +15,8 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/to_string.h"
 #include "base/task/single_thread_task_executor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
@@ -262,6 +264,52 @@ void EveryThingGetsItsOwnMarker() {
   Check(crescent::ReadRemovalMarkers(prefs.get()).size() == 2, "one marker for a thing");
 }
 
+// A Space that leaves goes from several lists. Each writer writes at once: a browser that ended between two of them would have the Space without its folders, and the next start, which finds it in both Profiles, would take the
+// whole copy back. Together they are one write (ScopedOneRemoval).
+class WritesSeen : public InMemoryPrefStore {
+ public:
+  void CommitPendingWrite(base::OnceClosure reply, base::OnceClosure synchronous) override {
+    const base::Value *spaces = nullptr, *folders = nullptr, *markers = nullptr;
+    const bool space = GetValue(crescent::kWorkspaceRegistryPref, &spaces) && base::ToString(*spaces).contains("\"s2\"");
+    const bool folder = GetValue(crescent::kSidebarFoldersPref, &folders) && base::ToString(*folders).contains("\"f1\"");
+    seen.push_back((space ? "Space " : "") + std::string(folder ? "folder " : "") + base::NumberToString(GetValue(crescent::kRemovalMarkersPref, &markers) ? markers->GetList().size() : 0));
+    InMemoryPrefStore::CommitPendingWrite(std::move(reply), std::move(synchronous));
+  }
+  std::vector<std::string> seen;
+
+ private:
+  ~WritesSeen() override = default;
+};
+void ASpaceLeavesInOneWrite() {
+  using crescent::removals::Why;
+  for (const bool together : {false, true}) {
+    auto registry = base::MakeRefCounted<PrefRegistrySimple>();
+    registry->RegisterDictionaryPref(crescent::kWorkspaceRegistryPref);
+    registry->RegisterDictionaryPref(crescent::kSidebarFoldersPref);
+    registry->RegisterListPref(crescent::kRemovalMarkersPref);
+    registry->RegisterDictionaryPref(crescent::kImportedLibraryPref);
+    auto store = base::MakeRefCounted<WritesSeen>();
+    PrefServiceFactory factory;
+    factory.set_user_prefs(store);
+    std::unique_ptr<PrefService> prefs = factory.Create(registry);
+    prefs->SetDict(crescent::kWorkspaceRegistryPref, Records("spaces", {{"s1", ""}, {"s2", ""}}));
+    prefs->SetDict(crescent::kSidebarFoldersPref, Records("folders", {{"f1", "s2"}}));
+    {
+      std::optional<crescent::ScopedOneRemoval> one;
+      if (together) one.emplace(prefs.get());
+      crescent::SetSidebarFolders(prefs.get(), base::DictValue(), Why::kPersonDeleted);
+      crescent::SetSpaceRegistry(prefs.get(), Records("spaces", {{"s1", ""}}), Why::kPersonDeleted);
+      crescent::AddMarkers(prefs.get(), {crescent::NewMarker(crescent::removals::kPin, "p1", prefs.get())});
+      crescent::CommitRemoval(prefs.get());
+      if (together) Check(store->seen.empty(), "nothing is written while the rest is still there");
+    }
+    if (together) Check(store->seen == std::vector<std::string>({"3"}), "the Space, its folder and all their markers leave in one write");
+    else Check(!store->seen.empty() && store->seen.front() == "Space 1", "(one by one, the first write has the Space without its folder: the test sees it)");
+    crescent::CommitRemoval(prefs.get());
+    Check(store->seen.size() == (together ? 2u : 4u), "and a removal after that is written at once again");
+  }
+}
+
 // Finding 7: "finished" is what is on disk. A marker whose write is going or failed stays in the preferences, and a thing deleted again after an undo gets a marker of its own.
 bool WaitFor(const std::function<bool()>& done, int rounds = 250) {
   for (int i = 0; i < rounds && !done(); ++i) {
@@ -416,6 +464,7 @@ int main() {
 
   other.reset();
   prefs.reset();
+  ASpaceLeavesInOneWrite();
   EveryThingGetsItsOwnMarker();
   EachMoveNamesItsOwnThings();
   TheLedgerSaysFinishedOnlyWhatIsOnDisk();

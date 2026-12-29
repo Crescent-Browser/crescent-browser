@@ -1227,6 +1227,11 @@ std::optional<bool> MacSync::InLibrary(const std::string& folder) const {
   return !memory.local_only.contains(folder) && !kept_folders_.contains(folder) && !pull_.kept_apart.contains(folder) && (lists_known_ || !stored_lists_->second.contains(folder));
 }
 
+std::u16string Library::Name() const {
+  if (!hub && MacSync::Get()->SignedOut()) return std::u16string();
+  return !hub && DesktopSyncJoin::Get()->view().hosted ? u"Crescent Cloud" : u"your Hub";
+}
+
 bool MacSync::HubAnswers() const {
   using Phase = View::Phase;
   return lists_known_ && (view_.phase == Phase::kUpToDate || view_.phase == Phase::kSyncing || view_.phase == Phase::kLinking || view_.phase == Phase::kNeedsWindow);
@@ -1267,11 +1272,14 @@ void WhenLibraryIsKnown(base::OnceCallback<void(Library)> then) {
       std::move(then).Run(Library());
       return;
     }
-    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING}, base::BindOnce(&DesktopSyncJoin::HoldsTheHub),
-                                                 base::BindOnce([](base::OnceCallback<void(Library)> then, bool hub) {
-                                                   auto known = base::BindOnce(std::move(then), Library{.syncs = true, .hub = hub});
-                                                   if (hub) phone_sync::PhoneSync::Get()->WhenFoldersLoaded(std::move(known));
-                                                   else MacSync::Get()->WhenListsAreKnown(std::move(known));
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
+                                                 base::BindOnce([] { return std::make_pair(DesktopSyncJoin::BlocksHosting(), DesktopSyncJoin::HasHostDataOnDisk()); }),
+                                                 base::BindOnce([](base::OnceCallback<void(Library)> then, std::pair<bool, bool> joined_or_host) {
+                                                   const auto [joined, host] = joined_or_host;
+                                                   auto known = base::BindOnce(std::move(then), Library{.syncs = joined || host, .hub = host && !joined});
+                                                   if (joined) MacSync::Get()->WhenListsAreKnown(std::move(known));
+                                                   else if (host) phone_sync::PhoneSync::Get()->WhenFoldersLoaded(std::move(known));
+                                                   else std::move(known).Run();  // (a pairing that was set aside, and no other)
                                                  }, std::move(then)));
   }, std::move(then)));
 }
