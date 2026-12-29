@@ -93,7 +93,7 @@ struct Hub {
 
 // One pin as the model computer has it.
 struct ModelPin {
-  std::string id, url, title;
+  std::string id, url, title, name;  // `title` is the page's own, `name` what somebody calls the pin
   // The browser's own copies of the pin (tabs): none for a pin it keeps without a tab. A copy holds the snooze, and can sleep unless it is a page of a split view.
   struct Copy {
     int64_t until = 0;
@@ -131,6 +131,7 @@ struct Computer {
       collected.identity = pin.id;
       collected.url = pin.url;
       collected.title = pin.title;
+      collected.name = pin.name;
       collected.space = kHome;
       collected.favorite = pin.favorite;
       collected.snooze = SnoozeOf(pin);
@@ -164,7 +165,7 @@ struct Sync {
     for (const ApplyAction& a : plan.actions) {
       ModelPin* pin = a.kind == ApplyAction::Kind::kSetContent ? computer.Find(a.id.substr(a.id.find('_') + 1)) : nullptr;
       bool ok = pin && !pin->copies.empty();
-      if (ok && a.title_changed) pin->title = a.title;
+      if (ok && a.title_changed) pin->name = a.title;
       if (ok && a.url_changed) pin->url = a.url;
       if (ok && a.snooze_changed) {
         for (ModelPin::Copy& copy : pin->copies) {
@@ -212,7 +213,7 @@ void SnoozedOnThePhoneRenamedOnTheComputer() {
   Check(plan.actions.size() == 1 && a && a->snooze_changed && a->snooze == kWake && !a->url_changed && !a->title_changed, "one change comes in: the snooze, nothing else");
   Check(s.computer.Find("a")->copies.front().until == kWake, "A sleeps on the computer");
   Check(s.Publish("nothing to send").ops == 0, "and nothing is sent back for it (no echo)");
-  s.computer.Find("a")->title = "Renamed on the computer";
+  s.computer.Find("a")->name = "Renamed on the computer";
   const PublishResult sent = s.Publish("renamed on the computer");
   Check(sent.ops == 1, "one change is sent: the rename");
   Check(s.hub.HubTitle(s.computer.HubId("a")) == "Renamed on the computer" && s.hub.HubSnooze(s.computer.HubId("a")) == kWake, "the Hub has the new name and the phone's snooze");
@@ -236,13 +237,13 @@ void RenamedOnThePhoneSnoozedOnTheComputer() {
   Check(s.hub.HubTitle(s.computer.HubId("b")) == "B on the phone" && s.hub.HubSnooze(s.computer.HubId("b")) == kLater, "the phone's name and the computer's snooze both hold");
   // Both touched the pin before either heard of the other: the computer's change is sent over the Hub's, only the part it changed, and the next round brings in the phone's name.
   s.Apply("the next round");
-  Check(s.computer.Find("b")->title == "B on the phone" && s.computer.Find("b")->copies.front().until == kLater, "and so on the computer after the next round");
+  Check(s.computer.Find("b")->name == "B on the phone" && s.computer.Find("b")->copies.front().until == kLater, "and so on the computer after the next round");
   Check(s.Publish("settled").ops == 0, "nothing more to send");
   // A due pin: its time has passed and it keeps it until it is opened.
   Check(s.hub.PhoneSetsContent(s.computer.HubId("c"), "https://example.com/c", "C", kPast), "the phone snoozes C for a time that is over");
   s.Apply("due");
   Check(s.computer.Find("c")->copies.front().until == kPast, "C is due on the computer: it keeps its time");
-  s.computer.Find("c")->title = "C renamed";
+  s.computer.Find("c")->name = "C renamed";
   s.Publish("due and renamed");
   Check(s.hub.HubSnooze(s.computer.HubId("c")) == kPast && s.hub.HubTitle(s.computer.HubId("c")) == "C renamed", "renamed, it is still due on the Hub");
   s.computer.Find("c")->copies.front().until = 0;  // opened: awake
@@ -264,7 +265,7 @@ void ANotKnownSnoozeIsNeverSentAsAwake() {
     s.computer.Find("d")->copies.clear();
     s.computer.Find("d")->kept = std::nullopt;
     s.computer.broken_unknown_is_awake = broken;
-    s.computer.Find("d")->title = "D renamed";
+    s.computer.Find("d")->name = "D renamed";
     s.Publish("renamed with no tab");
     if (broken) {
       Check(s.hub.HubSnooze(s.computer.HubId("d")) == 0, "(the broken rule wakes it on the Hub: the test sees it)");
@@ -280,7 +281,7 @@ void ANotKnownSnoozeIsNeverSentAsAwake() {
   s.computer.pins.push_back(d);
   s.Publish("D is made");
   Check(s.hub.PhoneSetsContent(s.computer.HubId("d"), "https://example.com/d", "D", kWake), "the phone snoozes D");
-  s.computer.Find("d")->title = "D renamed";
+  s.computer.Find("d")->name = "D renamed";
   s.Publish("renamed with no tab");
   Check(s.hub.HubTitle(s.computer.HubId("d")) == "D renamed" && s.hub.HubSnooze(s.computer.HubId("d")) == kWake, "the rename is sent and the phone's snooze is not touched");
   // No tab: the change cannot be brought in (not done, as today). A window opens and makes a tab from the kept pin, awake (nothing was kept): the round that follows brings the phone's
@@ -306,7 +307,7 @@ void ARetainedPinKeepsItsSnooze() {
   a->copies.clear();                  // every window of the Profile closed
   Check(s.computer.SnoozeOf(*a) == std::optional<int64_t>(kLater), "with no tab the collector passes what the Profile kept");
   Check(s.Publish("no window").ops == 0 && s.hub.HubSnooze(s.computer.HubId("a")) == kLater, "so nothing changes on the Hub");
-  a->title = "A renamed";
+  a->name = "A renamed";
   s.Publish("renamed with no tab");
   Check(s.hub.HubSnooze(s.computer.HubId("a")) == kLater, "a rename keeps the snooze");
   // A window opens: the tab made from the kept pin has the wake time (SpaceTabSpec::snooze_until_ms) and reads as asleep, not awake.
