@@ -2406,6 +2406,7 @@
       "0011-in-app-updater.patch",
       "0012-onboarding-native.patch",
       "0013-blocking-pack.patch",
+      "0014-launch-switch-guards.patch",
       "0020-windows.patch",
       "0021-windows-brand-assets.patch"
     ]

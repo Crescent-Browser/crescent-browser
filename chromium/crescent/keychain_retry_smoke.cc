@@ -255,12 +255,10 @@ void RetryFromInsideAnAnswer() {
 
 // Which providers the browser registered, so that a key asked for again is made the same way, or nothing is asked.
 void RetryLayouts() {
-  Check(kr::LayoutFor(false, true, true) == kr::Layout::kNone && kr::LayoutFor(false, false, false) == kr::Layout::kNone && kr::LayoutFor(false, true, false) == kr::Layout::kNone && kr::LayoutFor(false, false, true) == kr::Layout::kNone,
-        "with the Keychain provider off there is nothing to ask again");
-  Check(kr::LayoutFor(true, true, true) == kr::Layout::kDefaultDirectory, "the default user-data directory uses the shared key");
-  Check(kr::LayoutFor(true, true, false) == kr::Layout::kOtherDirectory, "another directory, with the separate keys on, uses its own");
-  Check(kr::LayoutFor(true, false, false) == kr::Layout::kDefaultDirectory && kr::LayoutFor(true, false, true) == kr::Layout::kDefaultDirectory, "with the separate keys off every directory uses the shared key");
-  static_assert(kr::LayoutFor(true, true, false) == kr::Layout::kOtherDirectory, "the layout is decided at compile time too");
+  Check(kr::LayoutFor(false, true) == kr::Layout::kNone && kr::LayoutFor(false, false) == kr::Layout::kNone, "with the Keychain provider off there is nothing to ask again");
+  Check(kr::LayoutFor(true, true) == kr::Layout::kDefaultDirectory, "the default user-data directory uses the shared key");
+  Check(kr::LayoutFor(true, false) == kr::Layout::kOtherDirectory, "another directory always uses its own: nothing on a command line gives it the shared one");
+  static_assert(kr::LayoutFor(true, false) == kr::Layout::kOtherDirectory, "the layout is decided at compile time too");
 }
 // END keychain-retry-smoke
 }  // namespace
