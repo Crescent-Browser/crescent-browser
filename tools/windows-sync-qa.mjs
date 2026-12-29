@@ -200,7 +200,7 @@ async function stop(side) {
       const socket = new WebSocket(`ws://127.0.0.1:${Number(port)}${path.trim()}`);
       await new Promise((done, fail) => { socket.addEventListener('open', done, {once: true}); socket.addEventListener('error', fail, {once: true}); setTimeout(fail, 3000); });
       socket.send(JSON.stringify({id: 1, method: 'Browser.close'}));
-      await Promise.race([side.exited, pause(90000)]);  // (on a PC short of memory Windows needs up to 25 s to free a browser that has ended)
+      await Promise.race([side.exited, pause(90000)]);  // (at times Windows takes up to 27 s to free the memory of a browser that has ended)
       socket.close();
     } catch {}
     quit = !running(child);
