@@ -495,7 +495,6 @@ void PageBar::CreateIcons() {
                                                    .icon_insets = gfx::Insets((kChipHeight - kIconSize) / 2),
                                                    .between_icon_spacing = kPageBarGap,
                                                    .icon_label_bubble_delegate = this,
-                                                   .should_bridge_containers = false,
                                                    .hide_icon_on_space_constraint = false};
   size_t at = GetIndexOf(capture_).value();
   page_actions_ = AddChildViewAt(std::make_unique<page_actions::PageActionContainerView>(

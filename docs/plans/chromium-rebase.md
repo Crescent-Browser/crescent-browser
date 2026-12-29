@@ -2,6 +2,24 @@
 
 Status: 2026-11-26. **Decided by the owner: go straight to Chromium 160, and no Intel.** The tooling (PR 1) is built in this change; the rebase itself (PR 2) is next. Measurements without a build were made on 2026-11-26.
 
+**Now on 160.0.8195.45 (2026-12-29).** Moved from the Dev build 160.0.8171.0 to the current Extended Stable build of the same milestone,
+patch by patch, so that each patch file keeps its own edits: 494 files, 218 changed upstream, 30 conflicts resolved by hand and three
+Windows icons kept as Crescent's. A development build compiles, its smokes pass, and Profiles of the old build open with nothing lost
+(docs/implementation-status.md); a linked production build and the gates below are to be run before a release. What moved, and what the compiler and the running browser found:
+
+- Upstream moved whole functions that Crescent edits: `BaseTabStripRegionView::GetTabDragTarget` (now with room above and below a
+  horizontal strip), the height of a sidebar row (`TabViewVerticalLayout::GetPreferredSize`), the question whether a row is dragged (the
+  layout manager's new `Controller`), and the place where `settings.toml` enters Local State
+  (`ChromeFeatureListCreator::GetOrCreateMetricsServicesManager`).
+- `browser_view.cc` includes `browser_process.h` for Crescent's own code, which upstream no longer needs there.
+- A new component, scripts that fill custom form controls, is not registered (docs/privacy.md, "Components").
+- Linux no longer has Alt+F4 in the browser: Chromium leaves it to the window manager.
+- Web Data goes from version 162 to 163; its compatible version is unchanged.
+- Clang now checks raw pointers inside containers that are class fields too: they are `raw_ptr`.
+- The old avatar pictures are gone, number 0 with them: a Profile made with it fails a CHECK, so an import uses the placeholder.
+- The model that judges notification requests became a component: `kPredictionModelComponentDelivery` is off.
+- Related Website Sets no longer exist, and `set_shadow()` is `set_shadow_config()`.
+
 ## Why now
 
 - **157 is the pin, and Google no longer fixes it.** Crescent pins Chromium 157.0.8103.51 (`tools/chromium-target.json`).

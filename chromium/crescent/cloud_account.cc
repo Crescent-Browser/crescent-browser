@@ -157,9 +157,7 @@ GURL ConfiguredOrigin() {
 
 #if BUILDFLAG(IS_MAC)
 std::string Base64Url(base::span<const uint8_t> bytes) {
-  std::string encoded;
-  base::Base64UrlEncode(bytes, base::Base64UrlEncodePolicy::OMIT_PADDING, &encoded);
-  return encoded;
+  return base::Base64UrlEncode(bytes, base::Base64UrlEncodePolicy::OMIT_PADDING);
 }
 #endif
 

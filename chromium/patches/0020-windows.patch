@@ -1,5 +1,5 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
-index fd00dcd703..2a019c3687 100644
+index 63ea5bb470..4fb519fb5b 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
 @@ -210,6 +210,10 @@ if (!is_android && !is_mac) {
@@ -94,10 +94,10 @@ index 31cb949b87..464d986d91 100644
 +LINE_TO, 13.05f, 12.20f,
  CLOSE
 diff --git a/chrome/browser/default_browser/default_browser_manager.cc b/chrome/browser/default_browser/default_browser_manager.cc
-index 78fc5f8122..a3ae3f3200 100644
+index 1baf0b9a0b..a97eb1b864 100644
 --- a/chrome/browser/default_browser/default_browser_manager.cc
 +++ b/chrome/browser/default_browser/default_browser_manager.cc
-@@ -124,7 +124,7 @@ std::wstring GetProgIdFromRegistry(const wchar_t user_choice_path[]) {
+@@ -129,7 +129,7 @@ std::wstring GetProgIdFromRegistry(const wchar_t user_choice_path[]) {
  constexpr bool IsProgIdChrome(const std::u16string& prog_id) {
    constexpr std::array<std::u16string_view, 5> kChromeProgIds = {
        u"ChromeHTML", u"ChromeBHTML", u"ChromeDHTML", u"ChromeSSHTM",
@@ -107,10 +107,10 @@ index 78fc5f8122..a3ae3f3200 100644
    return std::find(kChromeProgIds.begin(), kChromeProgIds.end(), prog_id) !=
           kChromeProgIds.end();
 diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
-index f3551fadd4..7f6f56cb22 100644
+index 24b48b50c3..7ad6390e1a 100644
 --- a/chrome/browser/download/download_target_determiner.cc
 +++ b/chrome/browser/download/download_target_determiner.cc
-@@ -1409,7 +1409,8 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
+@@ -1408,7 +1408,8 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
    if (danger_level == DownloadFileType::ALLOW_ON_USER_GESTURE &&
        crescent::ContentTypeContradictsFile(
            download_->GetOriginalMimeType(),
@@ -120,7 +120,7 @@ index f3551fadd4..7f6f56cb22 100644
      return DownloadFileType::DANGEROUS;
    }
  
-@@ -1524,7 +1525,8 @@ bool DownloadTargetDeterminer::ShouldSuppressDangerousFileWarning() const {
+@@ -1523,7 +1524,8 @@ bool DownloadTargetDeterminer::ShouldSuppressDangerousFileWarning() const {
    // PDF) keeps its warning: see GetDangerLevel().
    if (crescent::ContentTypeContradictsFile(
            download_->GetOriginalMimeType(),
@@ -277,11 +277,11 @@ index e5ec35a6b5..4c52de8aa4 100644
    // browsers during a shutdown attempt.
    // This is emplaced when TryToCloseBrowsers() begins processing and is reset
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index 22fe33a44c..e9588cbceb 100644
+index d74d5e5cc8..2fa1d0004d 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -1483,6 +1483,7 @@ source_set("layout_constants") {
-     "//chrome/browser/ui:ui_features",
+@@ -1468,6 +1468,7 @@ source_set("layout_constants") {
+     "//base",
      "//chrome/common:chrome_features",
      "//components/omnibox/common",
 +    "//crescent:tab_appearance",
@@ -289,10 +289,10 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 63d9acc51f..606368640c 100644
+index a5b023f38a..9264fe9044 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -738,7 +738,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -728,7 +728,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
  
    // Arc-parity keys (Ctrl+1–9, Ctrl+Shift splits, Opt+Cmd arrows) reach the
    // page when they cannot act, e.g. with one Space or no split.
@@ -308,7 +308,7 @@ index 63d9acc51f..606368640c 100644
    return crescent::IsCrescentWindowCommand(command_id) ||
           IsReservedCommand(command_id);
  }
-@@ -1466,7 +1473,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
+@@ -1457,7 +1464,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
  
    if (!IsShowingMainUI()) {
      command_updater_->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, false);
@@ -328,10 +328,10 @@ index 63d9acc51f..606368640c 100644
  }
  
 diff --git a/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc b/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
-index 9f57d54c46..91325836b2 100644
+index 7d6931f17e..17f116c627 100644
 --- a/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
 +++ b/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
-@@ -2434,17 +2434,19 @@ class StartFullscreenInteractiveTest : public InProcessBrowserTest {
+@@ -2435,17 +2435,19 @@ class StartFullscreenInteractiveTest : public InProcessBrowserTest {
        if (!browser->GetWindow()->IsFullscreen()) {
          return false;
        }
@@ -356,7 +356,7 @@ index 9f57d54c46..91325836b2 100644
      }));
    }
  };
-@@ -2465,8 +2467,7 @@ IN_PROC_BROWSER_TEST_F(StartFullscreenInteractiveTest,
+@@ -2467,8 +2469,7 @@ IN_PROC_BROWSER_TEST_F(StartFullscreenInteractiveTest,
    // Show the browser and wait for it to become fully initialized.
    AddBlankTabAndShow(new_browser);
  
@@ -430,7 +430,7 @@ index 9117598cff..715210656d 100644
        tabs.empty() ? LaunchResult::kNormally : LaunchResult::kWithGivenUrls;
  
 diff --git a/chrome/browser/ui/toasts/BUILD.gn b/chrome/browser/ui/toasts/BUILD.gn
-index e94a875c47..7bcc7f1595 100644
+index 987a87bfe2..a5cbd5b5cb 100644
 --- a/chrome/browser/ui/toasts/BUILD.gn
 +++ b/chrome/browser/ui/toasts/BUILD.gn
 @@ -93,6 +93,10 @@ source_set("impl") {
@@ -476,10 +476,10 @@ index 3ad170662f..cf2dc536ea 100644
          BrowserElementsViews::From(browser_window_interface_);
      if (global_scope || browser_full_screen) {
 diff --git a/chrome/browser/ui/toasts/toast_view.cc b/chrome/browser/ui/toasts/toast_view.cc
-index 698fdf1cbc..6802a2f05a 100644
+index ffbfd16f23..6277d2d0e9 100644
 --- a/chrome/browser/ui/toasts/toast_view.cc
 +++ b/chrome/browser/ui/toasts/toast_view.cc
-@@ -626,9 +626,15 @@ gfx::Rect ToastView::GetBubbleBounds() {
+@@ -628,9 +628,15 @@ gfx::Rect ToastView::GetBubbleBounds() {
        anchor_view->GetWidget()->GetWindowBoundsInScreen();
  
    // A wide toast in a narrow browser window needs to be compressed to fit.
@@ -499,10 +499,10 @@ index 698fdf1cbc..6802a2f05a 100644
        std::min(preferred_size.width(),
                 std::max(anchor_widget_bounds.width() - 2 * minimum_margin, 0));
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
-index 042afd1703..c69da17019 100644
+index 6a772aeece..0a93aa254e 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
 +++ b/chrome/browser/ui/toolbar/BUILD.gn
-@@ -281,6 +281,10 @@ source_set("impl") {
+@@ -283,6 +283,10 @@ source_set("impl") {
    if (is_win || is_mac || is_linux) {
      deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
    }
@@ -514,10 +514,10 @@ index 042afd1703..c69da17019 100644
  
  source_set("test_support") {
 diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
-index aaa4eb7779..bcef11b9ab 100644
+index de96cb29ea..3d0f356e31 100644
 --- a/chrome/browser/ui/toolbar/app_menu_model.cc
 +++ b/chrome/browser/ui/toolbar/app_menu_model.cc
-@@ -182,6 +182,10 @@
+@@ -183,6 +183,10 @@
  #include "base/feature_list.h"
  #endif
  
@@ -528,7 +528,7 @@ index aaa4eb7779..bcef11b9ab 100644
  #if BUILDFLAG(IS_CHROMEOS)
  #include "chrome/browser/policy/system_features_disable_list_policy_handler.h"
  #include "components/policy/core/common/policy_pref_names.h"
-@@ -881,6 +885,11 @@ SaveAndShareSubMenuModel::SaveAndShareSubMenuModel(
+@@ -902,6 +906,11 @@ SaveAndShareSubMenuModel::SaveAndShareSubMenuModel(
                                     features::IsRoundedIconsEnabled()
                                         ? kFileSaveIcon
                                         : kFileSaveChromeRefreshOldIcon);
@@ -540,7 +540,7 @@ index aaa4eb7779..bcef11b9ab 100644
    AddSeparator(ui::NORMAL_SEPARATOR);
    if (std::u16string install_item = web_app::GetInstallPWALabel(browser);
        !install_item.empty()) {
-@@ -2210,6 +2219,11 @@ void AppMenuModel::Build() {
+@@ -2238,6 +2247,11 @@ void AppMenuModel::Build() {
                : vector_icons::kBusinessChromeRefreshOldIcon);
      }
    }
@@ -553,10 +553,10 @@ index aaa4eb7779..bcef11b9ab 100644
    AddSeparator(ui::NORMAL_SEPARATOR);
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 435af88d36..8401f05682 100644
+index 87f5cbd64f..8ca3c2fd44 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -764,6 +764,9 @@ source_set("browser_view") {
+@@ -765,6 +765,9 @@ source_set("browser_view") {
      sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
      frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
    }
@@ -605,7 +605,7 @@ index 435af88d36..8401f05682 100644
        "//chrome/browser/win:jumplist",
        "//ui/native_theme",
      ]
-@@ -3188,6 +3201,7 @@ source_set("browser_view_tabbed_layout_impl") {
+@@ -3227,6 +3240,7 @@ source_set("browser_view_tabbed_layout_impl") {
    deps = [
      "//crescent:page_bar_public",
      "//crescent:onboarding_public",
@@ -738,7 +738,7 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index e4701c23c3..657161e067 100644
+index 68763b5e79..3433ad69c5 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -749,7 +749,7 @@ index e4701c23c3..657161e067 100644
  #include "crescent/plan_end_gate.h"
  #include "crescent/quick_window.h"
  #include "base/task/single_thread_task_runner.h"
-@@ -3943,9 +3944,15 @@ bool BrowserView::CanActivate() const {
+@@ -3756,9 +3757,15 @@ bool BrowserView::CanActivate() const {
  }
  
  std::u16string BrowserView::GetWindowTitle() const {
@@ -766,7 +766,7 @@ index e4701c23c3..657161e067 100644
    if (crescent::IsQuickWindow(browser_.get())) {
      title.append(u" — Little Crescent");
    }
-@@ -4900,12 +4907,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4691,12 +4698,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
      return views::CloseRequestResult::kCannotClose;
    }
  
@@ -791,10 +791,10 @@ index e4701c23c3..657161e067 100644
    if (!browser_->GetTabStripModel()->empty()) {
      // Tab strip isn't empty.  Hide the frame (so it appears to have closed
 diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
-index 77b14e7145..7f76f40d08 100644
+index 9cf7eea938..ad84500e5a 100644
 --- a/chrome/browser/ui/views/frame/browser_widget.cc
 +++ b/chrome/browser/ui/views/frame/browser_widget.cc
-@@ -526,6 +526,11 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
+@@ -535,6 +535,11 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
    // Pass nullptr for `custom_theme` since `key.custom_theme` is populated
    // below via `GetCustomTheme()`.
    ui::ColorProviderKey key = GetNativeTheme()->GetColorProviderKey(nullptr);
@@ -807,10 +807,10 @@ index 77b14e7145..7f76f40d08 100644
    BrowserWindowInterface* const browser = browser_view_->browser();
    Profile* const profile = browser->GetProfile();
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
-index 59255f78f9..dfaf490be3 100644
+index e8dfdc6226..2f3a9252ea 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
-@@ -132,6 +132,11 @@ BrowserViewLayoutDelegateImpl::GetBrowserWindowState() const {
+@@ -133,6 +133,11 @@ BrowserViewLayoutDelegateImpl::GetBrowserWindowState() const {
          !fullscreen_utils::IsInContentFullscreen(browser_view_->browser())) {
        return WindowState::kFullscreenWithToolbar;
      }
@@ -823,7 +823,7 @@ index 59255f78f9..dfaf490be3 100644
      return WindowState::kFullscreen;
    }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index db24eea4a0..0990d87b20 100644
+index a6a254955b..3967df3bcd 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 @@ -940,6 +940,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
@@ -935,7 +935,7 @@ index db24eea4a0..0990d87b20 100644
      layout.AddChild(views().bookmark_bar, bookmarks_bounds, bookmarks_visible);
      params.SetTop(bookmarks_bounds.bottom());
 diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
-index b6755f801d..438114a13b 100644
+index fd9cc635f0..4f75b6f980 100644
 --- a/chrome/browser/ui/views/frame/multi_contents_view.cc
 +++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
 @@ -541,13 +541,25 @@ void MultiContentsView::CrescentLayout(
@@ -967,7 +967,7 @@ index b6755f801d..438114a13b 100644
    int offset = row ? available_space.x() : available_space.y();
    auto rect = [&](int length) {
      const gfx::Rect bounds =
-@@ -1063,12 +1075,16 @@ MultiContentsView::ViewSizes MultiContentsView::ClampToMinSize(
+@@ -1076,12 +1088,16 @@ MultiContentsView::ViewSizes MultiContentsView::ClampToMinSize(
    // Crescent: the leading page bar, which the window buttons share, keeps a
    // little more while the other page keeps its floor.
    if (GetSplitLayout() == split_tabs::SplitTabLayout::kSideBySide) {
@@ -989,7 +989,7 @@ index b6755f801d..438114a13b 100644
    }
    return sizes;
 diff --git a/chrome/browser/ui/views/frame/system_menu_model_builder.cc b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
-index 7dcb9271d7..4f34ee9a04 100644
+index 581402036f..959e71e0d2 100644
 --- a/chrome/browser/ui/views/frame/system_menu_model_builder.cc
 +++ b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
 @@ -260,8 +260,10 @@ void SystemMenuModelBuilder::BuildSystemMenuForBrowserWindow(
@@ -1004,10 +1004,10 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 86e8a52ab6..826fb9960c 100644
+index 9e2b3cb9ba..e71da0c941 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -362,6 +362,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+@@ -439,6 +439,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
      return false;
    }
  
@@ -1019,7 +1019,7 @@ index 86e8a52ab6..826fb9960c 100644
    // Crescent: the Create a Space panel covers the sidebar under its header and
    // all of it takes clicks. In an empty Space the bottom container below the
    // tab list is the whole rest of the sidebar's height, and counts as window
-@@ -542,10 +547,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -619,10 +624,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
            std::max({button_size.width() + 2 * horizontal_padding,
                      tab_strip_size.width(), organizer_panel_size.width()})),
        size_bounds.height().value_or(
@@ -1032,7 +1032,7 @@ index 86e8a52ab6..826fb9960c 100644
  
    // There's a bit of padding at the bottom of the tabstrip.
    available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
-@@ -555,7 +561,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+@@ -632,7 +638,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
        {.child_view = top_button_container_.get(),
         .visible = !crescent_library_,
         .bounds = gfx::Rect(
@@ -1041,7 +1041,7 @@ index 86e8a52ab6..826fb9960c 100644
             blending_with_organizer_tray
                 ? button_size.width()
                 : std::max(0, available.width() - 2 * horizontal_padding),
-@@ -599,11 +605,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+@@ -676,11 +682,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
    // Manually position the resize area as it overlaps views handled by the flex
    // layout.
    // Crescent: on the sidebar's inner edge, which is its left edge when the
@@ -1057,7 +1057,7 @@ index 86e8a52ab6..826fb9960c 100644
    resize_area_->SetVisible(ShouldShowResizeArea());
    shadow_frame_->SetBoundsRect(GetLocalBounds());
  
-@@ -949,6 +956,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+@@ -1065,6 +1072,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
    InvalidateLayout(/*avoid_propagate_during_layout=*/true);
  }
  
@@ -1072,7 +1072,7 @@ index 86e8a52ab6..826fb9960c 100644
  void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
    auto* const bg = background()->AsA<CustomCornersBackground>();
    if (auto* wash = GetViewByID(crescent::kSidebarFacetWashViewId);
-@@ -1007,6 +1022,14 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -1123,6 +1138,14 @@ void VerticalTabStripRegionView::AddTabStripView(
      list->SetBackgroundColor(std::nullopt);
      list->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
      list->SetOverflowGradientMask(views::ScrollView::GradientDirection::kVertical);
@@ -1088,10 +1088,10 @@ index 86e8a52ab6..826fb9960c 100644
          std::make_unique<VerticalTabStripScrollBar>(state_controller_));
      list->SetProperty(
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-index 19fc71288c..9b73da8cc9 100644
+index a055b7538c..beee866a01 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-@@ -142,6 +142,9 @@ class VerticalTabStripRegionView final
+@@ -147,6 +147,9 @@ class VerticalTabStripRegionView final
      return crescent_library_ && crescent_library_sets_width_;
    }
    void SetOrganizerPanelShowPercent(double percent);
@@ -1101,7 +1101,7 @@ index 19fc71288c..9b73da8cc9 100644
    void UpdatePanelClipAndOpacity();
  
    views::Separator* tabs_separator_for_testing() {
-@@ -247,6 +250,7 @@ class VerticalTabStripRegionView final
+@@ -255,6 +258,7 @@ class VerticalTabStripRegionView final
    bool crescent_library_sets_width_ = false;
    raw_ptr<views::View> organizer_panel_view_ = nullptr;
    double organizer_panel_show_percent_ = 0.0;
@@ -1110,7 +1110,7 @@ index 19fc71288c..9b73da8cc9 100644
    raw_ptr<views::View> content_area_view_ = nullptr;
    raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
-index 8a13dfcf20..9cc1cfc548 100644
+index 0d6cb55f29..49098b6346 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
 +++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
 @@ -127,6 +127,7 @@
@@ -1121,7 +1121,7 @@ index 8a13dfcf20..9cc1cfc548 100644
  #include "crescent/url_display.h"
  #include "ui/accessibility/ax_enums.mojom.h"
  #include "ui/actions/actions.h"
-@@ -1883,6 +1884,13 @@ void LocationBarView::OnPaintBorder(gfx::Canvas* canvas) {
+@@ -1944,6 +1945,13 @@ void LocationBarView::OnPaintBorder(gfx::Canvas* canvas) {
    if (!is_popup_mode_) {
      return;  // The border is painted by our Background.
    }
@@ -1136,10 +1136,10 @@ index 8a13dfcf20..9cc1cfc548 100644
    gfx::Rect bounds(GetContentsBounds());
    const SkColor border_color =
 diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
-index 432dd10978..49d4d81f13 100644
+index 0b2ed9c396..cdcedf7392 100644
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
-@@ -286,6 +286,9 @@ source_set("interactive_ui_tests") {
+@@ -291,6 +291,9 @@ source_set("interactive_ui_tests") {
    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
    sources = [
      "//chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper_interactive_uitest.cc",
@@ -1149,7 +1149,7 @@ index 432dd10978..49d4d81f13 100644
      "split_tab_view_interactive_uitest.cc",
      "tab_collection_animating_layout_manager_interactive_uitest.cc",
      "tab_collection_node_interactive_uitest.cc",
-@@ -318,6 +321,12 @@ source_set("interactive_ui_tests") {
+@@ -328,6 +331,12 @@ source_set("interactive_ui_tests") {
      "//ui/views",
    ]
  
@@ -1163,10 +1163,10 @@ index 432dd10978..49d4d81f13 100644
      deps += [ "//ui/ozone" ]
    }
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-index 661561403b..53ee96961b 100644
+index 7081ec9545..c2fce487e7 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-@@ -889,6 +889,11 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -945,6 +945,11 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
    for (views::View* view : {target_views_tracker_->primary_view(),
                              target_views_tracker_->secondary_view()}) {
      if (view && Contains(view) && scroll_view->contents()->Contains(view)) {
@@ -1178,7 +1178,7 @@ index 661561403b..53ee96961b 100644
        gfx::Rect view_bounds = GetBoundsInScrollViewContents(view, scroll_view);
        if (!has_valid_views) {
          combined_bounds = view_bounds;
-@@ -980,7 +985,14 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -1036,7 +1041,14 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
            ? gfx::PointF(0, static_cast<float>(diff_avoid_overflow_gradient))
            : gfx::PointF(static_cast<float>(diff_avoid_overflow_gradient), 0);
  
@@ -1195,10 +1195,10 @@ index 661561403b..53ee96961b 100644
      DisableOverflowVisuals(scroll_view);
      scroll_view->ScrollByOffset(scroll_offset);
 diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
-index e92db18621..8ec54ad7fb 100644
+index 4872bf793f..3c1e3bd9e4 100644
 --- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 +++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
-@@ -836,7 +836,17 @@ TabDragController::Liveness TabDragController::Drag(
+@@ -842,7 +842,17 @@ TabDragController::Liveness TabDragController::Drag(
          model->GetFocusedGroup().has_value() &&
          drag_data_.group_header_id() == model->GetFocusedGroup();
  
@@ -1217,7 +1217,7 @@ index e92db18621..8ec54ad7fb 100644
        if (ShouldDragWindowUsingSystemDnD()) {
          return StartSystemDnDSessionIfNecessary(attached_context_,
                                                  point_in_screen);
-@@ -1454,6 +1464,18 @@ TabDragController::GetDragTargetForPoint(gfx::Point point_in_screen) {
+@@ -1470,6 +1480,18 @@ TabDragController::GetDragTargetForPoint(gfx::Point point_in_screen) {
      return std::tuple(Liveness::kDeleted, nullptr, nullptr);
    }
  
@@ -1237,10 +1237,10 @@ index e92db18621..8ec54ad7fb 100644
      BrowserView* browser_view =
          BrowserView::GetBrowserViewForNativeWindow(local_window);
 diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller_interactive_uitest.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller_interactive_uitest.cc
-index fbf5eda6a0..7b56471791 100644
+index 3221007366..9c26dbcabb 100644
 --- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller_interactive_uitest.cc
 +++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller_interactive_uitest.cc
-@@ -3942,7 +3942,8 @@ IN_PROC_BROWSER_TEST_P(VerticalTabsFullscreenDragTest,
+@@ -4075,7 +4075,8 @@ IN_PROC_BROWSER_TEST_P(VerticalTabsFullscreenDragTest,
    ui_test_utils::FullscreenWaiter fullscreen_waiter(
        browser(), ui_test_utils::FullscreenWaiter::kNoFullscreen);
  
@@ -1250,7 +1250,7 @@ index fbf5eda6a0..7b56471791 100644
    // 1. Call RestoreAttachedWindowForDrag(), which exits fullscreen.
    // 2. Enter RunMoveLoop(), the nested run loop.
    ASSERT_TRUE(PressInputAtCenter(tab_view));
-@@ -3957,7 +3958,7 @@ IN_PROC_BROWSER_TEST_P(VerticalTabsFullscreenDragTest,
+@@ -4090,7 +4091,7 @@ IN_PROC_BROWSER_TEST_P(VerticalTabsFullscreenDragTest,
          // Now release the mouse. This cleanly ends RunMoveLoop.
          ASSERT_TRUE(ReleaseInput(0, /*async=*/true));
        }),
@@ -2752,10 +2752,10 @@ index 9551dab91d..59fe9798ab 100644
 +LINE_TO, 19.58f, 18.31f,
 +CLOSE
 diff --git a/ui/base/ui_base_features.cc b/ui/base/ui_base_features.cc
-index 1b93620a63..b3ea6c8456 100644
+index e519de7acc..ea3a6ca6a2 100644
 --- a/ui/base/ui_base_features.cc
 +++ b/ui/base/ui_base_features.cc
-@@ -189,7 +189,9 @@ bool IsUiGpuRasterizationEnabled() {
+@@ -187,7 +187,9 @@ bool IsUiGpuRasterizationEnabled() {
  // Enables scrolling with layers under ui using the ui::Compositor.
  BASE_FEATURE(kUiCompositorScrollWithLayers,
  // TODO(crbug.com/40471184): Use composited scrolling on all platforms.
@@ -2962,10 +2962,10 @@ index 1c77664e69..f5a8af1a04 100644
      const bool is_hover_or_pressed =
          (state == STATE_HOVERED || state == STATE_PRESSED);
 diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
-index 3c02443398..b2c8e91450 100644
+index 522bebe210..b6e0748c3b 100644
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
 +++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
-@@ -1922,8 +1922,10 @@ bool DesktopWindowTreeHostWin::IsCaptureExclusionAllowed() const {
+@@ -1923,8 +1923,10 @@ bool DesktopWindowTreeHostWin::IsCaptureExclusionAllowed() const {
  }
  
  void DesktopWindowTreeHostWin::UpdateBackdropColorMode() {
@@ -2979,10 +2979,10 @@ index 3c02443398..b2c8e91450 100644
    }
  
 diff --git a/ui/views/widget/widget.cc b/ui/views/widget/widget.cc
-index 360f0de443..8b05df2932 100644
+index 2335a9c34c..802935343e 100644
 --- a/ui/views/widget/widget.cc
 +++ b/ui/views/widget/widget.cc
-@@ -2712,6 +2712,14 @@ ui::ColorProviderKey Widget::GetColorProviderKey() const {
+@@ -2741,6 +2741,14 @@ ui::ColorProviderKey Widget::GetColorProviderKey() const {
    ui::ColorProviderKey key =
        parent_ ? parent_->GetColorProviderKey()
                : GetNativeTheme()->GetColorProviderKey(GetCustomTheme());
@@ -2997,7 +2997,7 @@ index 360f0de443..8b05df2932 100644
  
    // Widgets may have specific overrides set on the Widget itself that should
    // apply specifically to themselves and their children, apply these here.
-@@ -2739,6 +2747,11 @@ ui::RendererColorMap Widget::GetRendererColorMap(
+@@ -2768,6 +2776,11 @@ ui::RendererColorMap Widget::GetRendererColorMap(
    auto key = GetColorProviderKey();
    key.color_mode = color_mode;
    key.forced_colors = forced_colors;

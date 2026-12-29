@@ -13,6 +13,7 @@
 #include "components/autofill/core/common/autofill_debug_features.h"
 #include "components/feature_engagement/public/feature_constants.h"
 #include "components/network_time/network_time_tracker.h"
+#include "components/optimization_guide/core/delivery/prediction_model_component_configs.h"
 #include "components/variations/feature_overrides.h"
 
 namespace crescent {
@@ -39,6 +40,10 @@ inline void RegisterFeatureDefaults(variations::FeatureOverrides& overrides) {
   // heuristics, so most address and card forms still fill; unusual forms may
   // be recognised less well.
   overrides.DisableFeature(autofill::features::debug::kAutofillServerCommunication);
+
+  // Google's prediction models as components: none is fetched. 160.0.8195 made the model that judges notification requests one
+  // (docs/privacy.md, "Components").
+  overrides.DisableFeature(optimization_guide::kPredictionModelComponentDelivery);
 
   // Page pictures: Chromium keeps a small picture of each tab's page in memory (never on disk, never sent anywhere) for
   // its hover cards, and only where this feature is on; it is off by default on macOS. The ⌃Tab switcher shows the same

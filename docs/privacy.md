@@ -75,7 +75,6 @@ policy, still wins. Profiles that never changed a setting get the new default.
 | --- | --- | --- | --- |
 | `enable_a_ping` (hyperlink auditing) | on | off | Sites that count clicks with `<a ping>` lose that count. |
 | Alternate error pages | on | off | Network error pages no longer suggest a corrected address from Google. |
-| Related Website Sets | on | off | Only matters when third-party cookies are blocked (Incognito, or by choice). Sites that share sign-in across a declared set may ask you to sign in again. |
 | `canMakePayment` | on | off | Sites can't probe for saved payment methods, so some checkouts show a generic button. Payment Request itself still works. |
 
 Kept as Chromium has them, deliberately:
@@ -300,8 +299,9 @@ PDF raises nothing.
 | Trust Token key commitments | Anti-fraud key list for sites that use it | Keep |
 | Media engagement preload | Autoplay defaults | Keep |
 | Subresource filter | Google's abusive-ad list (never applied without Safe Browsing) | **Off**; Crescent's blocking uses EasyList, shipped in the app |
-| Optimization guide models manifest, geolocation permission predictions, actor safety lists, optimization hints | Google AI and Google-service data | **Off** |
+| Optimization guide models manifest, geolocation and notification permission predictions, actor safety lists, optimization hints | Google AI and Google-service data | **Off** |
 | On-device head suggest, crowd deny, captcha providers, amount extraction regexes | Google services that do nothing here | **Off** |
+| Autofill custom form control scripts (new in 160.0.8195) | Scripts from Google that fill unusual form controls | **Off** |
 | WASM TTS voices, ScreenAI, Translate Kit and language packs | Google's on-device speech synthesis, text recognition and translator | **Off** (Live Caption's own speech component stays, and is fetched only when Live Caption is switched on) |
 | Widevine | Protected video | Owner decision (not built into this build) |
 | Prompt, Summarizer, Writer, Rewriter, Proofreader, Translator, Language Detector, on-device speech install | AI offered to web pages | **Removed**, whatever a command line asks for |

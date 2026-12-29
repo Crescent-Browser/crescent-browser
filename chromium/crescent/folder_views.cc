@@ -72,6 +72,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
@@ -5741,7 +5742,7 @@ RowDragTarget JoinDragTarget(BrowserWindowInterface* browser, views::View* regio
 
 // What a drag of sidebar rows is, for the places it can go (ResolveRowDragTarget).
 struct RowDragSubject {
-  std::vector<tabs::TabInterface*> pages;  // The pages of the dragged row (a split view's), or the tabs of a tab drag; none for a folder.
+  std::vector<raw_ptr<tabs::TabInterface>> pages;  // The pages of the dragged row (a split view's), or the tabs of a tab drag; none for a folder.
   std::string folder;                     // The dragged folder; else empty.
   std::string from_list;                  // The list a dragged row of the pinned section came from ("" the top level).
   std::set<std::string> ids;              // The dragged rows' ids in their lists (a pin's identity, or a folder's id): a drop on one stays still.
@@ -5759,12 +5760,12 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
   RowDragTarget target;
   if (!browser || !region || !panel || !region->GetWidget()) return target;
   const bool folder = !subject.folder.empty();
-  tabs::TabInterface* dragged = subject.pages.empty() ? nullptr : subject.pages.front();
+  tabs::TabInterface* dragged = subject.pages.empty() ? nullptr : subject.pages.front().get();
   const bool split = std::ranges::any_of(subject.pages, [](tabs::TabInterface* tab) { return tab && tab->IsSplit(); });
   // Rows of Today stay in Today: a split view moves among its own section's rows only.
   const bool from_today = dragged && !dragged->IsPinned();
   // A single page's row can join the row under the pointer (a split view, a folder, or several rows, can't).
-  const bool joins = dragged && CanDragJoin(browser, subject.pages);
+  const bool joins = dragged && CanDragJoin(browser, std::vector<tabs::TabInterface*>(subject.pages.begin(), subject.pages.end()));
   views::View* container = panel->parent();
   auto* pinned = views::AsViewClass<PinnedTabContainerView>(container);
   // The Favorites area follows a page's row: it settles its size once and
@@ -6497,7 +6498,7 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
     return out;
   }
   RowDragSubject subject;
-  subject.pages = dragged;
+  subject.pages.assign(dragged.begin(), dragged.end());
   // The rows' own places stay showing, dimmed (BeginDragSources); a drop back into them is no change and shows no line.
   subject.sources = UpdateDragSources(region);
   // (a Favorite came from the grid: no place among the rows is its own)

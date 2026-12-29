@@ -597,7 +597,7 @@ description = "Close Window"
 group = "windows"
 priority = "browser"
 macos = ["Mod+Shift+W"]
-linux = ["Mod+Shift+W", "Alt+F4"]
+linux = ["Mod+Shift+W"]
 windows = ["Mod+Shift+W", "Alt+F4"]
 
 [[command]]

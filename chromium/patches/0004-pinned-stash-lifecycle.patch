@@ -1,8 +1,8 @@
 diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
-index 0a7feea320..fd00dcd703 100644
+index 6149578b26..63ea5bb470 100644
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -716,6 +716,9 @@ if (is_win) {
+@@ -726,6 +726,9 @@ if (is_win) {
        ":chrome_app_strings",
        ":chrome_asset_catalog",
        "//components/policy:chrome_manifest_bundle",
@@ -12,7 +12,7 @@ index 0a7feea320..fd00dcd703 100644
      ]
    }
  
-@@ -1051,6 +1054,7 @@ if (is_win) {
+@@ -1063,6 +1066,7 @@ if (is_win) {
        ":packed_resources",
        "//chrome/app_shim:app_mode_loader_plist_bundle_data",
        "//chrome/browser/mac:install",
@@ -42,10 +42,10 @@ index 4765f10..9174c09 100644
  </dict>
  </plist>
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index 91ce212631..7e5b176db5 100644
+index 7fb289895e..4fa68af108 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -5968,7 +5968,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -5923,7 +5923,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
        <!-- Force Installed Deprecated Apps Deletion Dialog strings. -->
        <if expr="is_macosx">
          <message name="IDS_FORCE_INSTALLED_DEPRECATED_APPS_CONTENT" desc="Content of the force installed deprecated app dialog">
@@ -54,7 +54,7 @@ index 91ce212631..7e5b176db5 100644
          </message>
        </if>
        <if expr="is_win">
-@@ -6014,7 +6014,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -5969,7 +5969,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
        </message>
        <if expr="is_macosx">
          <message name="IDS_DEPRECATED_APPS_MONITOR_RENDERER" desc="Dialog content that educates users that Chrome Apps will soon no longer launch.">
@@ -63,7 +63,7 @@ index 91ce212631..7e5b176db5 100644
          </message>
        </if>
        <if expr="is_win">
-@@ -7181,7 +7181,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -7136,7 +7136,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
        </message>
        <if expr="is_macosx">
          <message name="IDS_LOOMNIBOX_FRE_WHERE_TO_FIND_PRIMARY" desc="Primary text telling macOS users where to find Search with Chrome in their menu bar.">
@@ -72,7 +72,7 @@ index 91ce212631..7e5b176db5 100644
          </message>
        </if>
        <if expr="not is_macosx">
-@@ -14529,7 +14529,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -14562,7 +14562,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
            Notifications
          </message>
          <message name="IDS_NOTIFICATIONS_TURNED_OFF_IN_MACOS" desc="Title for the notifications status bubble that is used when a PWA requests notifications access, but notifications for that app are blocked on an OS level in macOS.">
@@ -81,7 +81,7 @@ index 91ce212631..7e5b176db5 100644
          </message>
        </if>
  
-@@ -15115,13 +15115,13 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -15148,13 +15148,13 @@ Please help our engineers fix this problem. Tell us what happened right before y
  
        <if expr="is_macosx">
          <message name="IDS_CAMERA_MIC_TURNED_OFF_IN_MACOS" desc="Title for the media status bubble that is used when a site requests camera and microphone, but camera and microphone are blocked on an OS level in macOS.">
@@ -98,7 +98,7 @@ index 91ce212631..7e5b176db5 100644
          </message>
          <message name="IDS_CAMERA" desc="Description text for the camera.">
            Camera
-@@ -15383,7 +15383,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -15416,7 +15416,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        <!-- Caret browsing. -->
        <if expr="not is_chromeos">
          <message name="IDS_ENABLE_CARET_BROWSING_INFO" desc="Information in the confirmation dialog for enabling caret browsing">
@@ -107,7 +107,7 @@ index 91ce212631..7e5b176db5 100644
          </message>
        </if>
        <if expr="is_chromeos">
-@@ -15556,6 +15556,9 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -15591,6 +15591,9 @@ Please help our engineers fix this problem. Tell us what happened right before y
          Choose a screen with audio
        </message>
  
@@ -117,7 +117,7 @@ index 91ce212631..7e5b176db5 100644
        <message name="IDS_SHARE_THIS_TAB_DIALOG_TITLE" desc="Title for the tab-sharing dialog shown when a getDisplayMedia capture is constrained to share only the current tab.">
          Allow <ph name="APP_NAME">$1</ph> to see this tab?
        </message>
-@@ -17873,7 +17876,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -17898,7 +17901,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        </if>
        <if expr="is_macosx">
          <message name="IDS_DICTATION_NO_MIC_ERROR_TOAST" translateable="false" desc="Text shown in a toast notification when a voice typing/dictation session fails because no microphone was found.">
@@ -126,7 +126,7 @@ index 91ce212631..7e5b176db5 100644
          </message>
        </if>
        <if expr="is_chromeos">
-@@ -18270,7 +18273,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18312,7 +18315,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        </message>
        <if expr="is_macosx">
          <message name="IDS_NTP_OMNIBOX_EVERYWHERE_PROMO" desc="The text shown in the body of the New Tab Page Omnibox Everywhere promotion on macOS.">
@@ -136,10 +136,10 @@ index 91ce212631..7e5b176db5 100644
        </if>
        <if expr="not is_macosx">
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index b9794d979a..cf232f87fe 100644
+index 7282c95444..72b2b3d289 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -1599,6 +1599,12 @@
+@@ -1559,6 +1559,12 @@
      <message name="IDS_SETTINGS_SAFEBROWSING_NONE" desc="Label for safe browsing no protection mode">
        No protection (not recommended)
      </message>
@@ -153,10 +153,10 @@ index b9794d979a..cf232f87fe 100644
        Does not protect you against dangerous websites, downloads, and extensions. Your Safe Browsing settings in other Google products won't be affected.
      </message>
 diff --git a/chrome/app/shared_settings_strings.grdp b/chrome/app/shared_settings_strings.grdp
-index 89dba95ca1..82cd82574a 100644
+index f19ff93927..a0238893e5 100644
 --- a/chrome/app/shared_settings_strings.grdp
 +++ b/chrome/app/shared_settings_strings.grdp
-@@ -296,7 +296,7 @@
+@@ -278,7 +278,7 @@
      </then>
      <else>
        <message name="IDS_SETTINGS_ENABLE_CARET_BROWSING_SUBTITLE" desc="Subtitle of the setting to enable Caret Browsing, which allows you to move around any web page using a text caret.">
@@ -166,10 +166,10 @@ index 89dba95ca1..82cd82574a 100644
      </else>
    </if>
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 90512d2aca..e4bb13b098 100644
+index 24b6bb0671..33751fa172 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1049,6 +1049,7 @@ source_set("core") {
+@@ -1051,6 +1051,7 @@ source_set("core") {
      ":active_use_util",
      ":after_startup_task_utils",
      ":bad_message",
@@ -177,7 +177,7 @@ index 90512d2aca..e4bb13b098 100644
      ":browser_about_handler",
      ":browser_features",
      ":browser_process",
-@@ -1824,6 +1825,9 @@ source_set("core") {
+@@ -1841,6 +1842,9 @@ source_set("core") {
        ":chrome_browser_main_mac",
        ":fullscreen",
        ":global_keyboard_shortcuts_mac",
@@ -188,10 +188,10 @@ index 90512d2aca..e4bb13b098 100644
        "//chrome/app_shim",
        "//chrome/browser/apps/app_shim",
 diff --git a/chrome/browser/actor/execution_engine_unittest.cc b/chrome/browser/actor/execution_engine_unittest.cc
-index 9d51a2af5e..dff889f299 100644
+index 7ca65d048c..a878531496 100644
 --- a/chrome/browser/actor/execution_engine_unittest.cc
 +++ b/chrome/browser/actor/execution_engine_unittest.cc
-@@ -171,6 +171,10 @@ class FakeChromeRenderFrame : public chrome::mojom::ChromeRenderFrame {
+@@ -209,6 +209,10 @@ class FakeChromeRenderFrame : public chrome::mojom::ChromeRenderFrame {
    void RequestReloadImageForContextNode() override {}
    void RequestBitmapForContextNode(
        RequestBitmapForContextNodeCallback callback) override {}
@@ -203,7 +203,7 @@ index 9d51a2af5e..dff889f299 100644
        RequestBitmapForContextNodeWithBoundsHintCallback callback) override {}
    void RequestBoundsHintForAllImages(
 diff --git a/chrome/browser/browsing_data/BUILD.gn b/chrome/browser/browsing_data/BUILD.gn
-index 0f1926cd39..18edad3ea8 100644
+index 5fd679939a..bcb501a2fb 100644
 --- a/chrome/browser/browsing_data/BUILD.gn
 +++ b/chrome/browser/browsing_data/BUILD.gn
 @@ -97,6 +97,7 @@ source_set("impl") {
@@ -215,7 +215,7 @@ index 0f1926cd39..18edad3ea8 100644
      ":constants",
      "//chrome/browser:browser_process",
 diff --git a/chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.cc b/chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.cc
-index af4a3ce89a..871e2c0f47 100644
+index a09eb48f14..d1666e1ce0 100644
 --- a/chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.cc
 +++ b/chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.cc
 @@ -3,6 +3,7 @@
@@ -254,18 +254,18 @@ index af4a3ce89a..871e2c0f47 100644
    // after a delay.
    slow_pending_tasks_closure_.Reset(base::BindOnce(
 diff --git a/chrome/browser/chrome_browser_field_trials.cc b/chrome/browser/chrome_browser_field_trials.cc
-index c8e3d1ba81..83f9998a6e 100644
+index 5b93ba4497..e9156d5742 100644
 --- a/chrome/browser/chrome_browser_field_trials.cc
 +++ b/chrome/browser/chrome_browser_field_trials.cc
-@@ -30,6 +30,7 @@
- #include "components/performance_manager/public/features.h"
+@@ -27,6 +27,7 @@
+ #include "components/metrics/persistent_histograms.h"
  #include "components/site_isolation/features.h"
  #include "components/variations/feature_overrides.h"
 +#include "crescent/feature_defaults.h"
  #include "components/version_info/version_info.h"
  #include "third_party/blink/public/common/features.h"
  
-@@ -137,6 +138,8 @@ void ChromeBrowserFieldTrials::RegisterSyntheticTrials() {
+@@ -151,6 +152,8 @@ void ChromeBrowserFieldTrials::RegisterSyntheticTrials() {
  void ChromeBrowserFieldTrials::RegisterFeatureOverrides(
      base::FeatureList* feature_list) {
    variations::FeatureOverrides feature_overrides(*feature_list);
@@ -275,10 +275,10 @@ index c8e3d1ba81..83f9998a6e 100644
  #if BUILDFLAG(IS_ANDROID)
  #if BUILDFLAG(IS_DESKTOP_ANDROID)
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
-index 7b2ff4654f..bbd4e478a4 100644
+index 4c1f15640f..f5852bd303 100644
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
-@@ -131,6 +131,7 @@
+@@ -134,6 +134,7 @@
  #include "content/public/browser/web_ui_controller_factory.h"
  #include "content/public/common/content_features.h"
  #include "content/public/common/content_switches.h"
@@ -286,7 +286,7 @@ index 7b2ff4654f..bbd4e478a4 100644
  #include "media/audio/audio_manager.h"
  #include "media/base/localized_strings.h"
  #include "net/base/data_url.h"
-@@ -225,6 +226,7 @@
+@@ -226,6 +227,7 @@
  #if BUILDFLAG(IS_MAC)
  #include <Security/Security.h>
  
@@ -294,7 +294,7 @@ index 7b2ff4654f..bbd4e478a4 100644
  #include "chrome/browser/infobars/browser_infobar_manager.h"
  #include "chrome/browser/infobars/infobar_features.h"
  #include "chrome/browser/mac/chrome_browser_main_extra_parts_mac.h"
-@@ -1222,6 +1224,14 @@ int ChromeBrowserMainParts::OnLocalStateLoaded(
+@@ -1236,6 +1238,14 @@ int ChromeBrowserMainParts::OnLocalStateLoaded(
      return CHROME_RESULT_CODE_MISSING_DATA;
    }
  
@@ -309,7 +309,7 @@ index 7b2ff4654f..bbd4e478a4 100644
    const int apply_first_run_result = ApplyFirstRunPrefs();
    if (apply_first_run_result != content::RESULT_CODE_NORMAL_EXIT) {
      return apply_first_run_result;
-@@ -1830,6 +1840,11 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+@@ -1840,6 +1850,11 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
    // running.
    browser_process_->PreMainMessageLoopRun();
  
@@ -321,7 +321,7 @@ index 7b2ff4654f..bbd4e478a4 100644
  #if BUILDFLAG(IS_WIN)
    // If the command line specifies 'uninstall' then we need to work here
    // unless we detect another chrome browser running.
-@@ -2289,6 +2304,10 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+@@ -2303,6 +2318,10 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
  
    web_usb_detector_.reset();
  
@@ -333,7 +333,7 @@ index 7b2ff4654f..bbd4e478a4 100644
      chrome_extra_part->PostMainMessageLoopRun();
    }
 diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
-index 27b7773fef..0feb5e3a23 100644
+index 0a69955f06..eab4b8e9d3 100644
 --- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
 +++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
 @@ -4,6 +4,9 @@
@@ -346,7 +346,7 @@ index 27b7773fef..0feb5e3a23 100644
  #include "base/command_line.h"
  #include "base/feature_list.h"
  #include "build/build_config.h"
-@@ -310,6 +313,15 @@ void CreateAndAddChromeThrottlesForNavigation(
+@@ -308,6 +311,15 @@ void CreateAndAddChromeThrottlesForNavigation(
      // NavigationThrottleRegistry::AddThrottle().
      page_load_metrics::MetricsNavigationThrottle::CreateAndAdd(registry);
  
@@ -363,11 +363,11 @@ index 27b7773fef..0feb5e3a23 100644
      if (auto throttle =
              GeolocationNavigationThrottle::MaybeCreateThrottleFor(registry)) {
 diff --git a/chrome/browser/component_updater/optimization_guide_on_device_model_installer.cc b/chrome/browser/component_updater/optimization_guide_on_device_model_installer.cc
-index dd98ed01c4..bfb956b944 100644
+index c9358b72be..2837f90da0 100644
 --- a/chrome/browser/component_updater/optimization_guide_on_device_model_installer.cc
 +++ b/chrome/browser/component_updater/optimization_guide_on_device_model_installer.cc
-@@ -495,7 +495,9 @@ class ManifestProviderImpl final : public optimization_guide::ManifestProvider {
-   const base::FilePath required_file_name_;
+@@ -482,7 +482,9 @@ class ManifestProviderImpl final : public optimization_guide::ManifestProvider {
+   const bool allow_updates_on_metered_connections_;
    const base::TaskPriority task_priority_;
    const std::optional<OnDemandUpdater::Priority> on_demand_priority_;
 -  bool manifest_registered_ = false;
@@ -378,10 +378,10 @@ index dd98ed01c4..bfb956b944 100644
    base::RepeatingCallbackList<void(base::FilePath)> manifest_ready_callbacks_;
    base::WeakPtrFactory<ManifestProviderImpl> weak_ptr_factory_{this};
 diff --git a/chrome/browser/component_updater/registration.cc b/chrome/browser/component_updater/registration.cc
-index 78a34df1df..e697ff8de7 100644
+index 2e1d3741b7..603de8d663 100644
 --- a/chrome/browser/component_updater/registration.cc
 +++ b/chrome/browser/component_updater/registration.cc
-@@ -127,6 +127,20 @@ void DeleteOldComponents(const base::FilePath& user_data_dir) {
+@@ -128,6 +128,21 @@ void DeleteOldComponents(const base::FilePath& user_data_dir) {
             FILE_PATH_LITERAL(
                 "PrivacySandboxAttestationsPreloaded"),    // Remove in M159+
             FILE_PATH_LITERAL("FirstPartySetsPreloaded"),  // Remove in M165+
@@ -392,6 +392,7 @@ index 78a34df1df..e697ff8de7 100644
 +           FILE_PATH_LITERAL("Subresource Filter"),
 +           FILE_PATH_LITERAL("ActorSafetyLists"),
 +           FILE_PATH_LITERAL("AmountExtractionHeuristicRegexes"),
++           FILE_PATH_LITERAL("AutofillCustomFormControlScripts"),
 +           FILE_PATH_LITERAL("CaptchaProviders"),
 +           FILE_PATH_LITERAL("Crowd Deny"),
 +           FILE_PATH_LITERAL("OnDeviceHeadSuggestModel"),
@@ -402,7 +403,7 @@ index 78a34df1df..e697ff8de7 100644
  #if BUILDFLAG(IS_CHROMEOS)
             FILE_PATH_LITERAL("AppProvisioning"),
             // TODO(crbug.com/380780352): Remove these after the stepping stone.
-@@ -153,13 +167,17 @@ void RegisterComponentsForUpdate() {
+@@ -154,13 +169,17 @@ void RegisterComponentsForUpdate() {
    RegisterWidevineCdmComponent(cus);
  #endif  // BUILDFLAG(ENABLE_WIDEVINE_CDM_COMPONENT)
  
@@ -425,7 +426,7 @@ index 78a34df1df..e697ff8de7 100644
    RegisterSSLErrorAssistantComponent(cus);
  
    RegisterIndigoComponent(cus);
-@@ -176,7 +194,6 @@ void RegisterComponentsForUpdate() {
+@@ -177,7 +196,6 @@ void RegisterComponentsForUpdate() {
    MaybeRegisterPKIMetadataComponent(cus);
  
    RegisterSafetyTipsComponent(cus);
@@ -433,7 +434,15 @@ index 78a34df1df..e697ff8de7 100644
  
  #if BUILDFLAG(IS_CHROMEOS)
    RegisterSmartDimComponent(cus);
-@@ -197,35 +214,11 @@ void RegisterComponentsForUpdate() {
+@@ -189,7 +207,6 @@ void RegisterComponentsForUpdate() {
+ #endif
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+-  RegisterAutofillCustomFormControlScriptsComponent(cus);
+   RegisterDictationConnectorComponent(cus);
+   RegisterIwaKeyDistributionComponent(cus);
+   RegisterZxcvbnDataComponent(cus);
+@@ -199,36 +216,11 @@ void RegisterComponentsForUpdate() {
    RegisterRealTimeUrlChecksAllowlistComponent(cus);
  #endif  // BUIDLFLAG(IS_ANDROID)
  
@@ -451,7 +460,8 @@ index 78a34df1df..e697ff8de7 100644
 -                                /*registered_callback=*/base::OnceClosure(),
 -                                /*on_ready_callback=*/base::DoNothing());
 -  RegisterTranslateKitLanguagePackComponentsForUpdate(
--      cus, g_browser_process->local_state());
+-      cus, g_browser_process->local_state(),
+-      /*resume_unfinished_downloads=*/!BUILDFLAG(IS_ANDROID));
 -  RegisterTranslateKitLanguagePackComponentsForAutoDownload(
 -      cus, g_browser_process->local_state());
 -#endif  // BUILDFLAG(ENABLE_ON_DEVICE_TRANSLATION)
@@ -497,10 +507,10 @@ index 2ccfe54883..c73b96bd3b 100644
    // failed). Setting state to downloading prevents duplicate registrations.
    auto* install_state = screen_ai::ScreenAIInstallState::GetInstance();
 diff --git a/chrome/browser/component_updater/translate_kit_component_installer.cc b/chrome/browser/component_updater/translate_kit_component_installer.cc
-index e45f1504f2..9cff954bf2 100644
+index cd64d18979..a28beee7a8 100644
 --- a/chrome/browser/component_updater/translate_kit_component_installer.cc
 +++ b/chrome/browser/component_updater/translate_kit_component_installer.cc
-@@ -204,12 +204,21 @@ const std::string TranslateKitComponentInstallerPolicy::GetExtensionId() {
+@@ -217,12 +217,21 @@ const std::string TranslateKitComponentInstallerPolicy::GetExtensionId() {
    return crx_file::id_util::GenerateIdFromHash(kTranslateKitPublicKeySHA256);
  }
  
@@ -523,11 +533,11 @@ index e45f1504f2..9cff954bf2 100644
        !pref_service->GetBoolean(prefs::kTranslateKitPreviouslyRegistered)) {
      return;
 diff --git a/chrome/browser/component_updater/translate_kit_language_pack_component_installer.cc b/chrome/browser/component_updater/translate_kit_language_pack_component_installer.cc
-index d3fa12908b..ca3b017197 100644
+index 5a2ab8ea4e..6bb2c5654c 100644
 --- a/chrome/browser/component_updater/translate_kit_language_pack_component_installer.cc
 +++ b/chrome/browser/component_updater/translate_kit_language_pack_component_installer.cc
-@@ -162,12 +162,21 @@ void TranslateKitLanguagePackComponentInstallerPolicy::UpdateComponentOnDemand(
-       }));
+@@ -200,12 +200,21 @@ void TranslateKitLanguagePackComponentInstallerPolicy::UpdateComponentOnDemand(
+           std::move(callback)));
  }
  
 +// Crescent: no built-in Google AI, and no component fetched for it (docs/implementation-status.md, "Components").
@@ -549,10 +559,10 @@ index d3fa12908b..ca3b017197 100644
    const std::vector<std::string> component_ids = cus->GetComponentIDs();
    if (std::ranges::find(
 diff --git a/chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.cc b/chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.cc
-index 691a0df068..7df05756df 100644
+index a74c97cc47..0115e3c60b 100644
 --- a/chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.cc
 +++ b/chrome/browser/enterprise/data_protection/data_protection_clipboard_utils.cc
-@@ -1690,8 +1690,15 @@ void CopyTextToClipboard(content::RenderFrameHost& rfh,
+@@ -1703,8 +1703,15 @@ void CopyTextToClipboard(content::RenderFrameHost& rfh,
              // The writer commits when it goes out of scope, so `callback` runs
              // once the text is on the clipboard.
              {
@@ -587,7 +597,7 @@ index d56707af91..98d3c6cdee 100644
      }
  
 diff --git a/chrome/browser/history/BUILD.gn b/chrome/browser/history/BUILD.gn
-index d3b54001c5..462c7719ed 100644
+index 88ae4e5be2..887815ebff 100644
 --- a/chrome/browser/history/BUILD.gn
 +++ b/chrome/browser/history/BUILD.gn
 @@ -43,6 +43,7 @@ source_set("impl") {
@@ -599,7 +609,7 @@ index d3b54001c5..462c7719ed 100644
      "//chrome/browser/actor",
      "//chrome/browser/bookmarks",
 diff --git a/chrome/browser/history/history_service_factory.cc b/chrome/browser/history/history_service_factory.cc
-index 4db893d66e..68976c69c2 100644
+index 9ccea4128f..1ea573741f 100644
 --- a/chrome/browser/history/history_service_factory.cc
 +++ b/chrome/browser/history/history_service_factory.cc
 @@ -2,6 +2,7 @@
@@ -609,8 +619,8 @@ index 4db893d66e..68976c69c2 100644
 +#include "crescent/content_blocking_history.h"
  #include "chrome/browser/history/history_service_factory.h"
  
- #include "chrome/browser/bookmarks/bookmark_model_factory.h"
-@@ -27,6 +28,9 @@ std::unique_ptr<KeyedService> BuildHistoryService(
+ #include "chrome/browser/after_startup_task_utils.h"
+@@ -28,6 +29,9 @@ std::unique_ptr<KeyedService> BuildHistoryService(
        /*device_info_tracker=*/nullptr, /*local_device_info_provider=*/nullptr);
    history_service->Init(history::HistoryDatabaseParamsForPath(
        context->GetPath(), chrome::GetChannel()));
@@ -674,7 +684,7 @@ index c550aa9573..804a2af871 100644
    if (IsAIv4FeatureEnabled()) {
      VLOG(1) << "[PermissionsAI] PredictionModelHandlerProvider init AIv4";
 diff --git a/chrome/browser/renderer_context_menu/link_to_text_menu_observer.cc b/chrome/browser/renderer_context_menu/link_to_text_menu_observer.cc
-index 74e598a0bc..62d1bc5382 100644
+index bdfbf0cfbe..b693a39308 100644
 --- a/chrome/browser/renderer_context_menu/link_to_text_menu_observer.cc
 +++ b/chrome/browser/renderer_context_menu/link_to_text_menu_observer.cc
 @@ -3,6 +3,7 @@
@@ -685,7 +695,7 @@ index 74e598a0bc..62d1bc5382 100644
  
  #include <memory>
  
-@@ -120,11 +121,12 @@ LinkToTextMenuObserver::~LinkToTextMenuObserver() = default;
+@@ -119,11 +120,12 @@ LinkToTextMenuObserver::~LinkToTextMenuObserver() = default;
  void LinkToTextMenuObserver::InitMenu(
      const content::ContextMenuParams& params) {
    open_from_new_selection_ = !params.selection_text.empty();
@@ -702,7 +712,7 @@ index 74e598a0bc..62d1bc5382 100644
    annotation_type_ = params.annotation_type;
  
 diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
-index 3ab1aa38ce..f4686d264f 100644
+index 153960cb89..42e0c73fab 100644
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 @@ -3,6 +3,9 @@
@@ -715,7 +725,7 @@ index 3ab1aa38ce..f4686d264f 100644
  
  #include <stddef.h>
  
-@@ -430,6 +433,10 @@ using extensions::MenuManager;
+@@ -433,6 +436,10 @@ using extensions::MenuManager;
  
  namespace {
  
@@ -726,7 +736,7 @@ index 3ab1aa38ce..f4686d264f 100644
  constexpr int kMaxContentCustomCommands = 1000;
  constexpr int IDC_CONTENT_CONTEXT_CUSTOM_LAST =
      IDC_CONTENT_CONTEXT_CUSTOM_FIRST + kMaxContentCustomCommands;
-@@ -832,7 +839,7 @@ int FindUMAEnumValueForCommand(int id, UmaEnumIdLookupType type) {
+@@ -835,7 +842,7 @@ int FindUMAEnumValueForCommand(int id, UmaEnumIdLookupType type) {
  
  // Returns true if the command id is for opening a link.
  bool IsCommandForOpenLink(int id) {
@@ -735,7 +745,7 @@ index 3ab1aa38ce..f4686d264f 100644
           id == IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW ||
           id == IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD ||
           id == IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED ||
-@@ -846,12 +853,18 @@ PrefService* GetPrefs(content::BrowserContext* context) {
+@@ -849,12 +856,18 @@ PrefService* GetPrefs(content::BrowserContext* context) {
    return user_prefs::UserPrefs::Get(context);
  }
  
@@ -757,7 +767,7 @@ index 3ab1aa38ce..f4686d264f 100644
  }
  
  content::WebContents* GetWebContentsToUse(
-@@ -1734,6 +1747,7 @@ std::u16string RenderViewContextMenu::GetImageSearchProviderName(
+@@ -1736,6 +1749,7 @@ std::u16string RenderViewContextMenu::GetImageSearchProviderName(
  }
  
  void RenderViewContextMenu::RecordUsedItem(int id) {
@@ -765,7 +775,7 @@ index 3ab1aa38ce..f4686d264f 100644
    // Log general ID.
  
    int enum_id =
-@@ -1849,6 +1863,7 @@ void RenderViewContextMenu::RecordUsedItem(int id) {
+@@ -1851,6 +1865,7 @@ void RenderViewContextMenu::RecordUsedItem(int id) {
  }
  
  void RenderViewContextMenu::RecordShownItem(int id, bool is_submenu) {
@@ -773,7 +783,7 @@ index 3ab1aa38ce..f4686d264f 100644
    // The "RenderViewContextMenu.Shown" histogram is not recorded for submenus.
    if (is_submenu) {
      return;
-@@ -2105,6 +2120,11 @@ void RenderViewContextMenu::AppendLinkItems() {
+@@ -2107,6 +2122,11 @@ void RenderViewContextMenu::AppendLinkItems() {
      }
  #endif
  
@@ -785,7 +795,7 @@ index 3ab1aa38ce..f4686d264f 100644
      if (params_.link_url.is_valid()) {
        AppendProtocolHandlerSubMenu();
      }
-@@ -2403,6 +2423,8 @@ void RenderViewContextMenu::AppendImageItems() {
+@@ -2405,6 +2425,8 @@ void RenderViewContextMenu::AppendImageItems() {
    }
    menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_SAVEIMAGEAS,
                                    IDS_CONTENT_CONTEXT_SAVEIMAGEAS);
@@ -794,7 +804,7 @@ index 3ab1aa38ce..f4686d264f 100644
    menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_COPYIMAGE,
                                    IDS_CONTENT_CONTEXT_COPYIMAGE);
    menu_model_.AddItemWithStringId(IDC_CONTENT_CONTEXT_COPYIMAGELOCATION,
-@@ -3685,6 +3707,15 @@ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
+@@ -3689,6 +3711,15 @@ bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
      case IDC_CONTENT_CONTEXT_PARTIAL_TRANSLATE:
        return navigation_allowed;
  
@@ -810,7 +820,7 @@ index 3ab1aa38ce..f4686d264f 100644
      case IDC_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP:
      case IDC_CONTENT_CONTEXT_OPENLINKINPROFILE:
      case IDC_CONTENT_CONTEXT_OPENLINKNEWTAB:
-@@ -4025,6 +4056,19 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+@@ -4030,6 +4061,19 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
    }
  
    switch (id) {
@@ -830,7 +840,7 @@ index 3ab1aa38ce..f4686d264f 100644
      case IDC_CONTENT_CONTEXT_OPENLINKNEWTAB: {
        ui::mojom::WindowOpenDisposition new_tab_disposition =
            ui::mojom::WindowOpenDisposition::kNewBackgroundTab;
-@@ -4039,7 +4083,8 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+@@ -4044,7 +4088,8 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
        OpenURLParams params = GetOpenURLParamsWithExtraHeaders(
            params_.link_url, params_.frame_url, params_.frame_origin,
            new_tab_disposition, ui::PAGE_TRANSITION_LINK,
@@ -840,7 +850,7 @@ index 3ab1aa38ce..f4686d264f 100644
  
        if (browser) {
          browser->OpenURL(
-@@ -4057,12 +4102,16 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+@@ -4062,12 +4107,16 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
  
      case IDC_CONTENT_CONTEXT_OPENLINKNEWWINDOW:
        CHECK(!IsInProgressiveWebApp(), base::NotFatalUntil::M163);
@@ -863,7 +873,7 @@ index 3ab1aa38ce..f4686d264f 100644
            page_load_metrics::NavigationInitiatorHolder::AttacherCallback(
                chrome_navigation_initiator::kContextMenuOpenLink));
        break;
-@@ -4073,12 +4122,16 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+@@ -4078,12 +4127,16 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
        // that this won't and shouldn't be sent via the referrer header.
        // Note that PWA app windows are never incognito, we always open an
        // incognito browser tab.
@@ -886,7 +896,7 @@ index 3ab1aa38ce..f4686d264f 100644
            page_load_metrics::NavigationInitiatorHolder::AttacherCallback(
                chrome_navigation_initiator::kContextMenuOpenLink));
        break;
-@@ -4317,7 +4370,8 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+@@ -4322,7 +4375,8 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
              UserMetricsAction("SharingQRCode.DialogLaunched.ContextMenuPage"));
          NavigationEntry* entry =
              embedder_web_contents_->GetController().GetLastCommittedEntry();
@@ -896,7 +906,7 @@ index 3ab1aa38ce..f4686d264f 100644
        }
        break;
      }
-@@ -5137,12 +5191,12 @@ void RenderViewContextMenu::ExecOpenWebApp() {
+@@ -5144,12 +5198,12 @@ void RenderViewContextMenu::ExecOpenWebApp() {
        apps::LaunchSource::kFromMenu);
    launch_params.override_url = params_.link_url;
    // Forwarding `params_.frame_origin`, `params_.frame_url.GetAsReferrer()`, and
@@ -911,7 +921,7 @@ index 3ab1aa38ce..f4686d264f 100644
    apps::AppServiceProxyFactory::GetForProfile(GetProfile())
        ->LaunchAppWithParams(std::move(launch_params));
  }
-@@ -5166,9 +5220,17 @@ void RenderViewContextMenu::ExecProtocolHandler(int event_flags,
+@@ -5173,9 +5227,17 @@ void RenderViewContextMenu::ExecProtocolHandler(int event_flags,
        UserMetricsAction("RegisterProtocolHandler.ContextMenu_Open"));
    ui::mojom::WindowOpenDisposition disposition = ui::DispositionFromEventFlags(
        event_flags, ui::mojom::WindowOpenDisposition::kNewForegroundTab);
@@ -931,7 +941,7 @@ index 3ab1aa38ce..f4686d264f 100644
  }
  
  void RenderViewContextMenu::ExecOpenLinkInProfile(int profile_index) {
-@@ -5351,7 +5413,7 @@ void RenderViewContextMenu::ExecSaveLinkAs() {
+@@ -5358,7 +5420,7 @@ void RenderViewContextMenu::ExecSaveLinkAs() {
  
    auto dl_params =
        render_frame_host->CreateDownloadUrlParameters(url, traffic_annotation);
@@ -940,7 +950,7 @@ index 3ab1aa38ce..f4686d264f 100644
    dl_params->set_referrer(referrer.url);
    dl_params->set_referrer_policy(
        content::Referrer::ReferrerPolicyForUrlRequest(referrer.policy));
-@@ -6327,7 +6389,8 @@ void RenderViewContextMenu::OpenLinkInSplitView() {
+@@ -6333,7 +6395,8 @@ void RenderViewContextMenu::OpenLinkInSplitView() {
          params.initiator_origin = params_.frame_origin;
          params.started_from_context_menu = true;
          params.transition_type = ui::PAGE_TRANSITION_LINK;
@@ -950,7 +960,7 @@ index 3ab1aa38ce..f4686d264f 100644
          auto navigation_handle =
              tab->GetContents()->GetController().LoadURLWithParams(params);
          if (navigation_handle) {
-@@ -6345,7 +6408,8 @@ void RenderViewContextMenu::OpenLinkInSplitView() {
+@@ -6351,7 +6414,8 @@ void RenderViewContextMenu::OpenLinkInSplitView() {
          params_.link_url, params_.frame_url, params_.frame_origin,
          ui::mojom::WindowOpenDisposition::kNewBackgroundTab,
          ui::PAGE_TRANSITION_LINK,
@@ -1033,7 +1043,7 @@ index 39a3694..9b37261 100644
    // UNKNOWN types properly.  http://crbug.com/41236548
    if (download_type_util::GetDownloadType(target_path) ==
 diff --git a/chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.cc b/chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.cc
-index c08534d..cc2dc36 100644
+index efc8b5b84c..e1254cfa77 100644
 --- a/chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.cc
 +++ b/chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.cc
 @@ -4,6 +4,8 @@
@@ -1045,7 +1055,7 @@ index c08534d..cc2dc36 100644
  #include <algorithm>
  #include <memory>
  #include <string>
-@@ -1728,7 +1730,9 @@ bool ChromePasswordProtectionService::IsInPasswordAlertMode(
+@@ -1716,7 +1718,9 @@ bool ChromePasswordProtectionService::IsInPasswordAlertMode(
  bool ChromePasswordProtectionService::IsPingingEnabled(
      LoginReputationClientRequest::TriggerType trigger_type,
      ReusedPasswordAccountType password_type) {
@@ -1057,7 +1067,7 @@ index c08534d..cc2dc36 100644
    }
    bool extended_reporting_enabled = IsExtendedReporting();
 diff --git a/chrome/browser/sessions/BUILD.gn b/chrome/browser/sessions/BUILD.gn
-index 8f8cd00697..07e2d7d139 100644
+index 0314f32cc6..8ef93148fb 100644
 --- a/chrome/browser/sessions/BUILD.gn
 +++ b/chrome/browser/sessions/BUILD.gn
 @@ -139,6 +139,9 @@ source_set("impl") {
@@ -1071,7 +1081,7 @@ index 8f8cd00697..07e2d7d139 100644
        "//chrome/browser/content_settings:content_settings_factory",
        "//chrome/browser/devtools",
 diff --git a/chrome/browser/sessions/chrome_serialized_navigation_driver.cc b/chrome/browser/sessions/chrome_serialized_navigation_driver.cc
-index 247c0069bf..462af84269 100644
+index 516c0b3428..a65747eaff 100644
 --- a/chrome/browser/sessions/chrome_serialized_navigation_driver.cc
 +++ b/chrome/browser/sessions/chrome_serialized_navigation_driver.cc
 @@ -11,6 +11,11 @@
@@ -1105,7 +1115,7 @@ index 247c0069bf..462af84269 100644
  #if BUILDFLAG(IS_ANDROID)
  // Mutates |navigation| so that it targets |new_destination_url| and has no
  // referrer information.
-@@ -76,4 +93,8 @@ void ChromeSerializedNavigationDriver::Sanitize(
+@@ -80,4 +97,8 @@ void ChromeSerializedNavigationDriver::Sanitize(
  #endif  // BUILDFLAG(IS_ANDROID)
  }
  
@@ -1133,7 +1143,7 @@ index 70e4f616b8..efb52b0a2f 100644
            (exit_type == ExitType::kCrashed ||
             exit_type == ExitType::kForcedShutdown));
 diff --git a/chrome/browser/sessions/exit_type_service.cc b/chrome/browser/sessions/exit_type_service.cc
-index 5b36888d9f..2294f35924 100644
+index 24a7e403af..4048f5bf63 100644
 --- a/chrome/browser/sessions/exit_type_service.cc
 +++ b/chrome/browser/sessions/exit_type_service.cc
 @@ -4,15 +4,19 @@
@@ -1370,7 +1380,7 @@ index 18f458a611..047a364c5b 100644
  
  #endif  // CHROME_BROWSER_SESSIONS_EXIT_TYPE_SERVICE_H_
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
-index 5d9598ac08..c013478858 100644
+index dc66f4031d..df5522578d 100644
 --- a/chrome/browser/sessions/session_restore.cc
 +++ b/chrome/browser/sessions/session_restore.cc
 @@ -2,15 +2,29 @@
@@ -2043,10 +2053,10 @@ index 5d9598ac08..c013478858 100644
    // Normal and app window counts restored for this profile, reported to
    // SessionRestoreObservers when the restore finishes. Tab counts are not
    // accumulated.
-@@ -1649,7 +2031,25 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
-   CHECK(profile, base::NotFatalUntil::M163);
-   CHECK(SessionServiceFactory::GetForProfile(profile),
-         base::NotFatalUntil::M163);
+@@ -1650,7 +2032,25 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
+   // TODO(crbug.com/590156006): CHECK-exclusion: Convert to a CHECK once we are
+   // confident it won't be triggered.
+   DCHECK(SessionServiceFactory::GetForProfile(profile));
 -  profile->set_restored_last_session(true);
 +  // Crescent: the pins only leave the rest of the last session to be restored
 +  // (and to be listed in Recently Closed, ChromeTabRestoreServiceClient).
@@ -2070,7 +2080,7 @@ index 5d9598ac08..c013478858 100644
  
    LogSessionServiceRestoreInitiatedEvent(profile, (behavior & SYNCHRONOUS) != 0,
                                           (behavior & RESTORE_BROWSER) != 0);
-@@ -1661,12 +2061,17 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
+@@ -1662,12 +2062,17 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
        (behavior & ALWAYS_CREATE_TABBED_BROWSER) != 0,
        (behavior & RESTORE_APPS) != 0, (behavior & RESTORE_BROWSER) != 0,
        /* log_event */ true, /* is_foreign_session_restore */ false,
@@ -2090,7 +2100,7 @@ index 5d9598ac08..c013478858 100644
    auto* profile = browser->GetProfile();
  
  #if BUILDFLAG(IS_CHROMEOS)
-@@ -1681,6 +2086,7 @@ void SessionRestore::RestoreSessionAfterCrash(BrowserWindowInterface* browser) {
+@@ -1682,6 +2087,7 @@ void SessionRestore::RestoreSessionAfterCrash(BrowserWindowInterface* browser) {
  
    SessionRestore::BehaviorBitmask behavior =
        SessionRestore::RESTORE_BROWSER |
@@ -2098,7 +2108,7 @@ index 5d9598ac08..c013478858 100644
        (browser && HasSingleNewTabPage(browser)
             ? SessionRestore::CLOBBER_CURRENT_TAB
             : 0);
-@@ -1800,8 +2206,18 @@ void SessionRestore::RemoveObserver(SessionRestoreObserver* observer) {
+@@ -1801,8 +2207,18 @@ void SessionRestore::RemoveObserver(SessionRestoreObserver* observer) {
    observers()->RemoveObserver(observer);
  }
  
@@ -2117,7 +2127,7 @@ index 5d9598ac08..c013478858 100644
    if (!session_restore_started_) {
      return;
    }
-@@ -1857,3 +2273,6 @@ SessionRestore::SessionRestoreObserverList* SessionRestore::observers() {
+@@ -1858,3 +2274,6 @@ SessionRestore::SessionRestoreObserverList* SessionRestore::observers() {
  
  // static
  bool SessionRestore::session_restore_started_ = false;
@@ -2261,7 +2271,7 @@ index cf92997e44..670c42dc55 100644
    }
    performance_manager::policies::ScheduleLoadForRestoredTabs(
 diff --git a/chrome/browser/sessions/session_service.cc b/chrome/browser/sessions/session_service.cc
-index e94028737f..28369fea2c 100644
+index f3f9bb8f09..d7a6c82141 100644
 --- a/chrome/browser/sessions/session_service.cc
 +++ b/chrome/browser/sessions/session_service.cc
 @@ -15,8 +15,10 @@
@@ -2335,7 +2345,7 @@ index e94028737f..28369fea2c 100644
  #endif  // BUILDFLAG(IS_MAC)
    ) {
      return true;
-@@ -258,6 +290,13 @@ void SessionService::MoveCurrentSessionToLastSession() {
+@@ -263,6 +295,13 @@ void SessionService::MoveCurrentSessionToLastSession() {
    ScheduleResetCommands();
  }
  
@@ -2349,7 +2359,7 @@ index e94028737f..28369fea2c 100644
  void SessionService::DeleteLastSession() {
    command_storage_manager()->DeleteLastSession();
    ++count_delete_last_session_for_testing_;
-@@ -596,6 +635,14 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
+@@ -614,6 +653,14 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
                                          BrowserWindowInterface* browser,
                                          bool restore_apps) {
    if (ShouldRestore(browser)) {
@@ -2364,7 +2374,7 @@ index e94028737f..28369fea2c 100644
      // We're going from no tabbed browsers to a tabbed browser (and not in
      // process startup), restore the last session.
      if (move_on_new_browser_ && is_saving_enabled()) {
-@@ -608,6 +655,39 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
+@@ -626,6 +673,39 @@ bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,
      sessions::TabRestoreService* tab_restore_service =
          TabRestoreServiceFactory::GetForProfileIfExisting(profile());
  
@@ -2405,7 +2415,7 @@ index e94028737f..28369fea2c 100644
          pref.ShouldRestoreLastSession() &&
          (!tab_restore_service || !tab_restore_service->IsRestoring())) {
 diff --git a/chrome/browser/sessions/session_service.h b/chrome/browser/sessions/session_service.h
-index a1503d84c1..d8428b65bf 100644
+index 4c89e382d6..a5ab99995b 100644
 --- a/chrome/browser/sessions/session_service.h
 +++ b/chrome/browser/sessions/session_service.h
 @@ -88,6 +88,10 @@ class SessionService : public SessionServiceBase {
@@ -2420,10 +2430,10 @@ index a1503d84c1..d8428b65bf 100644
    void DeleteLastSession();
  
 diff --git a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/sessions/session_service_base.cc
-index 7f5774949f..a1de988045 100644
+index 225084e894..757f3c6546 100644
 --- a/chrome/browser/sessions/session_service_base.cc
 +++ b/chrome/browser/sessions/session_service_base.cc
-@@ -2,13 +2,18 @@
+@@ -2,14 +2,19 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -2437,12 +2447,13 @@ index 7f5774949f..a1de988045 100644
  
  #include <memory>
  #include <set>
+ #include <string_view>
  #include <utility>
 +#include <iterator>
  #include <vector>
  
- #include "base/command_line.h"
-@@ -23,6 +28,7 @@
+ #include "base/check.h"
+@@ -26,6 +31,7 @@
  #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
  #include "chrome/browser/browser_process.h"
  #include "chrome/browser/profiles/profile.h"
@@ -2450,10 +2461,10 @@ index 7f5774949f..a1de988045 100644
  #include "chrome/browser/sessions/session_service_base_observer.h"
  #include "chrome/browser/sessions/session_service_log.h"
  #include "chrome/browser/sessions/session_service_utils.h"
-@@ -30,12 +36,16 @@
- #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
+@@ -34,12 +40,16 @@
  #include "chrome/browser/ui/browser_init_state.h"
  #include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_collection.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
  #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
  #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
@@ -2467,7 +2478,7 @@ index 7f5774949f..a1de988045 100644
  #include "chrome/browser/ui/tabs/tab_group_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model_selection_state.h"
-@@ -57,6 +67,7 @@
+@@ -61,6 +71,7 @@
  #include "components/tab_groups/tab_group_id.h"
  #include "components/tabs/public/split_tab_data.h"
  #include "components/tabs/public/tab_group.h"
@@ -2475,7 +2486,7 @@ index 7f5774949f..a1de988045 100644
  #include "content/public/browser/navigation_controller.h"
  #include "content/public/browser/navigation_details.h"
  #include "content/public/browser/navigation_entry.h"
-@@ -86,6 +97,47 @@ using sessions::SerializedNavigationEntry;
+@@ -90,6 +101,47 @@ using sessions::SerializedNavigationEntry;
  
  namespace {
  
@@ -2523,7 +2534,7 @@ index 7f5774949f..a1de988045 100644
  // User data key for WebContents to derive their types.
  const void* const kSessionServiceBaseUserDataKey =
      &kSessionServiceBaseUserDataKey;
-@@ -284,6 +336,10 @@ void SessionServiceBase::TabInserted(WebContents* contents) {
+@@ -319,6 +371,10 @@ void SessionServiceBase::TabInserted(WebContents* contents) {
    }
    SetTabWindow(session_tab_helper->window_id(),
                 session_tab_helper->session_id());
@@ -2534,7 +2545,7 @@ index 7f5774949f..a1de988045 100644
    std::string app_id = apps::GetAppIdForWebContents(contents);
    if (!app_id.empty()) {
      SetTabExtensionAppID(session_tab_helper->window_id(),
-@@ -404,10 +460,24 @@ void SessionServiceBase::SetPinnedState(SessionID window_id,
+@@ -441,10 +497,24 @@ void SessionServiceBase::SetPinnedState(SessionID window_id,
    ScheduleCommand(sessions::CreatePinnedStateCommand(tab_id, is_pinned));
  }
  
@@ -2559,7 +2570,7 @@ index 7f5774949f..a1de988045 100644
  void SessionServiceBase::OnWillSaveCommands() {
    if (!is_saving_enabled_) {
      // There should be no commands scheduled, otherwise data will be written,
-@@ -650,8 +720,8 @@ void SessionServiceBase::BuildCommandsForTab(
+@@ -691,8 +761,8 @@ void SessionServiceBase::BuildCommandsForTab(
    }
  
    command_storage_manager()->AppendRebuildCommand(
@@ -2570,7 +2581,7 @@ index 7f5774949f..a1de988045 100644
  
    // TODO(stahon@microsoft.com) This might be movable to SessionService
    // when Chrome OS uses AppSessionService for app restores.
-@@ -693,6 +763,13 @@ void SessionServiceBase::BuildCommandsForTab(
+@@ -734,6 +804,13 @@ void SessionServiceBase::BuildCommandsForTab(
          sessions::CreatePinnedStateCommand(session_id, true));
    }
  
@@ -2584,7 +2595,7 @@ index 7f5774949f..a1de988045 100644
    // Record the association between the sessionStorage namespace and the tab.
    content::SessionStorageNamespaceHandle* session_storage_namespace =
        tab->GetController().GetDefaultSessionStorageNamespace();
-@@ -785,6 +862,11 @@ void SessionServiceBase::BuildCommandsForBrowser(
+@@ -826,6 +903,11 @@ void SessionServiceBase::BuildCommandsForBrowser(
              split_id, tab_strip->GetSplitData(split_id)->visual_data()));
    }
  
@@ -2596,7 +2607,7 @@ index 7f5774949f..a1de988045 100644
    if (base::FeatureList::IsEnabled(features::kTabGroupsFocusing) &&
        tab_strip->SupportsTabGroups()) {
      std::optional<tab_groups::TabGroupId> focused_group =
-@@ -967,6 +1049,11 @@ bool SessionServiceBase::GetAvailableRangeForTest(SessionID tab_id,
+@@ -1035,6 +1117,11 @@ bool SessionServiceBase::GetAvailableRangeForTest(SessionID tab_id,
    return true;
  }
  
@@ -2609,10 +2620,10 @@ index 7f5774949f..a1de988045 100644
    if (is_saving_enabled_ == enabled) {
      return;
 diff --git a/chrome/browser/sessions/session_service_base.h b/chrome/browser/sessions/session_service_base.h
-index 508db82fd7..4b1b66c06c 100644
+index f9670ea720..d6471e8fe5 100644
 --- a/chrome/browser/sessions/session_service_base.h
 +++ b/chrome/browser/sessions/session_service_base.h
-@@ -165,9 +165,14 @@ class SessionServiceBase : public sessions::CommandStorageManagerDelegate,
+@@ -177,9 +177,14 @@ class SessionServiceBase : public sessions::CommandStorageManagerDelegate,
    // Sets the pinned state of the tab.
    void SetPinnedState(SessionID window_id, SessionID tab_id, bool is_pinned);
  
@@ -2627,7 +2638,7 @@ index 508db82fd7..4b1b66c06c 100644
    // This implementation in SessionServiceBase is mostly a no-op.
    // Full support for Session Service logging will come with
    // https://crbug.com/40175339
-@@ -322,6 +327,10 @@ class SessionServiceBase : public sessions::CommandStorageManagerDelegate,
+@@ -341,6 +346,10 @@ class SessionServiceBase : public sessions::CommandStorageManagerDelegate,
    // commands are written before the user acknowledges/restores the crash.
    void SetSavingEnabled(bool enabled);
  
@@ -2639,10 +2650,10 @@ index 508db82fd7..4b1b66c06c 100644
    friend class SessionServiceBaseTestHelper;
    friend class SessionServiceTestHelper;
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
-index ec0376cdff..22fe33a44c 100644
+index 3dacee3a72..d74d5e5cc8 100644
 --- a/chrome/browser/ui/BUILD.gn
 +++ b/chrome/browser/ui/BUILD.gn
-@@ -238,6 +238,7 @@ if (!is_android) {
+@@ -221,6 +221,7 @@ if (!is_android) {
        "//ui/base/unowned_user_data",
      ]
      deps = [
@@ -2650,15 +2661,15 @@ index ec0376cdff..22fe33a44c 100644
        "//chrome/app:generated_resources",
        "//chrome/browser/favicon",
        "//chrome/browser/profiles:profile",
-@@ -299,6 +300,7 @@ if (!is_android) {
+@@ -281,6 +282,7 @@ if (!is_android) {
      sources = [ "browser_actions.cc" ]
      public_deps = [ "//base" ]
      deps = [
 +      "//crescent:download_indicator_public",
+       ":accelerator_table",
        ":browser_actions",
        ":browser_command_controller",
-       ":browser_commands",
-@@ -549,6 +551,7 @@ if (!is_android) {
+@@ -536,6 +538,7 @@ if (!is_android) {
      sources = [ "browser_live_tab_context.cc" ]
      public_deps = [ ":browser_live_tab_context" ]
      deps = [
@@ -2666,7 +2677,7 @@ index ec0376cdff..22fe33a44c 100644
        ":browser_commands",
        ":browser_init_state",
        ":browser_tab_strip",
-@@ -585,6 +588,7 @@ if (!is_android) {
+@@ -572,6 +575,7 @@ if (!is_android) {
    source_set("browser_tab_restorer") {
      sources = [ "browser_tab_restorer.cc" ]
      deps = [
@@ -2674,7 +2685,7 @@ index ec0376cdff..22fe33a44c 100644
        ":browser_commands",
        ":browser_live_tab_context",
        "//base",
-@@ -611,6 +615,7 @@ if (!is_android) {
+@@ -598,6 +602,7 @@ if (!is_android) {
      sources = [ "unload_controller.cc" ]
      public_deps = [ ":unload_controller" ]
      deps = [
@@ -2682,7 +2693,7 @@ index ec0376cdff..22fe33a44c 100644
        ":browser_commands",
        ":browser_live_tab_context",
        ":browser_manager_service",
-@@ -679,6 +684,11 @@ if (!is_android) {
+@@ -666,6 +671,11 @@ if (!is_android) {
      sources = [ "browser_command_controller.cc" ]
      public_deps = [ ":browser_command_controller" ]
      deps = [
@@ -2694,7 +2705,7 @@ index ec0376cdff..22fe33a44c 100644
        ":accelerator_table",
        ":browser_actions",
        ":browser_commands",
-@@ -1061,6 +1071,7 @@ source_set("accelerator_table") {
+@@ -1045,6 +1055,7 @@ source_set("accelerator_table") {
    sources = [ "accelerator_table.cc" ]
    public_deps = [ "//ui/actions:actions_headers" ]
    deps = [
@@ -2702,7 +2713,7 @@ index ec0376cdff..22fe33a44c 100644
      "//build:branding_buildflags",
      "//chrome/app:command_ids",
      "//chrome/browser/ui/actions:command_id_to_action_id",
-@@ -1581,6 +1592,7 @@ if (!is_android) {
+@@ -1566,6 +1577,7 @@ if (!is_android) {
      sources = [ "browser_tab_strip_model_delegate.cc" ]
      public_deps = [ ":browser_tab_strip" ]
      deps = [
@@ -2710,7 +2721,7 @@ index ec0376cdff..22fe33a44c 100644
        ":browser_commands",
        ":browser_init_state",
        ":browser_live_tab_context",
-@@ -1659,7 +1671,8 @@ if (!is_android) {
+@@ -1644,7 +1656,8 @@ if (!is_android) {
  
    source_set("chrome_pages_impl") {
      sources = [ "chrome_pages.cc" ]
@@ -2721,7 +2732,7 @@ index ec0376cdff..22fe33a44c 100644
        ":browser_element_identifiers",
        ":browser_window_header",
 diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
-index bac5cc57cf..798e1c8677 100644
+index dc3c34de6e..5d59589cd1 100644
 --- a/chrome/browser/ui/accelerator_table.cc
 +++ b/chrome/browser/ui/accelerator_table.cc
 @@ -4,6 +4,9 @@
@@ -2787,7 +2798,7 @@ index bac5cc57cf..798e1c8677 100644
      {ui::VKEY_9, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_LAST_TAB},
      {ui::VKEY_NUMPAD9, ui::EF_PLATFORM_ACCELERATOR, IDC_SELECT_LAST_TAB},
      // Control modifier is rarely used on Mac, so we allow it only in several
-@@ -160,8 +189,13 @@ constexpr AcceleratorMapping kDevToolsAcceleratorMap[] = {
+@@ -166,8 +195,13 @@ constexpr AcceleratorMapping kDevToolsAcceleratorMap[] = {
      {ui::VKEY_I, ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN, IDC_DEV_TOOLS},
      {ui::VKEY_J, ui::EF_SHIFT_DOWN | ui::EF_CONTROL_DOWN,
       IDC_DEV_TOOLS_CONSOLE},
@@ -2801,7 +2812,7 @@ index bac5cc57cf..798e1c8677 100644
      {ui::VKEY_U, ui::EF_CONTROL_DOWN, IDC_VIEW_SOURCE},
  #endif  // !BUILDFLAG(IS_MAC)
  };
-@@ -415,6 +449,9 @@ std::vector<AcceleratorMapping> GetAcceleratorList() {
+@@ -411,6 +445,9 @@ std::vector<AcceleratorMapping> GetAcceleratorList() {
        accelerators->insert(accelerators->end(), table.begin(), table.end());
      }
  
@@ -2812,7 +2823,7 @@ index bac5cc57cf..798e1c8677 100644
      // Doing this check here and not at the bottom since
      // kUIDebugAcceleratorMap contains Ctrl+Alt keys but we don't enable those
 diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
-index e022461..b44c6d5 100644
+index 120fdf2b9c..25a590e35e 100644
 --- a/chrome/browser/ui/browser_actions.cc
 +++ b/chrome/browser/ui/browser_actions.cc
 @@ -4,6 +4,14 @@
@@ -2830,7 +2841,7 @@ index e022461..b44c6d5 100644
  #include <memory>
  #include <optional>
  #include <string>
-@@ -1378,6 +1386,16 @@ void BrowserActions::InitializeChromeMenuActions() {
+@@ -1405,6 +1413,16 @@ void BrowserActions::InitializeChromeMenuActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -2847,7 +2858,7 @@ index e022461..b44c6d5 100644
                  const NewTabTypes new_tab_type =
                      context.GetProperty(chrome::kActionInvocationSourceKey) ==
                              chrome::ActionInvocationSource::kViewButton
-@@ -3235,6 +3253,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -3262,6 +3280,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -2859,7 +2870,7 @@ index e022461..b44c6d5 100644
                  if (chrome::IsCtrlTabMruEnabled(bwi)) {
                    base::RecordAction(
                        base::UserMetricsAction("Accel_CycleToNextTab"));
-@@ -3254,6 +3277,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -3281,6 +3304,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -2871,7 +2882,7 @@ index e022461..b44c6d5 100644
                  if (chrome::IsCtrlTabMruEnabled(bwi)) {
                    base::RecordAction(
                        base::UserMetricsAction("Accel_CycleToPrevTab"));
-@@ -3476,7 +3504,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -3503,7 +3531,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -2894,7 +2905,7 @@ index e022461..b44c6d5 100644
                },
                bwi))
            .SetActionId(kActionWindowPinTab)
-@@ -4926,7 +4969,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -4973,7 +5016,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -2908,7 +2919,7 @@ index e022461..b44c6d5 100644
                bwi))
            .SetActionId(kActionShowDownloadsPage)
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 7a28550f0e..6dfa5daf1f 100644
+index d9c2776a57..56b6109e8b 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -2,9 +2,34 @@
@@ -2946,7 +2957,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include <string>
  #include <string_view>
  
-@@ -50,6 +75,8 @@
+@@ -49,6 +74,8 @@
  #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
  #include "chrome/browser/ui/side_panel/side_panel_ui.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -2955,7 +2966,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_utils.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/side_panel/tabs_from_other_devices/tabs_from_other_devices_side_panel_coordinator.h"
-@@ -77,6 +104,8 @@
+@@ -74,6 +101,8 @@
  #include "components/tabs/public/tab_interface.h"
  #include "components/translate/core/browser/translate_manager.h"
  #include "components/zoom/zoom_controller.h"
@@ -2964,7 +2975,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include "content/public/browser/web_contents.h"
  #include "content/public/common/profiling.h"
  #include "extensions/browser/extension_registrar.h"
-@@ -160,6 +189,241 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
+@@ -159,6 +188,241 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
  }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -3206,7 +3217,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }  // namespace
  
  ///////////////////////////////////////////////////////////////////////////////
-@@ -233,6 +497,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
+@@ -232,6 +496,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
    }
  
    profile_pref_registrar_.Init(profile()->GetPrefs());
@@ -3220,7 +3231,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #if BUILDFLAG(IS_LINUX)
    profile_pref_registrar_.Add(
        prefs::kUseCustomChromeFrame,
-@@ -376,9 +647,17 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -375,7 +646,15 @@ bool BrowserCommandController::IsReservedCommandOrKey(
    // In Apps mode, no keys are reserved.
    if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_APP ||
        browser_->GetType() == BrowserWindowInterface::Type::TYPE_APP_POPUP) {
@@ -3228,18 +3239,16 @@ index 7a28550f0e..6dfa5daf1f 100644
 +    // Crescent: Copy URL copies in a web app's window too, whatever its page does with the key.
 +    return crescent::IsCopyLinkCommand(command_id) && !window()->IsFullscreen() &&
 +           IsCommandEnabled(command_id);
-   }
- 
++  }
++
 +  // Crescent: while a Peek shows, ⌘W closes it and ⌘O makes it a tab, before
 +  // the page sees either key (crescent/peek.h).
 +  if (crescent::PeekReservesCommand(browser_, command_id)) {
 +    return true;
-+  }
-+
+   }
+ 
  #if BUILDFLAG(IS_CHROMEOS)
-   // On Chrome OS, the top row of keys are mapped to browser actions like
-   // back/forward or refresh. We don't want web pages to be able to change the
-@@ -428,7 +707,31 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -427,7 +706,31 @@ bool BrowserCommandController::IsReservedCommandOrKey(
    }
  #endif
  
@@ -3272,7 +3281,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::TabStateChanged() {
-@@ -445,6 +748,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
+@@ -444,6 +747,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
  }
  
  void BrowserCommandController::FullscreenStateChanged() {
@@ -3287,7 +3296,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    UpdateCommandsForFullscreenMode();
  }
  
-@@ -520,10 +831,68 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
+@@ -519,10 +830,68 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
  // BrowserCommandController, CommandUpdater implementation:
  
  bool BrowserCommandController::SupportsCommand(int id) const {
@@ -3356,7 +3365,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->IsCommandEnabled(id);
  }
  
-@@ -549,6 +918,15 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -548,6 +917,15 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
  
    DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
  
@@ -3372,7 +3381,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->ExecuteCommandWithDisposition(
        id, disposition, std::move(context), time_stamp);
  }
-@@ -1422,8 +1800,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
+@@ -1421,8 +1799,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
    command_updater_->UpdateCommandEnabled(IDC_CHROME_WHATS_NEW, show_main_ui);
  #endif
    command_updater_->UpdateCommandEnabled(IDC_SHARING_HUB, show_main_ui);
@@ -3384,7 +3393,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    command_updater_->UpdateCommandEnabled(IDC_SHOW_APP_MENU, show_main_ui);
    command_updater_->UpdateCommandEnabled(IDC_SHOW_MANAGEMENT_PAGE, true);
  
-@@ -1702,10 +2081,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
+@@ -1697,10 +2076,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
        TabRestoreServiceFactory::GetForProfile(profile());
    // The command is enabled if the service hasn't loaded yet to trigger loading.
    // The command is updated once the load completes.
@@ -3403,7 +3412,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::UpdateCheckedState(actions::ActionId action_id,
-@@ -1798,6 +2184,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
+@@ -1793,6 +2179,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
  }
  
  void BrowserCommandController::UpdateCommandsForTabStripStateChanged() {
@@ -3419,7 +3428,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    if (IsInLockedFullscreenMode(/*allow_ontask=*/false)) {
      // Keep tab management commands disabled when in locked fullscreen so users
      // cannot exit this mode. Only relevant for non-web browser scenarios.
-@@ -1960,3 +2355,24 @@ Profile* BrowserCommandController::profile() {
+@@ -1947,3 +2342,24 @@ Profile* BrowserCommandController::profile() {
  }
  
  }  // namespace chrome
@@ -3445,7 +3454,7 @@ index 7a28550f0e..6dfa5daf1f 100644
 +
 +}  // namespace crescent
 diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
-index ff1659cca7..f7e9a74e63 100644
+index 9d29638d02..6ccc8f2e79 100644
 --- a/chrome/browser/ui/browser_commands.cc
 +++ b/chrome/browser/ui/browser_commands.cc
 @@ -2,7 +2,17 @@
@@ -3466,7 +3475,7 @@ index ff1659cca7..f7e9a74e63 100644
  
  #include <algorithm>
  #include <memory>
-@@ -593,6 +603,9 @@ bool IsTabSelectable(
+@@ -636,6 +646,9 @@ bool IsTabSelectable(
      TabStripModel* model,
      tabs::TabInterface* tab,
      const std::optional<tab_groups::TabGroupId>& focused_group) {
@@ -3476,7 +3485,7 @@ index ff1659cca7..f7e9a74e63 100644
    // Do not select the tab if it is in a collapsed group.
    if (tab->GetGroup().has_value() &&
        model->IsGroupCollapsed(tab->GetGroup().value())) {
-@@ -831,7 +844,7 @@ std::vector<int> GetUngroupedTabIndices(BrowserWindowInterface* browser) {
+@@ -874,7 +887,7 @@ std::vector<int> GetUngroupedTabIndices(BrowserWindowInterface* browser) {
  
    int i = 0;
    for (const tabs::TabInterface* t : *tab_strip_model) {
@@ -3485,17 +3494,17 @@ index ff1659cca7..f7e9a74e63 100644
        indices.push_back(i);
      }
      ++i;
-@@ -1338,6 +1351,9 @@ void NewWindow(BrowserWindowInterface* browser) {
+@@ -1386,6 +1399,9 @@ void NewWindow(BrowserWindowInterface* browser, base::TimeTicks trigger_time) {
    }
  #endif  // BUILDFLAG(ENABLE_EXTENSIONS)
  #endif  // BUILDFLAG(IS_MAC)
 +  // Crescent: a window the person asks for starts with the Profile's pins
 +  // (crescent/window_pins.h). Both the command and the action item land here.
 +  crescent::RequestWindowPins(profile->GetOriginalProfile());
-   NewEmptyWindow(profile->GetOriginalProfile());
+   NewEmptyWindow(profile->GetOriginalProfile(),
+                  /*should_trigger_session_restore=*/true, trigger_time);
  }
- 
-@@ -1471,15 +1487,67 @@ void CloseTab(BrowserWindowInterface* browser) {
+@@ -1521,15 +1537,67 @@ void CloseTab(BrowserWindowInterface* browser) {
      return;
    }
  
@@ -3564,7 +3573,7 @@ index ff1659cca7..f7e9a74e63 100644
      active_tab->GetContents()->Close();
      return;
    }
-@@ -1520,12 +1588,18 @@ void CloseTab(BrowserWindowInterface* browser) {
+@@ -1570,12 +1638,18 @@ void CloseTab(BrowserWindowInterface* browser) {
      BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
      CHECK(browser_view);
      ui::Accelerator accelerator;
@@ -3588,7 +3597,7 @@ index ff1659cca7..f7e9a74e63 100644
      params.body_string_cardinality_param = selected_tabs.size();
      toast_controller->MaybeShowToast(std::move(params));
    } else {
-@@ -1590,10 +1664,26 @@ void MoveTabPrevious(BrowserWindowInterface* browser) {
+@@ -1640,10 +1714,26 @@ void MoveTabPrevious(BrowserWindowInterface* browser) {
    browser->GetTabStripModel()->MoveTabPrevious();
  }
  
@@ -3615,7 +3624,7 @@ index ff1659cca7..f7e9a74e63 100644
    std::optional<tab_groups::TabGroupId> focused_group =
        model->GetFocusedGroup();
    int visible_count = 0;
-@@ -1614,6 +1704,11 @@ void SelectNumberedTab(BrowserWindowInterface* browser,
+@@ -1664,6 +1754,11 @@ void SelectNumberedTab(BrowserWindowInterface* browser,
  void SelectLastTab(BrowserWindowInterface* browser,
                     TabStripUserGestureDetails gesture_detail) {
    TabStripModel* model = browser->GetTabStripModel();
@@ -3627,7 +3636,7 @@ index ff1659cca7..f7e9a74e63 100644
    std::optional<tab_groups::TabGroupId> focused_group =
        model->GetFocusedGroup();
    for (tabs::TabInterface* tab : std::views::reverse(*model)) {
-@@ -1761,10 +1856,13 @@ void DuplicateSplit(BrowserWindowInterface* browser,
+@@ -1811,10 +1906,13 @@ void DuplicateSplit(BrowserWindowInterface* browser,
                       split_indices_range.length();
    model->ActivateTabAt(active_index);
    // AddToNewSplit always creates a split with the active index so remove it
@@ -3645,7 +3654,7 @@ index ff1659cca7..f7e9a74e63 100644
    model->AddToNewSplit(duplicated_tab_indices,
                         split_tabs::SplitTabVisualData(
                             *(model->GetSplitData(split)->visual_data())),
-@@ -1810,6 +1908,11 @@ void NewSplitTab(BrowserWindowInterface* browser,
+@@ -1862,6 +1960,11 @@ void NewSplitTab(BrowserWindowInterface* browser,
                   split_tabs::SplitTabCreatedSource source) {
    TabStripModel* const tab_strip_model = browser->GetTabStripModel();
    const int active_index = tab_strip_model->active_index();
@@ -3657,7 +3666,7 @@ index ff1659cca7..f7e9a74e63 100644
    // In Incognito or Enterprise Isolated modes, we can't show the regular Split
    // View NTP so default to the regular NTP which renders special content.
    const GURL new_tab_url =
-@@ -1934,8 +2037,8 @@ bool CanGroupAllUngroupedTabs(BrowserWindowInterface* browser) {
+@@ -1986,8 +2089,8 @@ bool CanGroupAllUngroupedTabs(BrowserWindowInterface* browser) {
    if (!tab_strip_model->SupportsTabGroups()) {
      return false;
    }
@@ -3668,7 +3677,7 @@ index ff1659cca7..f7e9a74e63 100644
    });
  }
  
-@@ -2397,11 +2500,10 @@ void SharingHub(BrowserWindowInterface* browser) {
+@@ -2457,11 +2560,10 @@ void SharingHub(BrowserWindowInterface* browser) {
  }
  
  void ScreenshotCapture(BrowserWindowInterface* browser) {
@@ -3684,7 +3693,7 @@ index ff1659cca7..f7e9a74e63 100644
  }
  
  void ShowTtcMenuItem(BrowserWindowInterface* browser) {
-@@ -2959,8 +3061,15 @@ bool IsDebuggerAttachedToCurrentTab(BrowserWindowInterface* browser) {
+@@ -3019,8 +3121,15 @@ bool IsDebuggerAttachedToCurrentTab(BrowserWindowInterface* browser) {
  
  void CopyURL(BrowserWindowInterface* browser,
               content::WebContents* web_contents) {
@@ -3700,7 +3709,7 @@ index ff1659cca7..f7e9a74e63 100644
 +  scw.WriteText(base::UTF8ToUTF16(address.spec()));
  
  #if !BUILDFLAG(IS_ANDROID)
-   if (toast_features::IsEnabled(toast_features::kLinkCopiedToast)) {
+   if (browser) {
 diff --git a/chrome/browser/ui/browser_live_tab_context.cc b/chrome/browser/ui/browser_live_tab_context.cc
 index 96d3d1acef..640e8d1afa 100644
 --- a/chrome/browser/ui/browser_live_tab_context.cc
@@ -3966,7 +3975,7 @@ index 28f3976af5..f4cf7e6014 100644
          BrowserLiveTabContext::From(browser);
      CHECK(live_tab_context);
 diff --git a/chrome/browser/ui/browser_tab_strip_model_delegate.cc b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
-index 683c3603e8..82c978528c 100644
+index e1eda5773b..7d06f54f93 100644
 --- a/chrome/browser/ui/browser_tab_strip_model_delegate.cc
 +++ b/chrome/browser/ui/browser_tab_strip_model_delegate.cc
 @@ -3,9 +3,14 @@
@@ -3992,7 +4001,7 @@ index 683c3603e8..82c978528c 100644
  #include "components/sessions/core/session_id.h"
  #include "components/sessions/core/tab_restore_service.h"
  #include "components/split_tabs/split_tab_id.h"
-@@ -268,6 +274,15 @@ void BrowserTabStripModelDelegate::CreateHistoricalSplit(
+@@ -269,6 +275,15 @@ void BrowserTabStripModelDelegate::CreateHistoricalSplit(
    if (!BrowserSupportsHistoricalEntries()) {
      return;
    }
@@ -4008,7 +4017,7 @@ index 683c3603e8..82c978528c 100644
  
    sessions::TabRestoreService* service =
        TabRestoreServiceFactory::GetForProfile(browser_->GetProfile());
-@@ -284,6 +299,8 @@ void BrowserTabStripModelDelegate::WillCloseGroup(
+@@ -285,6 +300,8 @@ void BrowserTabStripModelDelegate::WillCloseGroup(
      const tab_groups::TabGroupId& group) {
    // Store updated information about the tab group in TabRestore.
    CreateHistoricalGroup(group);
@@ -4017,7 +4026,7 @@ index 683c3603e8..82c978528c 100644
  }
  
  void BrowserTabStripModelDelegate::WillCloseSplit(
-@@ -296,6 +313,19 @@ void BrowserTabStripModelDelegate::GroupCloseStopped(
+@@ -297,6 +314,19 @@ void BrowserTabStripModelDelegate::GroupCloseStopped(
    sessions::TabRestoreService* service =
        TabRestoreServiceFactory::GetForProfile(browser_->GetProfile());
    if (service) {
@@ -4037,7 +4046,7 @@ index 683c3603e8..82c978528c 100644
      service->GroupCloseStopped(group);
    }
  }
-@@ -435,11 +465,10 @@ void BrowserTabStripModelDelegate::CloseTab(
+@@ -436,11 +466,10 @@ void BrowserTabStripModelDelegate::CloseTab(
      CloseTabSource source,
      base::OnceCallback<void(CloseTabSource)> on_approved) {
    TabStripModel* model = browser_->GetTabStripModel();
@@ -4051,7 +4060,7 @@ index 683c3603e8..82c978528c 100644
  
    if (!web_app::IsTabClosable(model, tab_index)) {
      return;
-@@ -475,7 +504,9 @@ void BrowserTabStripModelDelegate::CloseTab(
+@@ -476,7 +505,9 @@ void BrowserTabStripModelDelegate::CloseTab(
  
    // Only consider pausing the close operation if this is the last remaining
    // tab (since otherwise closing it won't close the browser window).
@@ -4062,7 +4071,7 @@ index 683c3603e8..82c978528c 100644
      // Closing this tab will close the current window. See if the browser wants
      // to prompt the user before the browser is allowed to close.
      const UnloadController::WarnBeforeClosingResult result =
-@@ -530,7 +561,9 @@ void BrowserTabStripModelDelegate::CloseTab(
+@@ -531,7 +562,9 @@ void BrowserTabStripModelDelegate::CloseTab(
          if (tab->GetGroup().has_value()) {
            base::RecordAction(base::UserMetricsAction("CloseGroupedTab"));
  
@@ -4073,7 +4082,7 @@ index 683c3603e8..82c978528c 100644
              // Prevent the browser from closing when the last grouped tab is
              // closed from the browser by adding a new tab.
              chrome::NewTab(browser, NewTabTypes::kNoUserAction);
-@@ -559,6 +592,29 @@ void BrowserTabStripModelDelegate::CloseTab(
+@@ -560,6 +593,29 @@ void BrowserTabStripModelDelegate::CloseTab(
      return;
    }
  
@@ -4104,7 +4113,7 @@ index 683c3603e8..82c978528c 100644
                                                 std::move(do_close), source);
  
 diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser_tabrestore.cc
-index f2a9542aea..1a8d72afec 100644
+index 359b914e32..32d7369172 100644
 --- a/chrome/browser/ui/browser_tabrestore.cc
 +++ b/chrome/browser/ui/browser_tabrestore.cc
 @@ -4,6 +4,11 @@
@@ -4209,7 +4218,7 @@ index 7dbf9fb2fd..38eb79c55e 100644
        "//chrome/browser:file_select_helper",
        "//chrome/browser:repost_form_warning_controller",
 diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-index f36f7bd328..5fb5d593dc 100644
+index 5b0f5bb4ff..de7f9bc85e 100644
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 @@ -4,6 +4,9 @@
@@ -4281,10 +4290,10 @@ index f36f7bd328..5fb5d593dc 100644
    // back/forward navigations to the NTP are handled.  The visible entry can't
    // be used here, since back/forward navigations are not treated as visible
 diff --git a/chrome/browser/ui/browser_window/internal/browser_window_features.cc b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
-index baaf1dde18..9da4d1def0 100644
+index b6230cf12d..8bb00398d5 100644
 --- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
 +++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
-@@ -949,8 +949,11 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
+@@ -980,8 +980,11 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
            *browser, browser, browser->GetTabStripModel(),
            browser->GetSessionID(), browser->GetType());
  
@@ -4296,9 +4305,9 @@ index baaf1dde18..9da4d1def0 100644
 +      browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP) {
      toast_service_ =
          GetUserDataFactory().CreateInstance<ToastService>(*browser, browser);
-   }
+     toast_controller_ = GetUserDataFactory().CreateInstance<ToastController>(
 diff --git a/chrome/browser/ui/chrome_pages.cc b/chrome/browser/ui/chrome_pages.cc
-index 562bcd1403..22d97dd0de 100644
+index 7826c64b13..7fa46834eb 100644
 --- a/chrome/browser/ui/chrome_pages.cc
 +++ b/chrome/browser/ui/chrome_pages.cc
 @@ -3,6 +3,7 @@
@@ -4309,7 +4318,7 @@ index 562bcd1403..22d97dd0de 100644
  
  #include <stddef.h>
  
-@@ -465,6 +466,7 @@ bool IsTrustedPopupWindowWithScheme(const BrowserWindowInterface* browser,
+@@ -468,6 +469,7 @@ bool IsTrustedPopupWindowWithScheme(const BrowserWindowInterface* browser,
  }
  
  void ShowSettings(BrowserWindowInterface* browser) {
@@ -4318,10 +4327,10 @@ index 562bcd1403..22d97dd0de 100644
  }
  
 diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
-index 0ac9aa0489..45b2437676 100644
+index 9899d84c43..56b1de2ac8 100644
 --- a/chrome/browser/ui/color/BUILD.gn
 +++ b/chrome/browser/ui/color/BUILD.gn
-@@ -48,6 +48,7 @@ source_set("mixers") {
+@@ -47,6 +47,7 @@ source_set("mixers") {
    ]
  
    deps = [
@@ -4352,11 +4361,11 @@ index 721cb586c2..8cb8f8eb82 100644
 +  crescent::AddCrescentColorMixer(provider, key);
  }
 diff --git a/chrome/browser/ui/focus/browser_focus_controller_views.cc b/chrome/browser/ui/focus/browser_focus_controller_views.cc
-index afc997ffee..30d1c56e72 100644
+index a9ef7c6736..93a6b3fba3 100644
 --- a/chrome/browser/ui/focus/browser_focus_controller_views.cc
 +++ b/chrome/browser/ui/focus/browser_focus_controller_views.cc
-@@ -122,6 +122,9 @@ bool BrowserFocusControllerViews::
-                   browser_elements_->GetElement(kLocationBarElementId)),
+@@ -126,6 +126,9 @@ bool BrowserFocusControllerViews::
+                   PermissionChipView::kIndicatorChipElementId)),
                download_anchor,
                views::BubbleAnchor(GetViewForId(kTopContainerElementId)),
 +              // Crescent: the bubble under the tab strip
@@ -4397,7 +4406,7 @@ index 01c89d9f34..4a111ba797 100644
        return 32;
      case LayoutConstant::kVerticalTabStripHorizontalPadding:
 diff --git a/chrome/browser/ui/omnibox/omnibox_edit_model.cc b/chrome/browser/ui/omnibox/omnibox_edit_model.cc
-index 0f27ccdcc6..ec75515ef5 100644
+index 83ac1df813..74c0f1a9b2 100644
 --- a/chrome/browser/ui/omnibox/omnibox_edit_model.cc
 +++ b/chrome/browser/ui/omnibox/omnibox_edit_model.cc
 @@ -3,6 +3,7 @@
@@ -4442,10 +4451,10 @@ index 0f27ccdcc6..ec75515ef5 100644
  
  bool OmniboxEditModel::ShouldShowCurrentPageIcon() const {
 diff --git a/chrome/browser/ui/omnibox/omnibox_next_features.cc b/chrome/browser/ui/omnibox/omnibox_next_features.cc
-index 38b56eb4de..f025204684 100644
+index 282f1cd9ec..c905058d9e 100644
 --- a/chrome/browser/ui/omnibox/omnibox_next_features.cc
 +++ b/chrome/browser/ui/omnibox/omnibox_next_features.cc
-@@ -370,7 +370,8 @@ bool ShouldHostUnboundedOmniboxInLocationBar() {
+@@ -411,7 +411,8 @@ bool ShouldHostUnboundedOmniboxInLocationBar() {
  }
  
  bool IsAimPopupFeatureEnabled() {
@@ -4473,7 +4482,7 @@ index 8e38bd9102..5981f2f2a5 100644
           discard_reason == mojom::LifecycleUnitDiscardReason::SUGGESTED) &&
          is_site_supported)) {
 diff --git a/chrome/browser/ui/profiles/profile_picker.cc b/chrome/browser/ui/profiles/profile_picker.cc
-index 9a073cd1c1..c6033e1728 100644
+index 2b773f5b66..d6671221a1 100644
 --- a/chrome/browser/ui/profiles/profile_picker.cc
 +++ b/chrome/browser/ui/profiles/profile_picker.cc
 @@ -4,6 +4,8 @@
@@ -4485,7 +4494,7 @@ index 9a073cd1c1..c6033e1728 100644
  #include <string>
  
  #include "base/check_deref.h"
-@@ -54,13 +56,18 @@ bool IsFirstRunDisabledByPolicy(Profile& profile) {
+@@ -53,13 +55,18 @@ bool IsFirstRunDisabledByPolicy(Profile& profile) {
      return true;
    }
  
@@ -4530,7 +4539,7 @@ index 9565c3a641..e5d6689512 100644
  
      views::BubbleDialogDelegateView::CreateBubble(std::move(bubble));
 diff --git a/chrome/browser/ui/sessions/session_service_browser_helper.cc b/chrome/browser/ui/sessions/session_service_browser_helper.cc
-index ddc2136f56..4e1e18f7b5 100644
+index 11de672f4a..6acef71914 100644
 --- a/chrome/browser/ui/sessions/session_service_browser_helper.cc
 +++ b/chrome/browser/ui/sessions/session_service_browser_helper.cc
 @@ -153,6 +153,14 @@ void SessionServiceBrowserHelper::OnTabStripModelChanged(
@@ -4663,7 +4672,7 @@ index 94d977bdfc..c84a944eb0 100644
    if (ObsoleteSystem::IsObsoleteNowOrSoon()) {
      PrefService* local_state = g_browser_process->local_state();
 diff --git a/chrome/browser/ui/startup/profile_launch_observer.cc b/chrome/browser/ui/startup/profile_launch_observer.cc
-index 726499c4fa..5dee6e145a 100644
+index 0f953f7d98..de461ae35d 100644
 --- a/chrome/browser/ui/startup/profile_launch_observer.cc
 +++ b/chrome/browser/ui/startup/profile_launch_observer.cc
 @@ -13,6 +13,7 @@
@@ -4674,7 +4683,7 @@ index 726499c4fa..5dee6e145a 100644
  #include "ui/base/base_window.h"
  
  ProfileLaunchObserver::ProfileLaunchObserver() {
-@@ -149,7 +150,10 @@
+@@ -155,7 +156,10 @@ void ProfileLaunchObserver::ActivateProfile() {
      // |profile| may never get launched, e.g., if it only had
      // incognito Windows and one of them was used to exit Chrome.
      // So it won't have a browser in that case.
@@ -4687,7 +4696,7 @@ index 726499c4fa..5dee6e145a 100644
      }
      // No need try to activate this profile again.
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
-index ca15bbc79a..603882775c 100644
+index e9687f7f8b..4558f256b2 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
 @@ -4,6 +4,8 @@
@@ -4699,7 +4708,7 @@ index ca15bbc79a..603882775c 100644
  #include <stddef.h>
  
  #include <optional>
-@@ -799,6 +801,7 @@ void StartupBrowserCreator::LaunchBrowser(
+@@ -824,6 +826,7 @@ void StartupBrowserCreator::LaunchBrowser(
        // Show the FRE and let `OpenNewWindowForFirstRun()` handle the browser
        // launch. This `StartupBrowserCreator` will get destroyed when the method
        // returns so the relevant data is copied over and passed to the callback.
@@ -4707,7 +4716,7 @@ index ca15bbc79a..603882775c 100644
        fre_service->OpenFirstRunIfNeeded(base::BindOnce(
            &OpenNewWindowForFirstRun, command_line, profile, cur_dir,
            first_run_tabs_, process_startup, is_first_run));
-@@ -1552,6 +1555,9 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
+@@ -1578,6 +1581,9 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
          !HasPendingUncleanExit(profile)) {
        continue;
      }
@@ -4717,7 +4726,7 @@ index ca15bbc79a..603882775c 100644
      // Only record a launch mode histogram for |last_used_profile|. Pass a
      // null launch_mode_recorder for other profiles.
      LaunchBrowser((profile == last_used_profile) ? command_line
-@@ -1743,6 +1749,13 @@ bool StartupBrowserCreator::ActivatedProfile() {
+@@ -1769,6 +1775,13 @@ bool StartupBrowserCreator::ActivatedProfile() {
  }
  
  bool HasPendingUncleanExit(Profile* profile) {
@@ -4940,7 +4949,7 @@ index 78978614b1..3a0187ae87 100644
  
    // True if this tab was launched from an untrusted external custom protocol
 diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
-index c3554a48d6..328ade8017 100644
+index 4e41901444..6f196a389e 100644
 --- a/chrome/browser/ui/tab_ui_helper.cc
 +++ b/chrome/browser/ui/tab_ui_helper.cc
 @@ -2,12 +2,24 @@
@@ -5024,8 +5033,7 @@ index c3554a48d6..328ade8017 100644
  // Returns the tab-background color id for the default globe favicon, resolved
  // from the tab's active state and the window's active state. Bound into the
  // favicon model and queried at raster time, so the globe's light/dark variant
-@@ -146,13 +200,29 @@ base::CallbackListSubscription TabUIHelper::AddTabUIChangeCallback(
-   return tab_ui_change_callbacks_.Add(std::move(callback));
+@@ -147,12 +201,28 @@ base::CallbackListSubscription TabUIHelper::AddTabUIChangeCallback(
  }
  
  std::u16string TabUIHelper::GetTitle() const {
@@ -5090,9 +5098,9 @@ index c3554a48d6..328ade8017 100644
 +    return CrescentEmojiIcon(web_contents(), emoji);
 +  web_contents()->RemoveUserData(&kCrescentEmojiIconCacheKey);
    if (pending_navigation_state_.has_value()) {
-     return pending_navigation_state_->favicon;
-   }
-@@ -342,6 +427,8 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
+     return pending_navigation_state_->favicon.IsEmpty()
+                ? GetDefaultFavicon()
+@@ -335,6 +420,8 @@ void TabUIHelper::ClearPendingNavigationState() {
  }
  
  void TabUIHelper::TitleWasSet(content::NavigationEntry* entry) {
@@ -5101,7 +5109,7 @@ index c3554a48d6..328ade8017 100644
    tab_ui_change_callbacks_.Notify();
  }
  
-@@ -362,13 +449,26 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
+@@ -355,13 +442,26 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
  
  void TabUIHelper::WasDiscarded() {
    // Notify observers that the tab should update its UI to show discard status.
@@ -5130,7 +5138,7 @@ index c3554a48d6..328ade8017 100644
    tab_ui_change_callbacks_.Notify();
  }
 diff --git a/chrome/browser/ui/tabs/BUILD.gn b/chrome/browser/ui/tabs/BUILD.gn
-index dcff139b25..44191059f4 100644
+index 858b071667..b397cf27c4 100644
 --- a/chrome/browser/ui/tabs/BUILD.gn
 +++ b/chrome/browser/ui/tabs/BUILD.gn
 @@ -174,6 +174,13 @@ if (!is_android) {
@@ -5147,7 +5155,7 @@ index dcff139b25..44191059f4 100644
        ":tab_menu",
        ":tab_model",
        ":tab_strip",
-@@ -276,6 +283,7 @@ if (!is_android) {
+@@ -279,6 +286,7 @@ if (!is_android) {
        "split_tab_mute_menu_model.h",
        "split_tab_swap_menu_model.h",
        "tab_model.h",
@@ -5155,7 +5163,7 @@ index dcff139b25..44191059f4 100644
      ]
  
      deps = [ "//ui/base/unowned_user_data" ]
-@@ -311,9 +319,15 @@ if (!is_android) {
+@@ -314,9 +322,15 @@ if (!is_android) {
        "split_tab_mute_menu_model.cc",
        "split_tab_swap_menu_model.cc",
        "tab_model.cc",
@@ -5171,7 +5179,7 @@ index dcff139b25..44191059f4 100644
        ":tab_group",
        ":tab_menu",
        ":tab_model",
-@@ -384,6 +398,8 @@ if (!is_android) {
+@@ -387,6 +401,8 @@ if (!is_android) {
      ]
  
      deps = [
@@ -5260,7 +5268,7 @@ index a09ed4b1e9..07be40f506 100644
        base::RepeatingCallbackList<void(std::optional<TabAlert>)>;
 diff --git a/chrome/browser/ui/tabs/crescent_stash.cc b/chrome/browser/ui/tabs/crescent_stash.cc
 new file mode 100644
-index 0000000000..debb0831c4
+index 0000000000..147d52e6b9
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
 @@ -0,0 +1,704 @@
@@ -5970,7 +5978,7 @@ index 0000000000..debb0831c4
 +}  // namespace crescent
 diff --git a/chrome/browser/ui/tabs/crescent_stash.h b/chrome/browser/ui/tabs/crescent_stash.h
 new file mode 100644
-index 0000000000..cdf08cc904
+index 0000000000..da41b068db
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.h
 @@ -0,0 +1,174 @@
@@ -6149,7 +6157,7 @@ index 0000000000..cdf08cc904
 +}  // namespace crescent
 +#endif
 diff --git a/chrome/browser/ui/tabs/existing_tab_group_sub_menu_model.cc b/chrome/browser/ui/tabs/existing_tab_group_sub_menu_model.cc
-index ab68958b1f..1d272f7a8b 100644
+index 9ded6f8d32..10074b441a 100644
 --- a/chrome/browser/ui/tabs/existing_tab_group_sub_menu_model.cc
 +++ b/chrome/browser/ui/tabs/existing_tab_group_sub_menu_model.cc
 @@ -2,6 +2,8 @@
@@ -6187,7 +6195,7 @@ index 0d032920b1..47f3edb3a9 100644
  BASE_FEATURE(kNewHorizontalPinnedTabStyling, base::FEATURE_DISABLED_BY_DEFAULT);
  
 diff --git a/chrome/browser/ui/tabs/pinned_tab_codec.cc b/chrome/browser/ui/tabs/pinned_tab_codec.cc
-index cc444160cb..c488df5a4e 100644
+index cc444160cb..b5338c122c 100644
 --- a/chrome/browser/ui/tabs/pinned_tab_codec.cc
 +++ b/chrome/browser/ui/tabs/pinned_tab_codec.cc
 @@ -4,11 +4,19 @@
@@ -6613,7 +6621,7 @@ index a7264840a5..96a078dfee 100644
      tab_data_.alert_state = alert_to_show;
      NotifyTabDataChanged(TabChangeType::kAll);
 diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
-index 001dffea4e..3905455698 100644
+index 7dcdbcfdbf..8eefff57f3 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
 @@ -3,7 +3,21 @@
@@ -6651,7 +6659,7 @@ index 001dffea4e..3905455698 100644
  #include "base/i18n/rtl.h"
  #include "base/metrics/user_metrics.h"
  #include "build/build_config.h"
-@@ -65,6 +85,12 @@
+@@ -66,6 +86,12 @@
  #include "ui/base/l10n/l10n_util.h"
  #include "ui/base/ui_base_features.h"
  #include "ui/views/vector_icons.h"
@@ -6664,7 +6672,7 @@ index 001dffea4e..3905455698 100644
  
  #if BUILDFLAG(ENABLE_EXTENSIONS)
  #include "chrome/browser/extensions/context_menu_matcher.h"
-@@ -76,8 +102,259 @@ using base::UserMetricsAction;
+@@ -77,7 +103,258 @@ using base::UserMetricsAction;
  
  namespace {
  constexpr int kTabMenuIconSize = 16;
@@ -6773,8 +6781,8 @@ index 001dffea4e..3905455698 100644
 +                   ui::DialogModel::Button::Params().SetLabel(u"Move"))
 +      .AddCancelButton(base::DoNothing()).Build();
 +  constrained_window::ShowBrowserModal(std::move(model), crescent::DialogWindowFor(tab->GetBrowserWindowInterface()));
- }
- 
++}
++
 +enum class CrescentPinField { kName, kEmoji };
 +
 +class CrescentPinFieldDelegate : public ui::DialogModelDelegate {
@@ -6918,16 +6926,12 @@ index 001dffea4e..3905455698 100644
 +    return url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile();
 +  });
 +  return crescent::TabMenuCloseWording(facts);
-+}
+ }
 +}  // namespace
-+
+ 
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kAddANoteTabMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kSplitTabsMenuItem);
- DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kArrangeSplitTabsMenuItem);
-@@ -332,17 +609,50 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
-   bool showing_vertical_tabs =
-       controller && controller->ShouldDisplayVerticalTabs();
- 
+@@ -333,6 +610,11 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
    if (showing_vertical_tabs) {
      AddItemWithStringId(TabStripModel::CommandNewTabToRight,
                          IDS_TAB_CXMENU_NEWTABBELOW);
@@ -6939,7 +6943,7 @@ index 001dffea4e..3905455698 100644
    } else {
      AddItemWithStringId(TabStripModel::CommandNewTabToRight,
                          base::i18n::IsRTL() ? IDS_TAB_CXMENU_NEWTABTOLEFT
-                                             : IDS_TAB_CXMENU_NEWTABTORIGHT);
+@@ -340,7 +622,35 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
    }
    SetElementIdentifierAt(GetItemCount() - 1, kAddNewTabAdjacentMenuItem);
  
@@ -6976,7 +6980,7 @@ index 001dffea4e..3905455698 100644
      if (tab_strip_->GetActiveTab()->IsSplit()) {
        swap_with_split_submenu_ =
            std::make_unique<SplitTabSwapMenuModel>(tab_strip_, context_tab);
-@@ -370,6 +680,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -368,6 +678,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        SetEnabledAt(add_to_split_index, num_tabs == 1 || num_tabs == 2);
        SetElementIdentifierAt(add_to_split_index, kSplitTabsMenuItem);
      }
@@ -7001,7 +7005,7 @@ index 001dffea4e..3905455698 100644
    } else {
      arrange_split_view_submenu_ = std::make_unique<SplitTabMenuModel>(
          tab_strip_, SplitTabMenuModel::MenuSource::kTabContextMenu,
-@@ -535,6 +863,109 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -533,6 +861,109 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
              ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
    }
  
@@ -7111,7 +7115,7 @@ index 001dffea4e..3905455698 100644
    // When the menu targets a single split, "Mute sites" opens a submenu that can
    // also mute the site in just one of the views.
    const std::optional<split_tabs::SplitTabId> split =
-@@ -554,7 +985,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -552,7 +983,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        will_mute ? IDS_TAB_CXMENU_SOUND_MUTE_SITE
                  : IDS_TAB_CXMENU_SOUND_UNMUTE_SITE,
        num_mute_tabs);
@@ -7122,7 +7126,7 @@ index 001dffea4e..3905455698 100644
      split_mute_submenu_ = std::make_unique<SplitTabMuteMenuModel>(
          tab_strip_, context_tab, *split);
      AddSubMenu(TabStripModel::CommandToggleSiteMuted, mute_label,
-@@ -683,11 +1116,34 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -699,11 +1132,34 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
  
    // Separator Close Tab items
    AddSeparator(ui::NORMAL_SEPARATOR);
@@ -7161,7 +7165,7 @@ index 001dffea4e..3905455698 100644
      AddItemWithStringId(TabStripModel::CommandCloseTabsToRight,
                          IDS_TAB_CXMENU_CLOSETABSBELOW);
    } else {
-@@ -717,7 +1173,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
+@@ -733,7 +1189,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
  
  // Overridden to check if the checked status of the item
  // should be evaluated by the extension matcher instead of the simple model.
@@ -7194,7 +7198,7 @@ index 001dffea4e..3905455698 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdChecked(GetCommandIdAt(index));
-@@ -729,6 +1210,63 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
+@@ -745,6 +1226,63 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
  // Overridden to check if the enabled status of the item
  // should be evaluated by the extension matcher instead of the simple model.
  bool TabMenuModel::IsEnabledAt(size_t index) const {
@@ -7258,7 +7262,7 @@ index 001dffea4e..3905455698 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
-@@ -755,6 +1293,155 @@ void TabMenuModel::ActivatedAt(size_t index) {
+@@ -771,6 +1309,155 @@ void TabMenuModel::ActivatedAt(size_t index) {
  // Overridden to execute core context menu command logic on activation for
  // extension items.
  void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
@@ -7443,7 +7447,7 @@ index 4f56e951ba..04b003c2a8 100644
  
  #endif  // CHROME_BROWSER_UI_TABS_TAB_MENU_MODEL_H_
 diff --git a/chrome/browser/ui/tabs/tab_model.cc b/chrome/browser/ui/tabs/tab_model.cc
-index 29bb29ba98..e02cfe1a19 100644
+index 0d532356d2..b58b392065 100644
 --- a/chrome/browser/ui/tabs/tab_model.cc
 +++ b/chrome/browser/ui/tabs/tab_model.cc
 @@ -4,6 +4,11 @@
@@ -7456,9 +7460,9 @@ index 29bb29ba98..e02cfe1a19 100644
 +#include "crescent/window_pins_policy.h"
 +
  #include <memory>
+ #include <utility>
  
- #include "base/auto_reset.h"
-@@ -152,6 +157,9 @@ void TabModel::SetPinned(bool pinned) {
+@@ -154,6 +159,9 @@ void TabModel::SetPinned(bool pinned) {
      return;
    }
  
@@ -7468,7 +7472,7 @@ index 29bb29ba98..e02cfe1a19 100644
    pinned_ = pinned;
    pinned_state_changed_callback_list_.Notify(this, pinned_);
  }
-@@ -201,13 +209,28 @@ content::WebContents* TabModel::GetContents() const {
+@@ -231,13 +239,28 @@ content::WebContents* TabModel::GetContents() const {
  }
  
  void TabModel::LoadIfNeeded() {
@@ -7498,7 +7502,7 @@ index 29bb29ba98..e02cfe1a19 100644
  }
  
  GURL TabModel::GetURL() const {
-@@ -442,6 +465,7 @@ void TabModel::WriteIntoTrace(perfetto::TracedValue context) const {
+@@ -477,6 +500,7 @@ void TabModel::WriteIntoTrace(perfetto::TracedValue context) const {
  std::unique_ptr<content::WebContents> TabModel::DiscardContents(
      std::unique_ptr<content::WebContents> contents) {
    CHECK_EQ(contents_->GetBrowserContext(), contents->GetBrowserContext());
@@ -7506,7 +7510,7 @@ index 29bb29ba98..e02cfe1a19 100644
    CreateSessionServiceTabHelper(contents.get());
    will_discard_contents_callback_list_.Notify(this, contents_, contents.get());
    contents_->RemoveUserData(tabs::TabLookupFromWebContents::UserDataKey());
-@@ -456,6 +480,7 @@ std::unique_ptr<content::WebContents> TabModel::DiscardContents(
+@@ -491,6 +515,7 @@ std::unique_ptr<content::WebContents> TabModel::DiscardContents(
    SetSessionId(session_id.id());
  
    tabs::TabLookupFromWebContents::CreateForWebContents(contents_, this);
@@ -7515,7 +7519,7 @@ index 29bb29ba98..e02cfe1a19 100644
  }
  
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
-index 8e4d6e5c76..1b9bd9da4b 100644
+index c8c2b057b1..e218f897d7 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
 @@ -2,8 +2,22 @@
@@ -7541,7 +7545,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  #include <algorithm>
  #include <cstddef>
  #include <cstdint>
-@@ -50,6 +64,7 @@
+@@ -51,6 +65,7 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/reading_list/reading_list_model_factory.h"
  #include "chrome/browser/resource_coordinator/tab_helper.h"
@@ -7549,7 +7553,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  #include "chrome/browser/search/search.h"
  #include "chrome/browser/send_tab_to_self/send_tab_to_self_util.h"
  #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
-@@ -130,6 +145,14 @@ using content::WebContents;
+@@ -135,6 +150,14 @@ using content::WebContents;
  
  namespace {
  
@@ -7564,7 +7568,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  TabGroupModelFactory* factory_instance = nullptr;
  
  // Works similarly to base::AutoReset but checks for access from the wrong
-@@ -781,6 +804,13 @@ gfx::Range TabStripModel::InsertDetachedSplitTabAt(
+@@ -891,6 +914,13 @@ gfx::Range TabStripModel::InsertDetachedSplitTabAt(
    CHECK(!contents_data_->GetSplitTabCollection(
        split_collection->GetSplitTabId()));
  
@@ -7578,7 +7582,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    // Notify tab is added to model.
    for (tabs::TabInterface* tab : *split_collection) {
      static_cast<tabs::TabModel*>(tab)->OnAddedToModel(this);
-@@ -999,6 +1029,8 @@ gfx::Range TabStripModel::InsertDetachedCollectionImpl(
+@@ -1109,6 +1139,8 @@ gfx::Range TabStripModel::InsertDetachedCollectionImpl(
      base::OnceClosure execute_insert_detached_tabs_operation,
      base::OnceClosure execute_tabs_notify_observer_operation) {
    for (const tabs::TabInterface* tab : *collection) {
@@ -7587,7 +7591,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      delegate()->WillAddWebContents(tab->GetContents());
    }
  
-@@ -1177,6 +1209,16 @@ void TabStripModel::ActivateTab(tabs::TabInterface* tab,
+@@ -1287,6 +1319,16 @@ void TabStripModel::ActivateTab(tabs::TabInterface* tab,
        << "Tab does not belong to this TabStripModel.";
  
    TRACE_EVENT0("ui", "TabStripModel::ActivateTab");
@@ -7604,7 +7608,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    scrubbing_metrics_.IncrementPressCount(user_gesture);
  
-@@ -1433,6 +1475,11 @@ void TabStripModel::CloseAllTabsInGroup(const tab_groups::TabGroupId& group) {
+@@ -1545,6 +1587,11 @@ void TabStripModel::CloseAllTabsInGroup(const tab_groups::TabGroupId& group) {
      ExitFocusModeImpl(TabGroupFocusExitReason::kGroupClosed);
    }
  
@@ -7616,7 +7620,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    const int num_tabs_in_group = group_model_->GetTabGroup(group)->tab_count();
    if (count() == num_tabs_in_group) {
      // If the group about to be closed has all of the tabs in the browser, add a
-@@ -1479,7 +1526,10 @@ void TabStripModel::CloseTab(tabs::TabHandle tab, uint32_t close_types) {
+@@ -1591,7 +1638,10 @@ void TabStripModel::CloseTab(tabs::TabHandle tab, uint32_t close_types) {
  
    tabs::TabInterface* tab_ptr = tab.Get();
    CHECK(ContainsTab(tab_ptr));
@@ -7628,7 +7632,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  }
  
  void TabStripModel::CloseWebContents(content::WebContents* contents,
-@@ -1488,7 +1538,103 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
+@@ -1600,7 +1650,103 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
  
    CHECK(contents);
    CHECK_NE(GetIndexOfWebContents(contents), kNoTab);
@@ -7733,7 +7737,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  }
  
  void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
-@@ -1797,8 +1943,9 @@ void TabStripModel::DeselectTab(tabs::TabHandle tab) {
+@@ -1909,8 +2055,9 @@ void TabStripModel::DeselectTab(tabs::TabHandle tab) {
      // If the tab is already deselected, no need to do anything.
      return;
    } else if (selection_model_.size() == 1 ||
@@ -7745,7 +7749,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      // One tab must be selected and this tab is currently selected so we can't
      // unselect it.
      return;
-@@ -2041,16 +2188,20 @@ void TabStripModel::AddTab(std::unique_ptr<tabs::TabModel> tab,
+@@ -2153,16 +2300,20 @@ void TabStripModel::AddTab(std::unique_ptr<tabs::TabModel> tab,
  }
  
  void TabStripModel::CloseSelectedTabs() {
@@ -7773,7 +7777,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    ExecuteCloseTabsCommand(std::move(get_tabs),
                            /*delete_groups=*/true);
-@@ -2078,6 +2229,13 @@ void TabStripModel::MoveTabPrevious() {
+@@ -2190,6 +2341,13 @@ void TabStripModel::MoveTabPrevious() {
    MoveTabRelative(TabRelativeDirection::kPrevious);
  }
  
@@ -7787,7 +7791,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  split_tabs::SplitTabData* TabStripModel::GetSplitData(
      split_tabs::SplitTabId split_id) const {
    const tabs::SplitTabCollection* split =
-@@ -2182,6 +2340,11 @@ void TabStripModel::UpdateTabInSplit(tabs::TabHandle split_tab,
+@@ -2294,6 +2452,11 @@ void TabStripModel::UpdateTabInSplit(tabs::TabHandle split_tab,
  
  void TabStripModel::ReverseTabsInSplit(split_tabs::SplitTabId split_id) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
@@ -7799,7 +7803,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    tabs::TabInterface* first_tab = GetSplitData(split_id)->ListTabs()[0];
    const int index_of_first_tab_in_split = GetIndexOfTab(first_tab);
-@@ -2196,7 +2359,9 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
+@@ -2308,7 +2471,9 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
      split_tabs::SplitTabCreatedSource source) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
  
@@ -7810,7 +7814,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        << "Invalid index count: " << indices.size();
  
    // If there is only one entry in `indices`, use the active index as the pivot
-@@ -2252,7 +2417,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
+@@ -2364,7 +2529,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
                                   split_tabs::SplitTabVisualData visual_data) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
    CHECK(std::ranges::is_sorted(indices));
@@ -7820,7 +7824,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    // Ideally these are consecutive indices from the restore flow and the pivot
    // index does not matter. However, given there are numerous steps in restore
-@@ -2815,6 +2981,9 @@ void TabStripModel::NotifyTabGroupCreated(const tab_groups::TabGroupId& group) {
+@@ -3030,6 +3196,9 @@ void TabStripModel::NotifyTabGroupCreated(const tab_groups::TabGroupId& group) {
  }
  
  void TabStripModel::NotifyTabGroupClosed(const tab_groups::TabGroupId& group) {
@@ -7830,7 +7834,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    TabGroupChange change(
        this, group,
        TabGroupChange::CloseChange(
-@@ -2834,6 +3003,7 @@ void TabStripModel::NotifyTabGroupDetached(
+@@ -3049,6 +3218,7 @@ void TabStripModel::NotifyTabGroupDetached(
        TabGroupChange::CloseChange(
            TabGroupChange::TabGroupClosureReason::kDetachedToAnotherTabstrip,
            group_collection));
@@ -7838,18 +7842,18 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    for (auto& observer : observers_) {
      observer.OnTabGroupChanged(change);
    }
-@@ -2888,6 +3058,10 @@ void TabStripModel::NotifySplitTabCreated(
-     const std::vector<std::pair<tabs::TabInterface*, int>>& tabs_with_indices,
+@@ -3104,6 +3274,10 @@ void TabStripModel::NotifySplitTabCreated(
      SplitTabChange::SplitTabAddReason reason,
-     const split_tabs::SplitTabVisualData& visual_data) {
+     const split_tabs::SplitTabVisualData& visual_data,
+     std::optional<split_tabs::SplitTabCreatedSource> source) {
 +  auto* browser = delegate_->GetBrowserWindowInterface();
 +  const auto space = tabs_with_indices.empty() ? crescent::ActiveSpace(browser) : crescent::SpaceForTab(browser, tabs_with_indices.front().first);
 +  for (const auto& [tab, index] : tabs_with_indices)
 +    if (!space.empty()) crescent::SetTabSpace(tab->GetContents(), space);
-   SplitTabChange change(
-       this, split_id,
-       SplitTabChange::AddedChange(tabs_with_indices, reason, visual_data));
-@@ -2895,6 +3069,12 @@ void TabStripModel::NotifySplitTabCreated(
+   SplitTabChange change(this, split_id,
+                         SplitTabChange::AddedChange(tabs_with_indices, reason,
+                                                     visual_data, source));
+@@ -3111,6 +3285,12 @@ void TabStripModel::NotifySplitTabCreated(
    for (auto& observer : observers_) {
      observer.OnSplitTabChanged(change);
    }
@@ -7862,7 +7866,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  }
  
  void TabStripModel::NotifySplitTabVisualsChanged(
-@@ -2923,6 +3103,18 @@ void TabStripModel::NotifySplitTabContentsUpdated(
+@@ -3139,6 +3319,18 @@ void TabStripModel::NotifySplitTabContentsUpdated(
    for (auto& observer : observers_) {
      observer.OnSplitTabChanged(change);
    }
@@ -7881,7 +7885,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  }
  
  void TabStripModel::NotifySplitTabRemoved(
-@@ -2935,6 +3127,12 @@ void TabStripModel::NotifySplitTabRemoved(
+@@ -3151,6 +3343,12 @@ void TabStripModel::NotifySplitTabRemoved(
    for (auto& observer : observers_) {
      observer.OnSplitTabChanged(change);
    }
@@ -7894,7 +7898,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  }
  
  void TabStripModel::NotifySplitTabDetached(
-@@ -3080,6 +3278,11 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+@@ -3296,6 +3494,11 @@ bool TabStripModel::IsContextMenuCommandEnabled(
        return SupportsTabGroups();
  
      case CommandAddToSplit:
@@ -7906,7 +7910,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      case CommandSwapWithActiveSplit:
      case CommandArrangeSplit:
        return true;
-@@ -3207,7 +3410,27 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3437,7 +3640,27 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
        static_cast<tabs::TabModel*>(context_tab_ptr)->owning_model() != this) {
      return;
    }
@@ -7935,7 +7939,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      MaybeActivateBrowserWindow(delegate());
    }
    switch (command_id) {
-@@ -3278,6 +3501,21 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3508,6 +3731,21 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
      }
  
      case CommandCloseTab: {
@@ -7957,7 +7961,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        base::UmaHistogramCounts1000("Tab.ContextMenu.CloseTab.SelectedTabsCount",
                                     selection_model_.size());
        base::RecordAction(UserMetricsAction("TabContextMenu_CloseTab"));
-@@ -3351,7 +3589,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3581,7 +3819,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
        std::vector<int> indices = GetSortedIndicesForTabs(tabs);
        base::OnceCallback<void()> callback = base::BindOnce(
            [](TabStripModel* model, std::vector<int> indices, bool pin_indices) {
@@ -7978,7 +7982,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
            },
            base::Unretained(this), indices, pin);
  
-@@ -3907,14 +4158,23 @@ TabStripModel::GetGroupsDestroyedFromRemovingTabs(
+@@ -4164,14 +4415,23 @@ TabStripModel::GetGroupsDestroyedFromRemovingTabs(
  void TabStripModel::ExecuteCloseTabs(
      base::RepeatingCallback<std::vector<tabs::TabHandle>()> get_tabs_to_close,
      uint32_t close_types) {
@@ -8004,7 +8008,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        tabs_to_close.push_back(t);
        web_contents_to_close.push_back(t->GetContents());
      }
-@@ -3933,9 +4193,49 @@ void TabStripModel::MarkTabGroupsForClosing(
+@@ -4190,9 +4450,49 @@ void TabStripModel::MarkTabGroupsForClosing(
    }
  }
  
@@ -8054,7 +8058,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    std::vector<tabs::TabHandle> tab_handles_to_close = get_tabs_to_close.Run();
    std::vector<tabs::TabInterface*> tabs_to_close;
    for (tabs::TabHandle handle : tab_handles_to_close) {
-@@ -4252,13 +4552,23 @@ std::vector<int> TabStripModel::GetIndicesForCommand(int index) const {
+@@ -4509,13 +4809,23 @@ std::vector<int> TabStripModel::GetIndicesForCommand(int index) const {
        std::vector<int> split_indices(index_range.length());
        std::iota(split_indices.begin(), split_indices.end(),
                  static_cast<int>(index_range.start()));
@@ -8079,7 +8083,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  }
  
  std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
-@@ -4276,8 +4586,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
+@@ -4533,8 +4843,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
        std::vector<tabs::TabHandle> handles;
        handles.reserve(split_tabs.size());
        for (tabs::TabInterface* split_tab : split_tabs) {
@@ -8091,7 +8095,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        return handles;
      }
      return {context_tab};
-@@ -4290,10 +4603,14 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
+@@ -4547,10 +4860,14 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
    // Callers such as `CommandDuplicate` rely on contiguous split tabs and
    // ascending tabstrip order.
    for (tabs::TabInterface* selected_tab : *this) {
@@ -8107,7 +8111,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    DCHECK(std::ranges::all_of(
        handles, [](tabs::TabHandle handle) { return handle.Get() != nullptr; }));
    return handles;
-@@ -4325,6 +4642,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+@@ -4582,6 +4899,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
    }
  
    std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
@@ -8119,7 +8123,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    for (auto it = start_it; it != end(); ++it) {
      tabs::TabInterface* tab = *it;
-@@ -4337,6 +4659,9 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+@@ -4594,6 +4916,9 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
      if (tab == invoked_tab || tab->IsPinned()) {
        continue;
      }
@@ -8129,7 +8133,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
      // If the tab that the context menu command is invoked on is not selected
      // and also in a split, also exclude tabs from that split from being closed.
-@@ -4424,6 +4749,13 @@ int TabStripModel::InsertTabAtImpl(
+@@ -4681,6 +5006,13 @@ int TabStripModel::InsertTabAtImpl(
    // tab. Guard every tab insertion against one ending up in the tab strip.
    CHECK(!tab->GetContents()->IsPrivileged());
  
@@ -8143,7 +8147,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    delegate()->WillAddWebContents(tab->GetContents());
  
    const bool active = (add_types & ADD_ACTIVE) != 0 || empty();
-@@ -4742,9 +5074,24 @@ bool TabStripModel::CloseWebContentses(
+@@ -4999,9 +5331,24 @@ bool TabStripModel::CloseWebContentses(
  }
  
  TabStripSelectionChange TabStripModel::SetSelection(
@@ -8169,7 +8173,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    bool exited_focus = false;
    if (std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
        focused_group.has_value()) {
-@@ -4862,6 +5209,7 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
+@@ -5119,6 +5466,7 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
    int index = (start_index + count() + delta) % count();
  
    auto is_tab_invalid = [this, &focused_group](int i) {
@@ -8177,7 +8181,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      // Do not select the tab if it is in a collapsed group.
      if (IsTabCollapsed(i)) {
        return true;
-@@ -4882,11 +5230,13 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
+@@ -5139,11 +5487,13 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
    }
  }
  
@@ -8194,7 +8198,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    tabs::TabInterface* active_tab = GetTabAtIndex(active_tab_index);
  
    // The range of indices being moved. This will either be the active tab, or
-@@ -4904,6 +5254,11 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -5161,6 +5511,11 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
    int neighbor_index = direction == TabRelativeDirection::kNext
                             ? moving_index_range.end()
                             : moving_index_range.start() - 1;
@@ -8206,7 +8210,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    if (ContainsIndex(neighbor_index) &&
        IsTabPinned(moving_index_range.start()) == IsTabPinned(neighbor_index)) {
      int offset = 1;
-@@ -4911,8 +5266,9 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -5168,8 +5523,9 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
          neighbor->IsSplit()) {
        offset = GetIndexRangeOfSplit(neighbor->GetSplit().value()).length();
      }
@@ -8218,7 +8222,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    }
  
    std::optional<tab_groups::TabGroupId> current_group =
-@@ -4951,7 +5307,14 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -5208,7 +5564,14 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
                             : tabs_in_group.start();
          target_group = std::nullopt;
        } else {
@@ -8234,16 +8238,16 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        }
      }
    }
-@@ -5075,6 +5438,8 @@ split_tabs::SplitTabId TabStripModel::AddToSplitImpl(
-     int pivot_index,
+@@ -5333,6 +5696,8 @@ split_tabs::SplitTabId TabStripModel::AddToSplitImpl(
      split_tabs::SplitTabVisualData visual_data,
-     SplitTabChange::SplitTabAddReason reason) {
+     SplitTabChange::SplitTabAddReason reason,
+     std::optional<split_tabs::SplitTabCreatedSource> source) {
 +  const auto space = crescent::SpaceForTab(delegate_->GetBrowserWindowInterface(), GetTabAtIndex(pivot_index));
 +  for (int i : indices) crescent::SetTabSpace(GetWebContentsAt(i), space);
    std::vector<tabs::TabInterface*> tabs = {};
    for (int i : indices) {
      tabs::TabInterface* tab = GetTabAtIndex(i);
-@@ -5175,6 +5540,9 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
+@@ -5445,6 +5810,9 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
    split_tabs::SplitTabVisualData split_visual_data =
        *GetSplitData(split_id)->visual_data();
    const bool initial_split_active = split_tab_ptr->IsActivated();
@@ -8253,7 +8257,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    // Require that one of the tabs in the split must be active.
    CHECK(std::any_of(tabs_to_split.begin(), tabs_to_split.end(),
-@@ -5205,6 +5573,13 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
+@@ -5475,6 +5843,13 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
    RemoveSplitImpl(split_id,
                    SplitTabChange::SplitTabRemoveReason::kSplitTabUpdated);
  
@@ -8267,7 +8271,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    const int update_index = GetIndexOfTab(update_tab_ptr);
    if (update_type == SplitUpdateType::kReplace) {
      const int split_index = GetIndexOfTab(split_tab_ptr);
-@@ -5274,6 +5649,10 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
+@@ -5544,6 +5919,10 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
      return;
    }
  
@@ -8278,7 +8282,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    // Verify that the group id is not being used by any existing group. Group ids
    // are generated randomly but a conflict should be almost impossible in
    // practice.
-@@ -5364,6 +5743,10 @@ void TabStripModel::AddToExistingGroupImpl(const std::vector<int>& indices,
+@@ -5634,6 +6013,10 @@ void TabStripModel::AddToExistingGroupImpl(const std::vector<int>& indices,
    const TabGroup* group_object = group_model_->GetTabGroup(group);
  
    tabs::TabInterface* first_tab_in_group = group_object->GetFirstTab();
@@ -8289,7 +8293,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    CHECK(first_tab_in_group);
    int first_tab_index = GetIndexOfTab(first_tab_in_group);
  
-@@ -5405,6 +5788,18 @@ void TabStripModel::MoveTabsAndSetPropertiesImpl(
+@@ -5675,6 +6058,18 @@ void TabStripModel::MoveTabsAndSetPropertiesImpl(
      return;
    }
  
@@ -8308,7 +8312,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT};
    // TabStripCollection::MoveTabsRecursive moves tabs to the destination index
-@@ -5507,6 +5902,21 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
+@@ -5777,6 +6172,21 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
        DetermineNewSelectedIndex(tab_to_remove);
    const bool removed_tab_is_split = tab_to_remove->IsSplit();
    if (removed_tab_is_split) {
@@ -8330,7 +8334,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      next_selected_index = GetIndexOfTab(
          GetSplitData(tab_to_remove->GetSplit().value())->ListTabs()[0]);
      RemoveSplitImpl(tab_to_remove->GetSplit().value(),
-@@ -5514,6 +5924,7 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
+@@ -5784,6 +6194,7 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
    }
  
    if (tab_detach_reason == tabs::TabInterface::DetachReason::kDelete) {
@@ -8338,7 +8342,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      tab_to_remove->DestroyTabFeatures();
    }
  
-@@ -5580,6 +5991,9 @@ void TabStripModel::MoveTabToIndexImpl(
+@@ -5850,6 +6261,9 @@ void TabStripModel::MoveTabToIndexImpl(
    const std::optional<tab_groups::TabGroupId> initial_focused_group =
        GetFocusedGroup();
    tabs::TabInterface* const tab = GetTabAtIndex(initial_index);
@@ -8348,7 +8352,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    const bool initial_pinned_state = tab->IsPinned();
    const std::optional<tab_groups::TabGroupId> initial_group = tab->GetGroup();
  
-@@ -5589,6 +6003,12 @@ void TabStripModel::MoveTabToIndexImpl(
+@@ -5859,6 +6273,12 @@ void TabStripModel::MoveTabToIndexImpl(
      return;
    }
  
@@ -8361,7 +8365,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    MaybeRemoveSplitsForMove(initial_index, final_index, group, pin);
  
    // If the tab still has a split id after MaybeRemoveSplitsForMove, then it
-@@ -5661,6 +6081,12 @@ void TabStripModel::MoveTabsToIndexImpl(
+@@ -5931,6 +6351,12 @@ void TabStripModel::MoveTabsToIndexImpl(
      return;
    }
  
@@ -8374,7 +8378,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT, tabs::TabCollection::Type::GROUP};
  
-@@ -6024,6 +6450,7 @@ void TabStripModel::SetTabsPinned(std::vector<int> indices, bool pinned) {
+@@ -6294,6 +6720,7 @@ void TabStripModel::SetTabsPinned(std::vector<int> indices, bool pinned) {
  }
  
  int TabStripModel::SetTabPinnedImpl(int index, bool pinned) {
@@ -8382,7 +8386,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    if (pinned && selection_model_.focused_group().has_value()) {
      had_pinned_tabs_in_focus_session_ = true;
    }
-@@ -6043,6 +6470,7 @@ void TabStripModel::SetSplitPinnedImpl(tabs::SplitTabCollection* split,
+@@ -6313,6 +6740,7 @@ void TabStripModel::SetSplitPinnedImpl(tabs::SplitTabCollection* split,
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT};
    std::vector<tabs::TabInterface*> tabs = split->GetTabsRecursive();
@@ -8390,7 +8394,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    std::vector<int> tab_indices = {};
    for (size_t index = GetIndexOfTab(tabs[0]); tabs::TabInterface* _ : tabs) {
      tab_indices.push_back(index++);
-@@ -6256,6 +6684,11 @@ void TabStripModel::OnActiveTabChanged(
+@@ -6526,6 +6954,11 @@ void TabStripModel::OnActiveTabChanged(
    const tabs::TabInterface* old_opener = nullptr;
    int reason = selection.reason;
  
@@ -8402,7 +8406,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    if (new_tab->GetGroup()) {
      group_model_->OnTabGroupActivated(*(new_tab->GetGroup()),
                                        base::PassKey<TabStripModel>());
-@@ -6349,6 +6782,13 @@ int TabStripModel::DetermineInsertionIndex(ui::PageTransition transition,
+@@ -6619,6 +7052,13 @@ int TabStripModel::DetermineInsertionIndex(ui::PageTransition transition,
  void TabStripModel::GroupCloseStopped(const tab_groups::TabGroupId& group) {
    delegate_->GroupCloseStopped(group);
  
@@ -8416,7 +8420,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    gfx::Range tabs_in_group = group_model_->GetTabGroup(group)->ListTabs();
    RemoveFromGroup(tabs_in_group.ToIntVector());
  }
-@@ -6398,7 +6838,7 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6668,7 +7108,7 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
      // otherwise a legitimate selection, so it is kept separate from the
      // visibility check below.
      auto is_valid_for_focus = [this, &focused_group](int index) {
@@ -8425,7 +8429,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
          return false;
        }
        return !focused_group.has_value() ||
-@@ -6499,6 +6939,20 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6769,6 +7209,20 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
      return new_selected_index;
    }
  
@@ -8446,7 +8450,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    // Otherwise, prefer picking the tab after the last tab in the block.
    const int first_tab_in_block = static_cast<int>(block_tabs.start());
    const int last_tab_in_block = static_cast<int>(block_tabs.end() - 1);
-@@ -6594,11 +7048,31 @@ void TabStripModel::MaybeRemoveSplitsForMove(
+@@ -6864,11 +7318,31 @@ void TabStripModel::MaybeRemoveSplitsForMove(
  
    // If the move is within a split collection there is no need to remove any
    // split.
@@ -8480,7 +8484,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    // Remove the split of the origin tab if it is not moving within the
    // split collection.
-@@ -6678,8 +7152,10 @@ void TabStripModel::CreateHistoricalSplitIfClosing(
+@@ -6948,8 +7422,10 @@ void TabStripModel::CreateHistoricalSplitIfClosing(
          split_closing_counts[split_id.value()]++;
        }
      }
@@ -8493,7 +8497,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        }
      }
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.h b/chrome/browser/ui/tabs/tab_strip_model.h
-index 63d7f67917..a725ed1336 100644
+index 1cc76e0201..bd4ddf9455 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.h
 +++ b/chrome/browser/ui/tabs/tab_strip_model.h
 @@ -655,6 +655,9 @@ class TabStripModel {
@@ -8519,7 +8523,7 @@ index 63d7f67917..a725ed1336 100644
    TabGroupModel* group_model() const { return group_model_.get(); }
  
    bool SupportsTabGroups() const { return group_model_.get() != nullptr; }
-@@ -1291,7 +1300,9 @@ class TabStripModel {
+@@ -1306,7 +1315,9 @@ class TabStripModel {
    // (kNext), or the previous slot (kPrevious). Respects group boundaries and
    // creates movement slots into and out of groups. Treats split tabs as a
    // single slot.
@@ -8610,7 +8614,7 @@ index dcad6b18df..d15e91d806 100644
    }
  }
 diff --git a/chrome/browser/ui/toasts/BUILD.gn b/chrome/browser/ui/toasts/BUILD.gn
-index 54d614400d..e94a875c47 100644
+index bec505fd81..987a87bfe2 100644
 --- a/chrome/browser/ui/toasts/BUILD.gn
 +++ b/chrome/browser/ui/toasts/BUILD.gn
 @@ -44,6 +44,11 @@ source_set("impl") {
@@ -8626,13 +8630,13 @@ index 54d614400d..e94a875c47 100644
      "//chrome/app:generated_resources_grit",
      "//chrome/app/vector_icons",
 diff --git a/chrome/browser/ui/toasts/api/toast_id.cc b/chrome/browser/ui/toasts/api/toast_id.cc
-index b8bf3d0cb8..4060fec92c 100644
+index 6e327359e3..907639b1e2 100644
 --- a/chrome/browser/ui/toasts/api/toast_id.cc
 +++ b/chrome/browser/ui/toasts/api/toast_id.cc
-@@ -143,6 +143,20 @@ std::string_view GetToastName(ToastId toast_id) {
-       return "TtcMicrophoneMuted";
-     case ToastId::kTtcPermissionDenied:
-       return "TtcPermissionDenied";
+@@ -152,6 +152,20 @@ std::string_view GetToastName(ToastId toast_id) {
+       return "TtcSafetyBlockedError";
+     case ToastId::kIndigoWebAndAppActivityOff:
+       return "IndigoWebAndAppActivityOff";
 +    case ToastId::kCrescentURLCopied:
 +      return "CrescentURLCopied";
 +    case ToastId::kCrescentZoom:
@@ -8651,28 +8655,28 @@ index b8bf3d0cb8..4060fec92c 100644
  
    NOTREACHED();
 diff --git a/chrome/browser/ui/toasts/api/toast_id.h b/chrome/browser/ui/toasts/api/toast_id.h
-index 9dccfd3a0b..122f7a05f8 100644
+index 8711b2eb86..3280762a96 100644
 --- a/chrome/browser/ui/toasts/api/toast_id.h
 +++ b/chrome/browser/ui/toasts/api/toast_id.h
-@@ -89,7 +89,21 @@ enum class ToastId {
-   kGlic = 66,
-   kTtcMicrophoneMuted = 67,
-   kTtcPermissionDenied = 68,
--  kMaxValue = kTtcPermissionDenied,
+@@ -94,7 +94,21 @@ enum class ToastId {
+   kContextualTasksCitationNotFound = 71,
+   kTtcSafetyBlockedError = 72,
+   kIndigoWebAndAppActivityOff = 73,
+-  kMaxValue = kIndigoWebAndAppActivityOff,
 +  // Crescent: Cmd+Shift+C "Copied Current URL" confirmation.
-+  kCrescentURLCopied = 69,
++  kCrescentURLCopied = 74,
 +  // Crescent notices: the zoom level when the theme hides the toolbar, and the
 +  // "Use Both" press-again hint.
-+  kCrescentZoom = 70,
-+  kCrescentPressAgain = 71,
++  kCrescentZoom = 75,
++  kCrescentPressAgain = 76,
 +  // Crescent: Capture Page's "Capture copied".
-+  kCrescentCapture = 72,
++  kCrescentCapture = 77,
 +  // Crescent: "Snapshot saved to <Space>", with Open.
-+  kCrescentSnapshot = 73,
++  kCrescentSnapshot = 78,
 +  // Crescent: a split's "Copy Split Links" confirmation.
-+  kCrescentSplitLinks = 74,
++  kCrescentSplitLinks = 79,
 +  // Crescent: what became of a tab archived on another computer.
-+  kCrescentArchive = 75,
++  kCrescentArchive = 80,
 +  kMaxValue = kCrescentArchive,
  };
  // LINT.ThenChange(/tools/metrics/histograms/metadata/toasts/enums.xml:ToastId)
@@ -8793,7 +8797,7 @@ index 77b520e599..3ad170662f 100644
    // have a shadow.
    toast_view_->GetBubbleFrameView()->bubble_border()->set_draw_border_stroke(
 diff --git a/chrome/browser/ui/toasts/toast_controller.h b/chrome/browser/ui/toasts/toast_controller.h
-index 81c1b18c89..48b9ad92ad 100644
+index be962bdd08..71899a67fd 100644
 --- a/chrome/browser/ui/toasts/toast_controller.h
 +++ b/chrome/browser/ui/toasts/toast_controller.h
 @@ -71,6 +71,8 @@ struct ToastParams {
@@ -8805,7 +8809,7 @@ index 81c1b18c89..48b9ad92ad 100644
  };
  
  // Manages the toast that is displayed for a particular browser. Only one toast
-@@ -106,6 +108,11 @@ class ToastController : public views::WidgetObserver,
+@@ -108,6 +110,11 @@ class ToastController : public views::WidgetObserver,
    // Attempts to show the toast and returns true if the toast was successfully
    // shown, otherwise return false.
    virtual bool MaybeShowToast(ToastParams params);
@@ -8818,7 +8822,7 @@ index 81c1b18c89..48b9ad92ad 100644
    using WidgetDestroyedCallback = base::RepeatingCallback<void(ToastId)>;
    base::CallbackListSubscription RegisterOnWidgetDestroyed(
 diff --git a/chrome/browser/ui/toasts/toast_service.cc b/chrome/browser/ui/toasts/toast_service.cc
-index 8fbff9ee94..dbad787b50 100644
+index 170fb7a7c5..f09ac7231b 100644
 --- a/chrome/browser/ui/toasts/toast_service.cc
 +++ b/chrome/browser/ui/toasts/toast_service.cc
 @@ -9,6 +9,7 @@
@@ -8829,16 +8833,16 @@ index 8fbff9ee94..dbad787b50 100644
  #include "chrome/app/vector_icons/vector_icons.h"
  #include "chrome/browser/autofill/personal_context_entity_metadata_manager_factory.h"
  #include "chrome/browser/dictation/features.h"
-@@ -62,6 +63,8 @@
- #include "ui/base/ui_base_features.h"
+@@ -60,6 +61,8 @@
  #include "ui/menus/simple_menu_model.h"
+ #include "url/gurl.h"
  
 +#include "crescent/snapshot_capture.h"
 +
  #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
  #include "chrome/browser/enterprise/connectors/analysis/copy_warning_delegate_tracker.h"
  #endif  // BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
-@@ -97,6 +100,67 @@ void ToastService::RegisterToasts() {
+@@ -92,6 +95,67 @@ void ToastService::RegisterToasts() {
                                    IDS_LINK_COPIED_TOAST_BODY)
            .Build());
  
@@ -8907,7 +8911,7 @@ index 8fbff9ee94..dbad787b50 100644
        ToastId::kImageCopied,
        ToastSpecification::Builder(features::IsRoundedIconsEnabled()
 diff --git a/chrome/browser/ui/toasts/toast_view.cc b/chrome/browser/ui/toasts/toast_view.cc
-index 4971285a2d..698fdf1cbc 100644
+index 4971285a2d..ffbfd16f23 100644
 --- a/chrome/browser/ui/toasts/toast_view.cc
 +++ b/chrome/browser/ui/toasts/toast_view.cc
 @@ -4,6 +4,14 @@
@@ -8925,7 +8929,7 @@ index 4971285a2d..698fdf1cbc 100644
  #include <algorithm>
  #include <climits>
  #include <memory>
-@@ -186,6 +194,113 @@ void ToastView::AddThrobber() {
+@@ -186,6 +194,115 @@ void ToastView::AddThrobber() {
    has_throbber_ = true;
  }
  
@@ -9004,7 +9008,9 @@ index 4971285a2d..698fdf1cbc 100644
 +  crescent_mono_ = mono;
 +  // The frame paints nothing; macOS gives the translucent window a native
 +  // shadow that follows the cut-corner panel.
-+  set_shadow(views::BubbleBorder::NO_SHADOW);
++  ShadowConfiguration shadow = shadow_config();
++  shadow.shadow_type = views::BubbleBorder::NO_SHADOW;
++  set_shadow_config(shadow);
 +  set_corner_radius(0);
 +  SetBackgroundColor(SK_ColorTRANSPARENT);
 +}
@@ -9039,7 +9045,7 @@ index 4971285a2d..698fdf1cbc 100644
  int ToastView::GetIconSize() {
    const ChromeLayoutProvider* lp = ChromeLayoutProvider::Get();
    return lp->GetDistanceMetric(DISTANCE_TOAST_BUBBLE_ICON_SIZE);
-@@ -213,24 +328,42 @@ void ToastView::Init() {
+@@ -213,24 +330,42 @@ void ToastView::Init() {
    } else {
      CHECK(icon_ || image_override_.has_value());
      icon_view_ = AddChildView(std::make_unique<views::ImageView>());
@@ -9093,7 +9099,7 @@ index 4971285a2d..698fdf1cbc 100644
    label_->SetMultiLine(false);
    label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
    label_->SetAllowCharacterBreak(false);
-@@ -261,6 +394,16 @@ void ToastView::Init() {
+@@ -261,6 +396,16 @@ void ToastView::Init() {
          action_button_->GetPreferredSize().width(),
          lp->GetDistanceMetric(DISTANCE_TOAST_BUBBLE_HEIGHT_ACTION_BUTTON)));
      action_button_->SetStyle(ui::ButtonStyle::kProminent);
@@ -9110,7 +9116,7 @@ index 4971285a2d..698fdf1cbc 100644
      action_button_->GetViewAccessibility().SetRole(ax::mojom::Role::kAlert);
      action_button_->SetProperty(views::kElementIdentifierKey,
                                  kToastActionButton);
-@@ -276,16 +419,30 @@ void ToastView::Init() {
+@@ -276,16 +421,30 @@ void ToastView::Init() {
    }
  
    if (has_close_button_) {
@@ -9151,7 +9157,7 @@ index 4971285a2d..698fdf1cbc 100644
      // Override the image button's border with the appropriate icon border size.
      const gfx::Insets insets =
          lp->GetInsetsMetric(views::InsetsMetric::INSETS_VECTOR_IMAGE_BUTTON);
-@@ -400,8 +557,10 @@ void ToastView::AnimateIn() {
+@@ -400,8 +559,10 @@ void ToastView::AnimateIn() {
    bubble_frame_view->SetTransform(
        GetScaleTransformation(bubble_frame_view->bounds()));
    bubble_frame_view->layer()->SetOpacity(0);
@@ -9164,7 +9170,7 @@ index 4971285a2d..698fdf1cbc 100644
    GetDialogClientView()->layer()->SetOpacity(0);
    views::AnimationBuilder()
        .Once()
-@@ -473,8 +632,9 @@ gfx::Rect ToastView::GetBubbleBounds() {
+@@ -473,8 +634,9 @@ gfx::Rect ToastView::GetBubbleBounds() {
    const int width =
        std::min(preferred_size.width(),
                 std::max(anchor_widget_bounds.width() - 2 * minimum_margin, 0));
@@ -9176,7 +9182,7 @@ index 4971285a2d..698fdf1cbc 100644
                   anchor_widget_bounds.right() - minimum_margin - width);
  
 diff --git a/chrome/browser/ui/toasts/toast_view.h b/chrome/browser/ui/toasts/toast_view.h
-index 272802082c..5afdb07ce1 100644
+index cce5b6d862..27a899e50f 100644
 --- a/chrome/browser/ui/toasts/toast_view.h
 +++ b/chrome/browser/ui/toasts/toast_view.h
 @@ -91,6 +91,19 @@ class ToastView : public views::BubbleDialogDelegateView,
@@ -9199,7 +9205,7 @@ index 272802082c..5afdb07ce1 100644
  
    // views::BubbleDialogDelegateView:
    void Init() override;
-@@ -154,6 +167,15 @@ class ToastView : public views::BubbleDialogDelegateView,
+@@ -155,6 +168,15 @@ class ToastView : public views::BubbleDialogDelegateView,
    bool has_close_button_ = false;
    bool has_action_button_ = false;
    bool has_throbber_ = false;
@@ -9216,10 +9222,10 @@ index 272802082c..5afdb07ce1 100644
    base::RepeatingClosure action_button_callback_;
    base::RepeatingClosure close_button_callback_;
 diff --git a/chrome/browser/ui/ui_features.cc b/chrome/browser/ui/ui_features.cc
-index b148cf5748..d42b484ca1 100644
+index 02afcf24ad..cedab2e0a6 100644
 --- a/chrome/browser/ui/ui_features.cc
 +++ b/chrome/browser/ui/ui_features.cc
-@@ -461,7 +461,8 @@ BASE_FEATURE(kNonMilestoneUpdateToast, base::FEATURE_ENABLED_BY_DEFAULT);
+@@ -454,7 +454,8 @@ BASE_FEATURE(kNonMilestoneUpdateToast, base::FEATURE_ENABLED_BY_DEFAULT);
  BASE_FEATURE(kRespectShouldTriggerSessionRestoreOnDesktop,
               base::FEATURE_ENABLED_BY_DEFAULT);
  
@@ -9578,7 +9584,7 @@ index d36e0b20cb..0d12e99303 100644
    card_data.is_crashed = tab_data.is_crashed;
  }
 diff --git a/chrome/browser/ui/window_metadata/window_metadata_controller.cc b/chrome/browser/ui/window_metadata/window_metadata_controller.cc
-index 3a41b2269f..6f86e45cc6 100644
+index 3a41b2269f..006ef05532 100644
 --- a/chrome/browser/ui/window_metadata/window_metadata_controller.cc
 +++ b/chrome/browser/ui/window_metadata/window_metadata_controller.cc
 @@ -17,6 +17,7 @@
@@ -9593,10 +9599,9 @@ index 3a41b2269f..6f86e45cc6 100644
  
  std::u16string WindowMetadataController::GetTitleForTab(
      const tabs::TabHandle& tab) const {
--  std::u16string title =
--      FormatTitleForDisplay(tab.Get()->GetContents()->GetTitle());
 +  auto* target = tab.Get();
-+  std::u16string title =
+   std::u16string title =
+-      FormatTitleForDisplay(tab.Get()->GetContents()->GetTitle());
 +      FormatTitleForDisplay(crescent::ShownTitle(target->GetContents()));
  
    if (title.empty()) {
@@ -9779,10 +9784,10 @@ index c005f3a0ff..44113ebd3a 100644
          'Command URLs for Debug', headings[expectedLength - 1]!.textContent);
      if (internalsSection) {
 diff --git a/components/bookmarks/browser/bookmark_model.cc b/components/bookmarks/browser/bookmark_model.cc
-index e1e25ba222..99f5f3d411 100644
+index b97e8c2e34..092030a76c 100644
 --- a/components/bookmarks/browser/bookmark_model.cc
 +++ b/components/bookmarks/browser/bookmark_model.cc
-@@ -222,6 +222,11 @@ BookmarkModel::BookmarkModel(std::unique_ptr<BookmarkClient> client)
+@@ -223,6 +223,11 @@ BookmarkModel::BookmarkModel(std::unique_ptr<BookmarkClient> client)
    client_->Init(this);
  }
  
@@ -9795,10 +9800,10 @@ index e1e25ba222..99f5f3d411 100644
    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
  
 diff --git a/components/bookmarks/browser/bookmark_model.h b/components/bookmarks/browser/bookmark_model.h
-index 0cd8a9554d..8d71ee3cc2 100644
+index 9d4b4c1ac9..ca7e2ef107 100644
 --- a/components/bookmarks/browser/bookmark_model.h
 +++ b/components/bookmarks/browser/bookmark_model.h
-@@ -90,6 +90,8 @@ class BookmarkModel : public BookmarkUndoProvider,
+@@ -91,6 +91,8 @@ class BookmarkModel : public BookmarkUndoProvider,
    void Load(const base::FilePath& profile_path);
  
    // Returns true if the model finished loading.
@@ -9913,7 +9918,7 @@ index 9bb548b2e1..f817afabf1 100644
    content::ContextMenuParams params_;
    const raw_ptr<content::WebContents, DanglingUntriaged> source_web_contents_;
 diff --git a/components/sessions/core/command_storage_manager.cc b/components/sessions/core/command_storage_manager.cc
-index ecc8ce78cf..98b4ae158a 100644
+index 333dceffd5..af96a20d26 100644
 --- a/components/sessions/core/command_storage_manager.cc
 +++ b/components/sessions/core/command_storage_manager.cc
 @@ -36,7 +36,12 @@ namespace {
@@ -9962,11 +9967,12 @@ index ecc8ce78cf..98b4ae158a 100644
    // Inform the delegate that we will save the commands now, giving it the
    // opportunity to append more commands.
    delegate_->OnWillSaveCommands();
-@@ -431,6 +446,21 @@ void CommandStorageManager::Save() {
+@@ -430,6 +445,21 @@ void CommandStorageManager::Save() {
+   if (pending_reset_) {
      commands_since_reset_ = 0;
      pending_reset_ = false;
 +    write_lost_ = false;
-   }
++  }
 +
 +  // Crescent: a write that goes well ends the longer waits.
 +  if (!retry_delay_.is_zero()) {
@@ -9980,11 +9986,10 @@ index ecc8ce78cf..98b4ae158a 100644
 +              }
 +            },
 +            weak_factory_.GetWeakPtr(), write_errors_));
-+  }
+   }
  }
  
- bool CommandStorageManager::HasPendingSave() const {
-@@ -591,8 +621,33 @@ base::FilePath CommandStorageManager::GetBackendDirectoryForTesting(
+@@ -601,8 +631,33 @@ base::FilePath CommandStorageManager::GetBackendDirectoryForTesting(
                                          : kSessionsDirectory);
  }
  
@@ -10019,12 +10024,12 @@ index ecc8ce78cf..98b4ae158a 100644
  
  }  // namespace sessions
 diff --git a/components/sessions/core/command_storage_manager.h b/components/sessions/core/command_storage_manager.h
-index ef742bc3c2..b88de0ae0c 100644
+index cfea0177cf..ca362533a1 100644
 --- a/components/sessions/core/command_storage_manager.h
 +++ b/components/sessions/core/command_storage_manager.h
-@@ -111,6 +111,11 @@ class SESSIONS_EXPORT CommandStorageManager {
-   // Passes all pending commands to the backend for saving.
-   void Save();
+@@ -119,6 +119,11 @@ class SESSIONS_EXPORT CommandStorageManager {
+   // terminated first.
+   void SaveNow(base::OnceClosure done_callback);
  
 +  // Crescent: Save(), and `reply` runs (on this sequence) once the backend has appended what was passed. `clean`: the backend reported no write error since; `waiting_for_encryptor`: an encrypted
 +  // append is queued until the key is ready (AppendCommandsToEncryptedBackend), so what was passed is in memory and not on disk, whatever the backend answered. The backend runs its tasks in the
@@ -10034,7 +10039,7 @@ index ef742bc3c2..b88de0ae0c 100644
    // Returns true if StartSaveTimer() has been called, but a save has not yet
    // occurred.
    bool HasPendingSave() const;
-@@ -191,6 +196,13 @@ class SESSIONS_EXPORT CommandStorageManager {
+@@ -199,6 +204,13 @@ class SESSIONS_EXPORT CommandStorageManager {
    // The number of commands sent to the backend before doing a reset.
    int commands_since_reset_ = 0;
  
@@ -11021,7 +11026,7 @@ index fddf2d92e8..01e89b6b89 100644
  
  bool TabRestoreServiceHelper::FilterEntry(const Entry& entry) {
 diff --git a/components/sessions/core/tab_restore_service_helper.h b/components/sessions/core/tab_restore_service_helper.h
-index a89f83b224..020f44f4ca 100644
+index d33d368c54..c9e68da87b 100644
 --- a/components/sessions/core/tab_restore_service_helper.h
 +++ b/components/sessions/core/tab_restore_service_helper.h
 @@ -5,7 +5,9 @@
@@ -11472,7 +11477,7 @@ index d7790736c6..70f6e141f3 100644
      return media::mojom::AvailabilityStatus::kUnavailable;
    }
 diff --git a/components/webui/chrome_urls/resources/app.html.ts b/components/webui/chrome_urls/resources/app.html.ts
-index 984553e281..b57e433d9c 100644
+index 2a4387b59e..878c987e90 100644
 --- a/components/webui/chrome_urls/resources/app.html.ts
 +++ b/components/webui/chrome_urls/resources/app.html.ts
 @@ -8,7 +8,7 @@ import type {ChromeUrlsAppElement} from './app.js';
@@ -11482,8 +11487,8 @@ index 984553e281..b57e433d9c 100644
 -<h2>List of Chrome URLs</h2>
 +<h2>List of Crescent URLs</h2>
  <ul>
-   ${this.webuiUrlInfos_.map(info => html`
-     ${this.isChromeUrlsUrl_(info) ? html`
+   ${this.webuiUrlInfos_.map(item => html`
+     ${this.isChromeUrlsUrl_(item) ? html`
 diff --git a/components/webui/chrome_urls/resources/chrome_urls.html b/components/webui/chrome_urls/resources/chrome_urls.html
 index 09beee59cb..5303012b34 100644
 --- a/components/webui/chrome_urls/resources/chrome_urls.html
@@ -11498,10 +11503,10 @@ index 09beee59cb..5303012b34 100644
      <script type="module" src="chrome://resources/js/ios/mojo_api.js"></script>
  </if>
 diff --git a/components/webui/flags/resources/app.html.ts b/components/webui/flags/resources/app.html.ts
-index 9e16b140a9..c5b778b84a 100644
+index ad4be30c79..c1d41dcf1c 100644
 --- a/components/webui/flags/resources/app.html.ts
 +++ b/components/webui/flags/resources/app.html.ts
-@@ -89,7 +89,8 @@ export function getHtml(this: AppElement) {
+@@ -84,7 +84,8 @@ export function getHtml(this: AppElement) {
        </p>
  </if>
      </div>
@@ -11512,6 +11517,7 @@ index 9e16b140a9..c5b778b84a 100644
        appear in chrome://flags, which is not localized. -->
        <span id="channel-promo-beta"
 diff --git a/chrome/browser/lifetime/application_lifetime_desktop.cc b/chrome/browser/lifetime/application_lifetime_desktop.cc
+index 7b399c0579..004afcbca9 100644
 --- a/chrome/browser/lifetime/application_lifetime_desktop.cc
 +++ b/chrome/browser/lifetime/application_lifetime_desktop.cc
 @@ -3,6 +3,7 @@
@@ -11521,8 +11527,8 @@ diff --git a/chrome/browser/lifetime/application_lifetime_desktop.cc b/chrome/br
 +#include "crescent/row_rename.h"
  
  #include <optional>
- 
-@@ -376,6 +377,9 @@ void CloseAllBrowsersAndQuit() {
+ #include <vector>
+@@ -380,6 +381,9 @@ void CloseAllBrowsersAndQuit() {
  }
  
  void CloseAllBrowsers() {
@@ -11532,3 +11538,19 @@ diff --git a/chrome/browser/lifetime/application_lifetime_desktop.cc b/chrome/br
    // If there are no browsers and closing the last browser would quit the
    // application, send the APP_TERMINATING action here. Otherwise, it will be
    // sent by RemoveBrowser() when the last browser has closed.
+diff --git a/components/webui/flags/resources/app.ts b/components/webui/flags/resources/app.ts
+index 76d49c4036..8c5c8c934a 100644
+--- a/components/webui/flags/resources/app.ts
++++ b/components/webui/flags/resources/app.ts
+@@ -697,11 +697,6 @@ export class FlagsAppElement extends CrLitElement {
+     return this.needsRestart ? 'alert' : 'none';
+   }
+ 
+-  protected shouldShowPromos_(): boolean {
+-    return this.data.showBetaChannelPromotion ||
+-        this.data.showDevChannelPromotion;
+-  }
+-
+   protected readonly isImportExportEnabled_: boolean =
+       loadTimeData.getBoolean('importExportEnabled');
+ 

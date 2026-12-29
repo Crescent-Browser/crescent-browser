@@ -93,6 +93,8 @@ async function start({profile, extension}, addresses) {
   const running = launchTestBrowser(browser, profile, extension, 'Default', ['--headless=new',
     '--force-renderer-accessibility',
     onlyLocalHosts(['MAP *.test 127.0.0.1']),
+    // One config folder for all starts of a Profile: the first one moves the keys below from Local State into its keybindings.toml.
+    `--crescent-config-dir=${resolve(profile, '../config')}`,
     // The saved session in clear text, so that a case can add pages to a split view.
     '--disable-features=MacAppCodeSignClone,DisableLoadExtensionCommandLineSwitch,EncryptSessionStorage'], addresses);
   try {
