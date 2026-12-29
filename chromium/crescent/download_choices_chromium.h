@@ -2,7 +2,8 @@
 // Reads Chromium's own download popup model (its row, DownloadBubbleRowViewInfo,
 // and its warning page, DownloadBubbleSecurityViewInfo) into what the recent
 // downloads list shows and offers (crescent/download_choices.h). Chromium's
-// words, icons and colours; no rule of its own about what a file may do.
+// words, icons and colours, but for a file sent without HTTPS, whose words are
+// Crescent's; no rule of its own about what a file may do.
 // Compiled into //crescent:download_choices.
 #pragma once
 
@@ -80,6 +81,13 @@ DownloadReading ReadDownload(download::DownloadItem* item);
 bool MayPressDownloadChoice(download::DownloadItem* item,
                             const DownloadFacts& shown,
                             DownloadCommands::Command command);
+
+// "Always allow from this site", pressed for the warning `shown`: saves the
+// "Insecure content" setting of the site `item` came from as allowed, in its own
+// Profile, if the warning still offers that. Later files from there arrive
+// without this warning; every other check stays. This file still waits: the
+// caller keeps it. False if nothing was saved.
+bool AlwaysAllowDownloadSite(download::DownloadItem* item, const DownloadFacts& shown);
 
 // `item`'s entry as read now, `status` being the line under its name (a running
 // download's follows its progress, and is left out).
