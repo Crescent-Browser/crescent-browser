@@ -70,7 +70,7 @@
 #include "crescent/space_pager_policy.h"
 #include "crescent/space_picture_policy.h"
 #include "crescent/space_row_order_policy.h"
-#include "crescent/dark_card_look.h"
+#include "crescent/sidebar_card_look.h"
 #include "crescent/playing_notes.h"
 #include "crescent/proposal_memo.h"
 #include "crescent/row_card_policy.h"
@@ -3343,34 +3343,74 @@ void NowPlaying() {
   std::cout << "NOW_PLAYING_PASS\n";
 }
 
-// The dark cards stand out from the sidebar of every theme, light or dark, and their text reads (crescent/dark_card_look.h).
-void DarkCardLooks() {
+// The sidebar's cards are the Space's own colour, moved in lightness until they stand out, on every theme, light or dark, and their text reads
+// (crescent/sidebar_card_look.h).
+void SidebarCardLooks() {
   using namespace crescent;
+  using themecolor::Contrast;
   int looks = 0;
+  const auto check = [&looks](const ThemeSettings& settings, const std::string& what) {
+    for (bool dark : {false, true}) {
+      ThemeSettings chosen = settings;
+      chosen.chosen_scheme = dark ? ThemeScheme::kDark : ThemeScheme::kLight;
+      for (bool more : {false, true}) {
+        const ThemeTokens tokens = AdjustThemeForAccessibility(ResolveTheme(chosen, dark), false, more);
+        for (double place : {0.0, kFavoritesPlace, 0.5, kNowPlayingPlace}) {
+          const PrismColor sidebar = SidebarColourAt(tokens, place);
+          const SidebarCardLook look = SidebarCardLookOn(tokens, place);
+          CHECK_GE(Contrast(look.surface, sidebar), more ? 2.0 : 1.62) << what << " " << dark << " " << place;
+          CHECK_GE(Contrast(look.ink, look.surface), 4.5) << what << " " << dark << " " << place;
+          CHECK_GE(Contrast(look.dim, look.surface), 4.0) << what << " " << dark << " " << place;
+          // In between: never as far from the sidebar as a black or white box would be.
+          if (!more) CHECK_LE(Contrast(look.surface, sidebar), 2.6) << what << " " << dark << " " << place;
+          // The Space's hue: the same way round the wheel, where there is a colour to speak of.
+          const auto a = sidebar_card_internal::ToLab(sidebar), b = sidebar_card_internal::ToLab(look.surface);
+          if (std::hypot(a.a, a.b) > 0.02) {
+            const double same = (a.a * b.a + a.b * b.b) / (std::hypot(a.a, a.b) * std::hypot(b.a, b.b));
+            CHECK_GT(same, 0.97) << what << " " << dark << " " << place;
+          }
+          ++looks;
+        }
+      }
+    }
+  };
   for (Theme theme : kAllThemes) {
     std::vector<std::string> presets{""};
     for (const auto& preset : ThemePresets(theme)) presets.push_back(preset.id);
     for (const auto& preset : presets) {
-      for (bool dark : {false, true}) {
-        ThemeSettings settings;
-        settings.theme = theme;
-        settings.preset = preset;
-        settings.chosen_scheme = dark ? ThemeScheme::kDark : ThemeScheme::kLight;
-        const ThemeTokens tokens = ResolveTheme(settings, dark);
-        const DarkCardLook look = DarkCardLookOn(themecolor::WithAlpha(tokens.frame, 0xFF), false);
-        CHECK_GE(themecolor::Contrast(look.surface, tokens.frame), 1.35) << ThemeId(theme) << " " << preset << " " << dark;
-        CHECK_GE(themecolor::Contrast(look.ink, look.surface), 10);
-        CHECK_GE(themecolor::Contrast(look.dim, look.surface), 4.5);
-        ++looks;
-      }
+      ThemeSettings settings;
+      settings.theme = theme;
+      settings.preset = preset;
+      check(settings, std::string(ThemeId(theme)) + " " + preset);
     }
   }
-  CHECK_GT(looks, 10);
-  CHECK_EQ(DarkCardLookOn(0xFFF2F2F4u, false).surface, kDarkCardDeep);
-  CHECK_EQ(DarkCardLookOn(0xFF15151Au, false).surface, kDarkCardLifted);
-  CHECK_EQ(DarkCardLookOn(0xFF15151Au, true).surface, 0xFF000000u);
-  CHECK_EQ(DarkCardLookOn(0xFF15151Au, true).edge, 0xFFFFFFFFu);
-  std::cout << "DARK_CARD_LOOK_PASS\n";
+  // Colours the person picked: saturated, grey, near black and near white, and two at once.
+  for (PrismColor picked : {0xFFFF0000u, 0xFF00C853u, 0xFF2962FFu, 0xFFFFEB3Bu, 0xFF808080u, 0xFF050507u, 0xFFFDFDFDu}) {
+    ThemeSettings settings;
+    settings.theme = Theme::kAfterglow;
+    settings.custom1 = picked;
+    check(settings, "picked");
+    settings.custom2 = 0xFF6200EAu;
+    settings.custom3 = 0xFFFF6D00u;
+    check(settings, "picked three");
+  }
+  CHECK_GT(looks, 400);
+  // A light Space's card is deeper than the sidebar, a dark one's lighter.
+  ThemeSettings rose;
+  rose.theme = Theme::kAfterglow;
+  rose.preset = "rose";
+  rose.chosen_scheme = ThemeScheme::kLight;
+  ThemeTokens tokens = ResolveTheme(rose, false);
+  CHECK_LT(themecolor::Luminance(SidebarCardLookOn(tokens, 1).surface), themecolor::Luminance(SidebarColourAt(tokens, 1)));
+  rose.chosen_scheme = ThemeScheme::kDark;
+  tokens = ResolveTheme(rose, true);
+  CHECK_GT(themecolor::Luminance(SidebarCardLookOn(tokens, 1).surface), themecolor::Luminance(SidebarColourAt(tokens, 1)));
+  // Three colours: the middle one is met half way down.
+  tokens.sidebar_middle = 0xFF123456u;
+  CHECK_EQ(SidebarColourAt(tokens, 0.5), 0xFF123456u);
+  CHECK_EQ(SidebarColourAt(tokens, 0), tokens.sidebar_top);
+  CHECK_EQ(SidebarColourAt(tokens, 1), tokens.sidebar_bottom);
+  std::cout << "SIDEBAR_CARD_LOOK_PASS\n";
 }
 
 // The notes over the icon of a Favorite that plays (crescent/playing_notes.h).
@@ -7728,7 +7768,7 @@ int main() {
   SplitLayout();
   SplitHandle();
   NowPlaying();
-  DarkCardLooks();
+  SidebarCardLooks();
   PlayingNoteRules();
   RowCard();
   StartPage();

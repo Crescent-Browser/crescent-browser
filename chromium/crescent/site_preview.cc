@@ -34,7 +34,7 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/referrer.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
-#include "crescent/dark_card.h"
+#include "crescent/sidebar_card.h"
 #include "crescent/hover_intent_policy.h"
 #include "crescent/memory_relief.h"
 #include "crescent/now_playing.h"
@@ -424,7 +424,7 @@ class PreviewController : public ProfileObserver {
     auto view = CreateMediaCardBeside(pending_tab_.get(), base::BindRepeating(&PreviewController::Close, weak_.GetWeakPtr()));
     if (!view) return;
     bubble_ = std::make_unique<views::BubbleDialogDelegate>(tile, views::BubbleBorder::TOP_LEFT);
-    SetUpDarkCardBubble(bubble_.get(), DarkCardLookFor(tile));
+    SetUpSidebarCardBubble(bubble_.get(), SidebarCardLookFor(tile, kFavoritesPlace));
     bubble_->SetContentsView(std::move(view));
     Open(tile, pending_window_->GetProfile());
   }

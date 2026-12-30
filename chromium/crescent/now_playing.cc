@@ -53,7 +53,7 @@
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
-#include "crescent/dark_card.h"
+#include "crescent/sidebar_card.h"
 #include "crescent/now_playing_policy.h"
 #include "crescent/workspace_commands.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -240,7 +240,7 @@ class NowPlayingArt : public views::View {
  public:
   // `badge`: the page's icon on the corner (not beside a Favorite, whose tile shows it).
   NowPlayingArt(int size, bool badge) : size_(size), badge_(badge) { SetCanProcessEventsWithinSubtree(false); }
-  void Set(const gfx::ImageSkia& art, const ui::ImageModel& favicon, const DarkCardLook& look) {
+  void Set(const gfx::ImageSkia& art, const ui::ImageModel& favicon, const SidebarCardLook& look) {
     art_ = art;
     favicon_ = favicon;
     look_ = look;
@@ -293,7 +293,7 @@ class NowPlayingArt : public views::View {
   const bool badge_;
   gfx::ImageSkia art_;
   ui::ImageModel favicon_;
-  DarkCardLook look_;
+  SidebarCardLook look_;
 };
 BEGIN_METADATA(NowPlayingArt)
 END_METADATA
@@ -318,7 +318,7 @@ class NowPlayingBody : public views::Button {
       label->SetCanProcessEventsWithinSubtree(false);
     }
   }
-  void Set(const gfx::ImageSkia& art, const ui::ImageModel& favicon, const DarkCardLook& look, const std::u16string& title,
+  void Set(const gfx::ImageSkia& art, const ui::ImageModel& favicon, const SidebarCardLook& look, const std::u16string& title,
            const std::u16string& subtitle) {
     art_->Set(art, favicon, look);
     title_->SetText(title);
@@ -1109,13 +1109,13 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     left_ = AddChildView(std::make_unique<NowPlayingClock>(/*at_end=*/true));
     ShowBar(false);
     auto add = [this](void (NowPlayingTracker::*pressed)(int32_t)) {
-      return AddChildView(MakeDarkCardButton(base::BindRepeating(&NowPlayingCard::Act, base::Unretained(this), pressed)));
+      return AddChildView(MakeSidebarCardButton(base::BindRepeating(&NowPlayingCard::Act, base::Unretained(this), pressed)));
     };
     previous_ = add(&NowPlayingTracker::PreviousTrack);
     play_ = add(&NowPlayingTracker::TogglePlay);
     next_ = add(&NowPlayingTracker::NextTrack);
-    NameDarkCardButton(previous_, u"Previous track");
-    NameDarkCardButton(next_, u"Next track");
+    NameSidebarCardButton(previous_, u"Previous track");
+    NameSidebarCardButton(next_, u"Next track");
     if (!beside_) {
       picture_in_picture_ = add(&NowPlayingTracker::TogglePictureInPicture);
       mute_ = add(&NowPlayingTracker::ToggleMute);
@@ -1168,10 +1168,11 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
   void OnWidgetDestroying(views::Widget*) override { widget_observation_.Reset(); }
   void OnThemeChanged() override {
     views::View::OnThemeChanged();
+    look_ = SidebarCardLookFor(this, beside_ ? kFavoritesPlace : kNowPlayingPlace);
     Refresh();
   }
   void OnPaint(gfx::Canvas* canvas) override {
-    if (fits_) PaintDarkCard(canvas, gfx::RectF(Card()), DarkCardLookFor(this));
+    if (fits_ && face_) PaintSidebarCard(canvas, gfx::RectF(Card()), look_);
   }
 
  private:
@@ -1192,7 +1193,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     bool in_picture_in_picture = false;
     bool seekable = false;
     NowPlayingLayout layout;
-    DarkCardLook look;
+    SidebarCardLook look;
     bool operator==(const Face&) const = default;
   };
 
@@ -1322,7 +1323,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
       tracks_id_.reset();
     }
     face.layout = LayOutNowPlaying(abilities, /*had_tracks=*/tracks_id_ == face.id);
-    face.look = DarkCardLookFor(this);
+    face.look = look_;
     if (face_ && *face_ == face && GetVisible()) {
       UpdateProgress();
       return;
@@ -1346,24 +1347,24 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
       ButtonFor(button)->SetVisible(there);
       if (there) ButtonFor(button)->SetEnabled(control->acts);
     }
-    SetDarkCardButtonIcon(previous_, vector_icons::kSkipPreviousFilledIcon, 20, face.look);
-    SetDarkCardButtonIcon(next_, vector_icons::kSkipNextFilledIcon, 20, face.look);
-    SetDarkCardButtonIcon(play_, face.playing ? vector_icons::kPauseFilledIcon : vector_icons::kPlayArrowFilledFlippableIcon, 26,
+    SetSidebarCardButtonIcon(previous_, vector_icons::kSkipPreviousFilledIcon, 20, face.look);
+    SetSidebarCardButtonIcon(next_, vector_icons::kSkipNextFilledIcon, 20, face.look);
+    SetSidebarCardButtonIcon(play_, face.playing ? vector_icons::kPauseFilledIcon : vector_icons::kPlayArrowFilledFlippableIcon, 26,
                           face.look);
-    NameDarkCardButton(play_, face.playing ? u"Pause" : u"Play");
+    NameSidebarCardButton(play_, face.playing ? u"Pause" : u"Play");
     if (!beside_) {
       picture_in_picture_->SetVisible(fits_ && face.layout.picture_in_picture);
       mute_->SetVisible(fits_);
       close_->SetVisible(fits_);
-      DarkCardLook quiet = face.look;
+      SidebarCardLook quiet = face.look;
       quiet.ink = face.look.dim;
-      SetDarkCardButtonIcon(picture_in_picture_,
+      SetSidebarCardButtonIcon(picture_in_picture_,
                             face.in_picture_in_picture ? vector_icons::kPipExitIcon : vector_icons::kPictureInPictureAltIcon, 16,
                             quiet);
-      NameDarkCardButton(picture_in_picture_, face.in_picture_in_picture ? u"Exit picture in picture" : u"Picture in picture");
-      SetDarkCardButtonIcon(mute_, face.muted ? vector_icons::kVolumeOffIcon : vector_icons::kVolumeUpIcon, 16, quiet);
-      NameDarkCardButton(mute_, face.muted ? u"Unmute" : u"Mute");
-      SetDarkCardButtonIcon(close_, vector_icons::kCloseSmallIcon, 14, quiet);
+      NameSidebarCardButton(picture_in_picture_, face.in_picture_in_picture ? u"Exit picture in picture" : u"Picture in picture");
+      SetSidebarCardButtonIcon(mute_, face.muted ? vector_icons::kVolumeOffIcon : vector_icons::kVolumeUpIcon, 16, quiet);
+      NameSidebarCardButton(mute_, face.muted ? u"Unmute" : u"Mute");
+      SetSidebarCardButtonIcon(close_, vector_icons::kCloseSmallIcon, 14, quiet);
     }
     SetVisible(true);
     if (resize) {
@@ -1453,6 +1454,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
   base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
   std::optional<int32_t> shown_;
   std::optional<Face> face_;
+  SidebarCardLook look_;  // the Space's (OnThemeChanged)
   bool fits_ = true;
   bool long_times_ = false;
   // The tab whose card has had track buttons, on this site; it keeps their places.

@@ -1,18 +1,18 @@
 // Copyright 2026 Crescent Authors. MIT License.
-#include "crescent/dark_card.h"
+#include "crescent/sidebar_card.h"
 
 #include <utility>
 
 #include "cc/paint/paint_flags.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "crescent/prism_views.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
-#include "ui/color/color_id.h"
-#include "ui/color/color_provider.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect_f.h"
-#include "ui/native_theme/native_theme.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/animation/ink_drop_host.h"
@@ -24,51 +24,50 @@
 
 namespace crescent {
 
-DarkCardLook DarkCardLookFor(const views::View* view) {
-  const ui::ColorProvider* colors = view ? view->GetColorProvider() : nullptr;
-  // (a view has neither before it is in a window; it asks again then: OnThemeChanged)
-  const ui::NativeTheme* theme = view && view->GetWidget() ? view->GetNativeTheme() : nullptr;
-  const SkColor sidebar = colors ? colors->GetColor(ui::kColorFrameActive) : SK_ColorBLACK;
-  return DarkCardLookOn(SkColorSetA(sidebar, SK_AlphaOPAQUE),
-                        theme && theme->preferred_contrast() == ui::NativeTheme::PreferredContrast::kMore);
+SidebarCardLook SidebarCardLookFor(const views::View* view, double place) {
+  // (a view that is in no window yet asks again when it is: OnThemeChanged)
+  const views::Widget* widget = view ? view->GetWidget() : nullptr;
+  BrowserView* browser_view =
+      widget ? BrowserView::GetBrowserViewForNativeWindow(widget->GetPrimaryWindowWidget()->GetNativeWindow()) : nullptr;
+  return SidebarCardLookOn(CurrentThemeTokens(browser_view ? browser_view->GetProfile() : nullptr), place);
 }
 
-void PaintDarkCard(gfx::Canvas* canvas, const gfx::RectF& bounds, const DarkCardLook& look) {
+void PaintSidebarCard(gfx::Canvas* canvas, const gfx::RectF& bounds, const SidebarCardLook& look) {
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   flags.setColor(look.surface);
-  canvas->DrawRoundRect(bounds, kDarkCardRadius, flags);
+  canvas->DrawRoundRect(bounds, kSidebarCardRadius, flags);
   gfx::RectF line = bounds;
   line.Inset(0.5f);
   flags.setStyle(cc::PaintFlags::kStroke_Style);
   flags.setStrokeWidth(1);
   flags.setColor(look.edge);
-  canvas->DrawRoundRect(line, kDarkCardRadius - 0.5f, flags);
+  canvas->DrawRoundRect(line, kSidebarCardRadius - 0.5f, flags);
 }
 
-std::unique_ptr<views::ImageButton> MakeDarkCardButton(views::Button::PressedCallback pressed) {
+std::unique_ptr<views::ImageButton> MakeSidebarCardButton(views::Button::PressedCallback pressed) {
   auto button = std::make_unique<views::ImageButton>(std::move(pressed));
   button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
   button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
   button->SetHasInkDropActionOnClick(true);
   views::InkDrop::Get(button.get())->SetMode(views::InkDropHost::InkDropMode::ON);
-  views::InkDrop::Get(button.get())->SetBaseColor(SK_ColorWHITE);
   views::InstallCircleHighlightPathGenerator(button.get());
   return button;
 }
 
-void SetDarkCardButtonIcon(views::ImageButton* button, const gfx::VectorIcon& icon, int size, const DarkCardLook& look) {
+void SetSidebarCardButtonIcon(views::ImageButton* button, const gfx::VectorIcon& icon, int size, const SidebarCardLook& look) {
+  views::InkDrop::Get(button)->SetBaseColor(SkColor(look.ink));  // the circle under the pointer
   button->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(icon, SkColor(look.ink), size));
   button->SetImageModel(views::Button::STATE_DISABLED,
                         ui::ImageModel::FromVectorIcon(icon, color_utils::AlphaBlend(SkColor(look.ink), SkColor(look.surface), 0.32f), size));
 }
 
-void NameDarkCardButton(views::ImageButton* button, const std::u16string& name) {
+void NameSidebarCardButton(views::ImageButton* button, const std::u16string& name) {
   button->GetViewAccessibility().SetName(name);
   button->SetTooltipText(name);
 }
 
-void SetUpDarkCardBubble(views::BubbleDialogDelegate* bubble, const DarkCardLook& look) {
+void SetUpSidebarCardBubble(views::BubbleDialogDelegate* bubble, const SidebarCardLook& look) {
   bubble->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
   bubble->SetShowCloseButton(false);
   bubble->SetShowTitle(false);
@@ -76,7 +75,7 @@ void SetUpDarkCardBubble(views::BubbleDialogDelegate* bubble, const DarkCardLook
   bubble->set_close_on_deactivate(false);
   bubble->set_highlight_button_when_shown(false);
   bubble->set_margins(gfx::Insets());
-  bubble->set_corner_radius(kDarkCardRadius);
+  bubble->set_corner_radius(kSidebarCardRadius);
   bubble->SetBackgroundColor(SkColor(look.surface));
 }
 

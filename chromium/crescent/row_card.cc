@@ -27,7 +27,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/web_contents.h"
-#include "crescent/dark_card.h"
+#include "crescent/sidebar_card.h"
 #include "crescent/keyboard_parity.h"
 #include "crescent/row_card_policy.h"
 #include "crescent/row_rename.h"
@@ -70,11 +70,15 @@ bool IsTrackingEvents();  // floating_sidebar.cc: a native menu is open
 namespace {
 
 constexpr base::TimeDelta kPoll = base::Milliseconds(50);
-constexpr int kCardWidth = 232;
-constexpr int kSide = 14;
-constexpr int kTop = 12;
-constexpr int kButton = 32;
-constexpr int kTitleLines = 5;
+// As low as it can be: the title and the buttons under it.
+constexpr int kCardWidth = 220;
+constexpr int kSide = 12;
+constexpr int kTop = 9;
+constexpr int kTitleGap = 2;
+constexpr int kButton = 28;
+constexpr int kBottom = 4;
+constexpr int kIcon = 16;
+constexpr int kTitleLines = 3;
 // "Copied" stays this long on the button.
 constexpr base::TimeDelta kCopiedFor = base::Seconds(1.5);
 
@@ -88,12 +92,11 @@ std::u16string TitleOf(tabs::TabInterface* tab) {
   const std::u16string title = ShownTitle(tab->GetContents());
   return title.empty() ? tab->GetTitle() : title;
 }
-std::u16string SiteOf(tabs::TabInterface* tab) {
-  const GURL address = CopyableTabAddress(tab);
-  if (!address.SchemeIsHTTPOrHTTPS()) return std::u16string();
-  std::string host(address.host());
-  if (host.starts_with("www.")) host.erase(0, 4);
-  return base::UTF8ToUTF16(host);
+// Where `row` stands in its window, 0 at the top and 1 at the foot: the sidebar's colour there is the card's (sidebar_card_look.h).
+double PlaceOf(const views::View* row) {
+  const gfx::Rect window = row->GetWidget()->GetPrimaryWindowWidget()->GetWindowBoundsInScreen();
+  if (window.IsEmpty()) return 0.5;
+  return std::clamp(static_cast<double>(row->GetBoundsInScreen().CenterPoint().y() - window.y()) / window.height(), 0.0, 1.0);
 }
 
 RowCardFacts FactsOf(tabs::TabInterface* tab) {
@@ -155,23 +158,18 @@ class RowCardView : public views::View {
   METADATA_HEADER(RowCardView, views::View)
 
  public:
-  RowCardView(tabs::TabInterface* tab, base::RepeatingCallback<void(RowCardButton)> pressed)
-      : pinned_(tab->IsPinned()), facts_(FactsOf(tab)) {
+  RowCardView(tabs::TabInterface* tab, double place, base::RepeatingCallback<void(RowCardButton)> pressed)
+      : place_(place), pinned_(tab->IsPinned()), facts_(FactsOf(tab)) {
     title_ = AddChildView(std::make_unique<views::Label>());
-    title_->SetFontList(title_->font_list().DeriveWithSizeDelta(1).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+    title_->SetFontList(title_->font_list().DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
     title_->SetMultiLine(true);
     title_->SetMaxLines(kTitleLines);
     title_->SetAllowCharacterBreak(true);
-    site_ = AddChildView(std::make_unique<views::Label>());
-    site_->SetFontList(site_->font_list().DeriveWithSizeDelta(-1));
-    site_->SetElideBehavior(gfx::ELIDE_MIDDLE);
-    for (views::Label* label : {title_.get(), site_.get()}) {
-      label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-      label->SetSubpixelRenderingEnabled(false);
-      label->SetAutoColorReadabilityEnabled(false);
-    }
+    title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    title_->SetSubpixelRenderingEnabled(false);
+    title_->SetAutoColorReadabilityEnabled(false);
     for (RowCardButton kind : kRowCardButtons) {
-      auto* button = AddChildView(MakeDarkCardButton(base::BindRepeating(pressed, kind)));
+      auto* button = AddChildView(MakeSidebarCardButton(base::BindRepeating(pressed, kind)));
       button->SetEnabled(RowCardButtonActs(kind, facts_));
       button->GetViewAccessibility().SetName(std::u16string(RowCardButtonName(kind, pinned_)));
       // (known before its tip is: the tip is asked for at once)
@@ -182,13 +180,11 @@ class RowCardView : public views::View {
     SetPage(tab);
   }
 
-  // The page's title and site now. True when they are others.
+  // The page's title now. True when it is another one.
   bool SetPage(tabs::TabInterface* tab) {
-    const std::u16string title = TitleOf(tab), site = SiteOf(tab);
-    if (title == title_->GetText() && site == site_->GetText()) return false;
+    const std::u16string title = TitleOf(tab);
+    if (title == title_->GetText()) return false;
     title_->SetText(title);
-    site_->SetText(site);
-    site_->SetVisible(!site.empty());
     GetViewAccessibility().SetName(title.empty() ? std::u16string(u"Tab") : title);
     PreferredSizeChanged();
     return true;
@@ -208,27 +204,24 @@ class RowCardView : public views::View {
 
   // views::View:
   gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override {
-    return gfx::Size(kCardWidth, kTop + TitleHeight() + SiteHeight() + 6 + kButton + 7);
+    return gfx::Size(kCardWidth, kTop + TitleHeight() + kTitleGap + kButton + kBottom);
   }
   void Layout(PassKey) override {
-    int y = kTop;
-    title_->SetBounds(kSide, y, kCardWidth - 2 * kSide, TitleHeight());
-    y += TitleHeight();
-    if (site_->GetVisible()) site_->SetBounds(kSide, y + 2, kCardWidth - 2 * kSide, SiteHeight() - 2);
-    y += SiteHeight() + 6;
+    title_->SetBounds(kSide, kTop, kCardWidth - 2 * kSide, TitleHeight());
+    const int y = kTop + TitleHeight() + kTitleGap;
     // Spread over the card's width, the first icon under the first letter of the title.
-    const int room = kCardWidth - 2 * (kSide - 8) - kButton;
+    constexpr int kFirst = kSide - (kButton - kIcon) / 2;
+    constexpr int kRoom = kCardWidth - 2 * kFirst - kButton;
     for (size_t i = 0; i < kRowCardButtons.size(); ++i) {
-      buttons_[kRowCardButtons[i]]->SetBounds(kSide - 8 + room * static_cast<int>(i) / static_cast<int>(kRowCardButtons.size() - 1), y, kButton,
+      buttons_[kRowCardButtons[i]]->SetBounds(kFirst + kRoom * static_cast<int>(i) / static_cast<int>(kRowCardButtons.size() - 1), y, kButton,
                                               kButton);
     }
   }
-  void OnPaint(gfx::Canvas* canvas) override { PaintDarkCard(canvas, gfx::RectF(GetLocalBounds()), DarkCardLookFor(this)); }
+  void OnPaint(gfx::Canvas* canvas) override { PaintSidebarCard(canvas, gfx::RectF(GetLocalBounds()), look_); }
   void OnThemeChanged() override {
     views::View::OnThemeChanged();
-    const DarkCardLook look = DarkCardLookFor(this);
-    title_->SetEnabledColor(SkColor(look.ink));
-    site_->SetEnabledColor(SkColor(look.dim));
+    look_ = SidebarCardLookFor(this, place_);
+    title_->SetEnabledColor(SkColor(look_.ink));
     UpdateIcons();
   }
 
@@ -244,20 +237,19 @@ class RowCardView : public views::View {
     return tip;
   }
   void UpdateIcons() {
-    const DarkCardLook look = DarkCardLookFor(this);
-    SetDarkCardButtonIcon(buttons_[RowCardButton::kPin], pinned_ ? views::kKeepFilledIcon : kKeepIcon, 18, look);
-    SetDarkCardButtonIcon(buttons_[RowCardButton::kFavorite], kStarIcon, 18, look);
-    SetDarkCardButtonIcon(buttons_[RowCardButton::kSplit], kSplitSceneIcon, 18, look);
-    SetDarkCardButtonIcon(buttons_[RowCardButton::kCopyLink], copied_ ? kCheckIcon : vector_icons::kLinkIcon, 18, look);
+    SetSidebarCardButtonIcon(buttons_[RowCardButton::kPin], pinned_ ? views::kKeepFilledIcon : kKeepIcon, kIcon, look_);
+    SetSidebarCardButtonIcon(buttons_[RowCardButton::kFavorite], kStarIcon, kIcon, look_);
+    SetSidebarCardButtonIcon(buttons_[RowCardButton::kSplit], kSplitSceneIcon, kIcon, look_);
+    SetSidebarCardButtonIcon(buttons_[RowCardButton::kCopyLink], copied_ ? kCheckIcon : vector_icons::kLinkIcon, kIcon, look_);
   }
   int TitleHeight() const { return title_->GetHeightForWidth(kCardWidth - 2 * kSide); }
-  int SiteHeight() const { return site_->GetVisible() ? 18 : 0; }
 
+  const double place_;
   const bool pinned_;
   const RowCardFacts facts_;
   bool copied_ = false;
   raw_ptr<views::Label> title_ = nullptr;
-  raw_ptr<views::Label> site_ = nullptr;
+  SidebarCardLook look_;  // the Space's (OnThemeChanged)
   std::map<RowCardButton, raw_ptr<views::ImageButton>> buttons_;
   base::OneShotTimer copied_over_;
 };
@@ -399,11 +391,11 @@ class RowCardController : public ui::EventObserver, public views::WidgetObserver
       return;
     }
     CloseCard();
-    auto view = std::make_unique<RowCardView>(tab, base::BindRepeating(&RowCardController::Press, base::Unretained(this)));
+    auto view = std::make_unique<RowCardView>(tab, PlaceOf(row), base::BindRepeating(&RowCardController::Press, base::Unretained(this)));
     view_ = view.get();
     const bool right = SidebarIsOnRight() && !base::i18n::IsRTL();
     bubble_ = std::make_unique<views::BubbleDialogDelegate>(row, right ? views::BubbleBorder::RIGHT_TOP : views::BubbleBorder::LEFT_TOP);
-    SetUpDarkCardBubble(bubble_.get(), DarkCardLookFor(row));
+    SetUpSidebarCardBubble(bubble_.get(), SidebarCardLookFor(row, PlaceOf(row)));
     bubble_->SetContentsView(std::move(view));
     widget_ = views::BubbleDialogDelegate::CreateBubble(bubble_.get());
     widget_->ShowInactive();

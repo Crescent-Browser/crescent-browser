@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The card beside a tab's row in the sidebar, as Dia's: after about a second with the pointer on a row (a pin, a pin in a folder, a tab in Today, a page
-// of a split view) the page's whole title and its site, and four buttons: Pin or Unpin, Add to Favorites, Split View, Copy Link. It takes the place of
+// of a split view) the page's whole title and four buttons: Pin or Unpin, Add to Favorites, Split View, Copy Link. It takes the place of
 // Chromium's hover card there, which a Favorite with no preview, tabs on top and the keyboard's focus keep. The rules are in row_card_policy.h.
 // Compiled with the browser view; the rows call it (TabView in patch 0006, folder_views.cc).
 #pragma once

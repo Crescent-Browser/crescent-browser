@@ -7,7 +7,7 @@
 // and Close; clicking it goes back to the tab, in its window and Space. The
 // same media, in a wider card, opens beside a Favorite that plays
 // (site_preview.cc). The rules are in now_playing_policy.h, the colours in
-// dark_card_look.h. Compiled with the browser view; the sidebar adds it in patch 0006
+// sidebar_card_look.h. Compiled with the browser view; the sidebar adds it in patch 0006
 // (vertical_tab_strip_region_view.cc).
 #pragma once
 

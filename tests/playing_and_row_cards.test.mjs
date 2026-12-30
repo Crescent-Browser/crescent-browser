@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Source guards for the wiring of the Now Playing card, the media card and the notes of a Favorite that plays, and the card beside a tab's row. Their
-// rules are pure and checked by `sidebar_policy_smoke` (NOW_PLAYING_PASS, DARK_CARD_LOOK_PASS, PLAYING_NOTES_PASS, ROW_CARD_PASS); the files that call
+// rules are pure and checked by `sidebar_policy_smoke` (NOW_PLAYING_PASS, SIDEBAR_CARD_LOOK_PASS, PLAYING_NOTES_PASS, ROW_CARD_PASS); the files that call
 // them only the Chromium build compiles, and a rebase could lose a call quietly.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -75,13 +75,23 @@ test('the row card goes with a drag, a scroll, a press, a key and a menu', () =>
   const card = crescent('row_card.cc');
   for (const type of ['kMousePressed', 'kKeyPressed', 'kScroll', 'kMousewheel']) assert.ok(body(card, 'void Watch(views::View* row) {').includes(`ui::EventType::${type}`), type);
   assert.match(card, /\.dragging = SidebarHoverCards\(\)\.dragging\(\),\s*\.menu_open = MenuOpen\(\),\s*\.renaming = IsRenamingTab\(tab\)/);
-  assert.match(card, /SetUpDarkCardBubble\(bubble_\.get\(\)/);
-  assert.match(crescent('dark_card.cc'), /bubble->SetCanActivate\(false\);/, 'the page keeps the keyboard');
+  assert.match(card, /SetUpSidebarCardBubble\(bubble_\.get\(\)/);
+  assert.match(crescent('sidebar_card.cc'), /bubble->SetCanActivate\(false\);/, 'the page keeps the keyboard');
+});
+
+test('the three cards share one look, the Space\'s, read again when the theme changes', () => {
+  const look = crescent('sidebar_card.cc');
+  assert.match(look, /SidebarCardLookOn\(CurrentThemeTokens\(browser_view \? browser_view->GetProfile\(\) : nullptr\), place\)/);
+  for (const [file, place] of [['now_playing.cc', 'beside_ ? kFavoritesPlace : kNowPlayingPlace'], ['row_card.cc', 'place_']]) {
+    const source = crescent(file);
+    const changed = source.split('void OnThemeChanged() override {').find(part => part.includes('SidebarCardLookFor'));
+    assert.ok(changed.slice(0, 300).includes(`look_ = SidebarCardLookFor(this, ${place});`), file);
+  }
 });
 
 test('the build and the smoke know the new files', () => {
   const frame = added('chrome/browser/ui/views/frame/BUILD.gn');
-  for (const file of ['dark_card.cc', 'row_card.cc']) assert.ok(frame.includes(`"//crescent/${file}"`), file);
+  for (const file of ['sidebar_card.cc', 'row_card.cc']) assert.ok(frame.includes(`"//crescent/${file}"`), file);
   const smoke = crescent('sidebar_policy_smoke.cc');
-  for (const pass of ['NOW_PLAYING_PASS', 'DARK_CARD_LOOK_PASS', 'PLAYING_NOTES_PASS', 'ROW_CARD_PASS']) assert.ok(smoke.includes(pass), pass);
+  for (const pass of ['NOW_PLAYING_PASS', 'SIDEBAR_CARD_LOOK_PASS', 'PLAYING_NOTES_PASS', 'ROW_CARD_PASS']) assert.ok(smoke.includes(pass), pass);
 });

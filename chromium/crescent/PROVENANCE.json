@@ -449,15 +449,6 @@
     "crescent_export_writer.h": {
       "provenance": "crescent"
     },
-    "dark_card.cc": {
-      "provenance": "crescent"
-    },
-    "dark_card.h": {
-      "provenance": "crescent"
-    },
-    "dark_card_look.h": {
-      "provenance": "crescent"
-    },
     "default_browser.cc": {
       "provenance": "crescent"
     },
@@ -1755,6 +1746,15 @@
       "provenance": "crescent"
     },
     "sidebar_bench.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_card.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_card.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_card_look.h": {
       "provenance": "crescent"
     },
     "sidebar_commands.h": {
