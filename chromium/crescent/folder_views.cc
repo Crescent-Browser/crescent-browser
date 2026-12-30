@@ -3445,7 +3445,9 @@ void RevealTabRowSoon(base::WeakPtr<BrowserWindowInterface> window, base::WeakPt
         views::View* row = ShownRowOf(sidebar, tab.get());
         views::ScrollView* list = row ? SidebarListScrollOf(row) : nullptr;
         if (list && list->contents()) {
-          list->contents()->ScrollRectToVisible(views::View::ConvertRectToTarget(row, list->contents(), row->GetLocalBounds()));
+          gfx::Rect wanted = views::View::ConvertRectToTarget(row, list->contents(), row->GetLocalBounds());
+          wanted.Outset(gfx::Outsets::TLBR(0, 0, 16, 0));  // (clear of the fade at the foot of the list)
+          list->contents()->ScrollRectToVisible(wanted);
         } else if (tries > 0) {
           RevealTabRowSoon(std::move(window), std::move(tab), tries - 1);
         }
