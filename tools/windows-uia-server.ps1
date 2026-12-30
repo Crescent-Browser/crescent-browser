@@ -159,11 +159,6 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         [Win]::Chord($h, $modifiers, [int]$q.vk, 400)
         $value = $true
       }
-      'type' {
-        # Letters as the keyboard's input method gives them to the field that has the keyboard.
-        foreach ($c in [char[]][string]$q.text) { [void][Win]::PostMessage($h, 0x102, [IntPtr][int]$c, [IntPtr]1) }
-        $value = $true
-      }
       'mouse' {
         # `what`: 'click', 'double' or 'right' or 'move', on what is called so or at a place of the screen.
         if ($q.name) {
