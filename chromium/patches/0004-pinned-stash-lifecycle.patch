@@ -7073,7 +7073,7 @@ index 001dffea4e..3905455698 100644
 +  if (several) {
 +    AddCheckItem(kBulkKeepLoadedCommand, crescent::BulkLabel(u"Keep ", selection.size(), u" Tabs Loaded"));
 +    size_t unloadable = 0;
-+    for (auto* tab : selection) unloadable += !crescent::TabUnloadBlock(tab);
++    for (auto* tab : selection) unloadable += crescent::UnloadsWithOthers(tab);
 +    AddItem(kBulkUnloadCommand, crescent::BulkUnloadLabel(unloadable));
 +    // Archive: the selection's Today tabs close into the Archive (crescent/bulk_tabs.h).
 +    std::vector<crescent::BulkTabFacts> archive_facts;
@@ -7164,7 +7164,7 @@ index 001dffea4e..3905455698 100644
 +std::vector<crescent::BulkTabFacts> CrescentResidency(const std::vector<tabs::TabInterface*>& tabs) {
 +  std::vector<crescent::BulkTabFacts> facts;
 +  for (auto* tab : tabs)
-+    facts.push_back({.kept = crescent::IsTabKeptLoaded(tab), .unloadable = !crescent::TabUnloadBlock(tab)});
++    facts.push_back({.kept = crescent::IsTabKeptLoaded(tab), .unloadable = crescent::UnloadsWithOthers(tab)});
 +  return facts;
 +}
 +}  // namespace
@@ -7296,7 +7296,7 @@ index 001dffea4e..3905455698 100644
 +      for (auto* tab : tabs) crescent::SetTabKeptLoaded(tab, keep);
 +    } else {
 +      for (auto* tab : tabs)
-+        if (!crescent::TabUnloadBlock(tab)) crescent::UnloadTab(tab);
++        if (crescent::UnloadsWithOthers(tab)) crescent::UnloadTab(tab);
 +    }
 +    return;
 +  }
@@ -7636,7 +7636,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
 +    if (close == crescent::PageClose::kUnload) {
 +      crescent::SplitCloseLetsGo(contents);
 +      // The Close Tab key unloads the page, or leaves it loaded when it plays,
-+      // may send notifications, would ask before leaving or is kept loaded
++      // may notify, holds typed text, would ask to leave or is kept loaded
 +      // (crescent/residency_policy.h). Only the menu's Unload Tab and Close, and
 +      // the close of a pin that is not in front, let it show its question.
 +      const crescent::PinCloseNow now = crescent::HowPinCloses(tab);

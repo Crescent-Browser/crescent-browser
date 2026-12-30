@@ -145,6 +145,12 @@ PageMarks PageMarksOf(tabs::TabInterface* tab) {
   return marks;
 }
 
+std::u16string FolderMarksWords(const PageMarks& marks) {
+  std::u16string words = marks.attention ? u", a tab in it wants attention" : u"";
+  if (marks.alert >= 0) words += u", " + tabs::TabAlertController::GetTabAlertStateText(static_cast<tabs::TabAlert>(marks.alert));
+  return words;
+}
+
 void ReadOutlineFacts(SpaceOutlineRow& row) {
   tabs::TabInterface* tab = row.tab.get();
   row.active = row.selected = row.attention = row.loaded = false;
@@ -879,6 +885,13 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
       canvas->DrawStringRectWithFlags(due, *small, list_->colors().on_due, pill, gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_SUBPIXEL_RENDERING);
       text_end = Highlight().right() - 2 - w - 4;
     }
+    // Shut, it says what the pins in it do, as their own rows do: the speaker where theirs is, the dot on its icon.
+    const PageMarks marks = list_->FolderMarksAt(index_);
+    if (marks.alert >= 0) {
+      if (!data.due_count) text_end -= kFolderRowAlertEnd + (FolderRowOverhangs(true, data.depth) ? kFolderRowOverhang : 0);
+      PaintAlert(canvas, marks.alert, /*active=*/false, ink, &text_end);
+    }
+    if (marks.attention) PaintAttentionDot(canvas, RowIconDot(icon_at.x(), icon_at.y(), base::i18n::IsRTL()), AttentionRedFor(tokens.dark), SkColor(tokens.frame));
   }
   if (const int panes = static_cast<int>(data.panes.size()); panes < 2) {
     PaintPage(canvas, 0, shape.icon, text_end - (tab_row ? kTabGap : 0), ink);
@@ -1377,6 +1390,7 @@ OutlineDiff SidebarRowList::SetRows(std::vector<SpaceOutlineRow> rows, const std
     IndexHandles();
     for (const OutlineOp& op : diff.ops)
       if (SidebarRowView* view = ViewFor(op.to)) view->Bind(op.to, /*reset=*/false);
+    RepaintFolders();
     UpdateAX();
     return diff;
   }
@@ -1424,6 +1438,26 @@ void SidebarRowList::SetOpenFolders(const std::set<std::string>& open) {
   SyncAX();
 }
 
+PageMarks SidebarRowList::FolderMarksAt(size_t index) const {
+  PageMarks all;
+  const SpaceOutlineRow& folder = rows_[index];
+  if (folder.kind != SpaceOutlineRow::Kind::kFolder || IsOpen(folder.id)) return all;
+  constexpr int kSpeaker = static_cast<int>(tabs::TabAlert::kAudioPlaying);
+  for (size_t i = index + 1; i < rows_.size() && rows_[i].depth > folder.depth; ++i) {
+    all = MarksTogether(all, {rows_[i].attention, rows_[i].alert}, kSpeaker);
+    for (const SpaceRowPane& pane : rows_[i].panes) all = MarksTogether(all, {pane.attention, pane.alert}, kSpeaker);
+  }
+  return all;
+}
+
+void SidebarRowList::RepaintFolders() {
+  for (const auto& [index, view] : built_) {
+    if (rows_[index].kind != SpaceOutlineRow::Kind::kFolder || IsOpen(rows_[index].id)) continue;
+    view->SchedulePaint();
+    UpdateAXRow(index);
+  }
+}
+
 bool SidebarRowList::RefreshFacts(const std::set<int64_t>* only) {
   TRACE_EVENT0("views", "Crescent.SidebarRowList.RefreshFacts");
   bool changed = false;
@@ -1456,6 +1490,7 @@ bool SidebarRowList::RefreshFacts(const std::set<int64_t>* only) {
   // A pin's "-" or "x" follows its page (another window may have closed or opened its copy): not only rows whose text changed.
   for (const auto& [index, view] : built_)
     if (view->RefreshButtonKind()) UpdateAXRow(index);
+  if (changed) RepaintFolders();
   return changed;
 }
 
@@ -1646,6 +1681,7 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
         if (kept) name += u", " + base::NumberToString16(kept) + (kept == 1 ? u" tab shown" : u" tabs shown");
       }
       if (row.due_count) name += u", " + base::NumberToString16(row.due_count) + (row.due_count == 1 ? u" tab due" : u" tabs due");
+      name += FolderMarksWords(FolderMarksAt(index));
       break;
     case SpaceOutlineRow::Kind::kPin:
       name = u"Open pin: " + row.title;

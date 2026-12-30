@@ -4,6 +4,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 
 #include "crescent/residency_policy.h"
 
@@ -24,6 +25,12 @@ bool PageMayAskBeforeLeaving(content::WebContents* contents);
 bool HoldsDraft(content::WebContents* contents);
 // Whether a person typed into the page since it was loaded. Of any page, a tab's or not (a Peek's).
 bool EditedByPerson(content::WebContents* contents);
+// Whether the page may have text that a person typed and that is nowhere else: typed since it was loaded, or kept with its entry in the history. (Sent by the page itself, as in a
+// chat, or deleted again, it still counts: nothing says so. It ends when the page is loaded again or goes to another document.)
+bool PageMayHaveTypedText(content::WebContents* page);
+// The pages that go when a tab closes: its own, the one in its Peek, and one it keeps open in a small window above the others (a document in picture in picture).
+std::vector<content::WebContents*> PagesThatCloseWith(tabs::TabInterface* tab);
+bool MayHaveTypedText(tabs::TabInterface* tab);
 
 // The facts the residency rules need, read from the live tab.
 ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab);
@@ -37,6 +44,8 @@ void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept);
 std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab);
 // Whether the page is on screen, plays, holds input or may ask before it is left: what is unloaded with nobody asking for it (a pin put to sleep) leaves such a page alone.
 bool TabInUse(tabs::TabInterface* tab);
+// Whether "Unload N Tabs" takes the tab: not one with typed text, which only its own menu unloads.
+bool UnloadsWithOthers(tabs::TabInterface* tab);
 
 // Whether the browser may unload this page on its own (short of memory, or idle for hours: DiscardEligibilityPolicy, patch 0008). Chromium's own checks miss a visible
 // split view, a page that asks before leaving and a page with a Peek over it. True for a page that is no tab, which Chromium's checks answer for.

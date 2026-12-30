@@ -964,7 +964,11 @@ class PinRows {
   }
   const std::map<int32_t, raw_ptr<FolderPinButton>>& rows() const { return rows_; }
   base::WeakPtr<PinRows> GetWeakPtr() { return weak_.GetWeakPtr(); }
+  // A page in a folder began or stopped to sound, or to want attention: the shut folders it is in say it too.
+  void set_marks_changed(base::RepeatingClosure changed) { marks_changed_ = std::move(changed); }
+  void MarksChanged() { if (marks_changed_) marks_changed_.Run(); }
  private:
+  base::RepeatingClosure marks_changed_;
   std::map<int32_t, raw_ptr<FolderPinButton>> rows_;
   base::WeakPtrFactory<PinRows> weak_{this};
 };
@@ -1005,6 +1009,26 @@ class PinRowButtonView : public views::ImageButton {
 };
 BEGIN_METADATA(PinRowButtonView)
 END_METADATA
+
+constexpr int kSoundIconSize = 16;
+// The dot on the icon of a pin's row or a folder's, over `fill`, and its speaker (or camera, ...) in `sound`.
+void PaintRowMarks(const views::View& row, const views::View* icon_view, const views::PaintInfo& paint_info, const PageMarks& marks, SkColor fill, std::optional<gfx::Rect> sound, bool active) {
+  const ui::ColorProvider* colors = row.GetColorProvider();
+  ui::PaintRecorder recorder(paint_info.context(), row.size());
+  gfx::Canvas* canvas = recorder.canvas();
+  if (marks.attention && icon_view) {
+    const SkColor frame = colors->GetColor(ui::kColorFrameActive);
+    const gfx::Rect icon = icon_view->GetMirroredBounds();
+    PaintAttentionDot(canvas, RowIconDot(icon.CenterPoint().x() - 8, icon.CenterPoint().y() - 8, base::i18n::IsRTL()),
+                      AttentionRedFor(color_utils::IsDark(frame)), color_utils::GetResultingPaintColor(fill, frame));
+  }
+  if (marks.alert >= 0 && sound) {
+    const auto alert = static_cast<tabs::TabAlert>(marks.alert);
+    canvas->Translate(row.GetMirroredRect(*sound).OffsetFromOrigin());
+    gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kSoundIconSize,
+                         colors->GetColor(tabs::GetAlertIndicatorColor(alert, active, !row.GetWidget() || row.GetWidget()->ShouldPaintAsActive())));
+  }
+}
 
 class FolderPinButton : public views::LabelButton, public views::ContextMenuController,
                         public views::ViewTargeterDelegate, public RenameRow {
@@ -1135,6 +1159,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       DeprecatedLayoutImmediately();
     }
     SchedulePaint();
+    if (rows_) rows_->MarksChanged();
   }
   // A row with a snooze indicator says "Due" there, or is asleep; the collapsed sidebar has room for the icon and its dot alone.
   bool ShowsSound() const { return marks_.alert >= 0 && !indicator_ && !one_icon_; }
@@ -1152,22 +1177,10 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     views::LabelButton::PaintChildren(paint_info);
     const ui::ColorProvider* colors = GetColorProvider();
     if (!colors || indicator_ || (!marks_.attention && !ShowsSound())) return;
-    ui::PaintRecorder recorder(paint_info.context(), size());
-    gfx::Canvas* canvas = recorder.canvas();
-    if (marks_.attention && image_container_view()) {
-      const SkColor frame = colors->GetColor(ui::kColorFrameActive);
-      const SkColor fill = shown_mark_ == 0 || in_split_row_ ? frame
-          : colors->GetColor(shown_mark_ == 2 ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive);
-      const gfx::Rect icon = image_container_view()->GetMirroredBounds();
-      PaintAttentionDot(canvas, RowIconDot(icon.CenterPoint().x() - 8, icon.CenterPoint().y() - 8, base::i18n::IsRTL()),
-                        AttentionRedFor(color_utils::IsDark(frame)), color_utils::GetResultingPaintColor(fill, frame));
-    }
-    if (ShowsSound()) {
-      const auto alert = static_cast<tabs::TabAlert>(marks_.alert);
-      canvas->Translate(GetMirroredRect(SoundRect()).OffsetFromOrigin());
-      gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kSoundIconSize,
-                           colors->GetColor(tabs::GetAlertIndicatorColor(alert, shown_mark_ == 2, !GetWidget() || GetWidget()->ShouldPaintAsActive())));
-    }
+    const SkColor frame = colors->GetColor(ui::kColorFrameActive);
+    const SkColor fill = shown_mark_ == 0 || in_split_row_ ? frame
+        : colors->GetColor(shown_mark_ == 2 ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive);
+    PaintRowMarks(*this, image_container_view(), paint_info, marks_, fill, ShowsSound() ? std::make_optional(SoundRect()) : std::nullopt, shown_mark_ == 2);
   }
   // The size of the page's own icon (empty when it has none yet).
   static gfx::Size FaviconSizeOf(content::WebContents* contents) {
@@ -1522,7 +1535,6 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   }
   static constexpr int kRowRadius = kFolderRowRadius;
   static constexpr int kRowButtonSize = 24;
-  static constexpr int kSoundIconSize = 16;
   base::WeakPtr<BrowserWindowInterface> window_;
   base::WeakPtr<tabs::TabInterface> tab_;
   PageMarks marks_;
@@ -1837,6 +1849,43 @@ class FolderPreviewTitle : public views::LabelButton, public views::ContextMenuC
   // Whether the folder is collapsed (its kept tabs may still show).
   bool collapsed() const { return collapsed_; }
   void set_collapsed(bool collapsed) { collapsed_ = collapsed; }
+  // What the pins in the folder do, at any depth, while it is shut: the dot on its icon and the speaker, which ends `sound_end` before the row's end.
+  void set_sound_end(int sound_end) { sound_end_ = sound_end; }
+  void SetMarks(const PageMarks& marks) {
+    if (marks == marks_) return;
+    const bool room = (marks.alert < 0) != (marks_.alert < 0);
+    marks_ = marks;
+    SetSpokenName(spoken_name_);
+    if (room) {
+      if (auto* layout = GetLayoutManager()) layout->InvalidateLayout();
+      DeprecatedLayoutImmediately();
+    }
+    SchedulePaint();
+  }
+  // The row's name for a screen reader, which also hears what the marks show.
+  void SetSpokenName(std::u16string name) {
+    spoken_name_ = std::move(name);
+    GetViewAccessibility().SetName(spoken_name_ + FolderMarksWords(marks_));
+  }
+  // (the collapsed sidebar has room for the icon and its dot alone)
+  std::optional<gfx::Rect> SoundRect() const {
+    const int start = width() - sound_end_ - kSoundIconSize;
+    if (marks_.alert < 0 || start < 3 * kSoundIconSize) return std::nullopt;
+    return gfx::Rect(start, (height() - kSoundIconSize) / 2, kSoundIconSize, kSoundIconSize);
+  }
+  void PaintChildren(const views::PaintInfo& paint_info) override {
+    views::LabelButton::PaintChildren(paint_info);
+    const ui::ColorProvider* colors = GetColorProvider();
+    if (colors && marks_ != PageMarks())
+      PaintRowMarks(*this, image_container_view(), paint_info, marks_, colors->GetColor(ui::kColorFrameActive), SoundRect(), /*active=*/false);
+  }
+  views::ProposedLayout CalculateProposedLayout(const views::SizeBounds& bounds) const override {
+    auto layout = views::LabelButton::CalculateProposedLayout(bounds);
+    if (const auto sound = SoundRect(); sound && bounds.is_fully_bounded())
+      for (auto& child : layout.child_layouts)
+        if (child.child_view == label()) child.bounds.set_width(std::min(child.bounds.width(), std::max(0, sound->x() - kSidebarIconGap - child.bounds.x())));
+    return layout;
+  }
   void ValidatePreview() {
     // Valid() checks the complete folder registry. Only a live popup needs
     // that work; validating every idle row makes each sidebar refresh O(N²).
@@ -2024,6 +2073,9 @@ class FolderPreviewTitle : public views::LabelButton, public views::ContextMenuC
   std::unique_ptr<views::BubbleDialogDelegate> bubble_;
   std::unique_ptr<views::Widget> widget_;
   bool collapsed_ = false;
+  PageMarks marks_;    // SetMarks
+  int sound_end_ = 0;
+  std::u16string spoken_name_;
   RowDragGesture drag_;
   base::WeakPtrFactory<FolderPreviewTitle> weak_{this};
 };
@@ -2270,6 +2322,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
   using FolderPins = std::map<std::string, std::vector<tabs::TabInterface*>>;
  public:
   explicit CrescentFolderPanel(BrowserWindowInterface* browser) : window_(browser->GetWeakPtr()) {
+    rows_.set_marks_changed(base::BindRepeating(&CrescentFolderPanel::MarksChanged, weak_.GetWeakPtr()));
     SetID(kFoldersPanelID);
     SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
         gfx::Insets::VH(kSpaceTitleMarginV, kSpaceTitleMarginH), SidebarRowGap()));
@@ -2483,6 +2536,10 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
         base::BindOnce(&CrescentFolderPanel::Rebuild, weak_.GetWeakPtr()));
   }
+  // A shut folder says what the pins in it do (Rebuild asks them).
+  void MarksChanged() {
+    if (std::ranges::any_of(Titles(), [](const auto* title) { return title->collapsed(); })) Schedule();
+  }
   // What the shut folders of a Space keep in view, for a card of the Spaces page: the sidebar's own memory of it (also of a Space it is not showing).
   KeptTabs KeptInView(const SidebarFolderChildren& children, const FolderPins& pins) {
     return window_ ? UpdateKeptTabs(window_.get(), children, pins) : KeptTabs();
@@ -2683,6 +2740,8 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         ++index;
       }
     RefreshRows();
+    for (auto* title : Titles())
+      if (title->collapsed()) title->SetMarks(FolderMarks(children, pins, title->folder_id()));
     changed |= UpdateSnoozed(browser);
     changed |= UpdateImportedPages(browser);
     if (!hovered_folder.empty() && !hovered_title.view())
@@ -2799,6 +2858,21 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         for (const auto* child : it->second) stack.push_back(child);
     }
     return key;
+  }
+  // What the pins in the folder, and in every folder inside it, show on their rows; one that is due says so with its words alone ("n due").
+  PageMarks FolderMarks(const SidebarFolderChildren& children, const FolderPins& pins, const std::string& id) const {
+    PageMarks all;
+    std::vector<std::string> stack{id};
+    for (size_t guard = 0; !stack.empty() && guard <= kMaxSidebarFolders; ++guard) {
+      const std::string at = stack.back();
+      stack.pop_back();
+      if (const auto it = pins.find(at); it != pins.end())
+        for (auto* tab : it->second)
+          if (!IsTabDue(tab)) all = MarksTogether(all, PageMarksOf(tab), static_cast<int>(tabs::TabAlert::kAudioPlaying));
+      if (const auto it = children.find(at); it != children.end())
+        for (const auto* child : it->second) stack.push_back(*child->FindString("id"));
+    }
+    return all;
   }
   // Tabs that are due in the folder and every folder inside it.
   size_t DueInFolder(const SidebarFolderChildren& children, const FolderPins& pins, const std::string& id) const {
@@ -3138,13 +3212,16 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       title->set_collapsed(collapsed);
       const size_t due = DueInFolder(children, pins, id);
       const std::u16string due_words = due ? u", " + base::NumberToString16(due) + (due == 1 ? u" tab due" : u" tabs due") : std::u16string();
-      title->GetViewAccessibility().SetName((collapsed ? u"Expand folder: " : u"Collapse folder: ") + name + due_words);
+      title->SetSpokenName((collapsed ? u"Expand folder: " : u"Collapse folder: ") + name + due_words);
       if (collapsed) title->GetViewAccessibility().SetIsCollapsed();
       else title->GetViewAccessibility().SetIsExpanded();
       title->SetHorizontalAlignment(gfx::ALIGN_LEFT);
       title->SetMinSize(gfx::Size(0, RowHeight()));
       title->SetTooltipText(name);
       layout->SetFlexForView(title, 1);
+      // (where the speaker of a pin's row is; with "n due" at the end, right before that)
+      title->set_sound_end(due ? 0 : kFolderRowAlertEnd + (FolderRowOverhangs(/*folder=*/true, depth) ? kFolderRowOverhang : 0));
+      if (collapsed) title->SetMarks(FolderMarks(children, pins, id));
       if (due > 0) {
         // Shown whether the folder is open or shut, so a folder that was closed still says.
         auto* pill = header->AddChildView(std::make_unique<views::Label>(base::NumberToString16(due) + u" due"));
@@ -3165,7 +3242,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         if (kept == kept_tabs.end() || kept->second.empty()) return parent->AddChildView(std::move(owned_group));
         filter = &kept->second;
         const size_t shown = kept->second.size();
-        title->GetViewAccessibility().SetName(u"Expand folder: " + name + u", " +
+        title->SetSpokenName(u"Expand folder: " + name + u", " +
             base::NumberToString16(shown) + (shown == 1 ? u" tab shown" : u" tabs shown") + due_words);
       }
       AppendList(group, browser, children, pins, kept_tabs, id, depth + 1, filter);
@@ -3245,7 +3322,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         const auto label = PinLabel(tab);
         name += (name.empty() ? u"" : u" | ") + label;
         auto* button = split->AddChildView(
-            std::make_unique<FolderPinButton>(browser, tab, label, /*in_split_row=*/true));
+            std::make_unique<FolderPinButton>(browser, tab, label, /*in_split_row=*/true, rows_.GetWeakPtr()));
         button->SetPreferredSize(gfx::Size(1, RowHeight()));
         layout->SetFlexForView(button, 1);
       }

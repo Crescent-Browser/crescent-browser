@@ -23,6 +23,7 @@ struct ResidencyFacts {
   bool owns_peek = false;          // A Peek is open over it, which goes when the page does.
   bool pin = false;                // A pin or a Favorite with a saved address, on its own (not a page of a split view).
   bool may_notify = false;         // A pinned page whose site the person allowed to send notifications.
+  bool typed_text = false;         // Text a person typed that may be nowhere else (MayHaveTypedText). Read only when a pin closes or its menu opens.
 };
 
 // Why a tab can't be unloaded. The order is the order they are reported in.
@@ -55,10 +56,11 @@ inline std::optional<UnloadBlock> ProtectedRegardless(const ResidencyFacts& f) {
 
 // The user chose Unload on this tab: Keep Loaded gives way, the protections
 // above do not. A pin or a Favorite goes also on screen (the window leaves it
-// first), with sound, and when its page asks before leaving (it is asked then):
-// the Close Tab key only leaves such a page, so its menu is the way to stop it.
+// first), with sound, with typed text, and when its page asks before leaving (it
+// is asked then): the Close Tab key only leaves such a page, so its menu is the
+// way to stop it.
 inline std::optional<UnloadBlock> ManualUnloadBlock(ResidencyFacts f) {
-  if (f.pin) f.visible = f.playing_media = f.beforeunload = false;
+  if (f.pin) f.visible = f.playing_media = f.beforeunload = f.edited = false;
   return ProtectedRegardless(f);
 }
 
@@ -80,6 +82,7 @@ enum class StayReason {
   kKeptLoaded,         // The person chose Keep Loaded.
   kMayNotify,          // Its site may send notifications: a message has to be heard.
   kPlaying,            // It plays sound.
+  kTypedText,          // It holds text somebody typed: a key press never loses that.
   kAsksBeforeLeaving,  // It would ask "Leave site?". Nobody is asked, and nothing is lost.
 };
 // The rule, for a pin and a Favorite alike. nullopt: nothing keeps the page, so
@@ -90,6 +93,7 @@ inline std::optional<StayReason> StaysWhenClosed(const ResidencyFacts& f, bool w
   if (!f.loaded) return std::nullopt;
   if (f.may_notify) return StayReason::kMayNotify;
   if (f.playing_media) return StayReason::kPlaying;
+  if (f.typed_text) return StayReason::kTypedText;
   if (would_ask) return StayReason::kAsksBeforeLeaving;
   return std::nullopt;
 }
@@ -97,8 +101,11 @@ inline std::optional<StayReason> StaysWhenClosed(const ResidencyFacts& f, bool w
 // What is asked of a pin that is closed by hand. The Close Tab key acts on the
 // page in front, as the rule above says. "−" and a middle click on a row that is
 // not in front have no page to leave: left loaded, nothing would happen. They
-// unload the page, as Close in its menu does, and only Keep Loaded holds it.
-inline bool ClosingPinUnloadsWhateverItDoes(bool in_front, bool kept_loaded) { return !in_front && !kept_loaded; }
+// unload the page, as Close in its menu does; only Keep Loaded and typed text
+// hold it (one click must not lose what was typed; the menu says so).
+inline bool ClosingPinUnloadsWhateverItDoes(bool in_front, bool kept_loaded, bool typed_text) {
+  return !in_front && !kept_loaded && !typed_text;
+}
 
 // In the menu of a pin or a Favorite, under Keep Loaded. (Kept Loaded has its
 // check mark there.)
@@ -107,6 +114,7 @@ inline std::u16string_view StayReasonLabel(StayReason reason) {
     case StayReason::kKeptLoaded: return u"Kept Loaded";
     case StayReason::kMayNotify: return u"Stays Loaded: Can Send Notifications";
     case StayReason::kPlaying: return u"Stays Loaded: Playing Sound";
+    case StayReason::kTypedText: return u"Stays Loaded: Has Text You Typed";
     case StayReason::kAsksBeforeLeaving: return u"Stays Loaded: Page Asks Before Leaving";
   }
   return u"Stays Loaded";

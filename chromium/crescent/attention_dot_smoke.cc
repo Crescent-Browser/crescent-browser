@@ -88,6 +88,18 @@ void DotShows() {
   Check(!crescent::ShowsAttentionDot(true, false, true), "none over a crashed page's icon");
   Check(!crescent::ShowsAttentionDot(true, true, true), "none loading and crashed");
 }
+
+// A shut folder's row: the dot when any page in it has one, and the speaker before a camera or a video in its own window.
+void MarksOfAFolder() {
+  using crescent::MarksTogether;
+  using crescent::PageMarks;
+  constexpr int kSpeaker = 2;
+  Check(MarksTogether({}, {}, kSpeaker) == PageMarks{}, "nothing said, nothing shown");
+  Check(MarksTogether({.attention = true}, {}, kSpeaker).attention && MarksTogether({}, {.attention = true}, kSpeaker).attention, "one of them is enough");
+  Check(MarksTogether({}, {.alert = 0}, kSpeaker).alert == 0 && MarksTogether({.alert = 0}, {}, kSpeaker).alert == 0, "an alert stays");
+  Check(MarksTogether({.alert = 0}, {.alert = kSpeaker}, kSpeaker).alert == kSpeaker && MarksTogether({.alert = kSpeaker}, {.alert = 0}, kSpeaker).alert == kSpeaker, "the speaker first, whichever comes first");
+  Check(MarksTogether({.alert = 5}, {.alert = 9}, kSpeaker).alert == 5, "else the first");
+}
 // END attention-dot-smoke
 
 }  // namespace
@@ -98,6 +110,7 @@ int main() {
   DotNarrowTile();
   DotRightToLeft();
   DotShows();
+  MarksOfAFolder();
   if (g_failures == 0) puts("ATTENTION_DOT_PASS");
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

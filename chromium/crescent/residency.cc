@@ -1,8 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/residency.h"
 
+#include <algorithm>
+
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
+#include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -78,6 +81,17 @@ bool EditedByPerson(content::WebContents* contents) {
   return page && (page->HadFormInteraction() || page->HadUserEdits());
 }
 
+bool PageMayHaveTypedText(content::WebContents* page) { return EditedByPerson(page) || HoldsDraft(page); }
+
+std::vector<content::WebContents*> PagesThatCloseWith(tabs::TabInterface* tab) {
+  std::vector<content::WebContents*> out{tab->GetContents()};
+  if (auto* peek = PeekPageOf(tab)) out.push_back(peek);
+  if (auto* above = PictureInPictureWindowManager::GetInstance(); above->GetWebContents() == tab->GetContents() && above->GetChildWebContents()) out.push_back(above->GetChildWebContents());
+  return out;
+}
+
+bool MayHaveTypedText(tabs::TabInterface* tab) { return std::ranges::any_of(PagesThatCloseWith(tab), &PageMayHaveTypedText); }
+
 namespace {
 // Whether the person allowed the page's site to send notifications, as Chromium keeps it for its own memory rules (it follows the setting while the page is open).
 bool SiteMayNotify(content::WebContents* contents) {
@@ -151,6 +165,8 @@ std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab) {
 
 bool TabInUse(tabs::TabInterface* tab) { return ProtectedRegardless(TabResidencyFacts(tab)).has_value(); }
 
+bool UnloadsWithOthers(tabs::TabInterface* tab) { return !TabUnloadBlock(tab) && !TabResidencyFacts(tab).edited; }
+
 bool MayUnloadOnItsOwn(content::WebContents* contents) {
   tabs::TabInterface* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
   return !tab || !AutomaticUnloadBlock(TabResidencyFacts(tab));
@@ -192,6 +208,13 @@ class PinClosing : public content::WebContentsObserver, public content::WebConte
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PinClosing);
+
+// The facts for a pin that closes: with whether it holds typed text, which nothing else asks for (it takes reading the page's saved forms).
+ResidencyFacts ClosingFacts(tabs::TabInterface* tab) {
+  ResidencyFacts facts = TabResidencyFacts(tab);
+  facts.typed_text = facts.loaded && MayHaveTypedText(tab);
+  return facts;
+}
 
 PinClosing* ClosingOf(content::WebContents* contents) { return contents ? PinClosing::FromWebContents(contents) : nullptr; }
 PinClosing& BeginClosing(content::WebContents* contents) {
@@ -252,19 +275,19 @@ bool SilentAnswerKeepsPage(content::WebContents* contents, bool proceed) {
 }
 
 std::optional<StayReason> TabStaysWhenClosed(tabs::TabInterface* tab) {
-  return StaysWhenClosed(TabResidencyFacts(tab), /*would_ask=*/false);
+  return StaysWhenClosed(ClosingFacts(tab), /*would_ask=*/false);
 }
 
 std::optional<StayReason> TabStayReason(tabs::TabInterface* tab) {
   if (!tab || !tab->GetContents() || !tab->IsPinned()) return std::nullopt;
   const PinClosing* closing = ClosingOf(tab->GetContents());
-  return StaysWhenClosed(TabResidencyFacts(tab), closing && closing->would_ask);
+  return StaysWhenClosed(ClosingFacts(tab), closing && closing->would_ask);
 }
 
 PinCloseNow HowPinCloses(tabs::TabInterface* tab) {
   content::WebContents* contents = tab->GetContents();
   if (UnloadAsked(contents)) return PinCloseNow::kUnload;
-  if (ClosingPinUnloadsWhateverItDoes(tab->IsActivated(), IsKeptLoaded(contents))) {
+  if (ClosingPinUnloadsWhateverItDoes(tab->IsActivated(), IsKeptLoaded(contents), ClosingFacts(tab).typed_text)) {
     // (noted: a page that asks comes to the front to do so, and is still to go when the answer is yes)
     BeginClosing(contents).step = PinClosing::Step::kFromMenu;
     return PinCloseNow::kUnload;

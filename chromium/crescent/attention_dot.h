@@ -66,4 +66,17 @@ inline constexpr bool ShowsAttentionDot(bool wants_attention, bool loading, bool
   return wants_attention && !loading && !crashed;
 }
 
+// What a row says of its page: the dot, and the sound (or camera, ...; tabs::TabAlert, -1 for none).
+struct PageMarks {
+  bool attention = false;
+  int alert = -1;
+  constexpr bool operator==(const PageMarks&) const = default;
+};
+// Of several pages, for the row of a shut folder that holds them: the dot when any has it, and what `first` is (the speaker) before any other alert.
+inline constexpr PageMarks MarksTogether(PageMarks all, const PageMarks& one, int first) {
+  all.attention |= one.attention;
+  if (one.alert >= 0 && (all.alert < 0 || one.alert == first)) all.alert = one.alert;
+  return all;
+}
+
 }  // namespace crescent

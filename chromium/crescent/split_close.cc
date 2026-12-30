@@ -101,8 +101,9 @@ struct Closing {
   split_tabs::SplitTabId split;
   SplitClose how;
   // kUnload of the split view in front by the Close Tab key or "−": each page goes by the rule of a pin on its own (StaysWhenClosed, crescent/residency_policy.h), and is asked in
-  // silence. Else (a menu, or a row that is not in front) its pages unload whatever they do, but for one kept loaded, and may ask.
+  // silence. Else (a menu, or a row that is not in front) its pages unload whatever they do, but for one kept loaded, and may ask; typed text holds one unless a menu asked.
   bool by_rule = false;
+  bool from_menu = false;
   std::vector<base::WeakPtr<content::WebContents>> staying;  // kUnload: the pages that stay loaded
   // Its pages: those it began with and those that joined while it asked.
   std::vector<base::WeakPtr<tabs::TabInterface>> row;
@@ -146,7 +147,8 @@ bool Join(CloseId id, Closing& closing, tabs::TabInterface* page) {
   content::WebContents* contents = page->GetContents();
   if (closing.how == SplitClose::kUnload &&
       !SplitPageUnloads(!SavedURL(contents).is_empty(),
-                        closing.by_rule ? TabStaysWhenClosed(page).has_value() : IsKeptLoaded(contents))) {
+                        closing.by_rule ? TabStaysWhenClosed(page).has_value()
+                                        : IsKeptLoaded(contents) || (!closing.from_menu && MayHaveTypedText(page)))) {
     closing.staying.push_back(contents->GetWeakPtr());
     return false;
   }
@@ -406,7 +408,7 @@ void Finish(CloseId id) {
   // A page that joined while the others ran their unload handlers has not been
   // asked: the split view's close begins again.
   if (!std::ranges::all_of(pages, [&](auto* page) { return Holds(closing, page); })) {
-    PostStart(pages.front(), closing.how, /*from_menu=*/closing.how == SplitClose::kUnload && !closing.by_rule);
+    PostStart(pages.front(), closing.how, closing.from_menu);
     return;
   }
   if (closing.how == SplitClose::kUnload) {
@@ -509,6 +511,7 @@ void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how, bool from_men
                          .emplace(id, Closing{window->GetWeakPtr(), *page->GetSplit(), how})
                          .first->second;
   const tabs::TabInterface* front = window->GetTabStripModel()->GetActiveTab();
+  closing.from_menu = from_menu;
   closing.by_rule = how == SplitClose::kUnload && !from_menu && front && std::ranges::contains(pages, front);
   for (tabs::TabInterface* member : pages) Join(id, closing, member);
   AskNext(id);

@@ -21,7 +21,7 @@ void Residency() {
   CHECK(!crescent::ManualUnloadBlock(kept));
   CHECK(crescent::AutomaticUnloadBlock(kept) == UnloadBlock::kKeptLoaded);
 
-  // By hand a pin or a Favorite is unloaded also on screen, with its music on, or when its page asks first; what a person could lose without a question still holds it.
+  // By hand a pin or a Favorite is unloaded also on screen, with its music on, with typed text, or when its page asks first; a camera and a video in its own window still hold it.
   ResidencyFacts pin;
   pin.pin = true;
   CHECK(!crescent::AutomaticUnloadBlock(pin));
@@ -29,8 +29,12 @@ void Residency() {
   CHECK(!crescent::ManualUnloadBlock(pin));
   CHECK(crescent::AutomaticUnloadBlock(pin) == UnloadBlock::kVisible);
   CHECK(crescent::ProtectedRegardless(pin) == UnloadBlock::kVisible);
-  pin.edited = true;
-  CHECK(crescent::ManualUnloadBlock(pin) == UnloadBlock::kEdited);
+  pin.edited = pin.typed_text = true;
+  CHECK(!crescent::ManualUnloadBlock(pin));
+  pin.visible = pin.playing_media = pin.beforeunload = false;
+  CHECK(crescent::AutomaticUnloadBlock(pin) == UnloadBlock::kEdited);
+  pin.capturing = true;
+  CHECK(crescent::ManualUnloadBlock(pin) == UnloadBlock::kCapturing);
   pin.loaded = false;
   CHECK(crescent::ManualUnloadBlock(pin) == UnloadBlock::kNotLoaded);
   // One that may send notifications is never unloaded on its own, and by hand it is.
@@ -79,7 +83,7 @@ void Residency() {
 
 // What the Close Tab key does to a pin or a Favorite, for every mix of what its page does.
 void ClosingAPin() {
-  for (int mix = 0; mix < 64; ++mix) {
+  for (int mix = 0; mix < 128; ++mix) {
     ResidencyFacts f;
     f.pin = mix & 1;
     f.kept_loaded = mix & 2;
@@ -87,24 +91,27 @@ void ClosingAPin() {
     f.playing_media = mix & 8;
     f.loaded = mix & 16;
     const bool asks = mix & 32;
+    f.typed_text = mix & 64;
     const auto why = crescent::StaysWhenClosed(f, asks);
-    // One of the four reasons, or it unloads. A page that is not there has nothing to run on; Keep Loaded is the person's own word.
-    CHECK(why.has_value() == (f.kept_loaded || (f.loaded && (f.may_notify || f.playing_media || asks))));
+    // One of the five reasons, or it unloads. A page that is not there has nothing to run on; Keep Loaded is the person's own word.
+    CHECK(why.has_value() == (f.kept_loaded || (f.loaded && (f.may_notify || f.playing_media || f.typed_text || asks))));
     if (f.kept_loaded) CHECK(why == StayReason::kKeptLoaded);
     else if (why && f.may_notify) CHECK(why == StayReason::kMayNotify);
     else if (why && f.playing_media) CHECK(why == StayReason::kPlaying);
+    else if (why && f.typed_text) CHECK(why == StayReason::kTypedText);
     else if (why) CHECK(why == StayReason::kAsksBeforeLeaving);
   }
-  // Being on screen, a camera, a video in its own window or typed text are no reasons: as before, the page's own question is what guards what was typed.
+  // Being on screen, a camera or a video in its own window are no reasons, nor is `edited` alone: typed text is asked for by itself.
   ResidencyFacts busy;
   busy.pin = busy.visible = busy.capturing = busy.picture_in_picture = busy.edited = busy.beforeunload = busy.owns_peek = true;
   CHECK(!crescent::StaysWhenClosed(busy, /*would_ask=*/false));
   CHECK(crescent::StaysWhenClosed(busy, /*would_ask=*/true) == StayReason::kAsksBeforeLeaving);
-  // "−" on a pin that is not in front unloads it, whatever it does; Keep Loaded holds.
-  CHECK(crescent::ClosingPinUnloadsWhateverItDoes(/*in_front=*/false, /*kept_loaded=*/false));
-  CHECK(!crescent::ClosingPinUnloadsWhateverItDoes(true, false));
-  CHECK(!crescent::ClosingPinUnloadsWhateverItDoes(false, true));
-  for (const StayReason reason : {StayReason::kKeptLoaded, StayReason::kMayNotify, StayReason::kPlaying, StayReason::kAsksBeforeLeaving})
+  // "−" on a pin that is not in front unloads it, whatever it does; Keep Loaded and typed text hold.
+  CHECK(crescent::ClosingPinUnloadsWhateverItDoes(/*in_front=*/false, /*kept_loaded=*/false, /*typed_text=*/false));
+  CHECK(!crescent::ClosingPinUnloadsWhateverItDoes(true, false, false));
+  CHECK(!crescent::ClosingPinUnloadsWhateverItDoes(false, true, false));
+  CHECK(!crescent::ClosingPinUnloadsWhateverItDoes(false, false, true));
+  for (const StayReason reason : {StayReason::kKeptLoaded, StayReason::kMayNotify, StayReason::kPlaying, StayReason::kTypedText, StayReason::kAsksBeforeLeaving})
     CHECK(!crescent::StayReasonLabel(reason).empty());
   std::cout << "CLOSING_A_PIN_PASS\n";
 }
