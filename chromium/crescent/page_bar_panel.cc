@@ -16,7 +16,6 @@
 #include "base/i18n/case_conversion.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
-#include "base/scoped_multi_source_observation.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -73,7 +72,6 @@
 #include "ui/views/layout/table_layout_view.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
-#include "ui/views/view_observer.h"
 #include "url/gurl.h"
 
 namespace crescent {
@@ -146,7 +144,9 @@ class ToolbarEye : public views::ImageButton {
 
  public:
   static constexpr int kSide = 18;
-  explicit ToolbarEye(PressedCallback pressed) : views::ImageButton(std::move(pressed)) {
+  // `focus_changed`: the keyboard came to it or left it.
+  ToolbarEye(PressedCallback pressed, base::RepeatingClosure focus_changed)
+      : views::ImageButton(std::move(pressed)), focus_changed_(std::move(focus_changed)) {
     SetImageHorizontalAlignment(ALIGN_CENTER);
     SetImageVerticalAlignment(ALIGN_MIDDLE);
     SetFocusBehavior(FocusBehavior::ALWAYS);
@@ -168,6 +168,14 @@ class ToolbarEye : public views::ImageButton {
     views::ImageButton::StateChanged(old_state);
     UpdateSurface();
   }
+  void OnFocus() override {
+    views::ImageButton::OnFocus();
+    focus_changed_.Run();
+  }
+  void OnBlur() override {
+    views::ImageButton::OnBlur();
+    focus_changed_.Run();
+  }
 
  private:
   void UpdateSurface() {
@@ -177,6 +185,7 @@ class ToolbarEye : public views::ImageButton {
                               SkColorSetA(GetColorProvider()->GetColor(ui::kColorLabelForeground), 0x2E), kSide / 2)
                         : nullptr);
   }
+  const base::RepeatingClosure focus_changed_;
 };
 BEGIN_METADATA(ToolbarEye)
 END_METADATA
@@ -184,7 +193,7 @@ END_METADATA
 // An extension's tile: its icon with its badge; a right click opens its menu.
 // Its eye is there under the pointer and for the keyboard, and always, crossed
 // out, on one that is hidden from the bar.
-class ExtensionTile : public PanelButton, public views::ContextMenuController, public views::ViewObserver {
+class ExtensionTile : public PanelButton, public views::ContextMenuController {
   METADATA_HEADER(ExtensionTile, PanelButton)
 
  public:
@@ -203,10 +212,10 @@ class ExtensionTile : public PanelButton, public views::ContextMenuController, p
     auto* model = Model();
     if (model && Action() && !browser_->GetProfile()->IsOffTheRecord() && !model->IsActionForcePinned(id_)) {
       SetNotifyEnterExitOnChild(true);
-      eye_ = AddChildView(std::make_unique<ToolbarEye>(base::BindRepeating(&ExtensionTile::Toggle, base::Unretained(this))));
+      eye_ = AddChildView(std::make_unique<ToolbarEye>(base::BindRepeating(&ExtensionTile::Toggle, base::Unretained(this)),
+                                                       base::BindRepeating(&ExtensionTile::FocusChanged, weak_.GetWeakPtr())));
       eye_->SetProperty(views::kViewIgnoredByLayoutKey, true);
       UpdateEye();
-      for (views::View* watched : {static_cast<views::View*>(this), static_cast<views::View*>(eye_)}) focus_.AddObservation(watched);
     }
   }
   void Layout(PassKey) override {
@@ -221,12 +230,13 @@ class ExtensionTile : public PanelButton, public views::ContextMenuController, p
     PanelButton::OnMouseExited(event);
     UpdateEye();
   }
-  // views::ViewObserver: the keyboard is on the tile or its eye, or left them.
-  void OnViewFocused(views::View*) override { UpdateEye(); }
-  void OnViewBlurred(views::View*) override {
-    // Once the focus has moved.
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&ExtensionTile::UpdateEye, weak_.GetWeakPtr()));
+  void OnFocus() override {
+    PanelButton::OnFocus();
+    FocusChanged();
+  }
+  void OnBlur() override {
+    PanelButton::OnBlur();
+    FocusChanged();
   }
   void ShowContextMenuForViewImpl(views::View*, const gfx::Point& point,
                                   ui::mojom::MenuSourceType source) override {
@@ -249,6 +259,11 @@ class ExtensionTile : public PanelButton, public views::ContextMenuController, p
     if (!model || !model->HasAction(id_) || model->IsActionForcePinned(id_)) return;
     model->SetActionVisibility(id_, !model->IsActionPinned(id_));
     UpdateEye();
+  }
+  // The keyboard is on the tile or its eye, or left them: read once it has moved.
+  void FocusChanged() {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ExtensionTile::UpdateEye, weak_.GetWeakPtr()));
   }
   void UpdateEye() {
     auto* model = Model();
@@ -285,7 +300,6 @@ class ExtensionTile : public PanelButton, public views::ContextMenuController, p
   base::CallbackListSubscription icon_changed_;
   std::unique_ptr<views::MenuRunner> runner_;
   raw_ptr<ToolbarEye> eye_ = nullptr;
-  base::ScopedMultiSourceObservation<views::View, views::ViewObserver> focus_{this};
   base::WeakPtrFactory<ExtensionTile> weak_{this};
 };
 BEGIN_METADATA(ExtensionTile)
