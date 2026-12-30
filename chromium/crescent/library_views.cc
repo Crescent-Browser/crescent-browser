@@ -4354,18 +4354,23 @@ void ShowPageOfClosedProfile(Window s,base::FilePath path,std::string space,std:
  },s,path,space,id));
 }
 // "New Tab" on a card, its row and its menu's: the Command Bar opens over the window, as the sidebar's own row does, with the card's Space beside the page. A Space the window did not show comes with its empty
-// page, so that what is typed is plainly for a new tab there.
-void NewTabOfCard(Window s,Window w,base::FilePath path,std::string id) {
- base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,Window w,base::FilePath path,std::string id){
+// page, so that what is typed is plainly for a new tab there. `below`: "New Tab Below" of that tab's row, which
+// says by itself where the page goes: the window stays as it is until one is chosen.
+void NewTabOfCard(Window s,Window w,base::FilePath path,std::string id,base::WeakPtr<tabs::TabInterface> below=nullptr) {
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window s,Window w,base::FilePath path,std::string id,base::WeakPtr<tabs::TabInterface> below){
   if(!w) {
    auto made=std::make_shared<Window>();
    StayOnSpacesPageOfClosedProfile(s,path,id,base::BindOnce([](std::shared_ptr<Window> made,BrowserWindowInterface* window){*made=window->GetWeakPtr();},made),
      base::BindOnce([](std::shared_ptr<Window> made){if(*made) chrome::ExecuteCommand(made->get(),kCommandBarCommand);},made));
    return;
   }
+  if(below) {
+   StayOnSpacesPage(s,w,base::BindOnce([](Window w,std::string id,base::WeakPtr<tabs::TabInterface> below){if(w) OpenCommandBarBelow(w.get(),below.get(),id);},w,id,below));
+   return;
+  }
   if(ActiveSpace(w.get())!=id && !SwitchSpace(w.get(),id,/*open=*/nullptr,/*blank=*/true)) return;
   StayOnSpacesPage(s,w,base::BindOnce([](Window w){if(w) chrome::ExecuteCommand(w.get(),kCommandBarCommand);},w));
- },s,w,path,id));
+ },s,w,path,id,below));
 }
 // ⌘-click and ⇧-click on a card's row or tile select tabs, as in the sidebar: one more or one less, or all from the last one selected to this one as the card shows them. Only on the card of the
 // Space its window shows: a selection is the window's, of the tabs that show in it.
@@ -4850,11 +4855,24 @@ void NameFolderOnCard(Profile* profile,const std::string& space,const std::strin
  BeginFolderNaming(profile,folder,page->GetWidget()->GetPrimaryWindowWidget(),
    base::BindRepeating([](base::WeakPtr<SpacesPage> page,std::string key,std::string folder){if(page) page->RevealFolder(key,folder);},page->GetWeak(),SpaceRowProfileName(profile->GetPath())+"/"+space,folder));
 }
-bool NewTabOnSpacesPage(BrowserWindowInterface* shown,const base::FilePath& profile,const std::string& space) {
+bool OpenNewTabBelow(tabs::TabInterface* tab) {
+ auto* window=tab?tab->GetBrowserWindowInterface():nullptr;
+ if(!window || window->GetType()!=BrowserWindowInterface::TYPE_NORMAL) return false;
+ // (a Favorite is of every Space: the one of the card its menu is on, else the one the window shows)
+ if(NewTabOnSpacesPage(DialogBrowserFor(nullptr),window->GetProfile()->GetPath(),SpaceForNewTab(window),tab)) return true;
+ // Once the menu has gone.
+ base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](Window w,base::WeakPtr<tabs::TabInterface> tab){
+  if(!w || !w->GetWindow()) return;
+  if(!w->GetWindow()->IsActive()) w->GetWindow()->Activate();
+  OpenCommandBarBelow(w.get(),tab.get());
+ },window->GetWeakPtr(),tab->GetWeakPtr()));
+ return true;
+}
+bool NewTabOnSpacesPage(BrowserWindowInterface* shown,const base::FilePath& profile,const std::string& space,tabs::TabInterface* below) {
  auto* page=SpacesPageOf(shown);
  const auto window=page?page->WindowOf(SpaceRowProfileName(profile)+"/"+space):std::nullopt;
  if(!window) return false;
- NewTabOfCard(shown->GetWeakPtr(),*window,profile,space);
+ NewTabOfCard(shown->GetWeakPtr(),*window,profile,space,below?below->GetWeakPtr():nullptr);
  return true;
 }
 // The page built again now (a held card has been let go of, or none was held).

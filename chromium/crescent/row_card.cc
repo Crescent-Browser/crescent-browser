@@ -27,14 +27,13 @@
 #include "components/tabs/public/tab_interface.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/web_contents.h"
+#include "crescent/command_bar.h"
 #include "crescent/sidebar_card.h"
 #include "crescent/keyboard_parity.h"
 #include "crescent/row_card_policy.h"
 #include "crescent/row_rename.h"
 #include "crescent/shortcut_tooltip.h"
-#include "crescent/sidebar_commands.h"
 #include "crescent/sidebar_hover_cards.h"
-#include "crescent/sidebar_row_drop.h"
 #include "crescent/space_menu.h"
 #include "crescent/tab_appearance.h"
 #include "crescent/workspace_commands.h"
@@ -101,17 +100,11 @@ double PlaceOf(const views::View* row) {
 
 RowCardFacts FactsOf(tabs::TabInterface* tab) {
   RowCardFacts facts;
-  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
-  tabs::TabInterface* front = window->GetTabStripModel()->GetActiveTab();
   facts.pinned = tab->IsPinned();
   facts.split = tab->IsSplit();
   facts.asleep = IsTabAsleep(tab);
   facts.has_link = !CopyableTabAddress(tab).is_empty();
-  facts.in_front = front == tab;
-  facts.can_split_new = facts.in_front && CanRunKeyboardParityCommand(window, kSplitRightCommandBarCommand);
-  facts.front_pinned = front && front->IsPinned();
-  facts.can_join_front = !facts.in_front && front && !IsFavorite(front->GetContents()) && !IsFavorite(tab->GetContents()) &&
-                         IsTabInActiveSpace(window, front) && RowJoinFor({tab}, front) == RowJoin::kYes;
+  facts.split_view = RowSplitOf(tab);
   return facts;
 }
 
@@ -138,11 +131,7 @@ void Act(RowCardButton button, base::WeakPtr<tabs::TabInterface> weak) {
       ToggleFavorite(window, tab);
       break;
     case RowCardButton::kSplit:
-      if (model->GetActiveTab() == tab) {
-        RunKeyboardParityCommand(window, kSplitRightCommandBarCommand);
-      } else {
-        JoinRow(tab, model->GetActiveTab());
-      }
+      OpenSplitPaneFromRow(tab);
       break;
     case RowCardButton::kCopyLink: {
       const GURL address = CopyableTabAddress(tab);
@@ -230,10 +219,7 @@ class RowCardView : public views::View {
     if (kind == RowCardButton::kCopyLink && copied_) return ShortcutTip{.name = u"Copied"};
     ShortcutTip tip{.name = RowCardButtonName(kind, pinned_)};
     // Why a dim one does nothing, where the row does not say it by itself.
-    if (kind == RowCardButton::kSplit && !buttons_.at(kind)->GetEnabled() && !facts_.split && !facts_.asleep && !facts_.in_front &&
-        facts_.pinned != facts_.front_pinned) {
-      tip.detail = facts_.pinned ? u"Not beside a page of Today" : u"Not beside a pin";
-    }
+    if (kind == RowCardButton::kSplit) tip.detail = RowSplitProblem(facts_.split_view);
     return tip;
   }
   void UpdateIcons() {
@@ -386,7 +372,8 @@ class RowCardController : public ui::EventObserver, public views::WidgetObserver
                          .window_in_front = row->GetWidget()->GetPrimaryWindowWidget()->ShouldPaintAsActive(),
                          .dragging = SidebarHoverCards().dragging(),
                          .menu_open = MenuOpen(),
-                         .renaming = IsRenamingTab(tab)})) {
+                         .renaming = IsRenamingTab(tab),
+                         .bar_open = IsCommandBarOpen(tab->GetBrowserWindowInterface())})) {
       StopWaiting();
       return;
     }

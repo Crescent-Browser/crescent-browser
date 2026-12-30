@@ -3306,11 +3306,22 @@ void NowPlaying() {
   CHECK(!HoldsPausedCard(false, false, false, false, /*held=*/false));
   // A dismissed card stays away through a short gap and returns when the tab
   // plays again after a rest.
-  CHECK(crescent::StaysDismissed(/*was_playing=*/true, /*playing=*/true, /*rested=*/false, true));
-  CHECK(crescent::StaysDismissed(true, false, false, true));
-  CHECK(crescent::StaysDismissed(/*was_playing=*/false, /*playing=*/true, /*rested=*/false, true));
-  CHECK(!crescent::StaysDismissed(/*was_playing=*/false, /*playing=*/true, /*rested=*/true, true));
-  CHECK(!crescent::StaysDismissed(false, true, true, false));
+  const auto stays = [](bool was_playing, bool playing, bool rested, bool dismissed) {
+    return crescent::StaysDismissed(was_playing, playing, rested, /*was_visited=*/false, /*visited=*/false, dismissed);
+  };
+  CHECK(stays(/*was_playing=*/true, /*playing=*/true, /*rested=*/false, true));
+  CHECK(stays(true, false, false, true));
+  CHECK(stays(/*was_playing=*/false, /*playing=*/true, /*rested=*/false, true));
+  CHECK(!stays(/*was_playing=*/false, /*playing=*/true, /*rested=*/true, true));
+  CHECK(!stays(false, true, true, false));
+  // It returns too once the person has gone to the tab, playing or paused; not
+  // for being there already, nor for leaving it.
+  for (bool playing : {false, true}) {
+    CHECK(!crescent::StaysDismissed(playing, playing, false, /*was_visited=*/false, /*visited=*/true, true));
+    CHECK(crescent::StaysDismissed(playing, playing, false, /*was_visited=*/true, /*visited=*/true, true));
+    CHECK(crescent::StaysDismissed(playing, playing, false, /*was_visited=*/true, /*visited=*/false, true));
+    CHECK(!crescent::StaysDismissed(playing, playing, false, false, true, /*dismissed=*/false));
+  }
   CHECK(crescent::NowPlayingTitle(u"", u"Radio – Tab") == u"Radio – Tab");
   CHECK(crescent::NowPlayingTitle(u"Song", u"Radio – Tab") == u"Song");
   CHECK(crescent::NowPlayingSubtitle(u"", u"example.com") == u"example.com");
@@ -3519,7 +3530,7 @@ void RowCard() {
   CHECK(RowCardMayOpen(quiet));
   CHECK(!RowCardMayOpen({.window_in_front = true}));
   CHECK(!RowCardMayOpen({.pointer_on_row = true}));
-  for (bool RowCardMoment::* busy : {&RowCardMoment::dragging, &RowCardMoment::menu_open, &RowCardMoment::renaming}) {
+  for (bool RowCardMoment::* busy : {&RowCardMoment::dragging, &RowCardMoment::menu_open, &RowCardMoment::renaming, &RowCardMoment::bar_open}) {
     RowCardMoment now = quiet;
     now.*busy = true;
     CHECK(!RowCardMayOpen(now));
@@ -3530,15 +3541,20 @@ void RowCard() {
     for (RowCardButton button : kRowCardButtons) out += RowCardButtonActs(button, facts) ? '1' : '0';
     return out;
   };
-  CHECK_EQ(acts({.has_link = true, .can_join_front = true}), "1111");                                   // a Today tab beside a Today tab
-  CHECK_EQ(acts({.has_link = true, .in_front = true, .can_split_new = true}), "1111");                  // the page in front
-  CHECK_EQ(acts({.has_link = true, .in_front = true}), "1101");
-  CHECK_EQ(acts({.pinned = true, .has_link = true, .can_join_front = true}), "1101");                   // a pin beside a Today tab: it stays a pin
-  CHECK_EQ(acts({.pinned = true, .has_link = true, .front_pinned = true, .can_join_front = true}), "1111");
-  CHECK_EQ(acts({.has_link = true, .front_pinned = true, .can_join_front = true}), "1101");
-  CHECK_EQ(acts({.split = true, .has_link = true, .can_join_front = true}), "1001");
-  CHECK_EQ(acts({.pinned = true, .asleep = true, .has_link = true, .can_join_front = true}), "0001");
-  CHECK_EQ(acts({}), "1100");
+  CHECK_EQ(acts({.has_link = true}), "1111");
+  CHECK_EQ(acts({.pinned = true, .has_link = true}), "1111");
+  CHECK_EQ(acts({.split = true, .has_link = true}), "1011");
+  CHECK_EQ(acts({.split = true, .has_link = true, .split_view = RowSplit::kFull}), "1001");
+  CHECK_EQ(acts({.pinned = true, .asleep = true, .has_link = true}), "0011");
+  CHECK_EQ(acts({}), "1110");
+  // Split View: any row, but for a split view that is full and a pin with no page to copy. What is dim says why.
+  CHECK(RowSplitFor(/*pinned=*/false, /*has_address=*/true, /*pages=*/1, kMaxSplitPanes) == RowSplit::kYes);
+  CHECK(RowSplitFor(false, /*has_address=*/false, 1, kMaxSplitPanes) == RowSplit::kYes);
+  CHECK(RowSplitFor(true, true, 1, kMaxSplitPanes) == RowSplit::kYes && RowSplitFor(true, true, 3, kMaxSplitPanes) == RowSplit::kYes);
+  CHECK(RowSplitFor(true, /*has_address=*/false, 1, kMaxSplitPanes) == RowSplit::kNoAddress);
+  for (bool pinned : {false, true}) CHECK(RowSplitFor(pinned, true, kMaxSplitPanes, kMaxSplitPanes) == RowSplit::kFull);
+  for (RowSplit split : {RowSplit::kYes, RowSplit::kFull, RowSplit::kNoAddress})
+    CHECK_EQ(std::u16string(RowSplitProblem(split)).empty(), split == RowSplit::kYes);
   CHECK(std::u16string(RowCardButtonName(RowCardButton::kPin, true)) == u"Unpin");
   CHECK(std::u16string(RowCardButtonName(RowCardButton::kPin, false)) == u"Pin");
   std::cout << "ROW_CARD_PASS\n";

@@ -6616,10 +6616,11 @@ diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/t
 index 001dffea4e..3905455698 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
-@@ -3,7 +3,20 @@
+@@ -3,7 +3,21 @@
  // found in the LICENSE file.
  
  #include "chrome/browser/ui/tabs/tab_menu_model.h"
++#include "chrome/browser/browser_process.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
 +#include "crescent/bulk_tabs.h"
 +#include "crescent/residency.h"
@@ -6637,7 +6638,7 @@ index 001dffea4e..3905455698 100644
  #include <memory>
  #include <optional>
  
-@@ -11,6 +24,12 @@
+@@ -11,6 +25,12 @@
  #include "base/containers/flat_set.h"
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
@@ -6650,7 +6651,7 @@ index 001dffea4e..3905455698 100644
  #include "base/i18n/rtl.h"
  #include "base/metrics/user_metrics.h"
  #include "build/build_config.h"
-@@ -65,6 +84,12 @@
+@@ -65,6 +85,12 @@
  #include "ui/base/l10n/l10n_util.h"
  #include "ui/base/ui_base_features.h"
  #include "ui/views/vector_icons.h"
@@ -6663,7 +6664,7 @@ index 001dffea4e..3905455698 100644
  
  #if BUILDFLAG(ENABLE_EXTENSIONS)
  #include "chrome/browser/extensions/context_menu_matcher.h"
-@@ -76,8 +101,259 @@ using base::UserMetricsAction;
+@@ -76,8 +102,259 @@ using base::UserMetricsAction;
  
  namespace {
  constexpr int kTabMenuIconSize = 16;
@@ -6923,7 +6924,22 @@ index 001dffea4e..3905455698 100644
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kAddANoteTabMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kSplitTabsMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kArrangeSplitTabsMenuItem);
-@@ -342,7 +618,35 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -332,17 +609,50 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+   bool showing_vertical_tabs =
+       controller && controller->ShouldDisplayVerticalTabs();
+ 
+   if (showing_vertical_tabs) {
+     AddItemWithStringId(TabStripModel::CommandNewTabToRight,
+                         IDS_TAB_CXMENU_NEWTABBELOW);
++    // Crescent: in title case in every English, as the items under it
++    // (British English has "New tab below").
++    if (g_browser_process->GetApplicationLocale().starts_with("en")) {
++      SetLabel(GetItemCount() - 1, u"New Tab Below");
++    }
+   } else {
+     AddItemWithStringId(TabStripModel::CommandNewTabToRight,
+                         base::i18n::IsRTL() ? IDS_TAB_CXMENU_NEWTABTOLEFT
+                                             : IDS_TAB_CXMENU_NEWTABTORIGHT);
    }
    SetElementIdentifierAt(GetItemCount() - 1, kAddNewTabAdjacentMenuItem);
  
@@ -6960,7 +6976,7 @@ index 001dffea4e..3905455698 100644
      if (tab_strip_->GetActiveTab()->IsSplit()) {
        swap_with_split_submenu_ =
            std::make_unique<SplitTabSwapMenuModel>(tab_strip_, context_tab);
-@@ -370,6 +674,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -370,6 +680,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        SetEnabledAt(add_to_split_index, num_tabs == 1 || num_tabs == 2);
        SetElementIdentifierAt(add_to_split_index, kSplitTabsMenuItem);
      }
@@ -6985,7 +7001,7 @@ index 001dffea4e..3905455698 100644
    } else {
      arrange_split_view_submenu_ = std::make_unique<SplitTabMenuModel>(
          tab_strip_, SplitTabMenuModel::MenuSource::kTabContextMenu,
-@@ -535,6 +857,109 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -535,6 +863,109 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
              ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
    }
  
@@ -7095,7 +7111,7 @@ index 001dffea4e..3905455698 100644
    // When the menu targets a single split, "Mute sites" opens a submenu that can
    // also mute the site in just one of the views.
    const std::optional<split_tabs::SplitTabId> split =
-@@ -554,7 +979,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -554,7 +985,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        will_mute ? IDS_TAB_CXMENU_SOUND_MUTE_SITE
                  : IDS_TAB_CXMENU_SOUND_UNMUTE_SITE,
        num_mute_tabs);
@@ -7106,7 +7122,7 @@ index 001dffea4e..3905455698 100644
      split_mute_submenu_ = std::make_unique<SplitTabMuteMenuModel>(
          tab_strip_, context_tab, *split);
      AddSubMenu(TabStripModel::CommandToggleSiteMuted, mute_label,
-@@ -683,11 +1110,34 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -683,11 +1116,34 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
  
    // Separator Close Tab items
    AddSeparator(ui::NORMAL_SEPARATOR);
@@ -7145,7 +7161,7 @@ index 001dffea4e..3905455698 100644
      AddItemWithStringId(TabStripModel::CommandCloseTabsToRight,
                          IDS_TAB_CXMENU_CLOSETABSBELOW);
    } else {
-@@ -717,7 +1167,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
+@@ -717,7 +1173,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
  
  // Overridden to check if the checked status of the item
  // should be evaluated by the extension matcher instead of the simple model.
@@ -7178,7 +7194,7 @@ index 001dffea4e..3905455698 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdChecked(GetCommandIdAt(index));
-@@ -729,6 +1204,63 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
+@@ -729,6 +1210,63 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
  // Overridden to check if the enabled status of the item
  // should be evaluated by the extension matcher instead of the simple model.
  bool TabMenuModel::IsEnabledAt(size_t index) const {
@@ -7242,7 +7258,7 @@ index 001dffea4e..3905455698 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
-@@ -755,6 +1287,155 @@ void TabMenuModel::ActivatedAt(size_t index) {
+@@ -755,6 +1293,155 @@ void TabMenuModel::ActivatedAt(size_t index) {
  // Overridden to execute core context menu command logic on activation for
  // extension items.
  void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
@@ -7890,7 +7906,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      case CommandSwapWithActiveSplit:
      case CommandArrangeSplit:
        return true;
-@@ -3207,7 +3410,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3207,7 +3410,27 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
        static_cast<tabs::TabModel*>(context_tab_ptr)->owning_model() != this) {
      return;
    }
@@ -7899,6 +7915,13 @@ index 8e4d6e5c76..1b9bd9da4b 100644
 +  // the window need not show (a card of the Spaces page).
 +  const crescent::ScopedNewTabSpace crescent_new_tabs(
 +      delegate()->GetBrowserWindowInterface(), context_tab_ptr);
++  // Crescent: a new tab is never a blank page. The command bar opens, and the
++  // page chosen there goes below this row (before anything comes forward: the
++  // row may be on the Spaces page of another window).
++  if (command_id == CommandNewTabToRight &&
++      crescent::OpenNewTabBelow(context_tab_ptr)) {
++    return;
++  }
 +  // Crescent: a row's menu on the Spaces page is often of a tab in a window
 +  // behind. What shows nothing of its own leaves the page in front. (With a
 +  // group it may ask, over that window, whether the group is to go.)
@@ -7912,7 +7935,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      MaybeActivateBrowserWindow(delegate());
    }
    switch (command_id) {
-@@ -3278,6 +3494,21 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3278,6 +3501,21 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
      }
  
      case CommandCloseTab: {
@@ -7934,7 +7957,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        base::UmaHistogramCounts1000("Tab.ContextMenu.CloseTab.SelectedTabsCount",
                                     selection_model_.size());
        base::RecordAction(UserMetricsAction("TabContextMenu_CloseTab"));
-@@ -3351,7 +3582,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3351,7 +3589,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
        std::vector<int> indices = GetSortedIndicesForTabs(tabs);
        base::OnceCallback<void()> callback = base::BindOnce(
            [](TabStripModel* model, std::vector<int> indices, bool pin_indices) {
@@ -7955,7 +7978,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
            },
            base::Unretained(this), indices, pin);
  
-@@ -3907,14 +4151,23 @@ TabStripModel::GetGroupsDestroyedFromRemovingTabs(
+@@ -3907,14 +4158,23 @@ TabStripModel::GetGroupsDestroyedFromRemovingTabs(
  void TabStripModel::ExecuteCloseTabs(
      base::RepeatingCallback<std::vector<tabs::TabHandle>()> get_tabs_to_close,
      uint32_t close_types) {
@@ -7981,7 +8004,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        tabs_to_close.push_back(t);
        web_contents_to_close.push_back(t->GetContents());
      }
-@@ -3933,9 +4186,49 @@ void TabStripModel::MarkTabGroupsForClosing(
+@@ -3933,9 +4193,49 @@ void TabStripModel::MarkTabGroupsForClosing(
    }
  }
  
@@ -8031,7 +8054,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    std::vector<tabs::TabHandle> tab_handles_to_close = get_tabs_to_close.Run();
    std::vector<tabs::TabInterface*> tabs_to_close;
    for (tabs::TabHandle handle : tab_handles_to_close) {
-@@ -4252,13 +4545,23 @@ std::vector<int> TabStripModel::GetIndicesForCommand(int index) const {
+@@ -4252,13 +4552,23 @@ std::vector<int> TabStripModel::GetIndicesForCommand(int index) const {
        std::vector<int> split_indices(index_range.length());
        std::iota(split_indices.begin(), split_indices.end(),
                  static_cast<int>(index_range.start()));
@@ -8056,7 +8079,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  }
  
  std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
-@@ -4276,8 +4579,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
+@@ -4276,8 +4586,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
        std::vector<tabs::TabHandle> handles;
        handles.reserve(split_tabs.size());
        for (tabs::TabInterface* split_tab : split_tabs) {
@@ -8068,7 +8091,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        return handles;
      }
      return {context_tab};
-@@ -4290,10 +4596,14 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
+@@ -4290,10 +4603,14 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
    // Callers such as `CommandDuplicate` rely on contiguous split tabs and
    // ascending tabstrip order.
    for (tabs::TabInterface* selected_tab : *this) {
@@ -8084,7 +8107,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    DCHECK(std::ranges::all_of(
        handles, [](tabs::TabHandle handle) { return handle.Get() != nullptr; }));
    return handles;
-@@ -4325,6 +4635,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+@@ -4325,6 +4642,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
    }
  
    std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
@@ -8096,7 +8119,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    for (auto it = start_it; it != end(); ++it) {
      tabs::TabInterface* tab = *it;
-@@ -4337,6 +4652,9 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+@@ -4337,6 +4659,9 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
      if (tab == invoked_tab || tab->IsPinned()) {
        continue;
      }
@@ -8106,7 +8129,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
      // If the tab that the context menu command is invoked on is not selected
      // and also in a split, also exclude tabs from that split from being closed.
-@@ -4424,6 +4742,13 @@ int TabStripModel::InsertTabAtImpl(
+@@ -4424,6 +4749,13 @@ int TabStripModel::InsertTabAtImpl(
    // tab. Guard every tab insertion against one ending up in the tab strip.
    CHECK(!tab->GetContents()->IsPrivileged());
  
@@ -8120,7 +8143,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    delegate()->WillAddWebContents(tab->GetContents());
  
    const bool active = (add_types & ADD_ACTIVE) != 0 || empty();
-@@ -4742,9 +5067,24 @@ bool TabStripModel::CloseWebContentses(
+@@ -4742,9 +5074,24 @@ bool TabStripModel::CloseWebContentses(
  }
  
  TabStripSelectionChange TabStripModel::SetSelection(
@@ -8146,7 +8169,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    bool exited_focus = false;
    if (std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
        focused_group.has_value()) {
-@@ -4862,6 +5202,7 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
+@@ -4862,6 +5209,7 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
    int index = (start_index + count() + delta) % count();
  
    auto is_tab_invalid = [this, &focused_group](int i) {
@@ -8154,7 +8177,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      // Do not select the tab if it is in a collapsed group.
      if (IsTabCollapsed(i)) {
        return true;
-@@ -4882,11 +5223,13 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
+@@ -4882,11 +5230,13 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
    }
  }
  
@@ -8171,7 +8194,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    tabs::TabInterface* active_tab = GetTabAtIndex(active_tab_index);
  
    // The range of indices being moved. This will either be the active tab, or
-@@ -4904,6 +5247,11 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4904,6 +5254,11 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
    int neighbor_index = direction == TabRelativeDirection::kNext
                             ? moving_index_range.end()
                             : moving_index_range.start() - 1;
@@ -8183,7 +8206,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    if (ContainsIndex(neighbor_index) &&
        IsTabPinned(moving_index_range.start()) == IsTabPinned(neighbor_index)) {
      int offset = 1;
-@@ -4911,8 +5259,9 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4911,8 +5266,9 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
          neighbor->IsSplit()) {
        offset = GetIndexRangeOfSplit(neighbor->GetSplit().value()).length();
      }
@@ -8195,7 +8218,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    }
  
    std::optional<tab_groups::TabGroupId> current_group =
-@@ -4951,7 +5300,14 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4951,7 +5307,14 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
                             : tabs_in_group.start();
          target_group = std::nullopt;
        } else {
@@ -8211,7 +8234,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
        }
      }
    }
-@@ -5075,6 +5431,8 @@ split_tabs::SplitTabId TabStripModel::AddToSplitImpl(
+@@ -5075,6 +5438,8 @@ split_tabs::SplitTabId TabStripModel::AddToSplitImpl(
      int pivot_index,
      split_tabs::SplitTabVisualData visual_data,
      SplitTabChange::SplitTabAddReason reason) {
@@ -8220,7 +8243,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    std::vector<tabs::TabInterface*> tabs = {};
    for (int i : indices) {
      tabs::TabInterface* tab = GetTabAtIndex(i);
-@@ -5175,6 +5533,9 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
+@@ -5175,6 +5540,9 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
    split_tabs::SplitTabVisualData split_visual_data =
        *GetSplitData(split_id)->visual_data();
    const bool initial_split_active = split_tab_ptr->IsActivated();
@@ -8230,7 +8253,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    // Require that one of the tabs in the split must be active.
    CHECK(std::any_of(tabs_to_split.begin(), tabs_to_split.end(),
-@@ -5205,6 +5566,13 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
+@@ -5205,6 +5573,13 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
    RemoveSplitImpl(split_id,
                    SplitTabChange::SplitTabRemoveReason::kSplitTabUpdated);
  
@@ -8244,7 +8267,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    const int update_index = GetIndexOfTab(update_tab_ptr);
    if (update_type == SplitUpdateType::kReplace) {
      const int split_index = GetIndexOfTab(split_tab_ptr);
-@@ -5274,6 +5642,10 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
+@@ -5274,6 +5649,10 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
      return;
    }
  
@@ -8255,7 +8278,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    // Verify that the group id is not being used by any existing group. Group ids
    // are generated randomly but a conflict should be almost impossible in
    // practice.
-@@ -5364,6 +5736,10 @@ void TabStripModel::AddToExistingGroupImpl(const std::vector<int>& indices,
+@@ -5364,6 +5743,10 @@ void TabStripModel::AddToExistingGroupImpl(const std::vector<int>& indices,
    const TabGroup* group_object = group_model_->GetTabGroup(group);
  
    tabs::TabInterface* first_tab_in_group = group_object->GetFirstTab();
@@ -8266,7 +8289,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    CHECK(first_tab_in_group);
    int first_tab_index = GetIndexOfTab(first_tab_in_group);
  
-@@ -5405,6 +5781,18 @@ void TabStripModel::MoveTabsAndSetPropertiesImpl(
+@@ -5405,6 +5788,18 @@ void TabStripModel::MoveTabsAndSetPropertiesImpl(
      return;
    }
  
@@ -8285,7 +8308,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT};
    // TabStripCollection::MoveTabsRecursive moves tabs to the destination index
-@@ -5507,6 +5895,21 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
+@@ -5507,6 +5902,21 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
        DetermineNewSelectedIndex(tab_to_remove);
    const bool removed_tab_is_split = tab_to_remove->IsSplit();
    if (removed_tab_is_split) {
@@ -8307,7 +8330,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      next_selected_index = GetIndexOfTab(
          GetSplitData(tab_to_remove->GetSplit().value())->ListTabs()[0]);
      RemoveSplitImpl(tab_to_remove->GetSplit().value(),
-@@ -5514,6 +5917,7 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
+@@ -5514,6 +5924,7 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
    }
  
    if (tab_detach_reason == tabs::TabInterface::DetachReason::kDelete) {
@@ -8315,7 +8338,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
      tab_to_remove->DestroyTabFeatures();
    }
  
-@@ -5580,6 +5984,9 @@ void TabStripModel::MoveTabToIndexImpl(
+@@ -5580,6 +5991,9 @@ void TabStripModel::MoveTabToIndexImpl(
    const std::optional<tab_groups::TabGroupId> initial_focused_group =
        GetFocusedGroup();
    tabs::TabInterface* const tab = GetTabAtIndex(initial_index);
@@ -8325,7 +8348,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    const bool initial_pinned_state = tab->IsPinned();
    const std::optional<tab_groups::TabGroupId> initial_group = tab->GetGroup();
  
-@@ -5589,6 +5996,12 @@ void TabStripModel::MoveTabToIndexImpl(
+@@ -5589,6 +6003,12 @@ void TabStripModel::MoveTabToIndexImpl(
      return;
    }
  
@@ -8338,7 +8361,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    MaybeRemoveSplitsForMove(initial_index, final_index, group, pin);
  
    // If the tab still has a split id after MaybeRemoveSplitsForMove, then it
-@@ -5661,6 +6074,12 @@ void TabStripModel::MoveTabsToIndexImpl(
+@@ -5661,6 +6081,12 @@ void TabStripModel::MoveTabsToIndexImpl(
      return;
    }
  
@@ -8351,7 +8374,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT, tabs::TabCollection::Type::GROUP};
  
-@@ -6024,6 +6443,7 @@ void TabStripModel::SetTabsPinned(std::vector<int> indices, bool pinned) {
+@@ -6024,6 +6450,7 @@ void TabStripModel::SetTabsPinned(std::vector<int> indices, bool pinned) {
  }
  
  int TabStripModel::SetTabPinnedImpl(int index, bool pinned) {
@@ -8359,7 +8382,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    if (pinned && selection_model_.focused_group().has_value()) {
      had_pinned_tabs_in_focus_session_ = true;
    }
-@@ -6043,6 +6463,7 @@ void TabStripModel::SetSplitPinnedImpl(tabs::SplitTabCollection* split,
+@@ -6043,6 +6470,7 @@ void TabStripModel::SetSplitPinnedImpl(tabs::SplitTabCollection* split,
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT};
    std::vector<tabs::TabInterface*> tabs = split->GetTabsRecursive();
@@ -8367,7 +8390,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    std::vector<int> tab_indices = {};
    for (size_t index = GetIndexOfTab(tabs[0]); tabs::TabInterface* _ : tabs) {
      tab_indices.push_back(index++);
-@@ -6256,6 +6677,11 @@ void TabStripModel::OnActiveTabChanged(
+@@ -6256,6 +6684,11 @@ void TabStripModel::OnActiveTabChanged(
    const tabs::TabInterface* old_opener = nullptr;
    int reason = selection.reason;
  
@@ -8379,7 +8402,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    if (new_tab->GetGroup()) {
      group_model_->OnTabGroupActivated(*(new_tab->GetGroup()),
                                        base::PassKey<TabStripModel>());
-@@ -6349,6 +6775,13 @@ int TabStripModel::DetermineInsertionIndex(ui::PageTransition transition,
+@@ -6349,6 +6782,13 @@ int TabStripModel::DetermineInsertionIndex(ui::PageTransition transition,
  void TabStripModel::GroupCloseStopped(const tab_groups::TabGroupId& group) {
    delegate_->GroupCloseStopped(group);
  
@@ -8393,7 +8416,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    gfx::Range tabs_in_group = group_model_->GetTabGroup(group)->ListTabs();
    RemoveFromGroup(tabs_in_group.ToIntVector());
  }
-@@ -6398,7 +6831,7 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6398,7 +6838,7 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
      // otherwise a legitimate selection, so it is kept separate from the
      // visibility check below.
      auto is_valid_for_focus = [this, &focused_group](int index) {
@@ -8402,7 +8425,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
          return false;
        }
        return !focused_group.has_value() ||
-@@ -6499,6 +6932,20 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6499,6 +6939,20 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
      return new_selected_index;
    }
  
@@ -8423,7 +8446,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
    // Otherwise, prefer picking the tab after the last tab in the block.
    const int first_tab_in_block = static_cast<int>(block_tabs.start());
    const int last_tab_in_block = static_cast<int>(block_tabs.end() - 1);
-@@ -6594,11 +7041,31 @@ void TabStripModel::MaybeRemoveSplitsForMove(
+@@ -6594,11 +7048,31 @@ void TabStripModel::MaybeRemoveSplitsForMove(
  
    // If the move is within a split collection there is no need to remove any
    // split.
@@ -8457,7 +8480,7 @@ index 8e4d6e5c76..1b9bd9da4b 100644
  
    // Remove the split of the origin tab if it is not moving within the
    // split collection.
-@@ -6678,8 +7145,10 @@ void TabStripModel::CreateHistoricalSplitIfClosing(
+@@ -6678,8 +7152,10 @@ void TabStripModel::CreateHistoricalSplitIfClosing(
          split_closing_counts[split_id.value()]++;
        }
      }

@@ -231,6 +231,17 @@ inline CommandBarOpenPlace CommandBarOpenPlaceFor(CommandBarDestination destinat
   return navigates_target && target_in_window ? CommandBarOpenPlace::kTargetTab : CommandBarOpenPlace::kNewForegroundTab;
 }
 
+// What an open tab does when it is chosen in the bar of a new split pane. A tab of Today becomes the pane: it moves, and there is one tab as before. A pin or a
+// Favorite stays where it is, and a copy of its page opens in the pane. A split view never merges into another, and a tab of another window stays there: the
+// person goes to it, and the pane is taken away.
+enum class PaneTabChoice { kMoveIn, kOpenCopy, kSwitch };
+// `last_in_group`: the only tab of its tab group, which would go with it. It stays too, as Chromium would first ask, with an empty pane beside the question.
+inline PaneTabChoice PaneTabChoiceFor(bool pinned, bool split, bool in_window, bool last_in_group) {
+  if (split) return PaneTabChoice::kSwitch;
+  if (pinned || (in_window && last_in_group)) return PaneTabChoice::kOpenCopy;
+  return in_window ? PaneTabChoice::kMoveIn : PaneTabChoice::kSwitch;
+}
+
 // Shown on the selected row while the modifiers are held.
 inline std::u16string_view CommandBarDestinationHint(CommandBarDestination destination) {
   switch (destination) {
