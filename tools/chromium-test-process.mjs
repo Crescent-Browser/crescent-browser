@@ -63,6 +63,8 @@ export const ONLY_LOCAL_HOSTS = onlyLocalHosts();
 export function launchTestBrowser(app, dataDirectory, extension, profile = 'Default', extraArguments = [],
     addresses = ['about:blank'], childEnvironment = process.env, options = {}) {
   extraArguments = withoutSystemNotifications(extraArguments);
+  // (with the graphics card in use, Windows takes up to a minute to let go of a browser that has ended; without, three seconds)
+  if (WINDOWS && extraArguments.includes('--headless=new') && !extraArguments.includes('--disable-gpu')) extraArguments.push('--disable-gpu');
   if (!extraArguments.some(a => a.startsWith('--crescent-safe-browsing-proxy='))) extraArguments.push('--crescent-safe-browsing-proxy=off');
   let ownConfigDirectory = null;
   if (!extraArguments.some(a => a.startsWith('--crescent-config-dir=')) && childEnvironment.CRESCENT_CONFIG_DIR === undefined) {

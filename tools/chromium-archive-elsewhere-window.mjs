@@ -169,7 +169,7 @@ class WindowsAskingWindow extends MacAskingWindow {
   }
   async start(...addresses) {
     await rm(join(this.profile, 'DevToolsActivePort'), {force: true});
-    this.child = spawn(this.binary, oneFeatureList([`--user-data-dir=${this.profile}`, '--headless=new', '--window-size=1000,760', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+    this.child = spawn(this.binary, oneFeatureList([`--user-data-dir=${this.profile}`, '--headless=new', '--disable-gpu', '--window-size=1000,760', '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
       '--disable-background-networking', '--crescent-safe-browsing-proxy=off', '--disable-features=SystemNotifications', ...WINDOWS_OFFLINE, ...this.args, 'about:blank']), {stdio: 'ignore'});
     this.pid = this.child.pid;
     this.id = (await until(async () => (await this.windows()).find(w => w.bounds.height > 300 && / - Crescent/.test(w.title)), 'it has a window', 60000)).window_id;

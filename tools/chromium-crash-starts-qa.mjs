@@ -103,7 +103,12 @@ async function shapes(person, how) {
   await person.visit();
   await until(async () => (await person.live()).length >= 23, 'not all pages are open: ' + await person.live());
   await pause(1500);
-  for (const profile of PROFILES) assert.deepEqual(await shape(person, profile), before[profile], `${profile} after a ${how}`);
+  // (the second window brings the Profile's pins once more, so 23 can be open while pages of it are still to load: what is missing has half a minute to come)
+  for (const profile of PROFILES) {
+    let now = await shape(person, profile);
+    for (const end = Date.now() + 30000; now.join('|') !== before[profile].join('|') && Date.now() < end; now = await shape(person, profile)) await pause(500);
+    assert.deepEqual(now, before[profile], `${profile} after a ${how}`);
+  }
   person.done = true;
 }
 
