@@ -275,7 +275,7 @@ executable("download_choices_smoke") {
 # //chrome/browser/ui/views/frame:browser_view.
 source_set("page_bar_public") {
   public = [ "page_bar.h", "page_bar_policy.h", "start_page.h" ]
-  public_deps = [ "//base", "//components/browser_apis/ui_controllers/toolbar:mojom_data_model_shared", "//components/prefs", "//components/tabs:enum", "//components/url_formatter", "//ui/gfx/geometry", "//url" ]
+  public_deps = [ "//base", "//base:i18n", "//components/browser_apis/ui_controllers/toolbar:mojom_data_model_shared", "//components/prefs", "//components/tabs:enum", "//components/url_formatter", "//ui/gfx/geometry", "//url" ]
 }
 executable("page_bar_policy_smoke") {
   testonly = true

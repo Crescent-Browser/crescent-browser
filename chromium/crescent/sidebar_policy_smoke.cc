@@ -7126,11 +7126,9 @@ void DownloadIndicator() {
   CHECK(DownloadButtonName(u"Downloads", 3) == u"Downloads, 3 downloads in progress");
   CHECK(DownloadButtonName(u"Downloads", 120) == u"Downloads, 120 downloads in progress");
 
-  // The hover list: the five newest; every unfinished one even when older or
-  // when more than five run.
-  const auto rows = [](std::vector<bool> under_way, bool newest_last = false) {
-    return RecentDownloadRows(under_way, newest_last);
-  };
+  // The hover list: the newest, as many as it holds; every unfinished one even
+  // when older or when more than that run.
+  const auto rows = [](std::vector<bool> under_way) { return RecentDownloadRows(under_way, 5); };
   CHECK(rows({}).empty());
   CHECK(rows({false, false, false}) == (std::vector<size_t>{0, 1, 2}));
   CHECK(rows({false, false, false, false, false, false, false}) == (std::vector<size_t>{0, 1, 2, 3, 4}));
@@ -7139,15 +7137,18 @@ void DownloadIndicator() {
   CHECK(rows({true, false, false, false, false, false}) == (std::vector<size_t>{0, 1, 2, 3, 4}));
   // More than five running: all of them, no finished one.
   CHECK(rows({true, true, false, true, true, true, false, true}) == (std::vector<size_t>{0, 1, 3, 4, 5, 7}));
-  // A list above its button reads oldest first, so the newest is nearest it.
-  CHECK(rows({false, false, false, false, false, false, true}, true) == (std::vector<size_t>{6, 3, 2, 1, 0}));
-  CHECK(RecentDownloadRows({false, false, false}, false, 2) == (std::vector<size_t>{0, 1}));
-  // A list above its button goes to its newest row when it opens and when a
-  // newer download joins, and otherwise stays where it was scrolled.
-  CHECK(ScrollsToNewest({}, "c"));
-  CHECK(!ScrollsToNewest({"a", "b", "c"}, "c"));
-  CHECK(!ScrollsToNewest({"c", "b", "a"}, "c"));
-  CHECK(ScrollsToNewest({"a", "b", "c"}, "d"));
+  CHECK_EQ(RecentDownloadRows(std::vector<bool>(500, false)).size(), kRecentDownloads);
+  CHECK_EQ(RecentDownloadRows(std::vector<bool>(90, true)).size(), 90u);
+
+  // A row's second line: when, then the site.
+  CHECK(DownloadWhereFrom(base::Minutes(10), true, u"Dec 4", u"example.com") == u"10 min ago · example.com");
+  CHECK(DownloadWhereFrom(base::Hours(3), true, u"Dec 4", u"") == u"3 hr ago");
+  CHECK(DownloadWhereFrom(base::Seconds(3), true, u"Dec 4", u"") == u"Just now");
+  CHECK(DownloadWhereFrom(-base::Hours(2), false, u"Dec 4", u"") == u"Just now");  // A clock set back.
+  CHECK(DownloadWhereFrom(base::Minutes(20), false, u"Dec 4", u"") == u"Dec 4");  // Before midnight.
+  CHECK(DownloadWhereFrom(base::Days(40), false, u"Dec 4", u"a.example") == u"Dec 4 · a.example");
+  CHECK(DownloadWhereFrom(std::nullopt, false, u"", u"a.example") == u"Earlier · a.example");
+  CHECK(DownloadGroupName(true) == u"Today" && DownloadGroupName(false) == u"Earlier");
 
   // When a download started, in whole units, singular and plural.
   CHECK(DownloadAgeText(std::nullopt) == u"Earlier");
@@ -7267,6 +7268,71 @@ void DownloadIndicator() {
   std::cout << "DOWNLOAD_INDICATOR_PASS\n";
 }
 
+// The ring around the download button: the first download in the list that runs,
+// a paused one when none does, full once one finished and nobody looked, and
+// none otherwise; its colours read in every theme.
+void DownloadRingRules() {
+  using namespace crescent;
+  using State = DownloadRing::State;
+  CHECK(!DownloadRingOf({}, false).shown());
+  CHECK(DownloadRingOf({}, true) == (DownloadRing{State::kFinished, 1.0}));
+  CHECK(DownloadRingOf({{.started = 1, .received = 25, .total = 100}}, false) == (DownloadRing{State::kRunning, 0.25}));
+  // Something running outranks one that finished.
+  CHECK(DownloadRingOf({{.started = 1, .received = 25, .total = 100}}, true) == (DownloadRing{State::kRunning, 0.25}));
+  // The newest is first in the list, whatever order they are given in.
+  const DownloadUnderWay older{.started = 1, .received = 90, .total = 100}, newer{.started = 2, .received = 10, .total = 100};
+  CHECK(DownloadRingOf({older, newer}, false) == (DownloadRing{State::kRunning, 0.1}));
+  CHECK(DownloadRingOf({newer, older}, false) == (DownloadRing{State::kRunning, 0.1}));
+  // A paused one gives way to one that runs, and shows when it is alone.
+  const DownloadUnderWay paused{.started = 3, .paused = true, .received = 40, .total = 100};
+  CHECK(DownloadRingOf({older, paused, newer}, false) == (DownloadRing{State::kRunning, 0.1}));
+  CHECK(DownloadRingOf({paused}, false) == (DownloadRing{State::kPaused, 0.4}));
+  // Nobody knows how long it is: it turns; paused, it stands empty.
+  CHECK(DownloadRingOf({{.started = 1, .received = 500}}, false) == (DownloadRing{State::kRunning, std::nullopt}));
+  CHECK(DownloadRingOf({{.started = 1, .paused = true, .received = 500}}, false) == (DownloadRing{State::kPaused, 0.0}));
+  // A server that sends more than it said.
+  CHECK_EQ(*DownloadFilled({.received = 300, .total = 200}), 1.0);
+  // The ring stands for one download; the count joins from the second on.
+  CHECK(!ShowsDownloadCount(0, false) && ShowsDownloadCount(1, false));
+  CHECK(!ShowsDownloadCount(1, true) && ShowsDownloadCount(2, true));
+  // VoiceOver hears that one finished, while nothing else is to say.
+  CHECK(DownloadButtonName(u"Downloads", 0, 0, true) == u"Downloads, download finished");
+  CHECK(DownloadButtonName(u"Downloads", 1, 0, true) == u"Downloads, 1 download in progress");
+  // The list opens after a short while, and closes later than it takes to get
+  // from the button to the list.
+  CHECK(kDownloadListOpens >= base::Milliseconds(200) && kDownloadListOpens <= base::Milliseconds(600));
+  CHECK(kDownloadListCloses >= base::Milliseconds(300));
+  const auto check = [](const ThemeSettings& settings) {
+    for (const bool dark : {false, true}) {
+      for (const bool contrast : {false, true}) {
+        const ThemeTokens tokens = AdjustThemeForAccessibility(ResolveTheme(settings, dark), false, contrast);
+        for (const PrismColor behind : {tokens.sidebar_bottom, tokens.frame, tokens.panel}) {
+          const DownloadRingColors ring = DownloadRingLook(tokens, behind, tokens.text, contrast);
+          CHECK_EQ(themecolor::A(ring.fill), 0xFFu);
+          CHECK_GE(themecolor::Contrast(ring.fill, behind | 0xFF000000u), contrast ? 4.5 : 3.0)
+              << settings.theme.id << contrast;
+          CHECK(themecolor::A(ring.track) > 0 && themecolor::A(ring.track) < 0x80u);
+        }
+      }
+    }
+  };
+  for (Theme theme : kAllThemes) {
+    ThemeSettings settings;
+    settings.theme = theme;
+    check(settings);
+    for (const ThemePreset& preset : ThemePresets(theme)) {
+      settings.preset = preset.id;
+      check(settings);
+    }
+    for (const PrismColor custom : {PrismRGB(0x77, 0x77, 0x77), PrismRGB(0xFF, 0xFF, 0x00),
+                                    PrismRGB(0x00, 0x00, 0x00), PrismRGB(0xFF, 0xFF, 0xFF)}) {
+      settings.custom1 = custom;
+      check(settings);
+    }
+  }
+  std::cout << "DOWNLOAD_RING_PASS\n";
+}
+
 // A download waiting for a choice (crescent/download_choices.h) marks the
 // buttons: their names say it, the hidden sidebar's corner shows, and the mark
 // reads in every theme.
@@ -7341,14 +7407,14 @@ void DownloadCornerStays() {
 }
 
 // The sidebar's list inside the sidebar: full width, standing on the footer, as
-// tall as its rows up to 60% of the sidebar, never above its top; a collapsed or
+// tall as its rows up to 70% of the sidebar, never above its top; a collapsed or
 // narrow sidebar keeps the bubble.
 void SidebarDownloadsList() {
   using namespace crescent;
   const gfx::Size sidebar(260, 900);
   CHECK(SidebarListBounds(sidebar, 850, 200) == gfx::Rect(0, 650, 260, 200));
   const gfx::Rect tall = SidebarListBounds(sidebar, 850, 2000);
-  CHECK_EQ(tall.height(), 540);
+  CHECK_EQ(tall.height(), 630);
   CHECK_EQ(tall.bottom(), 850);
   CHECK_EQ(tall.width(), 260);
   // Little room above the footer: the list stops at the sidebar's top.
@@ -7360,6 +7426,10 @@ void SidebarDownloadsList() {
   // An empty list still has its fade.
   CHECK_EQ(SidebarListBounds(sidebar, 850, 0).height(), kSidebarListFade);
   CHECK(SidebarListBounds(gfx::Size(0, 0), 0, 50).IsEmpty());
+  // Over the Now Playing card, 111 tall: a short list covers it all, below its fade; a tall one is as tall as it is.
+  CHECK_EQ(SidebarListOverCard(60, 850, 739), 111 + kSidebarListFade);
+  CHECK_EQ(SidebarListOverCard(300, 850, 739), 300);
+  CHECK_EQ(SidebarListOverCard(60, 850, 900), 60);
   CHECK(SidebarListFits(240, false));
   CHECK(!SidebarListFits(240, true));
   CHECK(!SidebarListFits(kSidebarListMinWidth - 1, false));
@@ -7850,6 +7920,7 @@ int main() {
   HubPresenceRead();
   SplitRowTextPolicy();
   DownloadIndicator();
+  DownloadRingRules();
   DownloadWarningMarks();
   DownloadCornerStays();
   SidebarDownloadsList();

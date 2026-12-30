@@ -10,6 +10,7 @@ Owner request, with Dia as the model. Rules in `now_playing_policy.h`, `row_card
 - **Go to Tab** (owner), at the left end of the card's lower row; a click on the title does the same. The page's Space and tab are chosen in its window, and the window comes: nothing more in this one, brought forward when it is on the screen or minimized, and by the hand-over a Space of another Profile takes when it is hidden (`NowPlayingWayTo`). A Favorite keeps the Space its window shows. A tab that has been unloaded or put to sleep since is not the page that played, and is left alone. Nothing is loaded, stopped or started.
 - **What it shows:** the artwork with the page's icon on its corner (the icon alone without artwork), title, artist or site, the bar with the time played and the time left (while it is dragged, the times where the knob is; the page is sought when it is let go), Go to Tab, previous / Pause or Play / next (dim where the page does not take them; absent on a page that never had them), picture in picture, Mute, Close. A click on it goes to the tab. Nothing that the old card could do is gone.
 - **The cards are the Space's own colour** (`SidebarCardLookOn`; owner, after a black version): the sidebar's colour where the card stands, its lightness alone moved until the card stands out from the sidebar by 1.35:1 (the owner's choice; 1.65:1 was the other), deeper on a light Space and lighter on a dark one. The hue stays. The text is the sidebar's own where it reads at 4.5:1, else white or near-black. Checked on every shipped theme and on picked colours, light and dark. Increase Contrast: 2.1:1 and a line round it.
+- **The downloads list** opens over the card, as it does over the rows, and is tall enough to cover all of it (`SidebarListOverCard`), not half.
 - **Beside a Favorite** whose page plays, or is paused in a track, the hover shows the same media in a wide card where the site preview would be (`NowPlayingBeside`, opened by `site_preview.cc` with the previews' own delays). It has no Mute, picture in picture or Close: the room is the title's. A Favorite that plays nothing keeps its preview, or Chromium's card.
 - **Notes rise from the Favorite's icon** while its page can be heard (`PlayingNotes` in `favorite_tile.cc`), in the icon's own colour; the icon stays, where the speaker took its place before. 12 frames a second on a layer of its own, one look a second while its window cannot be seen, and one still note with reduced motion. A muted Favorite and the collapsed sidebar keep the speaker.
 - **The card beside a row** (`row_card.cc`): after a second on a pin, a pin in a folder, a tab in Today or a split view's row (half a second in the collapsed sidebar; 120 ms from one row to the next), the title over up to three lines and, under it, Pin / Unpin, Add to Favorites, Split View and Copy Link. A button that cannot act is dim. Split View joins the page in front, a pin only with a pin and a Today tab only with a Today tab, so no button takes a pin out of the pins; on the page in front it opens the command bar for the page beside it.
@@ -23,6 +24,28 @@ Owner request, with Dia as the model. Rules in `now_playing_policy.h`, `row_card
   - The row card on Today, a pin, a pin in a folder, a closed pin that was on another page and a split view's row, into the card and out, from row to row, with Escape, a scroll, a click, the row's menu, a drag, a double-click rename and "−"; its four buttons.
   - The three cards on eight Spaces: pale pink, saturated, mid grey, near-white, dark, saturated dark, near-black, and one with its Profile's theme.
 - **Not tried:** real music and video sites, the card in the collapsed sidebar, in the sidebar shown from the window's edge and with the sidebar on the right, Increase Contrast, a second window, a screen with twice the pixels, Windows.
+
+## The extensions' icons in the page bar, and a downloads list by day behind a ring (2026-12-30, branch `desktop/toolbar-extensions-downloads`)
+
+Both as in Dia (owner request).
+
+**The extensions** (`page_bar_extensions.{h,cc}`). The bar of the active page shows, before the shield, the icon of each extension the person keeps visible.
+
+- **Chromium's own buttons** (`ToolbarActionView`) on what its hidden toolbar owns: the icon and badge, grey where the extension has nothing to do on the page, the tooltip with its site access, the popup (now at the icon, not at Page Controls), the action, the menu on a right click, and the menu in place of an action that is off for the page. The keys stay with the hidden toolbar. An icon is moved by dragging, or with Command and an arrow key.
+- **Shown or hidden is Chromium's pinned list**, so a restart, Chromium's extension page and private windows (only the extensions allowed there; the choice cannot be changed there) follow it. A new extension is shown: Chromium 160's default (`kExtensionsPinnedByDefault`). The menu says "Hide from Toolbar" and "Show in Toolbar"; "Pin" is what is done to a tab.
+- **Once in each Profile, the extensions it had before are shown** (`ExtensionsToShowAtFirst`, `crescent.extensions_shown_once`): nobody could see that list until now, so not being on it was nobody's choice. One that Chromium had shown and somebody took off stays hidden.
+- **Page Controls lists them all**, as before. A crossed-out eye marks a hidden one; the eye on a tile shows or hides its icon.
+- **A narrow bar** keeps 160 points for the address (`PageBarExtensionsShown`); the icons leave from the last on, and push nothing else out.
+- **Split views:** the icons are in the active page's bar, as the page's own icons are. What they show is about that page.
+
+**The downloads** (`library_views.cc`, `download_count.{h,cc}`, `download_indicator_policy.h`).
+
+- **The list** has a search field (names and sites), the filter panel of the Library's page, and the groups Today and Earlier, newest first. A row has the picture or file icon, the name in bold, and "10 min ago · example.com". The row under the pointer (or with the keyboard) has a bin, which does what "Remove from Download History" does: the file stays. It holds the newest 60 and every unfinished one; a search looks through all. A file's picture is read once its row is in view. Up to 70% of the sidebar's height. What a row, its menu and the warnings do is unchanged.
+- **The button** is a download arrow in a ring while a download runs (`DownloadRing`): the newest one that runs, which is the first in the list. Without a known length the ring turns; a paused one is drawn in the ink. The count joins from the second download on. Once one has finished the ring stays full until a list of the downloads was looked at (closed, or the Downloads page opened), in every window of the Profile; this is not kept over a restart. A failed or cancelled one leaves no ring.
+- **A press** opens the list and keeps it open while the button stands for the downloads, and the Library otherwise. The pointer opens it after 350 ms; it closes 450 ms after the pointer has left both.
+- **Tabs on top and the hidden sidebar's corner** have the same list in a bubble, and the ring. The corner still goes when nothing runs, as it lies over the page.
+
+**Tests:** `page_bar_policy_smoke` (`PAGE_BAR_EXTENSIONS_PASS`), `sidebar_policy_smoke` (`DOWNLOAD_RING_PASS`, `SIDEBAR_DOWNLOADS_LIST_PASS`), `download_choices_smoke` (`TheRingFollowsTheDownloads`), `tests/library_sidebar_panel.test.mjs`.
 
 ## The Spaces page stays while you click; a tab on a tab splits there too; a folder is named in its row (2026-12-30, branch `desktop/spaces-page-ux`)
 
@@ -4380,7 +4403,6 @@ shutdown. The final preview is installed at `~/Applications/Crescent QA/` with
 the same QA bundle identity, avoiding per-build notification identities.
 See [the QA ledger](../research/design/sidebar-create-parity/qa.json).
 
-
 Arc-style header checkpoint (2026-11-13): every normal expanded vertical sidebar
 uses one compact toggle/back/forward/reload row beside the traffic lights, then a
 wide address field above Favorites. The Chromium tab-group/search/collapse
@@ -4582,7 +4604,6 @@ Mode, the recent-tabs switcher overlay, reveal current tab and Join Meeting
 remain unimplemented. Design system v0.2 "Prism" (`design/`) was then awaiting
 owner approval; it was approved and applied on 2026-11-13 (see above).
 
-
 Import implementation checkpoint: [the import plan](../import-plan.html) now
 records the native preview and its remaining requirements. The preview is
 hidden by default and requires `--enable-features=CrescentBrowserImportPreview`.
@@ -4650,7 +4671,6 @@ Nine focused settings markers, quote/shortcut/PWA checks, 13 manifest tests,
 three download tests and the complete browser build pass. The latest editable
 catalog has 42 commands. See interaction cases (not distributed)
 and quote cases (not distributed).
-
 
 The observed Arc More menu contains Extension Shortcuts. Crescent now exposes
 that route in its native Shortcuts panel. Five headless checks cover the empty

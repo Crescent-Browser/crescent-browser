@@ -1543,6 +1543,7 @@ class NowPlayingDock : public views::View, public NowPlayingTracker::Observer {
  public:
   explicit NowPlayingDock(BrowserWindowInterface* browser)
       : window_(browser->GetWeakPtr()), tracker_(NowPlayingTracker::For(browser->GetProfile())->GetWeakPtr()) {
+    SetID(kNowPlayingDockViewId);
     SetLayoutManager(std::make_unique<views::FillLayout>());
     card_ = AddChildView(std::make_unique<NowPlayingCard>(window_, tracker_, /*beside=*/false));
     tracker_->AddObserver(this);

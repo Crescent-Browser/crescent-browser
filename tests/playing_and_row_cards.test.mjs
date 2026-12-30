@@ -104,6 +104,13 @@ test('the three cards share one look, the Space\'s, read again when the theme ch
   }
 });
 
+test('the downloads list covers all of the Now Playing card, never half of it', () => {
+  assert.match(crescent('now_playing.cc'), /SetID\(kNowPlayingDockViewId\);/);
+  const list = crescent('library_views.cc');
+  assert.match(list, /if \(card_ && card_->GetVisible\(\)\)\s*wanted = SidebarListOverCard\(wanted, footer_top,/);
+  assert.match(list, /if \(observed == card_ && starting == card_\) \{[^}]*Place\(\);/, 'also when it comes or goes under an open list');
+});
+
 test('the build and the smoke know the new files', () => {
   const frame = added('chrome/browser/ui/views/frame/BUILD.gn');
   for (const file of ['sidebar_card.cc', 'row_card.cc']) assert.ok(frame.includes(`"//crescent/${file}"`), file);

@@ -25,6 +25,8 @@ namespace views { class View; }
 
 namespace crescent {
 
+// The view it makes, shown while there is a card: the downloads list, which opens over it, covers all of it (library_views.cc).
+inline constexpr int kNowPlayingDockViewId = 2244;
 std::unique_ptr<views::View> CreateNowPlayingCard(BrowserWindowInterface* browser);
 
 // Whether the page of `tab` plays, or is paused in, something a card can control.

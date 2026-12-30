@@ -2,14 +2,15 @@
 // The page bar (crescent/page_bar_policy.h): back, forward and reload at the
 // start; the link icon (or the security warning) and the domain in the middle;
 // at the end Copy Quote while text is selected, the active page's own icons,
-// the recording or sharing icon, the page controls button, Split View and, in
-// a split, Close. One bar per pane, each reading only its own page.
+// the recording or sharing icon, the extensions, the page controls button, Split
+// View and, in a split, Close. One bar per pane, each reading only its own page.
 // Compiled into //chrome/browser/ui/views/frame:browser_view.
 #include "crescent/page_bar.h"
 #include "crescent/last_tab_navigation.h"
 #include "crescent/last_tab_policy.h"
 #include "crescent/start_page_policy.h"
 #include "crescent/workspace_commands.h"
+#include "crescent/page_bar_extensions.h"
 #include "crescent/page_bar_view.h"
 
 #include <algorithm>
@@ -52,6 +53,7 @@
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view_params.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
+#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "components/security_state/core/security_state.h"
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "components/tabs/public/split_tab_data.h"
@@ -467,6 +469,8 @@ std::optional<ShortcutTip> PageBar::Tip(const PageBarButton* button) const {
 
 PageBar::~PageBar() {
   weak_.InvalidateWeakPtrs();
+  // Its icons ask this bar for its page and its site button as they go.
+  if (extensions_) extensions_->Clear();
   menu_runner_.reset();
   CloseCopiedNotice();
   CloseBlockingBubble();
@@ -507,6 +511,15 @@ void PageBar::CreateIcons() {
   }
 }
 
+// The extensions' icons, from Chromium's toolbar, which stays behind, hidden:
+// made, as the page's icons, once that is there.
+void PageBar::CreateExtensions() {
+  if (extensions_) return;
+  ToolbarView* toolbar = browser_view_->toolbar();
+  if (ExtensionsToolbarDesktop* container = toolbar ? toolbar->crescent_extensions() : nullptr)
+    extensions_ = AddChildViewAt(std::make_unique<PageBarExtensions>(this, container), GetIndexOf(shield_).value());
+}
+
 void PageBar::Attach(views::WebView* web_view) {
   CloseSitePanel();
   CloseCopiedNotice();
@@ -527,6 +540,7 @@ void PageBar::Detach(views::WebView*) {
 void PageBar::SetRole(const PageBarRole& role) {
   const bool made = page_actions_;
   CreateIcons();
+  CreateExtensions();
   if (role == role_ && made == !!page_actions_) return;
   role_ = role;
   if (!role_.active) quote_ = false;
@@ -625,6 +639,7 @@ void PageBar::Refresh() {
   WatchCapture();
   UpdateCapture();
   UpdateShield();
+  if (extensions_) extensions_->UpdateIcons();
   // The pane's place or split state may have changed which keys apply.
   for (PageBarButton* button : ShortcutButtons()) RefreshShortcutTooltip(button);
   InvalidateLayout();
@@ -733,6 +748,7 @@ PageBarRequest PageBar::Request() const {
   request.shield = ShieldShown();
   request.icons = VisibleIconCount();
   request.icons_width = VisibleIconsWidth();
+  request.extensions = role_.active && extensions_ ? extensions_->count() : 0;
   return request;
 }
 
@@ -749,6 +765,8 @@ PageBarPlan PageBar::Plan() {
   for (PageBarPlan trial = plan; plan.address && !AddressFits(request, plan) && GivePageAddressRoom(trial);) {
     if (AddressFits(request, trial)) plan = trial;
   }
+  // The extensions take what is left.
+  plan.extensions = PageBarExtensionsShown(request, plan);
   return plan;
 }
 
@@ -794,6 +812,15 @@ void PageBar::Layout(PassKey) {
   plan_icons_ = plan.icons || icon_count == 0;
   place_end(site_, plan.site);
   place_end(shield_, plan.shield);
+  if (extensions_) {
+    extensions_->SetShown(plan.extensions);
+    if (plan.extensions) {
+      const int w = plan.extensions * kSlot - kPageBarGap;
+      right -= w;
+      extensions_->SetBounds(right, (h - kPageBarButton) / 2, w, kPageBarButton);
+      right -= kPageBarGap;
+    }
+  }
   place_end(capture_, plan.capture);
   // The page's icons, as many as the plan gives room; hidden ones are in the
   // panel. What waits there, in each icon's words.
