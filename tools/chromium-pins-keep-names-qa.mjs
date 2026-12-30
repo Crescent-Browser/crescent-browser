@@ -1,8 +1,9 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Pins that keep their names and, closed, are called what their own page is; a pin made of the page another pin went on to, and Favorites that stay loaded: tried in a throwaway browser with
+// Pins that keep their names and, closed, are called what their own page is; a pin made of the page another pin went on to; which pages of pins and Favorites the Close Tab key leaves
+// loaded, their alerts from there, and that nobody is asked "Leave site?" (closing, asking, alerts, idle); and that F7 is the page's (f7): tried in a throwaway browser with
 // a person's clicks and keys (NSEvents posted inside it by tools/mac-test-real-events.m), with a quit, a kill and a start after each.
 // On a Mac whose screen is free (the test browser comes to the front; use neither mouse nor keyboard meanwhile):
-//   node tools/chromium-pins-keep-names-qa.mjs --app "<ad-hoc signed test app>" [--only names,titles,below,favorites] [--shots <folder> --picture <program>] [--out <file.json>]
+//   node tools/chromium-pins-keep-names-qa.mjs --app "<ad-hoc signed test app>" [--only names,titles,below,favorites,closing,split,asking,typing,alerts,folders,idle,f7] [--shots <folder> --picture <program>] [--out <file.json>]
 // The Profile is written to the disk first: a Space with pins, a folder in a folder, Favorites. <program> <process> <window, or "screen:" and the window for its menus too> <file> makes a picture.
 // It exits 1 when a check fails.
 import {execFile} from 'node:child_process';
@@ -17,7 +18,7 @@ import {connectCDP} from './chromium-cdp-client.mjs';
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
-const {values: options} = parseArgs({options: {app: {type: 'string'}, only: {type: 'string', default: 'names,titles,below,favorites'}, shots: {type: 'string'}, picture: {type: 'string'}, out: {type: 'string'}}});
+const {values: options} = parseArgs({options: {app: {type: 'string'}, only: {type: 'string', default: 'names,titles,below,favorites,closing,split,asking,typing,alerts,folders,idle,f7'}, shots: {type: 'string'}, picture: {type: 'string'}, out: {type: 'string'}}});
 if (process.platform !== 'darwin' || !options.app) { console.error('macOS only: --app <test app> is needed'); process.exit(2); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(what, condition, ms = 8000) {
@@ -41,9 +42,16 @@ const server = createServer((request, response) => {
   const title = capital(path || site);
   // (a site such as a video one goes on to its next page without loading one: go())
   response.writeHead(200, {'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store'})
-    .end(`<!doctype html><title>${title}</title><body style="font:16px sans-serif;padding:24px"><h1>${title}</h1><script>window.born=Math.random();
+    .end(`<!doctype html><title>${title}</title><body style="font:16px sans-serif;padding:24px"><h1>${title}</h1><input style="position:fixed;left:24px;top:120px;width:300px;height:40px"><script>window.born=Math.random();
       function go(path,title){history.pushState({},'','/'+path);document.title=title;document.querySelector('h1').textContent=title}
-      let sound;function play(){sound=new AudioContext();const o=sound.createOscillator(),g=sound.createGain();g.gain.value=.002;o.connect(g).connect(sound.destination);o.start()}</script>`);
+      const said=[];addEventListener('keydown',e=>said.push(e.key));
+      // guard(): the page asks before it is left; guard(false): it has a handler, and does not ask; the third way takes a while to say so.
+      function guard(asks=true,ms=0){addEventListener('beforeunload',e=>{said.push('leaving?');for(const t=Date.now();Date.now()-t<ms;);if(asks){e.preventDefault();e.returnValue='x'}})}
+      // A message comes in after a while, as in a chat: a notification, a sound, a number in the title, another icon.
+      function message(ms){setTimeout(()=>{const n=new Notification('A new message',{body:'from the test page'});n.onshow=()=>said.push('notification');n.onerror=()=>said.push('no notification');play(2600);document.title='(1) '+document.title;icon('red')},ms)}
+      function icon(colour){document.querySelector('[rel=icon]')?.remove();const c=document.createElement('canvas');c.width=c.height=32;const x=c.getContext('2d');x.fillStyle=colour;x.fillRect(0,0,32,32);
+        const l=document.createElement('link');l.rel='icon';l.href=c.toDataURL();document.head.append(l)}
+      let sound;function play(ms){if(ms)setTimeout(()=>sound.close(),ms);sound=new AudioContext();const o=sound.createOscillator(),g=sound.createGain();g.gain.value=.002;o.connect(g).connect(sound.destination);o.start()}</script>`);
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
@@ -51,7 +59,7 @@ const port = server.address().port;
 // --- Keys and clicks
 const CMD = 1 << 20;
 const codes = {a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11, q: 12, w: 13, e: 14, r: 15, y: 16, t: 17, o: 31, u: 32, i: 34, p: 35, l: 37, j: 38, k: 40, n: 45, m: 46, ' ': 49};
-const named = {Return: [36, '\r'], Escape: [53, '\x1b'], Tab: [48, '\t']};
+const named = {Return: [36, '\r'], Escape: [53, '\x1b'], Tab: [48, '\t'], F7: [98, '\uf70a']};
 function key(name, modifiers = 0, after = 30) {
   const [code, characters] = named[name] ?? [codes[name.toLowerCase()], name];
   const event = {code, characters, plain: characters, modifiers: modifiers | (name.length === 1 && name !== name.toLowerCase() ? 1 << 17 : 0)};
@@ -64,12 +72,14 @@ const move = ([x, y]) => [{type: 'move', x: x - 6, y, after: 0}, {type: 'move', 
 // --- The Profile: ids are readable in a file of preferences
 const id = (kind, n) => `0000000${kind}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const SPACE = id(1, 1), OTHER = id(1, 2), FOLDER = id(2, 1), DEEP = id(2, 2);
-const PINS = [['tube'], ['moved'], ['news'], ['inner', FOLDER], ['deep', DEEP], ['deeper', DEEP], ['last'], ['song', '', true], ['mail', '', true]];
+const PINS = [['tube'], ['moved'], ['news'], ['inner', FOLDER], ['deep', DEEP], ['deeper', DEEP], ['last'], ['song', '', true], ['mail', '', true], ['chat', '', true]];
+const MAY_NOTIFY = ['chat', 'inner'];  // the sites the person allowed to send notifications
 const pinId = site => id(3, PINS.findIndex(([name]) => name === site) + 1);
-async function seed(profile) {
+async function seed(profile, more = {}) {
   await mkdir(join(profile, 'Default'), {recursive: true});
   const folder = (id, name, parent_id, before_pin) => ({id, name, space_id: SPACE, parent_id, collapsed: false, before_pin, slot: parent_id ? 1 : 2});
-  await writeFile(join(profile, 'Default/Preferences'), JSON.stringify({profile: {name: 'Person', using_default_name: false, exit_type: 'Normal'}, crescent: {
+  await writeFile(join(profile, 'Default/Preferences'), JSON.stringify({...more, profile: {name: 'Person', using_default_name: false, exit_type: 'Normal',
+    content_settings: {exceptions: {notifications: Object.fromEntries(MAY_NOTIFY.map(site => [`http://${site}.test:80,*`, {last_modified: '13400000000000000', setting: 1}]))}}}, crescent: {
     onboarding: {completed: true}, auto_archive_hours: 0,
     workspace_registry: {version: 1, spaces: [{id: SPACE, name: 'Home'}, {id: OTHER, name: 'Work'}]},
     sidebar_folders: {version: 1, folders: [folder(FOLDER, 'Music', '', pinId('last')), folder(DEEP, 'Live', FOLDER, '')]},
@@ -81,16 +91,18 @@ async function seed(profile) {
 // --- The browser
 let browser;
 class Browser {
-  async start({profile, addresses = []} = {}) {
+  async start({profile, addresses = [], preferences, keys} = {}) {
     browser = this;
     this.own = await mkdtemp('/tmp/crescent-pin-names-');
     this.profile = profile ?? join(this.own, 'profile');
-    if (profile) await rm(join(profile, 'DevToolsActivePort'), {force: true}); else await seed(this.profile);
+    if (profile) await rm(join(profile, 'DevToolsActivePort'), {force: true}); else await seed(this.profile, preferences);
+    if (keys) { await mkdir(join(this.own, 'config'), {recursive: true}); await writeFile(join(this.own, 'config/keybindings.toml'), keys); }
     this.socket = join(this.own, 's');
     await run('/usr/bin/open', ['-n', '-a', resolve(options.app), '--env', `DYLD_INSERT_LIBRARIES=${library}`, '--env', `CRESCENT_TEST_EVENTS=${this.socket}`,
       '--args', `--user-data-dir=${this.profile}`, '--profile-directory=Default', `--crescent-config-dir=${join(this.own, 'config')}`, '--use-mock-keychain', '--no-first-run',
       '--no-default-browser-check', '--disable-background-networking', '--crescent-safe-browsing-proxy=off', '--disable-features=MacAppCodeSignClone,SystemNotifications',
-      `--host-resolver-rules=MAP *.test 127.0.0.1:${port}, MAP * ^NOTFOUND, EXCLUDE 127.0.0.1`, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', ...addresses]);
+      `--host-resolver-rules=MAP *.test 127.0.0.1:${port}, MAP * ^NOTFOUND, EXCLUDE 127.0.0.1`, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+      `--unsafely-treat-insecure-origin-as-secure=${MAY_NOTIFY.map(site => `http://${site}.test`)}`, ...addresses]);
     const [debug, path] = await until('the debugger', async () => { try { return (await readFile(join(this.profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); } catch { return null; } }, 30000);
     this.port = debug; this.cdp = await connectCDP(`ws://127.0.0.1:${debug}${path}`);
     this.pid = Number((await run('/usr/bin/pgrep', ['-f', `user-data-dir=${this.profile} `])).stdout.split('\n')[0]);
@@ -123,10 +135,10 @@ class Browser {
   // The sidebar's rows and tiles, by where they are: {name, tile, x, y, w, h, spot}.
   async rows() {
     return (await this.things()).filter(t => t.role === 'AXRadioButton' && t.x < 240 && t.w > 12).map(t => ({...t, tile: t.w < 120 && t.y < 300,
-      name: t.name.replace(/ - (Memory usage|Pinned|Audio|Unloaded|Away from).*$/i, '').replace(/^Open (pin|Favorite): /, ''), spot: [Math.round(t.x + Math.min(90, t.w / 2)), Math.round(t.y + t.h / 2)]}));
+      name: t.name.replace(/ - (Memory usage|Pinned|Audio|Unloaded|Away from|Left view|Right view).*$/i, '').replace(/^Open (pin|Favorite): /, ''), spot: [Math.round(t.x + Math.min(90, t.w / 2)), Math.round(t.y + t.h / 2)]}));
   }
   async names() { return (await this.rows()).map(r => r.name); }
-  async row(name) { return until(`a row "${name}"`, async () => (await this.rows()).find(r => r.name === name || r.name === '/ ' + name)); }
+  async row(name) { return until(`a row "${name}"`, async () => (await this.rows()).find(r => r.name === name || r.name === '/ ' + name)).catch(async e => { throw new Error(e.message + ' among ' + (await this.things()).filter(t => t.x < 240).map(t => t.role + ' ' + t.name).join(' | ')); }); }
   async click(name) { await this.front(); await this.play(click((await this.row(name)).spot), 900); }
   async rename(name, to) {
     if (process.env.RENAME_BY_MENU) { await this.menu(name, this.today ? 'Rename Tab…' : 'Rename Pinned Tab…'); await this.play([...typed(to), ...key('Return')], 900); return; }  // (v0.1.5 has no double click)
@@ -174,6 +186,8 @@ class Browser {
   }
   async goOn(site, path) { await this.inPage(site, `location.href='/${path}'`); await until('the page ' + path, () => this.inPage(site, `document.readyState==='complete'&&location.pathname==='/${path}'`)); await sleep(500); }
   async kept() { return JSON.parse(await readFile(join(this.profile, 'Default/Preferences'), 'utf8')).crescent.kept_pins; }
+  // The dialog the browser shows, if any: a picture of it.
+  async dialog(name) { const others = (await this.state()).others, [box] = others.filter(o => !/Popup|Tooltip|Menu/i.test(o.class)); if (process.env.DEBUG) console.log(JSON.stringify(others)); if (box && options.shots && options.picture) await run(options.picture, [String(this.pid), String(box.window), join(options.shots, name + '.png')]).catch(e => console.log('no picture', e.message)); return box; }
   async shot(name, of) { if (options.shots && options.picture) await run(options.picture, [String(this.pid), (of ? of + ':' : '') + (await this.state()).window, join(options.shots, name + '.png')]).catch(e => console.log('no picture', e.message)); }
   async end(how) {
     if (how === 'kill') process.kill(this.pid, 'SIGKILL'); else await this.cdp.send('Browser.close').catch(() => {});
@@ -252,8 +266,8 @@ async function titles() {
   await b.click('Tube'); await sleep(800); await b.inPage('tube', `document.title='(3) Tube'`); await sleep(1200); await b.goOn('tube', 'more'); await closed('tube', '(3) Tube', 'key', 'the title its own page had last');
   await b.click('Deep'); await b.goOn('deep', 'concert'); await closed('deep', 'Deep', 'key', 'in a folder in a folder');
   await b.click('Moved'); await until('the page it leads to', () => b.inPage('landed', 'born')); await sleep(500); await b.goOn('landed', 'elsewhere'); await b.close(); check('an address that leads to another: what it leads to is its page', (await b.names()).includes('Home') || await b.names());
-  await b.click('Song'); await b.goOn('song', 'track'); await b.close(); check('a Favorite left with Cmd+W is open still, and says its page', (await b.names()).includes('Track') || await b.names());
-  await b.menu('Track', 'Unload Tab'); check('a Favorite unloaded: its own page', (await b.names()).includes('Song') || await b.names());
+  await b.click('Song'); await b.goOn('song', 'track'); await b.close(); check('a Favorite closed with Cmd+W on another page: its own page', (await b.names()).includes('Song') || await b.names());
+  await b.click('Song'); await b.goOn('song', 'track'); check('a Favorite open on another page says that page', (await b.names()).includes('Track') || await b.names()); await b.menu('Track', 'Unload Tab'); check('a Favorite unloaded: its own page', (await b.names()).includes('Song') || await b.names());
   await b.play(move([60, 82]), 1500); await b.shot('titles-favorite-pointed-at'); await b.play(move([700, 600]), 500);
   const all = ['(3) Tube', 'Deep', 'Home', 'Song', 'News', 'Mail'], none = ['Some video', 'Next video', 'First the title', 'More', 'Concert', 'Elsewhere', 'Track', 'Story'];
   const right = names => all.every(n => names.includes(n)) && !none.some(n => names.some(m => m.endsWith(n))) || names;
@@ -311,7 +325,7 @@ async function below() {
 // Unloads as the browser asks for them when memory is short, one page at a time.
 const DISCARD = `(async()=>{const p=(await import('chrome://discards/discards.mojom-webui.js')).DetailsProvider.getRemote();for(let i=0;i<8;++i){await p.discard();await new Promise(r=>setTimeout(r,350))}
   return JSON.stringify((await p.getTabDiscardsInfo()).infos.map(i=>[i.tabUrl,i.loadingState,i.cannotDiscardReasons]))})()`;
-// A Favorite that was opened stays loaded, whatever closes or is short of memory; its menu unloads it.
+// A Favorite with music on is left with it; its menu unloads it; idle and with nothing to say it goes as a pin does.
 async function favorites() {
   let b = await new Browser().start({addresses: ['http://today.test/']});
   check('a Favorite nobody opened is not loaded', !asked['song/'] && !asked['mail/'] || asked);
@@ -319,22 +333,186 @@ async function favorites() {
   await b.click('Song'); await until('the page of Song', () => b.inPage('song', `document.readyState==='complete'&&born`)); await b.inPage('song', 'play()'); await sleep(1500); const born = await b.inPage('song', 'born'); await b.close();
   check('Cmd+W on a Favorite: it stays loaded, with its music', await b.inPage('song', 'born') === born && await b.inPage('song', 'sound.state') === 'running' || {born, now: await b.inPage('song', 'born'), sound: await b.inPage('song', 'sound.state')});
   check('… and the window shows another tab', await b.shown() === 'today/' || await b.shown()); await b.shot('favorites-left');
-  await b.click('News'); await b.click('Mail'); await until('the page of Mail', () => b.inPage('mail', `document.readyState==='complete'&&born`)); await b.inPage('mail', `addEventListener('beforeunload',e=>e.preventDefault());document.body.append('typed')`); await b.play(click([700, 500])); const mail = await b.inPage('mail', 'born'); await b.close();
-  check('a Favorite whose page asks before leaving: left without a question', await b.inPage('mail', 'born') === mail && ['news/', 'today/'].includes(await b.shown()) || await b.shown());
   await b.click('News'); await b.click('Today'); await b.close(); await b.close(); const empty = await b.shown(); check('Cmd+W on the last open tab: the empty page, not a Favorite that was left', empty === '' && (await b.rows()).length > 0 || empty);
-  check('both Favorites are loaded still', await b.inPage('song', 'born') === born && await b.inPage('mail', 'born') === mail);
-  // The browser short of memory, and idle: chrome://discards asks as the browser itself does then.
-  await b.click('News'); await b.click('Last');
-  const {targetId} = await b.cdp.send('Target.createTarget', {url: 'chrome://discards', background: true}); const {sessionId} = await b.cdp.send('Target.attachToTarget', {targetId, flatten: true}); await sleep(1500);
-  const urgent = await b.cdp.send('Runtime.evaluate', {expression: DISCARD, awaitPromise: true, returnByValue: true}, sessionId); await sleep(1500);
-  check('urgent unloads: an idle pin goes', await b.inPage('news', 'born') === undefined || urgent.result?.value); check('urgent unloads: both Favorites are loaded still', await b.inPage('song', 'born') === born && await b.inPage('mail', 'born') === mail || urgent.result?.value); await b.cdp.send('Target.closeTarget', {targetId});
+  check('the Favorite plays still', await b.inPage('song', 'born') === born && await b.inPage('song', 'sound.state') === 'running');
   const items = await b.menu('Song', undefined, 'favorites-menu'); check('the menu of a Favorite with music: Unload Tab can be chosen', items.includes('Unload Tab') || items);
   await b.menu('Song', 'Unload Tab'); check('Unload Tab: unloaded, its tile stays', await b.inPage('song', 'born') === undefined && has(await b.names(), 'Song') === true || await b.names());
   await b.click('Song'); await b.menu('Song', 'Unload Tab'); check('Unload Tab on the Favorite in front: the window leaves it, and it is unloaded', await b.inPage('song', 'born') === undefined && await b.shown() !== 'song/' || await b.shown());
   await b.click('Song'); await b.goOn('song', 'track'); const close = (await b.menu('Track')).find(t => /^Close( Tab)?$/.test(t)); await b.menu('Track', close); check('Close in its menu unloads it as well', close && await b.inPage('song', 'born') === undefined); await b.click('Song'); check('… and it opens at its own address', await b.shown() === 'song/' || await b.shown());
-  await b.close(); check('Cmd+W again: loaded still', await b.inPage('song', 'born') !== undefined); const loads = {...asked};
+  await b.close(); check('Cmd+W with nothing going on: unloaded', await b.inPage('song', 'born') === undefined); const loads = {...asked};
   for (const how of ['quit', 'kill']) { b = await b.again(how); check(`after a ${how}: the tiles are there, once, and not loaded`, (await b.names()).filter(n => n === 'Song' || n === 'Mail').length === 2 && asked['song/'] === loads['song/'] && asked['mail/'] === loads['mail/'] || {asked, loads}); }
   await b.end();
+}
+
+// What a page is, now: loaded still (the same document), and not in front.
+const ready = (b, site) => until('the page of ' + site, () => b.inPage(site, `document.readyState==='complete'&&born`));
+async function left(b, site, born, name, stays, extra = true) {
+  await until('the window to leave ' + site, async () => await b.shown() !== site + '/').catch(() => {}); await sleep(500);
+  const now = await b.inPage(site, 'born'), shown = await b.shown();
+  check(name, (stays ? now === born : now === undefined) && shown !== site + '/' && extra || {stays, born, now, shown, extra});
+}
+// The question "Leave site?" of a page, heard where the browser is about to show it.
+async function questions(b, site) {
+  const target = (await b.pages()).find(t => t.url.startsWith(`http://${site}.test/`)), heard = [];
+  const cdp = await connectCDP(target.webSocketDebuggerUrl, {onEvent: e => { if (e.method === 'Page.javascriptDialogOpening') heard.push(e.params.type); }}); await cdp.send('Page.enable');
+  return {heard, close: () => cdp.close()};
+}
+const input = async (b, text) => { const {width, height} = await b.state(); const web = await b.inPage(await b.shown().then(s => s.replace(/\/$/, '')), '[innerWidth,innerHeight].join()'); const [w, h] = web.split(',').map(Number);
+  await b.play(click([width - w - 6 + 60, height - h - 6 + 140])); if (text) await b.play(typed(text)); };
+const line = 'Stays Loaded: ';
+// With typed text the menu says why the page stays, and that "Unload Tab" would lose it.
+const typedSays = items => items.includes(line + 'Has Text You Typed (off)') && items.includes("Can't Unload: Unsaved Input (off)") && !items.some(t => t.startsWith('Unload Tab'));
+const gone = async (b, name, site) => { await b.menu(name, 'Unload Tab'); return await b.inPage(site, 'born') === undefined; };
+
+// The Close Tab key on a Favorite, a pin and a pin in a folder: what plays, may notify or is kept loaded is left; the rest unloads. Then "Unload Tab" of each.
+async function closing() {
+  let b = await new Browser().start({addresses: ['http://today.test/']});
+  for (const [site, what, prepare, why] of [['song', 'a Favorite, nothing going on'], ['tube', 'a pin, nothing going on'], ['deep', 'a pin in a folder, nothing going on'],
+    ['mail', 'a Favorite with sound', 'play()', 'Playing Sound'], ['news', 'a pin with sound', 'play()', 'Playing Sound'], ['deeper', 'a pin in a folder with sound', 'play()', 'Playing Sound'],
+    ['chat', 'a Favorite that may send notifications', '0', 'Can Send Notifications'], ['inner', 'a pin in a folder that may send notifications', '0', 'Can Send Notifications'], ['last', 'a pin kept loaded', 'keep', '']]) {
+    const name = capital(site); await b.click('Today'); await b.click(name); const born = await ready(b, site);
+    if (prepare === 'keep') await b.menu(name, 'Keep Loaded'); else if (prepare) { await b.inPage(site, prepare); await sleep(prepare === 'play()' ? 1500 : 200); }
+    await b.close(); await left(b, site, born, `Cmd+W on ${what}: ${why === undefined ? 'unloaded' : 'loaded still, the window left it'}`, why !== undefined, prepare !== 'play()' || await b.inPage(site, 'sound.state') === 'running');
+    if (why === undefined) continue;
+    const items = await b.menu(name, undefined, ['mail', 'chat', 'inner'].includes(site) ? `closing-menu-${site}` : undefined), said = items.filter(t => t.startsWith(line));
+    check(`${what}: its menu says why, and can unload it`, JSON.stringify(said) === JSON.stringify(why ? [line + why + ' (off)'] : []) && items.includes('Unload Tab') || items);
+  }
+  await b.shot('closing-all-left');
+  for (const site of ['mail', 'news', 'deeper', 'chat', 'inner', 'last']) check(`Unload Tab of ${site}: unloaded`, await gone(b, capital(site), site));
+  // On the page in front, and "−" on a pin that is not in front, which the key would leave loaded.
+  await b.click('Chat'); await ready(b, 'chat'); check('Unload Tab of the page in front: the window leaves it, unloaded', await gone(b, 'Chat', 'chat') && await b.shown() !== 'chat/' || await b.shown());
+  const minus = async name => { const {x, w, spot: [, y]} = await b.row(name); await b.play([...move([x + w - 14, y]), ...click([x + w - 14, y])], 1300); };
+  await b.click('Inner'); const born = await ready(b, 'inner'); await minus('Inner'); await left(b, 'inner', born, '"−" on a pin in front that may send notifications: as Cmd+W, left loaded', true);
+  await minus('Inner'); check('"−" again, not in front: unloaded', await b.inPage('inner', 'born') === undefined);
+  // The key pressed twice quickly takes two pages, and a page that is opened again while it is asked stays.
+  await b.click('Tube'); await ready(b, 'tube'); await b.click('News'); await ready(b, 'news'); await b.front(); await b.play([...key('w', CMD), ...key('w', CMD, 120)], 1500);
+  check('Cmd+W twice, quickly: both unloaded', await b.inPage('news', 'born') === undefined && await b.inPage('tube', 'born') === undefined);
+  await b.click('Song'); const slow = await ready(b, 'song'); await input(b); await b.inPage('song', 'guard(false,900)'); const {spot} = await b.row('Song'); await b.front(); await b.play([...key('w', CMD), ...click(spot).map((e, i) => i ? e : {...e, after: 250})], 1800);
+  check('opened again before the page has answered: it stays, loaded', await b.inPage('song', 'born') === slow && await b.shown() === 'song/' || {now: await b.inPage('song', 'born'), slow, shown: await b.shown()});
+  await b.close(); await sleep(1200); check('… and the next Cmd+W unloads it', await b.inPage('song', 'born') === undefined);
+  // A restart: only what is kept loaded comes back loaded.
+  await b.click('Last'); await ready(b, 'last'); await b.close(); await b.click('Chat'); await ready(b, 'chat'); await b.close(); await b.click('Today'); const before = {...asked};
+  for (const how of ['quit', 'kill']) { b = await b.again(how); await sleep(2500); check(`after a ${how}: the pin kept loaded is loaded, the one that may send notifications waits to be opened`, asked['last/'] > before['last/'] && asked['chat/'] === before['chat/'] || {asked, before}); before['last/'] = asked['last/']; }
+  await b.end();
+}
+
+// A pinned split view closes as one, and each of its pages goes by the rule of a pin on its own.
+async function split() {
+  const b = await new Browser().start({addresses: ['http://today.test/', 'http://left.test/', 'http://right.test/']}); await b.click('Left'); await b.menu('Right', 'New Split View with Current Tab'); await sleep(800); await b.front(); await b.play(key('d', CMD), 1500);
+  const left = await ready(b, 'left'); let right = await ready(b, 'right'); await b.inPage('left', 'play()'); await sleep(1500); await b.shot('split-open'); await b.close(); await sleep(900); const front = () => b.shown();
+  check('a pinned split view with one page that plays: that one stays loaded, the other unloads, the window leaves both', await b.inPage('left', 'born') === left && await b.inPage('left', 'sound.state') === 'running' && await b.inPage('right', 'born') === undefined && await front() === 'today/' || {left: await b.inPage('left', 'born'), right: await b.inPage('right', 'born'), shown: await front()}); await b.shot('split-left');
+  await b.click('Right'); await until('the page on the right', () => b.inPage('right', 'born')); await sleep(800); check('… opened again: both pages are there, the one that played as it was', await b.inPage('left', 'born') === left);
+  await b.inPage('left', 'sound.close()'); await sleep(3000); right = await b.inPage('right', 'born'); const {width} = await b.state(); await b.play(click([width - 150, 600])); await b.inPage('right', 'guard()'); const q = await questions(b, 'right'); await b.close(); await sleep(900);
+  check('one page that would ask: it stays loaded with no question, the other unloads', q.heard.length === 0 && await b.inPage('right', 'born') === right && await b.inPage('left', 'born') === undefined && await front() === 'today/' || {heard: q.heard, right: await b.inPage('right', 'born'), was: right, left: await b.inPage('left', 'born'), shown: await front()});
+  const items = await b.menu('Right'), close = items.find(t => /^Close( Split View| Tab)?$/.test(t)); await b.menu('Right', close); const asks = q.heard.length; await b.play(key('Return'), 1500); check('Close in its menu: it asks, and "Leave" unloads it', asks === 1 && await b.inPage('right', 'born') === undefined || {items, asks, right: await b.inPage('right', 'born')}); q.close();
+  await b.end();
+}
+
+// A page that would ask "Leave site?": by the key it is left loaded and nobody is asked, with what was typed; by its menu it may ask.
+async function asking() {
+  const b = await new Browser().start({addresses: ['http://today.test/']});
+  for (const [site, what] of [['mail', 'a Favorite'], ['tube', 'a pin'], ['deep', 'a pin in a folder']]) {
+    const name = capital(site); await b.click('Today'); await b.click(name); const born = await ready(b, site); await input(b, 'hello'); await b.inPage(site, 'guard()'); const q = await questions(b, site);
+    const typedText = await b.inPage(site, `document.querySelector('input').value`); await b.close();
+    await left(b, site, born, `${what} that would ask: Cmd+W leaves it loaded, with no question`, true, q.heard.length === 0 && typedText === 'hello' || {heard: q.heard, typedText}); if (site === 'mail') await b.shot('asking-left');
+    const items = await b.menu(name, undefined, site === 'mail' ? 'asking-menu' : undefined); check(`${what}: its menu says so`, typedSays(items) || items);
+    await b.click(name); check(`${what}: opened again, what was typed is there`, await b.inPage(site, `document.querySelector('input').value`) === 'hello' && await b.inPage(site, 'born') === born);
+    await b.close(); check(`${what}: Cmd+W again: the same`, q.heard.length === 0 && await b.inPage(site, 'born') === born && await b.shown() !== site + '/'); q.close();
+  }
+  // By its menu, with nothing typed: the question is shown, and holds or lets go.
+  for (const [site, item] of [['song', 'Unload Tab'], ['news', 'Unload Tab'], ['last', 'Close']]) {
+    const name = capital(site); await b.click('Today'); await b.click(name); const born = await ready(b, site); await input(b); await b.inPage(site, 'guard()'); const q = await questions(b, site); await b.close(); const silent = q.heard.length === 0 && await b.inPage(site, 'born') === born && (await b.menu(name)).includes(line + 'Page Asks Before Leaving (off)');
+    const real = (await b.menu(name)).find(t => t === item || t === item + ' Tab'); await b.menu(name, real); const box = await b.dialog(`asking-question-${site}`); const asks = q.heard.length; await b.play(key('Escape'), 900);
+    check(`${site}: "${item}" in its menu asks, and "Cancel" keeps the page`, silent && asks === 1 && await b.inPage(site, 'born') === born || {silent, real, asks, now: await b.inPage(site, 'born')});
+    await b.menu(name, real); await b.play(key('Return'), 1300); check(`… "Leave" unloads it`, q.heard.length === 2 && await b.inPage(site, 'born') === undefined || q.heard); q.close();
+  }
+  // Handlers that do not ask keep nothing.
+  await b.click('Inner'); await b.click('Tube'); await b.menu('Tube', 'Close').catch(() => b.menu('Tube', 'Close Tab')); await b.play(key('Return'), 1300);
+  await b.click('Tube'); await ready(b, 'tube'); await input(b); await b.inPage('tube', 'guard(false)'); await b.close(); check('a page with a handler that does not ask: unloaded', await b.inPage('tube', 'born') === undefined);
+  await b.end();
+}
+
+// With another tab in front: the notification and its sound arrive, and the tile and the row show the dot and the speaker.
+async function alerts() {
+  const b = await new Browser().start({addresses: ['http://today.test/']});
+  for (const site of ['chat', 'inner']) {
+    const name = capital(site); await b.click(name); await ready(b, site); await input(b); await b.inPage(site, 'message(3500)'); await b.close(); await b.shot(`alerts-${site}-before`); const shown = await b.shown();
+    await until('the message', () => b.inPage(site, `said.includes('notification')||said.includes('no notification')`), 9000); await sleep(700); await b.shot(`alerts-${site}-arrived`, 'screen'); const at = (await b.things()).filter(t => t.role === 'AXRadioButton' && t.name.includes(name)).map(t => t.name);
+    check(`${site}: with another tab in front the notification arrives and the sound plays`, shown === 'today/' && await b.inPage(site, `said.includes('notification')`) && await b.inPage(site, 'sound.state') === 'running' || {shown, said: await b.inPage(site, 'said.join()')});
+    if (site === 'chat') check('chat: its tile says it plays', at.some(n => /audio|playing/i.test(n)) || at);  // (a row in a folder says it in its description: look at the picture) await sleep(5500); await b.shot(`alerts-${site}-after`);
+  }
+  await b.click('(1) Chat'); await sleep(300); await b.click('Today');
+  for (const [name, set] of Object.entries({none: `document.title='Chat';icon('green')`, number: `document.title='(3) Chat'`, inside: `document.title='Inbox (12) - Chat'`, star: `document.title='* Chat'`, bang: `document.title='! Chat'`, icon: `document.title='Chat';icon('red')`})) { await b.inPage('chat', set); await b.inPage('inner', set.replaceAll('Chat', 'Inner')); await sleep(900); await b.shot('dot-' + name); }
+  await b.end();
+}
+
+// Text typed into a page with no question of its own: a key press, or "−", never loses it.
+async function typing() {
+  let b = await new Browser().start({addresses: ['http://today.test/']}); const text = site => b.inPage(site, `document.querySelector('input').value`);
+  for (const [site, what] of [['song', 'a Favorite'], ['tube', 'a pin'], ['deep', 'a pin in a folder']]) {
+    const name = capital(site); await b.click('Today'); await b.click(name); const born = await ready(b, site); await input(b, 'hello'); const there = await text(site); await b.close();
+    await left(b, site, born, `${what} with typed text and no question of its own: Cmd+W leaves it loaded`, true, there === 'hello' || there);
+    const items = await b.menu(name, undefined, site === 'song' ? 'typing-menu' : undefined); check(`${what}: its menu says so, and does not unload it`, typedSays(items) || items);
+    await b.click(name); check(`${what}: opened again, the text is there`, await text(site) === 'hello' && await b.inPage(site, 'born') === born || await text(site)); await b.close();
+  }
+  const minus = async name => { const {x, w, spot: [, y]} = await b.row(name); await b.play([...move([x + w - 14, y]), ...click([x + w - 14, y])], 1300); };
+  const tube = await b.inPage('tube', 'born'); await minus('Tube'); check('"−" on that pin, not in front: it stays, with the text', await b.inPage('tube', 'born') === tube && await text('tube') === 'hello');
+  await b.click('Tube'); await b.inPage('tube', `history.pushState({},'','/same')`); await sleep(400); await b.close(); check('another address of the same document: it stays', await b.inPage('tube', 'born') === tube);
+  // What ends it: the page loaded anew, and another document.
+  await b.click('Tube'); await b.goOn('tube', 'other'); await b.close(); await sleep(600); check('gone on to another document: unloaded', await b.inPage('tube', 'born') === undefined);
+  await b.click('Deep'); await b.front(); await b.play(key('r', CMD), 1500); await ready(b, 'deep'); const again = await text('deep'); await b.close(); await sleep(600); console.log(`      loaded again: its text is "${again}", and Cmd+W ${await b.inPage('deep', 'born') === undefined ? 'unloads it' : 'leaves it loaded'}`);
+  check('loaded again: unloaded, or left with the text it got back', await b.inPage('deep', 'born') === undefined ? again === '' : again === 'hello');
+  await b.click('News'); await ready(b, 'news'); await input(b, 'hello'); const close = (await b.menu('News')).find(t => /^Close( Tab)?$/.test(t)); await b.menu('News', close); check('Close in its menu unloads it, as before', await b.inPage('news', 'born') === undefined);
+  // The browser short of memory: it stays too. And an idle page clicked, nothing typed: it goes with Cmd+W.
+  await b.click('Mail'); await ready(b, 'mail'); await input(b); await b.close(); await sleep(500); check('a page only clicked in: unloaded', await b.inPage('mail', 'born') === undefined);
+  await b.end();
+}
+
+// A shut folder shows what the pins in it do that have no row in view, and nothing for one it keeps in view: no alert is drawn twice. In the sidebar and on the cards of the Spaces page.
+async function folders() {
+  const b = await new Browser().start({addresses: ['http://today.test/']}); const fold = async (name, open) => { const t = (await b.things()).find(t => t.name.startsWith(`${open ? 'Expand' : 'Collapse'} folder: ${name}`)); if (!t) throw new Error('no folder ' + name); await b.play([...click([t.x + 60, t.y + t.h / 2]), ...move([700, 600])], 900); };
+  const says = things => Object.fromEntries(['Music', 'Live'].map(name => [name, things.find(t => t.name.includes(`folder: ${name}`))?.name.match(/a tab in it wants attention|audio|playing/gi)?.join() ?? '']));
+  const said = async (what, music, live) => { const now = says(await b.things()); check(what, music === !!now.Music && (live === undefined || live === !!now.Live) || now); };
+  const wants = 'a tab in it wants attention';
+  // (the arrow at the foot of the Library's column)
+  const leaveCards = async () => { const back = (await b.things()).filter(t => t.role === 'AXButton' && t.x < 112 && t.w < 112).sort((a, c) => c.y - a.y)[0]; await b.play(click([back.x + back.w / 2, back.y + back.h / 2]), 900); await b.row('Tube'); };
+  // A chat left loaded: the shut folder keeps its row in view, which shows it all.
+  await b.click('Inner'); await ready(b, 'inner'); await input(b); await b.inPage('inner', 'message(5000)'); await b.close(); await fold('Music'); await b.shot('folders-kept-before');
+  await until('the message', () => b.inPage('inner', `said.includes('notification')`), 9000); await sleep(900); await b.shot('folders-kept-arrived'); await said('a message in a pin the shut folder keeps in view: its row shows it, the folder nothing', false);
+  check('… its row is there', (await b.names()).includes('(1) Inner') || await b.names()); await sleep(3000); await fold('Music', true);
+  // One that is not loaded, with something unread: hidden by the inner folder, then by both.
+  await b.click('Deep'); await ready(b, 'deep'); await b.inPage('deep', `document.title='(2) Deep'`); await sleep(600); await b.close(); await sleep(500); check('a pin with something unread is unloaded, and says so still', await b.inPage('deep', 'born') === undefined && (await b.names()).includes('(2) Deep') || await b.names());
+  await b.shot('folders-open'); await said('both folders open: neither says anything', false, false);
+  await fold('Live'); await b.shot('folders-inner-shut'); await said('the inner folder shut, and its pin hidden: it says so, the open one round it does not', false, true); check('… with the words for it', says(await b.things()).Live === wants || says(await b.things()));
+  await fold('Music'); await b.shot('folders-both-shut'); check('both shut, the inner one hidden too: the outer one says it', says(await b.things()).Music === wants && !(await b.things()).some(t => /folder: Live/.test(t.name)) || says(await b.things()));
+  let cards = await spacesPage(b); await sleep(800); await b.shot('folders-card'); check('the card of the Spaces page: the same', says(cards).Music === wants || says(cards)); await leaveCards();
+  // A pin beside it in the inner folder that sounds is kept in view, and so is that folder: each alert once.
+  await fold('Music', true); await fold('Live', true); await b.click('Deeper'); await ready(b, 'deeper'); await b.inPage('deeper', 'play()'); await sleep(1500); await b.close(); await fold('Live'); await fold('Music'); await b.shot('folders-both-in-view');
+  { const now = says(await b.things()); check('the inner folder in view under the outer one: it alone says what it hides, and nothing of the pin that sounds in view', now.Live === wants && now.Music === '' || now); }
+  cards = await spacesPage(b); await sleep(800); await b.shot('folders-card-in-view'); check('… on the card too', says(cards).Live === wants && says(cards).Music === '' || says(cards)); await leaveCards();
+  // Read: nothing any more.
+  await fold('Music', true); await fold('Live', true); await b.click('(2) Deep'); await ready(b, 'deep'); await sleep(500); await b.close(); await fold('Live'); await fold('Music'); await b.shot('folders-read'); await said('read: neither says anything', false, false);
+  await b.end();
+}
+
+// The browser short of memory: what may send notifications, plays, asks or is kept loaded stays; an idle Favorite and an idle pin go.
+async function idle() {
+  const b = await new Browser().start({addresses: ['http://today.test/']}), born = {};
+  for (const [site, does] of [['chat', '0'], ['inner', '0'], ['mail', 'play()'], ['news', 'guard()'], ['last', 'keep'], ['song', '0'], ['tube', '0']]) { await b.click(capital(site)); born[site] = await ready(b, site); if (does === 'keep') await b.menu('Last', 'Keep Loaded'); else { if (does === 'guard()') await input(b); await b.inPage(site, does); await sleep(300); } }
+  await b.click('Today'); await sleep(1500);
+  const {targetId} = await b.cdp.send('Target.createTarget', {url: 'chrome://discards', background: true}); const {sessionId} = await b.cdp.send('Target.attachToTarget', {targetId, flatten: true}); await sleep(1500);
+  const urgent = await b.cdp.send('Runtime.evaluate', {expression: DISCARD, awaitPromise: true, returnByValue: true}, sessionId); await sleep(1500);
+  for (const [site, stays] of [['chat', true], ['inner', true], ['mail', true], ['news', true], ['last', true], ['song', false], ['tube', false]]) { const now = await b.inPage(site, 'born'); check(`urgent unloads: ${site} ${stays ? 'stays' : 'goes'}`, (stays ? now === born[site] : now === undefined) || JSON.parse(urgent.result?.value ?? '[]').filter(i => i[0].includes(site))); }
+  await b.end();
+}
+
+// F7: no question, no change; the page gets the key. A choice from before, and a key of the person's own, hold.
+async function f7() {
+  const FN = 1 << 23, on = async b => JSON.parse(await readFile(join(b.profile, 'Default/Preferences'), 'utf8')).settings?.a11y?.caretbrowsing?.enabled;
+  const press = async (b, name) => { await b.front(); await b.play(click([700, 600])); await b.play(key('F7', FN), 900); await b.shot(`f7-${name}`, 'screen'); await input(b, 'ab'); await b.play(key('F7', FN), 900); await b.play(typed('c')); return b.inPage('today', `said.filter(k=>k==='F7').length+' '+document.querySelector('input').value`); };
+  let b = await new Browser().start({addresses: ['http://today.test/']}); let got = await press(b, 'plain'); await sleep(700); await b.end(); check('F7 on a page and in a text field: the page has it, nothing asks, typing goes on', got === '2 abc' && !await on(b) || {got, on: await on(b)});
+  b = await new Browser().start({addresses: ['http://today.test/'], preferences: {settings: {a11y: {caretbrowsing: {enabled: true}}}}}); got = await press(b, 'chosen-before'); await b.end(); check('Caret Browsing switched on before: it stays on, F7 does not touch it', got === '2 abc' && await on(b) === true || {got, on: await on(b)});
+  b = await new Browser().start({addresses: ['http://today.test/'], keys: '[all]\n"F7" = "caret_browsing.toggle"\n'}); await b.front(); await b.play(click([700, 600])); await b.play(key('F7', FN), 1200); await b.dialog('f7-own-key'); await b.play(key('Return'), 1200); await b.end(); check('a key of the person\'s own for it: it asks, and "Turn On" turns it on', await on(b) === true || await on(b));
 }
 
 try {
@@ -342,6 +520,14 @@ try {
   if (groups.has('titles')) await titles();
   if (groups.has('below')) await below();
   if (groups.has('favorites')) await favorites();
+  if (groups.has('closing')) await closing();
+  if (groups.has('split')) await split();
+  if (groups.has('asking')) await asking();
+  if (groups.has('alerts')) await alerts();
+  if (groups.has('typing')) await typing();
+  if (groups.has('folders')) await folders();
+  if (groups.has('idle')) await idle();
+  if (groups.has('f7')) await f7();
 } catch (error) { check('the run went on to its end', false, error.stack); await browser?.shot('broke-off'); }
 finally {
   if (browser) { try { process.kill(browser.pid, 'SIGKILL'); } catch {} await sleep(500); await rm(browser.profile, {recursive: true, force: true}).catch(() => {}); await rm(browser.own, {recursive: true, force: true}).catch(() => {}); }

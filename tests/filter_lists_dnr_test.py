@@ -487,6 +487,19 @@ class RealLists(unittest.TestCase):
         self.assertNotIn('xyz', dnr.ENTITY_SUFFIXES)
         self.assertEqual(decision(rules, {'url': loader, 'type': 'script', 'initiator': 'www.zalando.xyz'}), 'block')
 
+    def test_gmail_can_save_what_was_done_to_a_mail(self):
+        """EasyList's `||mail-ads.google.com^` stops a request Gmail needs before it sends any change: deleted mail came back (crescent-exceptions.txt)."""
+        # (Chromium asks all three lists together: they are one extension's rules)
+        rules = [rule for name in dnr.LIST_NAMES for rule in self.rules(name)]
+        ask = lambda url, kind='xmlhttprequest', initiator='mail.google.com': decision(rules, {'url': url, 'type': kind, 'initiator': initiator})
+        for account in ('0', '1', '12'):
+            self.assertEqual(ask(f'https://mail-ads.google.com/mail/u/{account}/adsfe/main_jspb?rt=r&client=25&pt=ji'), 'allow')
+        self.assertEqual(ask('https://mail-ads.google.com/mail/u/0/adsfe/main_jspb'), 'allow')
+        # Nothing else is let through: not that request of another site's page, no other address and no other kind of request.
+        self.assertEqual(ask('https://mail-ads.google.com/mail/u/0/adsfe/main_jspb', initiator='www.unrelated.example'), 'block')
+        self.assertEqual(ask('https://mail-ads.google.com/mail/u/0/adsfe/main_jspb', kind='script'), 'block')
+        self.assertEqual(ask('https://mail-ads.google.com/mail/u/0/other'), 'block')
+
     def test_the_report_counts_the_entity_names_and_every_exception_that_was_dropped(self):
         entity = self.report['entityDomains']
         self.assertEqual(entity['suffixes'], list(dnr.ENTITY_SUFFIXES))

@@ -44,6 +44,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "crescent/keep_loaded.h"
 #include "crescent/pin_state.h"
+#include "crescent/residency.h"
 #include "crescent/shortcut_tooltip.h"
 #include "crescent/split_close_ledger.h"
 #include "crescent/tab_appearance.h"
@@ -99,6 +100,11 @@ struct Closing {
   base::WeakPtr<BrowserWindowInterface> window;
   split_tabs::SplitTabId split;
   SplitClose how;
+  // kUnload of the split view in front by the Close Tab key or "−": each page goes by the rule of a pin on its own (StaysWhenClosed, crescent/residency_policy.h), and is asked in
+  // silence. Else (a menu, or a row that is not in front) its pages unload whatever they do, but for one kept loaded, and may ask; typed text holds one unless a menu asked.
+  bool by_rule = false;
+  bool from_menu = false;
+  std::vector<base::WeakPtr<content::WebContents>> staying;  // kUnload: the pages that stay loaded
   // Its pages: those it began with and those that joined while it asked.
   std::vector<base::WeakPtr<tabs::TabInterface>> row;
   std::map<SplitCloseLedger::Page, base::WeakPtr<content::WebContents>> pages;  // those to ask
@@ -140,8 +146,12 @@ bool Join(CloseId id, Closing& closing, tabs::TabInterface* page) {
   closing.row.push_back(page->GetWeakPtr());
   content::WebContents* contents = page->GetContents();
   if (closing.how == SplitClose::kUnload &&
-      !SplitPageUnloads(!SavedURL(contents).is_empty(), IsKeptLoaded(contents)))
+      !SplitPageUnloads(!SavedURL(contents).is_empty(),
+                        closing.by_rule ? TabStaysWhenClosed(page).has_value()
+                                        : IsKeptLoaded(contents) || (!closing.from_menu && MayHaveTypedText(page)))) {
+    closing.staying.push_back(contents->GetWeakPtr());
     return false;
+  }
   closing.pages[Key(contents)] = contents->GetWeakPtr();
   Ledger().Add(id, Key(contents));
   return true;
@@ -166,10 +176,10 @@ void CallOff(CloseId id) {
   Closings().erase(id);
 }
 
-void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how);
-void PostStart(tabs::TabInterface* page, SplitClose how) {
+void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how, bool from_menu = false);
+void PostStart(tabs::TabInterface* page, SplitClose how, bool from_menu) {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-                                                              base::BindOnce(&Start, page->GetWeakPtr(), how));
+                                                              base::BindOnce(&Start, page->GetWeakPtr(), how, from_menu));
 }
 
 // A page that closes itself takes its split view apart, and the others of three
@@ -268,15 +278,18 @@ void Sweep() {
   });
 }
 
-// A pinned split view's pages unload, and it stays pinned.
+// A pinned split view's pages unload, but for those that stay loaded, and it stays pinned.
 void Unload(BrowserWindowInterface* window, split_tabs::SplitTabId split,
-            const std::vector<tabs::TabInterface*>& pages) {
+            const std::vector<tabs::TabInterface*>& pages,
+            const std::vector<base::WeakPtr<content::WebContents>>& staying) {
   TabStripModel* model = window->GetTabStripModel();
   std::vector<base::WeakPtr<tabs::TabInterface>> row, unloading;
   for (tabs::TabInterface* page : pages) {
     row.push_back(page->GetWeakPtr());
-    if (SplitPageUnloads(!SavedURL(page->GetContents()).is_empty(), IsKeptLoaded(page->GetContents())))
+    if (std::ranges::none_of(staying, [&](const auto& kept) { return kept.get() == page->GetContents(); }))
       unloading.push_back(page->GetWeakPtr());
+    else if (!IsStashed(page->GetContents()))
+      SetLeftOpen(page->GetContents(), true);  // no choice for the next close, as a single pin that is left
   }
   // A visible page would load again at once: the window leaves the split view
   // first, as it leaves a single pin it unloads.
@@ -395,11 +408,11 @@ void Finish(CloseId id) {
   // A page that joined while the others ran their unload handlers has not been
   // asked: the split view's close begins again.
   if (!std::ranges::all_of(pages, [&](auto* page) { return Holds(closing, page); })) {
-    PostStart(pages.front(), closing.how);
+    PostStart(pages.front(), closing.how, closing.from_menu);
     return;
   }
   if (closing.how == SplitClose::kUnload) {
-    if (pages.front()->IsPinned()) Unload(closing.window.get(), closing.split, pages);
+    if (pages.front()->IsPinned()) Unload(closing.window.get(), closing.split, pages, closing.staying);
   } else {
     Archive(closing.window.get(), closing.split, pages);
   }
@@ -471,8 +484,10 @@ void AskNext(CloseId id) {
       continue;
     Ledger().Asking(id, page);
     Watch(contents.get());
+    if (closing->by_rule) AskInSilence(contents.get());
     // Chromium's own question; its answer comes to SplitCloseHeardBeforeUnload.
     if (model->delegate()->RunUnloadListenerBeforeClosing(contents.get())) return;
+    if (contents) UnloadAskedDone(contents.get());
     closing = Find(id);
     if (!closing) return;
     Ledger().Unasked(id, page);
@@ -480,7 +495,7 @@ void AskNext(CloseId id) {
   Leave(id);
 }
 
-void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how) {
+void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how, bool from_menu) {
   const std::vector<tabs::TabInterface*> pages = PagesOf(page.get());
   if (pages.empty() || (how == SplitClose::kUnload && !page->IsPinned())) return;
   BrowserWindowInterface* window = page->GetBrowserWindowInterface();
@@ -495,6 +510,9 @@ void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how) {
   Closing& closing = Closings()
                          .emplace(id, Closing{window->GetWeakPtr(), *page->GetSplit(), how})
                          .first->second;
+  const tabs::TabInterface* front = window->GetTabStripModel()->GetActiveTab();
+  closing.from_menu = from_menu;
+  closing.by_rule = how == SplitClose::kUnload && !from_menu && front && std::ranges::contains(pages, front);
   for (tabs::TabInterface* member : pages) Join(id, closing, member);
   AskNext(id);
 }
@@ -710,7 +728,7 @@ void CloseSplitView(tabs::TabInterface* page, SplitClose how) {
   }
   // After the click, key or menu that asked: closing changes the tab strip.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-                                                              base::BindOnce(&Start, page->GetWeakPtr(), how));
+                                                              base::BindOnce(&Start, page->GetWeakPtr(), how, ScopedCloseFromMenu::On()));
 }
 
 bool CloseSplitRowOfPage(tabs::TabInterface* page) {
@@ -789,7 +807,17 @@ void SplitCloseLetsGo(content::WebContents* contents) {
 bool SplitCloseHeardBeforeUnload(content::WebContents* contents, bool proceed, bool window_waits) {
   const SplitCloseLedger::Answer answer = Ledger().Answered(Key(contents), proceed);
   if (!answer.owed) return false;
+  const bool in_silence = AskedInSilence(contents);
+  UnloadAskedDone(contents);
+  if (in_silence && !proceed) NoteWouldAsk(contents);
   Closing* closing = answer.close ? Find(answer.close) : nullptr;
+  // Asked in silence, a page that would have shown its question stays loaded, and the others go on closing.
+  if (in_silence && !proceed && !window_waits && closing && !WindowClosing(closing->window.get())) {
+    closing->pages.erase(Key(contents));
+    closing->staying.push_back(contents->GetWeakPtr());
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&AskNext, answer.close));
+    return false;  // (Chromium notes that the page stays)
+  }
   if (proceed && !window_waits && closing && !WindowClosing(closing->window.get())) {
     // Out of the page's own callback before the next question.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&AskNext, answer.close));
@@ -892,7 +920,7 @@ void UnloadPinNow(base::WeakPtr<tabs::TabInterface> row) {
   if (!row || PinRowButtonOf(row.get(), /*fresh=*/true) != PinRowButton::kUnload) return;
   BrowserWindowInterface* window = row->GetBrowserWindowInterface();
   if (!window || window->GetTabStripModel()->GetIndexOfTab(row.get()) == TabStripModel::kNoTab) return;
-  // What the Close Tab key does to a pin: its page unloads and it stays pinned (TabStripModel::CloseWebContents).
+  // As the Close Tab key when the pin is in front, else as Close in its menu (HowPinCloses): the pin stays (TabStripModel::CloseWebContents).
   window->GetTabStripModel()->CloseWebContents(
       row->GetContents(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
 }

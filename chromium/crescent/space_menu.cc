@@ -1903,7 +1903,6 @@ void CloseMovedTabs(const std::vector<base::WeakPtr<content::WebContents>>& tabs
     if (contents) LeavingPage::Begin(contents.get());
   CloseTabs(tabs, removals::Why::kPersonDeleted);
 }
-bool MayHaveTypedText(tabs::TabInterface* tab);
 
 // Every Profile has at least one Space, as in Arc. A Profile made with "Add Profile" starts with an empty registry (the sidebar made it only when something needed it), and a Profile with none has no
 // Space title row, no inline Create Space form, and, to phone and Mac sync, a made-up "Home" that the Hub's other Macs cannot put anything in (a real two-Mac run, 2026-12-06: a page pinned in a
@@ -4179,17 +4178,8 @@ class KeysPressed : public content::WebContentsObserver, public content::WebCont
 };
 WEB_CONTENTS_USER_DATA_KEY_IMPL(KeysPressed);
 
-// The pages that go when a tab closes: its own, the one in its Peek, and one it keeps open in a small window above the others (a document in picture in picture).
-std::vector<content::WebContents*> PagesOf(tabs::TabInterface* tab) {
-  std::vector<content::WebContents*> out{tab->GetContents()};
-  if (auto* peek = PeekPageOf(tab)) out.push_back(peek);
-  if (auto* above = PictureInPictureWindowManager::GetInstance(); above->GetWebContents() == tab->GetContents() && above->GetChildWebContents()) out.push_back(above->GetChildWebContents());
-  return out;
-}
-
-// Whether the page may have text that a person typed and that is nowhere else: typed since it was loaded, or kept with a page that is not loaded. (Sent by the page itself, as in a chat, it still counts: nothing says so.)
-bool PageMayHaveTypedText(content::WebContents* page) { return EditedByPerson(page) || HoldsDraft(page); }
-bool MayHaveTypedText(tabs::TabInterface* tab) { return std::ranges::any_of(PagesOf(tab), &PageMayHaveTypedText); }
+// (crescent/residency.h: the pages that go with a tab, and whether one may have text a person typed)
+std::vector<content::WebContents*> PagesOf(tabs::TabInterface* tab) { return PagesThatCloseWith(tab); }
 
 TypedPages TypedPagesAmong(const std::vector<base::WeakPtr<content::WebContents>>& pages) {
   TypedPages out;
