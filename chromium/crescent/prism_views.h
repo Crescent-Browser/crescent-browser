@@ -26,6 +26,7 @@ gfx::ImageSkia BuildThemePreview(const ThemeSettings& settings, bool system_dark
                                  int height, float scale = 1.f);
 inline constexpr int kSidebarFacetWashViewId = 2188;
 inline constexpr int kCreateSpacePanelViewId = 2184;  // space_theme_editor.cc
+inline constexpr int kDownloadsPanelViewId = 2243;    // library_views.cc (SidebarDownloadsPanel)
 // A paint-only, event-transparent, layout-ignored backdrop for the vertical
 // tab strip, drawn from the Profile's theme: Prism facets, Afterglow's Space
 // gradient with grain and horizon glow, or the flat/tinted fills of Lumen,

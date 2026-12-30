@@ -71,6 +71,10 @@ test('the panel lies over the rows in the sidebar backdrop, fades at its top and
   assert.match(panel, /SetPaintToLayer\(\)/, 'above the tab list, which has its own layer');
   assert.match(panel, /SetFillsBoundsOpaquely\(false\)/);
   assert.match(panel, /PaintSidebarBackdrop\(/, 'the sidebar\'s own backdrop');
+  // Over the empty part of the sidebar a left press would drag the window and never reach the list.
+  assert.match(panel, /SetID\(kDownloadsPanelViewId\)/);
+  assert.match(readFileSync(resolve(root, 'chromium/patches/0006-sidebar-and-window-views.patch'), 'utf8'),
+    /\+    if \(\(child->GetID\(\) == crescent::kCreateSpacePanelViewId \|\| child->GetID\(\) == crescent::kDownloadsPanelViewId\) &&/);
   assert.match(panel, /Translate\(gfx::Vector2d\(-x\(\), -y\(\)\)\)/, 'lined up with the sidebar\'s');
   assert.match(panel, /SkBlendMode::kDstIn/, 'the top fades from clear');
   assert.match(panel, /MakeLinearGradient/);

@@ -516,7 +516,7 @@ constexpr int kRecentThumbnail = 40;  // Its picture or file icon.
 // The text beside it in a bubble, never wider than a row with a Cancel button has
 // room for: a long name or status can't widen the list. The sidebar's list is as
 // wide as the sidebar, and so is its text.
-constexpr int kRecentTextWidth = kRecentWidth - kRecentThumbnail - 32 - 6 - 10 - 6;
+constexpr int kRecentTextWidth = kRecentWidth - kRecentThumbnail - 32 - 8 - 10 - 6;
 // The quieter ink of the hover list: its groups' names and the rows' second lines.
 SkColor QuietInk(const views::View* view) {
   const SkColor ink = view->GetColorProvider()->GetColor(kColorToolbarButtonIcon);
@@ -541,7 +541,7 @@ class RecentDownloadRow : public views::Button {
     SetFocusBehavior(FocusBehavior::ALWAYS);
     KeepFocusRingInside(this);
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(6, 6), 10));
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(6, 8, 6, 6), 10));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     // A fixed square with the picture or icon in its middle. The image view
     // takes its image's size, so it places each new image.
@@ -1150,6 +1150,8 @@ class DownloadsView : public views::View, public views::TextfieldController,
     }
     Protect();
   }
+  // Opened by a press on its button: ready to be searched, as Dia's.
+  void FocusSearch() { search_->RequestFocus(); }
   // The row the keyboard starts on: the newest waiting for a choice, else the
   // newest of all.
   views::View* RowToFocus() {
@@ -1814,6 +1816,9 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
         schedule_close_(std::move(schedule_close)),
         events_(base::BindRepeating(&SidebarDownloadsPanel::WindowEvent, base::Unretained(this))) {
     SetProperty(views::kViewIgnoredByLayoutKey, true);
+    // Over the empty part of the sidebar, which drags the window: a press here is the list's
+    // (VerticalTabStripRegionView::IsPositionInWindowCaption).
+    SetID(kDownloadsPanelViewId);
     SetNotifyEnterExitOnChild(true);
     // The tab list paints on its own layer; the panel must lie above it. Not
     // opaque: its top fades.
@@ -2130,10 +2135,18 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
   bool ForDownloads() const { return Ring().shown() || Waiting(); }
   bool ListPinned() const { return pinned_ && ListOpen(); }
   bool ListOpen() const { return (widget_ && !widget_->IsClosed()) || OpenPanel(); }
-  // Opens the recent downloads list on the keyboard, to stay until left.
-  void ShowList() {
+  // Opens the recent downloads list on the keyboard, to stay until left: at its
+  // newest row (one that waits for a choice first), or with `search` in its
+  // search field.
+  void ShowList(bool search = false) {
     ShowDownloads();
     if (!ListOpen()) return;
+    if (search && !Waiting() && List()) {
+      if (widget_ && !widget_->IsClosed()) widget_->Activate();
+      List()->FocusSearch();
+      Pin();
+      return;
+    }
     Pin();
     if (auto* list = List()) {
       if (views::View* row = list->RowToFocus()) row->RequestFocus();
@@ -2335,7 +2348,7 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     const bool leaving = ListPinned() || base::TimeTicks::Now() - left_list_ < base::Milliseconds(500);
     if (ForDownloads() && !leaving) {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-          base::BindOnce(&LibraryButton::ShowList, weak_.GetWeakPtr()));
+          base::BindOnce(&LibraryButton::ShowList, weak_.GetWeakPtr(), /*search=*/true));
       return;
     }
     // Leaving a list is a look at it, which ends what the button stood for.

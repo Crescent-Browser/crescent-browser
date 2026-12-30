@@ -3866,9 +3866,9 @@ index 6aab2644ff..0f7dea6ed5 100644
 +  // all of it takes clicks. In an empty Space the bottom container below the
 +  // tab list is the whole rest of the sidebar's height, and counts as window
 +  // caption: on macOS a press there starts a window drag and never reaches the
-+  // panel's buttons. The panel is tested first.
++  // panel's buttons. The panel is tested first, and so is the downloads list.
 +  for (views::View* child : children()) {
-+    if (child->GetID() == crescent::kCreateSpacePanelViewId &&
++    if ((child->GetID() == crescent::kCreateSpacePanelViewId || child->GetID() == crescent::kDownloadsPanelViewId) &&
 +        child->GetVisible() && IsHitInView(child, point)) {
 +      return false;
 +    }
