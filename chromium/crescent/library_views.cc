@@ -925,6 +925,7 @@ void ShowAllDownloads(Window window) {
     ShowLibrary(window.get(), true);
   else
     chrome::ShowDownloads(window.get());  // Not the command, which may open this list.
+  MarkDownloadsSeen(window->GetProfile());
 }
 
 // One Profile whose downloads a list shows: its manager, and the history the manager's saved downloads come from.
@@ -4795,8 +4796,7 @@ LibraryButton* ShownListButton(BrowserView* view) {
   if (!shown) shown = ShownDownloadCornerButton(view);
   return views::AsViewClass<LibraryButton>(shown);
 }
-}  // namespace
-bool ShowWaitingDownloads(BrowserWindowInterface* browser) {
+bool OpensWaitingDownloads(BrowserWindowInterface* browser) {
   BrowserView* view = browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
   if (!view || !PageBarsReplaceToolbar(view)) return false;
   if (auto* button = ShownListButton(view)) {
@@ -4810,6 +4810,13 @@ bool ShowWaitingDownloads(BrowserWindowInterface* browser) {
     return false;
   ShowLibrary(browser, true);
   return true;
+}
+}  // namespace
+bool ShowWaitingDownloads(BrowserWindowInterface* browser) {
+  if (OpensWaitingDownloads(browser)) return true;
+  // The Downloads page opens: the person sees them there.
+  if (browser) MarkDownloadsSeen(browser->GetProfile());
+  return false;
 }
 namespace {
 // Opens the window's list once Chromium's popup is gone, so that its closing
@@ -4825,7 +4832,7 @@ class ListAfterPopup : public views::WidgetObserver {
           BrowserView* view = window ? BrowserView::GetBrowserViewForBrowser(window.get()) : nullptr;
           if (!view || !view->GetWidget() || view->GetWidget()->IsClosed()) return;
           if (auto* button = ShownListButton(view)) button->ShowList();
-          else ShowWaitingDownloads(window.get());
+          else OpensWaitingDownloads(window.get());
         }, window_));
     delete this;
   }

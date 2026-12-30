@@ -1,5 +1,27 @@
 # Implementation status — 2026-11-13
 
+## The extensions' icons in the page bar, and a downloads list by day behind a ring (2026-12-30, branch `desktop/toolbar-extensions-downloads`)
+
+Both as in Dia (owner request).
+
+**The extensions** (`page_bar_extensions.{h,cc}`). The bar of the active page shows, before the shield, the icon of each extension the person keeps visible.
+
+- **Chromium's own buttons** (`ToolbarActionView`) on what its hidden toolbar owns: the icon and badge, grey where the extension has nothing to do on the page, the tooltip with its site access, the popup (now at the icon, not at Page Controls), the action, the menu on a right click, and the menu in place of an action that is off for the page. The keys stay with the hidden toolbar. An icon is moved by dragging, or with Command and an arrow key.
+- **Shown or hidden is Chromium's pinned list**, so a restart, Chromium's extension page and private windows (only the extensions allowed there; the choice cannot be changed there) follow it. A new extension is shown: Chromium 160's default (`kExtensionsPinnedByDefault`). The menu says "Hide from Toolbar" and "Show in Toolbar"; "Pin" is what is done to a tab.
+- **Once in each Profile, the extensions it had before are shown** (`ExtensionsToShowAtFirst`, `crescent.extensions_shown_once`): nobody could see that list until now, so not being on it was nobody's choice. One that Chromium had shown and somebody took off stays hidden.
+- **Page Controls lists them all**, as before. A crossed-out eye marks a hidden one; the eye on a tile shows or hides its icon.
+- **A narrow bar** keeps 240 points for the address (`PageBarExtensionsShown`); the icons leave from the last on, and push nothing else out.
+- **Split views:** the icons are in the active page's bar, as the page's own icons are. What they show is about that page.
+
+**The downloads** (`library_views.cc`, `download_count.{h,cc}`, `download_indicator_policy.h`).
+
+- **The list** has a search field (names and sites), the filter panel of the Library's page, and the groups Today and Earlier, newest first. A row has the picture or file icon, the name in bold, and "10 min ago · example.com". The row under the pointer (or with the keyboard) has a bin, which does what "Remove from Download History" does: the file stays. It holds the newest 60 and every unfinished one; a search looks through all. A file's picture is read once its row is in view. Up to 70% of the sidebar's height. What a row, its menu and the warnings do is unchanged.
+- **The button** is a download arrow in a ring while a download runs (`DownloadRing`): the newest one that runs, which is the first in the list. Without a known length the ring turns; a paused one is drawn in the ink. The count joins from the second download on. Once one has finished the ring stays full until a list of the downloads was looked at (closed, or the Downloads page opened), in every window of the Profile; this is not kept over a restart. A failed or cancelled one leaves no ring.
+- **A press** opens the list and keeps it open while the button stands for the downloads, and the Library otherwise. The pointer opens it after 350 ms; it closes 450 ms after the pointer has left both.
+- **Tabs on top and the hidden sidebar's corner** have the same list in a bubble, and the ring. The corner still goes when nothing runs, as it lies over the page.
+
+**Tests:** `page_bar_policy_smoke` (`PAGE_BAR_EXTENSIONS_PASS`), `sidebar_policy_smoke` (`DOWNLOAD_RING_PASS`, `SIDEBAR_DOWNLOADS_LIST_PASS`), `download_choices_smoke` (`TheRingFollowsTheDownloads`), `tests/library_sidebar_panel.test.mjs`.
+
 ## A Space that moves to another Profile is there once, on every computer (2026-12-29, branch `desktop/space-move-synced`)
 
 Set Profile, New Profile, Create Space for another Profile, and Delete Profile with its Spaces moved. Before, the Space kept its ids, and what tied them to the Hub's was written only on the Hub's own computer: a Space moved on any other one came back in the old Profile and was doubled everywhere. The rules, every ending and what is known: `docs/plans/all-profiles-sync.md`, section 13.
