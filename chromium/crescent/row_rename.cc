@@ -24,6 +24,7 @@
 #include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_ui_controller/browser_ui_controller.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -71,6 +72,8 @@ constexpr int kMinFieldWidth = 40;
 constexpr base::TimeDelta kWaitForRow = base::Milliseconds(800);
 constexpr base::TimeDelta kRetryAttach = base::Milliseconds(40);
 constexpr int kAttachTries = 20;
+// How long the row of a new folder may take to come (the sidebar builds its rows again, a card its list).
+constexpr base::TimeDelta kWaitForNewRow = base::Milliseconds(1600);
 // How often in a second a field takes the keyboard back from the page at once. After that it waits a moment before it does again (two that never give in
 // would keep the browser busy); it never gives up, and nothing is saved by it.
 constexpr int kMostTakenBack = 20;
@@ -107,6 +110,15 @@ class RenameField : public views::Textfield {
     views::Textfield::OnThemeChanged();
     ApplyLook();
   }
+  // What the field says in grey while it is empty (the name a folder keeps without one of its own). Painted here, in the row's own ink: a card of the
+  // Spaces page has other colours than its window.
+  void SetGhost(const std::u16string& ghost) { ghost_ = ghost; }
+  void OnPaint(gfx::Canvas* canvas) override {
+    if (!ghost_.empty() && GetText().empty())
+      canvas->DrawStringRectWithFlags(ghost_, GetFontList(), SkColorSetA(ink_, 0x80), GetContentsBounds(),
+                                      gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+    views::Textfield::OnPaint(canvas);
+  }
   // Tab is the field's own key: it ends the rename (Session::HandleKeyEvent) and moves no focus.
   bool SkipDefaultKeyEventProcessing(const ui::KeyEvent& event) override {
     return event.key_code() == ui::VKEY_TAB || views::Textfield::SkipDefaultKeyEventProcessing(event);
@@ -139,6 +151,7 @@ class RenameField : public views::Textfield {
   base::RepeatingClosure blurred_;
   bool ignore_press_ = false;
   bool ignored_ = false;  // the press going on is such a one
+  std::u16string ghost_;
   SkColor ink_ = SK_ColorTRANSPARENT;
 };
 BEGIN_METADATA(RenameField)
@@ -336,12 +349,35 @@ class PressWatch {
   base::WeakPtrFactory<PressWatch> weak_{this};
 };
 
-// One rename: the tab, the text so far, and the row the field is on now (none for a moment while the row is made again).
+// The browser window `widget` is.
+BrowserWindowInterface* BrowserOf(views::Widget* widget) {
+  BrowserView* const view = widget ? BrowserView::GetBrowserViewForNativeWindow(widget->GetNativeWindow()) : nullptr;
+  return view ? view->browser() : nullptr;
+}
+
+// One rename: the tab (or the new folder), the text so far, and the row the field is on now (none for a moment while the row is made again).
 class Session : public views::TextfieldController, public views::ViewObserver, public views::WidgetObserver {
  public:
   // `clicked`: a double click opened it, and more presses of the same clicks may come.
   Session(tabs::TabInterface* tab, bool clicked) : tab_(tab->GetWeakPtr()), initial_(ShownName(tab)), draft_(initial_), opening_clicks_(clicked) {
     selection_ = gfx::Range(0, static_cast<uint32_t>(draft_.size()));
+  }
+
+  // A folder that was just made, named on its row in `window`: it begins with no text.
+  Session(Profile* profile, const std::string& folder, views::Widget* window, base::RepeatingClosure reveal)
+      : folder_(folder), profile_(profile->GetWeakPtr()), folder_window_(window->GetWeakPtr()), reveal_(std::move(reveal)), opening_clicks_(false) {}
+  // Looks for the folder's row until it is there. Without one the folder keeps the name it was made with.
+  void WaitForRow() {
+    orphan_timer_.Start(FROM_HERE, kWaitForNewRow, base::BindOnce(&Session::NoRow, weak_.GetWeakPtr()));
+    TryAttach(static_cast<int>(kWaitForNewRow / kRetryAttach));
+  }
+
+  // Whether `row` is the one of what is being renamed.
+  bool IsOf(RenameRow* row) const {
+    if (folder_.empty()) return tab_ && row->RenameTab() == tab_.get();
+    views::View* view = row->RenameView();
+    return profile_ && row->RenameFolder() == folder_ && view && view->GetWidget() && folder_window_ &&
+           view->GetWidget()->GetPrimaryWindowWidget() == folder_window_.get();
   }
 
   tabs::TabInterface* tab() const { return tab_.get(); }
@@ -358,7 +394,7 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
     views::View* view = row->RenameView();
     views::Label* label = row->RenameLabel();
     tabs::TabInterface* tab = tab_.get();
-    if (!view || !label || !tab || !view->GetWidget() || row->RenameTab() != tab) return false;
+    if (!view || !view->GetWidget() || !IsOf(row)) return false;
     const gfx::Rect area = row->RenameArea();
     if (area.width() < kMinFieldWidth) return false;
     orphan_timer_.Stop();
@@ -366,17 +402,19 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
     row_ = row;
     row_view_ = view;
     left_ = area.x();
-    prefix_ = RowTitlePrefix(label->GetText(), ShownName(tab));
+    const RenameRow::Title title = row->RenameTitle();
+    prefix_ = tab ? RowTitlePrefix(title.text, ShownName(tab)) : std::u16string();
     row->SetRenamePrefix(prefix_);
     auto host = std::make_unique<RenameHost>();
     RenameField* field = host->field();
-    field->SetFontList(label->font_list());
-    text_id_ = tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive;
+    field->SetFontList(title.font);
+    text_id_ = TextColorId();
     field->SetTextColorId(text_id_);
     field->SetBackgroundEnabled(false);
     host->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, kPadX)));
     field->SetBorder(views::CreateEmptyBorder(gfx::Insets()));  // no frame and no focus ring: the row's own look
-    field->GetViewAccessibility().SetName(u"Tab name");
+    field->GetViewAccessibility().SetName(tab ? u"Tab name" : u"Folder name");
+    if (!tab) field->SetGhost(kNewFolderName);
     field->set_controller(this);
     // The row may turn active or change theme after this (the first click of the double click opened it): the colours follow its title.
     ink_timer_.Start(FROM_HERE, base::Milliseconds(80), base::BindRepeating(&Session::RefreshInk, base::Unretained(this)));
@@ -388,11 +426,12 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
     ink_ = SK_ColorTRANSPARENT;
     RefreshInk();  // (in the row now: the theme's colours can be asked for)
     observations_.AddObservation(view);
-    observations_.AddObservation(label);
+    if (label) observations_.AddObservation(label);
     Layout();
     field->RequestFocus();
     window_observation_.Reset();
     window_observation_.Observe(view->GetWidget());
+    if (BrowserWindowInterface* browser = BrowserOf(view->GetWidget()->GetPrimaryWindowWidget())) window_ = browser->GetWeakPtr();
     DropPressWatch();
     presses_ = std::make_unique<PressWatch>(view->GetWidget(), base::BindRepeating(&Session::PressedHere, weak_.GetWeakPtr()),
                                             base::BindRepeating(&Session::PressedElsewhere, weak_.GetWeakPtr()));
@@ -405,14 +444,17 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
 
   // The tab's row is being deleted (the sidebar made its rows again, a Space was left): the typed text is kept for the row that shows the
   // tab next, and saved if none does.
-  void RowGone(RenameRow* row) {
+  void RowGone(RenameRow* row, bool view_stays) {
     if (row_ != row) return;
+    views::View* const host = view_stays ? field_.view() : nullptr;
     Orphan();
+    // (this can run inside the field's own key handler: it is deleted a moment later)
+    if (host && host->parent()) base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, host->parent()->RemoveChildViewT(host));
   }
 
   // A row was added to a window: the one that shows the tab takes the field.
   void RowAdded(RenameRow* row) {
-    if (finishing_ || row->RenameTab() != tab_.get()) return;
+    if (finishing_ || !IsOf(row)) return;
     if (row_ == row) {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&Session::Refocus, weak_.GetWeakPtr()));
       return;
@@ -432,8 +474,21 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
     RemoveField();
     std::unique_ptr<Session> self = std::move(CurrentSession());
     if (tab && save) Apply(tab.get(), typed);
-    // (the page in front may be another tab's than the one renamed: Rename Tab… in the menu of any row)
-    if (tab && focus_page) GiveKeyboardToPage(tab->GetBrowserWindowInterface());
+    // (a folder left without a name keeps "New Folder", which it was made with: an empty one is never written)
+    if (profile_ && save)
+      if (const std::u16string name = CleanRowName(typed); !name.empty()) NameSidebarFolder(profile_.get(), folder_, name);
+    // (the page in front may be another tab's than the one renamed, and the window the row was in another one than the tab's: Rename Tab… in the menu
+    // of any row, a card of the Spaces page)
+    if (window_ && focus_page) GiveKeyboardToPage(window_.get());
+  }
+
+  // Escape, come as the browser's command for it. False when there is no field for it to be of.
+  bool Escaped() {
+    RenameField* field = Field();
+    if (!field || !field->GetWidget()) return false;
+    EndKey::Get().Remember(ui::VKEY_ESCAPE, field->GetWidget());
+    Finish(/*save=*/false, /*focus_page=*/true);
+    return true;
   }
 
   // views::TextfieldController:
@@ -477,11 +532,9 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
   void RefreshInk() {
     RenameHost* host = Host();
     if (!host || !row_ || !row_view_) return;
-    views::Label* label = row_->RenameLabel();
-    tabs::TabInterface* tab = tab_.get();
-    if (!label || !tab) return;
-    const int id = tab->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive;
-    const SkColor ink = label->GetEnabledColor();
+    if (folder_.empty() && !tab_) return;
+    const int id = TextColorId();
+    const SkColor ink = row_->RenameTitle().ink;
     if (ink == ink_ && id == text_id_) return;
     ink_ = ink;
     if (id != text_id_) {
@@ -490,6 +543,8 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
     }
     host->SetInk(ink_);
   }
+
+  int TextColorId() const { return tab_ && tab_->IsActivated() ? kColorTabForegroundActiveFrameActive : kColorTabForegroundInactiveFrameActive; }
 
   void Layout() {
     RefreshInk();
@@ -546,9 +601,8 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
     row_ = nullptr;
     row_view_ = nullptr;
     // Another row of the tab that is already there (made before this one goes) takes the field at once; else the one made next does (RowAdded).
-    tabs::TabInterface* tab = tab_.get();
     for (RenameRow* row : Rows()) {
-      if (tab && row->RenameView() != going && row->RenameTab() == tab && IsUsable(row) && Attach(row)) return;
+      if (row->RenameView() != going && IsOf(row) && IsUsable(row) && Attach(row)) return;
     }
     orphan_timer_.Start(FROM_HERE, kWaitForRow, base::BindOnce(&Session::NoRow, weak_.GetWeakPtr()));
   }
@@ -561,10 +615,16 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
         FROM_HERE, base::BindOnce(&Session::TryAttach, weak_.GetWeakPtr(), tries), kRetryAttach);
   }
   void TryAttach(int tries) {
-    tabs::TabInterface* tab = tab_.get();
-    if (finishing_ || row_ || !tab) return;
+    if (finishing_ || row_ || (folder_.empty() ? !tab_ : !profile_)) return;
+    if (reveal_) reveal_.Run();
     for (RenameRow* row : Rows()) {
-      if (row->RenameTab() == tab && IsUsable(row) && Attach(row)) return;
+      if (!IsOf(row)) continue;
+      if (IsUsable(row)) {
+        if (Attach(row)) return;
+      } else if (!folder_.empty() && row->RenameView()->IsDrawn()) {
+        // A new folder's row may be out of sight: the list goes to it.
+        row->RenameView()->ScrollViewToVisible();
+      }
     }
     if (tries > 0) TryAttachLater(tries - 1);
   }
@@ -635,6 +695,12 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
   }
 
   base::WeakPtr<tabs::TabInterface> tab_;
+  // A new folder in the place of a tab: its id, its Profile, and the window whose row takes the field.
+  const std::string folder_;
+  const base::WeakPtr<Profile> profile_;
+  const base::WeakPtr<views::Widget> folder_window_;
+  const base::RepeatingClosure reveal_;
+  base::WeakPtr<BrowserWindowInterface> window_;  // the one the field was last in
   const std::u16string initial_;  // what the field began with
   std::u16string draft_;          // the text while no field is shown
   gfx::Range selection_;
@@ -659,20 +725,30 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
 
 }  // namespace
 
+RenameRow::Title RenameRow::RenameTitle() {
+  views::Label* label = RenameLabel();
+  if (!label) return Title();
+  return {std::u16string(label->GetText()), label->font_list(), label->GetEnabledColor()};
+}
+
+views::Label* RenameRow::RenameLabel() { return nullptr; }
+std::string RenameRow::RenameFolder() { return std::string(); }
+
 void RenameRowAdded(RenameRow* row) {
   if (!row) return;
   if (std::ranges::find(Rows(), row) == Rows().end()) Rows().push_back(row);
   if (Session* session = CurrentSession().get()) session->RowAdded(row);
 }
 
-void RenameRowRemoved(RenameRow* row) {
+void RenameRowRemoved(RenameRow* row, bool view_stays) {
   if (!row) return;
   std::erase(Rows(), row);
-  if (Session* session = CurrentSession().get()) session->RowGone(row);
+  if (Session* session = CurrentSession().get()) session->RowGone(row, view_stays);
 }
 
 namespace {
-bool BeginRename(tabs::TabInterface* tab, bool clicked) {
+// `window`: only on a row of that window; null: of any.
+bool BeginRename(tabs::TabInterface* tab, bool clicked, views::Widget* window = nullptr) {
   if (!tab) return false;
   if (Session* session = CurrentSession().get()) {
     if (session->tab() == tab && session->has_field()) {
@@ -683,7 +759,7 @@ bool BeginRename(tabs::TabInterface* tab, bool clicked) {
     session->Finish(/*save=*/true, /*focus_page=*/false);
   }
   for (RenameRow* row : Rows()) {
-    if (row->RenameTab() != tab || !Session::IsUsable(row)) continue;
+    if (row->RenameTab() != tab || !Session::IsUsable(row) || (window && row->RenameView()->GetWidget()->GetPrimaryWindowWidget() != window)) continue;
     CurrentSession() = std::make_unique<Session>(tab, clicked);
     if (CurrentSession()->Attach(row)) return true;
     CurrentSession().reset();
@@ -694,6 +770,18 @@ bool BeginRename(tabs::TabInterface* tab, bool clicked) {
 }  // namespace
 
 bool BeginRowRenameFor(tabs::TabInterface* tab) { return BeginRename(tab, /*clicked=*/false); }
+
+bool BeginRowRenameInFront(tabs::TabInterface* tab) {
+  BrowserView* const front = tab ? BrowserView::GetBrowserViewForBrowser(DialogBrowserFor(tab->GetBrowserWindowInterface())) : nullptr;
+  return front && front->GetWidget() && BeginRename(tab, /*clicked=*/false, front->GetWidget());
+}
+
+void BeginFolderNaming(Profile* profile, const std::string& folder, views::Widget* window, base::RepeatingClosure reveal) {
+  if (!profile || folder.empty() || !window) return;
+  CommitRowRename();
+  CurrentSession() = std::make_unique<Session>(profile, folder, window, std::move(reveal));
+  CurrentSession()->WaitForRow();
+}
 
 void RequestRowRename(RenameRow* row) {
   tabs::TabInterface* tab = row ? row->RenameTab() : nullptr;
@@ -709,14 +797,19 @@ void CommitRowRename() {
   if (Session* session = CurrentSession().get()) session->Finish(/*save=*/true, /*focus_page=*/false);
 }
 
-void CommitRowRenameForCommand(int command) {
+bool CommitRowRenameForCommand(int command) {
+  Session* session = CurrentSession().get();
+  if (!session) return false;
   switch (command) {
     case IDC_CUT:
     case IDC_COPY:
     case IDC_PASTE:
-      return;
+      return false;
+    case IDC_CLOSE_FIND_OR_STOP:
+      return session->Escaped();
   }
-  if (Session* session = CurrentSession().get()) session->Finish(/*save=*/true, /*focus_page=*/true);
+  session->Finish(/*save=*/true, /*focus_page=*/true);
+  return false;
 }
 
 bool EndedRename(int key_code, bool pressed, bool repeat) {

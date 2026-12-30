@@ -409,6 +409,28 @@ inline size_t InsertionSlotAt(const std::vector<gfx::Rect>& rows, int y) {
   return rows.size();
 }
 
+// Where a drop among Today's rows lands, for the sidebar and for a card of the Spaces page alike: `rows` are the rows that stay, top to bottom, and
+// `join_of(i)` what row i says to the dragged row. Over a row that a page can join, its middle half joins it (`join`: that row) and its quarters
+// place the drop before or after it; anywhere else the nearest gap has it (InsertionSlotAt). `slot`: the place, when nothing is joined.
+struct TodayDrop {
+  size_t slot = 0;
+  std::optional<size_t> join;
+  friend bool operator==(const TodayDrop&, const TodayDrop&) = default;
+};
+template <typename JoinOf>
+inline TodayDrop TodayDropAt(const std::vector<gfx::Rect>& rows, int y, JoinOf&& join_of) {
+  TodayDrop drop{InsertionSlotAt(rows, y), std::nullopt};
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (y < rows[i].y() || y >= rows[i].bottom()) continue;
+    if (join_of(i) == RowJoin::kNo) break;
+    const RowBand band = RowBandAt(rows[i], y);
+    if (band == RowBand::kMiddle) drop.join = i;
+    else drop.slot = band == RowBand::kTop ? i : i + 1;
+    break;
+  }
+  return drop;
+}
+
 // The order in which `count` dragged rows are put at one place so that they keep the order they had: each goes before the same row (or at the
 // end, one after another), so the first goes first; but when the place is the start of a list (`first`), each goes to the very front, so the last
 // goes first. Indexes into the dragged rows, in the order the moves are made.

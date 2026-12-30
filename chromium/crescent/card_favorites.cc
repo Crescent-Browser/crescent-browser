@@ -118,13 +118,10 @@ bool CardFavorites::FollowDrag(const gfx::Point& point, int brings, const std::s
   if (!drag_) {
     dragged_ = dragged;
     const int here = static_cast<int>(std::ranges::count_if(favorites_, [&](const SpaceOutlineRow& favorite) { return dragged.contains(favorite.id); }));
-    drag_ = StartFavoritesDrag(static_cast<int>(favorites_.size()), brings, here, Columns(width()));
-    // The dragged tiles are drawn as the slot, here too: the grid makes room for all of them, wherever they come from.
-    drag_->brings = brings;
-    // (the page asks every card on every move: only a pointer in the area is in it. A tile that is dragged keeps its place until then, so the area is as tall as it was.)
+    // The dragged tiles are drawn as the slot, here too: the grid makes room for all of them, wherever they come from. A tile that is dragged keeps its place until then, so the area is as tall as it was.
+    drag_ = StartFavoritesLineDrag(static_cast<int>(favorites_.size()), brings, here, Columns(width()));
+    // (the page asks every card on every move: only a pointer in the area is in it)
     drag_->entered = false;
-    drag_->enter_above = std::max(drag_->enter_above, RestHeight(width()) + kFavoriteTileGap + 1);
-    drag_->stay_above = std::max(drag_->stay_above, drag_->enter_above + kFavoritesDragSlack);
     changed = true;
   }
   gfx::Point at = point;

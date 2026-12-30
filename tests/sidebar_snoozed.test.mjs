@@ -59,7 +59,7 @@ test('a snoozed row is dragged out like a pinned row, and the drop wakes it befo
   assert.ok(drop.indexOf('WakeTab(tab)') < drop.indexOf('switch (target.kind)'), 'woken before any of the places');
   // A sleeping page is a dragged page that can join; it is still no page of a row to join.
   assert.match(join, /\.closing = IsPinClosing\(contents\) \|\| \(!dragged && IsTabAsleep\(tab\)\)/);
-  assert.match(join, /PageFacts\(browser, tab, \/\*dragged=\*\/true\)/);
+  assert.match(join, /PageFacts\(browser, tab, space, \/\*dragged=\*\/true\)/);
   // The section's rows are no drop targets.
   assert.match(folders, /if \(pin->in_snoozed\(\)\) continue;/);
 });
@@ -80,7 +80,7 @@ test('the join preview and the dragged row\'s own preview exclude each other, on
   assert.match(folders, /ghost->SetPreviewHidden\(\(target_\.kind == RowDragTarget::Kind::kJoin && target_\.outline\.has_value\(\)\) \|\| to_favorites\);/);
   assert.match(folders, /void SetPreviewHidden\(bool hidden\) \{ layer\(\)->SetOpacity\(hidden \? 0\.f : kShownOpacity\); \}/, 'by layer opacity: no relayout');
   // The strip's dragged views, by the line and in Chromium's live drag.
-  assert.match(folders, /SetDraggedPreviewHidden\(region, dragging, target\.kind == RowDragTarget::Kind::kJoin && target\.outline\.has_value\(\)\);/);
+  assert.match(folders, /const bool joins = target\.kind == RowDragTarget::Kind::kJoin && target\.outline\.has_value\(\);\n\s*SetDraggedPreviewHidden\(region, dragging, joins \|\| favorites\);\n\s*if \(favorites && !joins\) ShowFavoriteRow\(/, 'a Favorite\'s copy is a row of its own, not shown over a join either');
   assert.match(folders, /SetDraggedPreviewHidden\(region, dragging, chosen\.has_value\(\) && \(zones\[\*chosen\]\.kind == SidebarDropKind::kJoin \|\| zones\[\*chosen\]\.kind == SidebarDropKind::kFull\)\);/);
   const hide = body(folders, 'void SetDraggedPreviewHidden(views::View* region');
   assert.match(hide, /layer->SetOpacity\(0\.f\)/);
