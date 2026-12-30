@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
 #include "base/values.h"
 #include "crescent/removal_markers.h"
 #include "crescent/workspace_registry.h"
@@ -32,6 +34,8 @@ inline constexpr size_t kMaxMarkers = 4096;
 void NoteThisComputerDoesNotSync();
 void NoteSyncInUse();
 bool MarkersAreWanted();
+// Runs `then` once MarkersAreWanted is an answer and no longer only the careful one: at once when it is, else as soon as the disk was looked at (mac_sync.h starts that look: mac_sync::WhenSyncIsKnown).
+void WhenSyncIsKnown(base::OnceClosure then);
 // Writes the list (no commit). An entry of the stored list that is not a whole marker stays in it.
 void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
 
@@ -60,6 +64,21 @@ void SetImportedLibrary(PrefService* prefs, base::DictValue library, removals::W
 // dropped. The write is committed at once when a marker was written. There is no default for the reason.
 void SetSpaceRegistry(PrefService* prefs, base::DictValue registry, removals::Why why);
 void SetSidebarFolders(PrefService* prefs, base::DictValue folders, removals::Why why);
+
+// While one lives, what is taken from the lists of `prefs` (the two above, the import's library, the kept pins) and the markers of it are not written one by one, but in one write at its end. For a thing in several lists:
+// a browser that ends before it has lost nothing of the thing, and one that ends after it has all of it.
+class ScopedOneRemoval {
+ public:
+  explicit ScopedOneRemoval(PrefService* prefs);
+  ScopedOneRemoval(const ScopedOneRemoval&) = delete;
+  ScopedOneRemoval& operator=(const ScopedOneRemoval&) = delete;
+  ~ScopedOneRemoval();
+
+ private:
+  const raw_ptr<PrefService> prefs_;
+};
+// Writes a removal now, not with the next lazy write (a crash in between would bring the thing back), or with the rest of its ScopedOneRemoval.
+void CommitRemoval(PrefService* prefs);
 
 // The check of 7.1: every id that leaves a list has a marker or a named reason. On with --crescent-check-removals and in QA runs of sync (--crescent-phone-sync-qa); it logs and counts, and never
 // stops the browser. `CheckRemovals` looks at the Profile's two lists against what was seen of them last (call it once for each look). The pins have a list of their own: a caller that lets one go for a

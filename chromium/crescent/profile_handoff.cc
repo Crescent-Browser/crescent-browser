@@ -346,9 +346,10 @@ void RememberFront(BrowserWindowInterface* browser) {
   if (file.empty() || name.empty() || FrontProfileName() == name) return;
   FrontProfileName() = name;
   // One sequence, so quick swaps are written in order; atomically (a temporary file, then a rename), so a crash never
-  // leaves half a name.
+  // leaves half a name. Not at the lowest priority: on a busy computer that waited for minutes, and after a crash the
+  // window of an earlier Profile came back.
   static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> writer(base::ThreadPool::CreateSequencedTaskRunner(
-      {base::MayBlock(), base::TaskPriority::BEST_EFFORT, base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
   (*writer)->PostTask(FROM_HERE, base::BindOnce([](base::FilePath path, std::string content) {
                      base::ImportantFileWriter::WriteFileAtomically(path, content);
                    }, file, name));
@@ -405,10 +406,13 @@ class FrontActivationObserver : public BrowserCollectionObserver {
 #if !BUILDFLAG(IS_MAC)
     if (!AskingWindows().empty()) return;  // a page's question brought it up, not the person (SettleAskingWindows)
 #endif
-    if (!IsHandOffWindow(browser) || OpenRestores().contains(ProfileDirectoryName(browser))) return;
+    if (!IsHandOffWindow(browser)) return;
+    const std::string name = ProfileDirectoryName(browser);
+    const std::optional<base::TimeDelta> since = SinceOpenedAtStart(browser->GetProfile()->GetPath().AsUTF8Unsafe());
+    if (!ActivationIsThePersons(OpenRestores().contains(name), SpentRestores().contains(name), since ? std::optional<int64_t>(since->InMilliseconds()) : std::nullopt)) return;
     // On Windows a window is active as soon as it is shown, which the restore does before it calls RestoreHandedOffWindow:
     // the hidden Profile's window would count as the one in front, and stay on screen beside the other.
-    if (!SpentRestores().contains(ProfileDirectoryName(browser)) && RestoresWindows(browser->GetProfile())) return;
+    if (!SpentRestores().contains(name) && RestoresWindows(browser->GetProfile())) return;
     RememberFront(browser);
   }
 };
@@ -2071,10 +2075,13 @@ base::ScopedClosureRunner CrashedStart(Profile* profile) {
   }, profile->GetPath(), name));
 }
 
-void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target) {
+void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target, base::OnceClosure settled, base::OnceCallback<void(BrowserWindowInterface*)> apply) {
+  base::ScopedClosureRunner settle(std::move(settled));  // (also when the switch is dropped before it starts)
   if (!IsHandOffWindow(from) || !IsHandOffWindow(target)) return;
   if (auto* pager = SwipeHandler::ForWindow(from)) pager->SupersedeIconSelection();
   Selection select;
+  select.settled = std::move(settle);
+  select.apply = std::move(apply);
   if (from != target) {
     select.trace = std::make_shared<SwitchTrace>();
     TraceSwitch(target->GetWindow()->IsVisible() ? "window-visible" : "window-hidden", select.trace.get());

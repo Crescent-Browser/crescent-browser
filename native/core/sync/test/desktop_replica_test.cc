@@ -837,6 +837,12 @@ void LinkedProfiles() {
   CHECK_TEST(True(ParseJson(m.CallText("sync", "{}")), "complete") && mac.posts == posts_before + 1 && Int(m.Status(), "pending") == 0);
   CHECK_TEST(HostParent(host, "mine") == "s1");
 
+  // A saved page is passed on from one pin to another, and nothing else about saved pages is said (publisher.cc: a pin that was moved to another Profile).
+  const auto Saved = [](char hash) { return Object({{"hash", std::string(64, hash)}, {"bytes", 10}, {"key", std::string(43, 'A') + "="}, {"capturedAt", 5}, {"mode", "reader"}}); };
+  host.Publish({Object({{"op", "node.setCapture"}, {"id", "pin1"}, {"capture", Saved('a')}})});
+  CHECK_TEST(True(m.SyncPull(), "complete") && True(mac.Command(Ops({Object({{"op", "node.setCapture"}, {"id", "mine"}, {"capture", Saved('a')}})}))));
+  CHECK_TEST(True(ParseJson(m.CallText("sync", "{}")), "complete") && Int(m.Status(), "pending") == 0);
+
   // The guard, when a command is queued: only a few kinds of op, never a Profile, never a node outside a link, nothing is queued on a refusal.
   struct Refused { const char* what; Json ops; const char* error; };
   const std::vector<Refused> refusals = {
@@ -857,6 +863,9 @@ void LinkedProfiles() {
       {"text of an unlinked pin", Ops({Object({{"op", "node.setContent"}, {"id", "pin2"}, {"content", Page("Changed")}})}), "NOT_LINKED"},
       {"trash of an unlinked pin", Ops({Object({{"op", "node.trash"}, {"id", "pin2"}})}), "NOT_LINKED"},
       {"a node this device does not know", Ops({Object({{"op", "node.trash"}, {"id", "unknown"}})}), "NOT_LINKED"},
+      {"a saved page that nobody here has", Ops({Object({{"op", "node.setCapture"}, {"id", "mine"}, {"capture", Saved('b')}})}), "UNSAFE_OP"},
+      {"no saved page any more", Ops({Object({{"op", "node.setCapture"}, {"id", "mine"}, {"capture", Json()}})}), "UNSAFE_OP"},
+      {"a saved page for an unlinked pin", Ops({Object({{"op", "node.setCapture"}, {"id", "pin2"}, {"capture", Saved('a')}})}), "NOT_LINKED"},
       {"a good op then a bad one", Ops({Create("fine", "pin", "s1", "c", "content", Page("Fine")), Object({{"op", "node.purge"}, {"id", "fine"}})}), "UNSAFE_OP"},
   };
   for (const Refused& refused : refusals) {

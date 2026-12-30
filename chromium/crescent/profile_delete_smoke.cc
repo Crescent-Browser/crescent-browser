@@ -562,7 +562,7 @@ void TheWritesOfAMove() {
   bad.space = "";
   Check(!IsValidMoveJournalEntry(bad), "an entry that does not name the Space is refused");
   Check(RepairOf(true, true) == MoveRepair::kRollBack && RepairOf(true, false) == MoveRepair::kClear && RepairOf(false, true) == MoveRepair::kComplete && RepairOf(false, false) == MoveRepair::kClear,
-        "a move is taken back only when both Profiles hold the Space; it is completed (its Hub ids move) only when the old Profile has lost it and the receiving one has it");
+        "a move is taken back only when both Profiles hold the Space; it is completed only when the old Profile has lost it and the receiving one has it");
 }
 
 // ---------------------------------------------------------------- the pages a move carries --
@@ -874,13 +874,6 @@ void ImportedPagesNeverOpened() {
 // ---------------------------------------------------------------- what a rollback keeps and what it takes back (the eighth review: R3, R4, R5) --
 
 void RollbackKeepsWhatIsTheirs() {
-  // R4: what the move did not make is kept (what it made is looked at tab by tab: space_menu.cc, CopyIsAsMade).
-  const std::set<std::string> moved = {"p1", "p2", "t1"};
-  Check(TabsLeftByAMove({"p1", "made-meanwhile", "t1", "", "p2", "another"}, moved) == std::vector<size_t>({1, 3, 5}), "a tab with another identity than the move carried, or none, is the person's and is kept");
-  const std::vector<std::string> kept = {"p1", "made-meanwhile", "p2"};
-  Check(PinsLeftByAMove(kept, moved) == std::vector<std::string>({"made-meanwhile"}), "the same for the pins the Profile keeps");
-  Check(TabsLeftByAMove({"x", "y"}, {}).size() == 2 && TabsLeftByAMove({}, moved).empty() && PinsLeftByAMove({"x"}, {}).size() == 1, "a move that carried nothing leaves everything; an empty Space leaves nothing");
-
   // R3: a Profile whose only Space is the adopted one (a new Profile). Home is made FIRST, so that there is a Space to keep the person's pins in; only then is the adopted Space removed.
   {
     base::DictValue registry;
@@ -899,9 +892,6 @@ void RollbackKeepsWhatIsTheirs() {
     const std::optional<std::string> home = CreateSpace(registry, u"Home");
     Check(home && SpaceToRehomeInto(ids_of(registry), adopted) == *home, "once Home is made first it is where they go");
     Check(RemoveSpace(registry, folders, adopted) && ids_of(registry) == std::vector<std::string>({*home}), "and the adopted Space is then removed without making another Home: the Profile has the one it kept the pins in");
-    const std::vector<std::string> dead = DeadSpacesAfterRollback({}, adopted);
-    Check(IsDeadSpace(dead, adopted) && !IsDeadSpace(dead, *home) && TabsOfDeadSpaces(dead, {*home}, {*home, adopted, *home}) == std::vector<size_t>({1}),
-          "the adopted id is dead only now: what was kept in Home is not swept, what the session brings back under the dead id is");
   }
 
   // R5: the journal's entry is read typed: a field that is there and is not text is an error, never "absent". An `adopted` that is a number must not be taken for the old Space's id.
@@ -913,6 +903,12 @@ void RollbackKeepsWhatIsTheirs() {
     };
     const std::optional<MoveJournalEntry> full = parse("{" + source + ",\"adopted\":\"22222222-2222-4222-8222-222222222222\",\"binding\":\"{\\\"hubs\\\":1}\"}");
     Check(full && full->adopted == "22222222-2222-4222-8222-222222222222" && full->binding == "{\"hubs\":1}" && full->source == "Default" && full->target == "Profile 2", "an entry as it was written is read whole");
+    // What of a move of an older version is on the Hub is read from its entry's binding.
+    using Left = std::vector<std::pair<std::string, std::string>>;
+    Check(LeftByAnOlderMove("{\"from\":\"a\",\"to\":\"b\",\"space_from\":\"s\",\"space_to\":\"s\",\"folders\":[[\"f1\",\"f1\"],[\"f2\",\"f9\"]],\"pins\":[\"p1\"],\"hubs\":{}}") ==
+              Left({{"space", "s"}, {"folder", "f1"}, {"folder", "f2"}, {"pin", "p1"}}),
+          "the Space, its folders and its pins, by the ids they had in the Profile they left");
+    Check(LeftByAnOlderMove("").empty() && LeftByAnOlderMove("not json").empty() && LeftByAnOlderMove("{\"space_from\":5,\"folders\":[5,[]],\"pins\":[5]}").empty(), "nothing from an entry without one, or from a text that is not one");
     const std::optional<MoveJournalEntry> legacy = parse("{" + source + "}");
     Check(legacy && legacy->adopted == legacy->space && legacy->binding.empty(), "an entry of an earlier build has no adopted id: it holds the Space under the one id");
     Check(!parse("{" + source + ",\"adopted\":5}") && !parse("{" + source + ",\"adopted\":null}") && !parse("{" + source + ",\"adopted\":[\"x\"]}") && !parse("{" + source + ",\"adopted\":{}}"),
@@ -921,15 +917,6 @@ void RollbackKeepsWhatIsTheirs() {
     Check(parse("{" + source + ",\"adopted\":\"22222222-2222-4222-8222-222222222222\",\"snapshots\":[\"" + std::string(32, 'c') + "\",5]}") && parse("{" + source + ",\"snapshots\":5}"), "a list of snapshot files an earlier build wrote is read past, whatever it holds");
     Check(!parse("{\"source\":\"Default\",\"target\":\"Profile 2\"}") && !parse("{\"source\":5,\"target\":\"Profile 2\",\"space\":\"x\"}") && !parse("{\"source\":\"Default\",\"target\":\"Profile 2\",\"space\":7}") && !parse("[1]") && !parse("\"text\""), "no Space, a folder or Space that is not text, or an entry that is not an object: unreadable");
     Check(!parse("{\"source\":\"Default\",\"target\":\"Default\",\"space\":\"x\"}") && !parse("{\"source\":\"../x\",\"target\":\"Profile 2\",\"space\":\"x\"}") && !parse("{\"source\":\"Default\",\"target\":\"Profile 2\",\"space\":\"\"}"), "and one that names the same Profile twice, a path, or no Space is not an entry to act on");
-  }
-
-  // S2: the kept pins a rollback re-homes are the ones the move did not add, in the Space it removes.
-  {
-    const std::set<std::string> carried = {"p1", "p2"};
-    Check(RehomeKeptPin("mine", "a", "a", carried) && !RehomeKeptPin("p1", "a", "a", carried) && !RehomeKeptPin("mine", "b", "a", carried) && !RehomeKeptPin("mine", "a", "b", carried), "a kept pin is re-homed when it is in the removed Space and the move did not add it");
-    Check(RehomeKeptPin("p9", "a", "a", {}) && !RehomeKeptPin("", "b", "a", {}), "a move that carried nothing re-homes all of the Space's pins, and only its pins");
-    // A moved copy whose close is waiting (its page asked whether to leave and the person said Stay) is in the Space still: the tabs the rollback re-homes leave it out.
-    Check(TabsLeftByAMove({"p1", "mine", "p2"}, carried) == std::vector<size_t>({1}), "of the tabs still in the Space after the close was asked for, only the person's is re-homed: the copies of the move that stayed are not");
   }
 
   // S3: the verification of a journal write and the start's reading are one reading of an entry: a missing `adopted` means the Space's own id in both.
@@ -953,6 +940,16 @@ void RollbackKeepsWhatIsTheirs() {
     }
     Check(disagreements == 0, "for every entry the verification finds exactly what the parser reads: the two cannot disagree on a legacy entry, a field of the wrong type, or an unknown field");
   }
+
+  // Why a Profile's Spaces, or the Profile, stay for now: what is so, and the Hub only when it was asked.
+  Check(SpacesStayNote(SpacesStay::kHubSilent, u"your Hub") == u"Its Spaces can’t be moved to another Profile while your Hub does not answer. They are deleted from this computer. Only what has already synced stays on your other computers.", "a silent Hub");
+  Check(SpacesStayNote(SpacesStay::kSignedOut, u"") == u"Its Spaces can’t be moved to another Profile while you are signed out. Sign in first to move them. If you delete the Profile now, they are deleted from this computer. Only what has already synced stays on your other computers.", "signed out");
+  Check(SpacesStayNote(SpacesStay::kNo, u"your Hub").empty(), "and nothing when they can be moved");
+  Check(ProfileKeptNote(true, ProfileKept::kHubSilent, u"Crescent Cloud") == u"The Spaces were moved. The Profile could not be deleted yet, because Crescent Cloud does not answer. Try again later.", "this dialog moved the Spaces");
+  Check(ProfileKeptNote(true, ProfileKept::kNotYet, u"your Hub") == u"The Spaces were moved. That has not reached your other computers yet, so the Profile was kept. Try again later.", "and the Hub answers");
+  for (const ProfileKept why : {ProfileKept::kNotYet, ProfileKept::kHubSilent})
+    Check(ProfileKeptNote(false, why, u"your Hub") == u"Something that was moved out of this Profile has not reached your other computers yet, so the Profile was kept. Try again later.", "something was moved before");
+  Check(Has(ProfileKeptNote(false, ProfileKept::kSignedOut, u""), u"kept. Sign in first, then try again.") && Has(ProfileKeptNote(true, ProfileKept::kSyncOff, u"your Hub"), u"kept. Turn sync on first, then try again."), "what the person can do about it");
 
   // S4: the words for a pinned page that cannot be carried (the check before a Profile is made says them, as the capture's stop does).
   {
@@ -989,18 +986,6 @@ void TheFourthReviewsRules() {
   std::set<std::string> odd;
   NoteProfilesPresent(&odd, {{"not-an-id", "Default"}, {kA, "../Default"}, {kB, "Profile 2"}}, [](const std::string&) { return true; });
   Check(odd == std::set<std::string>({kB}), "only a Profile id with a plain folder name is noted");
-
-  // H2b: the dead list.
-  std::vector<std::string> dead;
-  dead = DeadSpacesAfterRollback(dead, "s1");
-  dead = DeadSpacesAfterRollback(dead, "s2");
-  dead = DeadSpacesAfterRollback(dead, "s1");
-  Check(dead == std::vector<std::string>({"s2", "s1"}) && IsDeadSpace(dead, "s1") && !IsDeadSpace(dead, "s3") && !IsDeadSpace(dead, ""), "a rolled-back Space's id is on the list once, last");
-  Check(DeadSpacesAfterRollback(dead, "") == dead, "an empty id changes nothing");
-  Check(DeadSpacesAfterAdoption(dead, "s2") == std::vector<std::string>({"s1"}) && DeadSpacesAfterAdoption(dead, "zz") == dead, "a Space adopted again under that id is not dead any more");
-  std::vector<std::string> many;
-  for (size_t i = 0; i < 200; ++i) many = DeadSpacesAfterRollback(many, "d" + std::to_string(i));
-  Check(many.size() == 200 && IsDeadSpace(many, "d0") && IsDeadSpace(many, "d199"), "no id is ever dropped: after 200 rollbacks the oldest Space is still dead (a tab restored from it is still closed)");
 
   // H3: what a forced session write means.
   Check(SessionWriteHeld(true, false), "the backend answered and reported no error, nothing waits for the encryptor: on disk");
@@ -1055,14 +1040,6 @@ void TheFourthReviewsRules() {
 // ---------------------------------------------------------------- the fifth review's rules --
 
 void TheFifthReviewsRules() {
-  // F2: which tabs a sweep closes has no notion of time: a window restored a minute or a day after the rollback is swept as it is restored, and a Space the registry has again is not dead.
-  const std::vector<std::string> dead = {"dead-1", "dead-2"};
-  const std::set<std::string> registry = {"home", "dead-2"};  // (dead-2 was adopted again)
-  Check(TabsOfDeadSpaces(dead, registry, {"home", "dead-1", "dead-2", "dead-1", ""}) == std::vector<size_t>({1, 3}), "the tabs of a dead Space are closed; those of a Space the registry has again, of Home, and with no Space are not");
-  Check(TabsOfDeadSpaces(dead, registry, {"dead-1"}) == std::vector<size_t>({0}) && TabsOfDeadSpaces(dead, registry, {"dead-1"}) == TabsOfDeadSpaces(dead, registry, {"dead-1"}),
-        "a window restored long after the rollback: the same answer, whenever it is asked");
-  Check(TabsOfDeadSpaces({}, registry, {"dead-1"}).empty() && TabsOfDeadSpaces(dead, registry, {}).empty(), "no dead Space, or no tab: nothing to close");
-
   // (d): the journal entry is verified whole, and a file that cannot be read says nothing.
   const MoveJournalEntry entry{"Default", "Profile 2", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "{\"hubs\":1}"};
   const std::string written = std::string("{\"crescent\":{\"pending_space_moves\":[{\"source\":\"Default\",\"target\":\"Profile 2\",\"space\":\"11111111-1111-4111-8111-111111111111\",\"adopted\":\"22222222-2222-4222-8222-222222222222\","
@@ -1092,10 +1069,6 @@ void TheFifthReviewsRules() {
   {
     Check(SpaceToRehomeInto({"home", "a", "b"}, "a") == "home" && SpaceToRehomeInto({"a", "home", "b"}, "a") == "home" && SpaceToRehomeInto({"home", "b", "a"}, "a") == "home", "the first Space that is not the one removed, wherever the removed one is");
     Check(SpaceToRehomeInto({"a"}, "a").empty() && SpaceToRehomeInto({}, "a").empty() && SpaceToRehomeInto({"a", "a"}, "a").empty(), "none when the removed Space is the only one");
-    // After the re-home the sweep sees only what session restore brings back with a dead id.
-    const std::vector<std::string> removed = {"a"};
-    const std::set<std::string> kept_spaces = {"home"};
-    Check(TabsOfDeadSpaces(removed, kept_spaces, {"home", "home"}).empty() && TabsOfDeadSpaces(removed, kept_spaces, {"home", "a"}) == std::vector<size_t>({1}), "a tab the rollback re-homed is Home's and is not swept; one restored with the dead id is");
   }
 }
 

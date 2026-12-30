@@ -525,6 +525,7 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
   }
   // Phone sync starts with the browser when the person turned it on (a no-op otherwise, and after the first call).
   phone_sync::PhoneSync::Get()->StartIfEnabled();
+  mac_sync::WhenSyncIsKnown(base::DoNothing());
   // Theme sync looks at its switch and the Hub from the first window on (crescent/theme_sync_browser.h).
   StartThemeSync();
   // Site icons travel with sync (crescent/site_icon_sync.h): a window of a Profile that has just opened is looked at again for pages whose icons the vault has.

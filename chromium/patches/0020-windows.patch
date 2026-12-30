@@ -465,7 +465,7 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index e22927ed6c..38ccbec18c 100644
+index d86b62eff1..bf9d1bd38d 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -729,7 +729,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
@@ -810,7 +810,7 @@ index 2692110fe1..869c484676 100644
  }
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index e4936acd51..6b1f79b590 100644
+index 98500761b6..8916897104 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
@@ -1329,7 +1329,7 @@ index 2f31b7b4b6..ea2669597e 100644
      return base::DoNothing();
    }
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index a4a5b8cfcc..a490e8697b 100644
+index f949561a0e..c2012e405a 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1715,7 +1715,7 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 86e8a52ab6..826fb9960c 100644
+index 33e2af6f5b..0de9bc1e8b 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -362,6 +362,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(

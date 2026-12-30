@@ -192,36 +192,6 @@ void NodeIds::Keep(const std::string& profile, const std::string& raw, const std
   Bind(key, hub_id);
 }
 
-bool KeepMovedSpace(const MovedSpace& moved, NodeIds* ids) {
-  if (moved.from_profile.empty() || moved.to_profile.empty() || moved.from_profile == moved.to_profile) {
-    return false;
-  }
-  const std::string made_up = MadeUpHomeId(moved.from_profile);
-  bool bound = false;
-  auto keep = [&](const std::string& from_raw, const std::string& to_raw) {
-    if (from_raw.empty() || to_raw.empty() || from_raw == made_up) {
-      return;
-    }
-    // With the Hub ids resolved when the move began the transfer is an assignment, the same however often it is applied. Without them (a move whose ids could not be read then) a node of the
-    // receiving Profile that already has an id of its own is a replay's: the old Profile's binding went with the first transfer, so what it has now is a fallback, never the answer.
-    const auto resolved = moved.hubs.find(from_raw);
-    if (resolved == moved.hubs.end() && ids->IsBound(moved.to_profile, to_raw)) {
-      return;
-    }
-    const uint64_t before = ids->revision();
-    ids->Keep(moved.to_profile, to_raw, resolved != moved.hubs.end() ? resolved->second : ids->HubId(moved.from_profile, from_raw));
-    bound = bound || ids->revision() != before;
-  };
-  keep(moved.space_from, moved.space_to);
-  for (const auto& [from_raw, to_raw] : moved.folders) {
-    keep(from_raw, to_raw);
-  }
-  for (const std::string& pin : moved.pins) {
-    keep(pin, pin);
-  }
-  return bound;
-}
-
 std::string NodeIds::HubId(const std::string& profile, const std::string& raw) const {
   const std::string key = profile + "_" + raw;
   const auto found = hub_of_.find(key);
@@ -875,24 +845,6 @@ PinCounts CountPins(const std::vector<CollectedPin>& pins) {
   return counts;
 }
 
-void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids) {
-  moved->hubs.clear();
-  const std::string made_up = MadeUpHomeId(moved->from_profile);
-  const auto resolve = [&](const std::string& from_raw) {
-    if (!from_raw.empty() && from_raw != made_up) moved->hubs[from_raw] = ids.HubId(moved->from_profile, from_raw);
-  };
-  resolve(moved->space_from);
-  for (const auto& [from_raw, to_raw] : moved->folders) resolve(from_raw);
-  for (const std::string& pin : moved->pins) resolve(pin);
-}
-
-bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids) {
-  NodeIds copy = ids;
-  const uint64_t before = copy.revision();
-  KeepMovedSpace(moved, &copy);
-  return copy.revision() == before;
-}
-
 std::set<std::string> RecordProfileIds(const std::string& record_text) {
   std::set<std::string> ids;
   if (record_text.empty()) return ids;
@@ -909,61 +861,6 @@ bool ProfileMayBePublished(bool regular, bool restoring, bool marked_for_deletio
 
 bool SomethingWasRead(const crescent::sync::PublishSnapshot& as_read) {
   return !as_read.covered.empty();
-}
-
-std::string MovedSpaceToJson(const MovedSpace& moved) {
-  base::ListValue folders;
-  for (const auto& [was, now] : moved.folders) folders.Append(base::ListValue().Append(was).Append(now));
-  base::ListValue pins;
-  for (const std::string& pin : moved.pins) pins.Append(pin);
-  base::DictValue hubs;
-  for (const auto& [raw, hub] : moved.hubs) hubs.Set(raw, hub);
-  std::string out;
-  base::JSONWriter::Write(base::DictValue()
-                              .Set("from", moved.from_profile)
-                              .Set("to", moved.to_profile)
-                              .Set("space_from", moved.space_from)
-                              .Set("space_to", moved.space_to)
-                              .Set("folders", std::move(folders))
-                              .Set("pins", std::move(pins))
-                              .Set("hubs", std::move(hubs)),
-                          &out);
-  return out;
-}
-
-std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text) {
-  const std::optional<base::DictValue> dict = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
-  if (!dict) return std::nullopt;
-  const std::string* from = dict->FindString("from");
-  const std::string* to = dict->FindString("to");
-  const std::string* space_from = dict->FindString("space_from");
-  const std::string* space_to = dict->FindString("space_to");
-  const base::ListValue* folders = dict->FindList("folders");
-  const base::ListValue* pins = dict->FindList("pins");
-  if (!from || !to || !space_from || !space_to || !folders || !pins) return std::nullopt;
-  MovedSpace moved;
-  moved.from_profile = *from;
-  moved.to_profile = *to;
-  moved.space_from = *space_from;
-  moved.space_to = *space_to;
-  for (const base::Value& value : *folders) {
-    const base::ListValue* pair = value.GetIfList();
-    if (!pair || pair->size() != 2 || !(*pair)[0].is_string() || !(*pair)[1].is_string()) return std::nullopt;
-    moved.folders.emplace_back((*pair)[0].GetString(), (*pair)[1].GetString());
-  }
-  for (const base::Value& value : *pins) {
-    if (!value.is_string()) return std::nullopt;
-    moved.pins.push_back(value.GetString());
-  }
-  if (const base::Value* hubs = dict->Find("hubs")) {
-    const base::DictValue* list = hubs->GetIfDict();
-    if (!list) return std::nullopt;
-    for (const auto [raw, hub] : *list) {
-      if (!hub.is_string()) return std::nullopt;
-      moved.hubs[raw] = hub.GetString();
-    }
-  }
-  return moved;
 }
 
 bool ApplyRoundMayRun(const crescent::sync::PublishSnapshot& snapshot) {
@@ -1164,29 +1061,6 @@ std::optional<std::string> ChooseIdsText(const std::optional<std::string>& first
   // caller (with the record that has things) treats them as lost and sends nothing until they are made again.
   if (first && first->empty() && (!second || !second->empty())) return std::nullopt;
   return first;
-}
-
-bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
-  const std::optional<std::string> text = ReadIdsFile(file);
-  const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
-  if (!ids) return false;
-  for (const MovedSpace& moved : moves) {
-    if (!MovedSpaceHolds(moved, *ids)) return false;
-  }
-  return true;
-}
-
-bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
-  const std::optional<std::string> text = ReadIdsFile(file);
-  std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
-  if (!ids) return false;  // unreadable ids are left as they are, and the move's entry stays
-  bool bound = false;
-  for (const MovedSpace& moved : moves) bound = KeepMovedSpace(moved, &*ids) || bound;
-  // Written when something was bound, and also when one copy is damaged or gone while the other holds the ids, so that both are whole again (a later failure of one must not bring back the other, older).
-  const auto whole = [](const std::optional<std::string>& copy) { return copy && !copy->empty() && NodeIds::Read(*copy).has_value(); };
-  const bool one_copy_lost = !text->empty() && !(whole(ReadSyncFile(file)) && whole(ReadSyncFile(file.AddExtensionASCII("backup"))));
-  if ((bound || one_copy_lost) && !WriteIdsFile(file, ids->Serialize())) return false;
-  return IdsFileHolds(file, moves);
 }
 
 bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name) {

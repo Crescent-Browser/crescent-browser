@@ -38,14 +38,20 @@ std::vector<tabs::TabInterface*> RowPages(TabStripModel* model, tabs::TabInterfa
   return {tab};
 }
 
+// Whether `tab` is of the Space a row is joined in: `space`, a card's of the Spaces page, or the one the window shows ("").
+bool IsOfSpace(BrowserWindowInterface* browser, tabs::TabInterface* tab, const std::string& space) {
+  return space.empty() ? IsTabInActiveSpace(browser, tab) : SpaceForTab(browser, tab) == space;
+}
+
 // `dragged`: the page is the one being dragged. A snoozed row can be dragged out of the Snoozed section and joined to a row: its drop wakes it
-// first (ApplyRowDrop), so a sleeping page is not "closing" as a dragged page, only as a page of the row it would join.
-JoinPage PageFacts(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool dragged = false) {
+// first (ApplyRowDrop), so a sleeping page is not "closing" as a dragged page, only as a page of the row it would join. A Favorite that is dragged
+// leaves the grid as it joins (JoinRow), and onto a card a page comes from any Space of the window: neither keeps it from joining.
+JoinPage PageFacts(BrowserWindowInterface* browser, tabs::TabInterface* tab, const std::string& space, bool dragged = false) {
   content::WebContents* contents = tab->GetContents();
   return {.identity = TabArchiveIdentity(contents),
-          .favorite = IsFavorite(contents),
+          .favorite = !dragged && IsFavorite(contents),
           .grouped = tab->GetGroup().has_value(),
-          .in_space = IsTabInActiveSpace(browser, tab),
+          .in_space = (dragged && !space.empty()) || IsOfSpace(browser, tab, space),
           // A sleeping pin has no row of its own in the lists, either.
           .closing = IsPinClosing(contents) || (!dragged && IsTabAsleep(tab)),
           .split = tab->IsSplit()};
@@ -57,14 +63,15 @@ bool IsIn(TabStripModel* model, const tabs::TabInterface* tab) {
 
 // The dragged pages' facts; none unless they are all in `browser`.
 std::vector<JoinPage> DraggedFacts(BrowserWindowInterface* browser,
-                                   const std::vector<tabs::TabInterface*>& dragged) {
+                                   const std::vector<tabs::TabInterface*>& dragged,
+                                   const std::string& space) {
   std::vector<JoinPage> pages;
   if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
       browser->GetTabStripModel()->closing_all())
     return pages;
   for (tabs::TabInterface* tab : dragged) {
     if (!tab || tab->GetBrowserWindowInterface() != browser || !IsIn(browser->GetTabStripModel(), tab)) return {};
-    pages.push_back(PageFacts(browser, tab, /*dragged=*/true));
+    pages.push_back(PageFacts(browser, tab, space, /*dragged=*/true));
   }
   return pages;
 }
@@ -72,20 +79,20 @@ std::vector<JoinPage> DraggedFacts(BrowserWindowInterface* browser,
 }  // namespace
 
 bool CanDragJoin(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& dragged) {
-  return CanDragJoinRows(DraggedFacts(browser, dragged));
+  return CanDragJoinRows(DraggedFacts(browser, dragged, std::string()));
 }
 
-RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInterface* target) {
+RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInterface* target, const std::string& space) {
   BrowserWindowInterface* browser = target ? target->GetBrowserWindowInterface() : nullptr;
-  const std::vector<JoinPage> pages = DraggedFacts(browser, dragged);
+  const std::vector<JoinPage> pages = DraggedFacts(browser, dragged, space);
   if (pages.empty() || !IsIn(browser->GetTabStripModel(), target)) return RowJoin::kNo;
   std::vector<JoinPage> row;
-  for (tabs::TabInterface* tab : RowPages(browser->GetTabStripModel(), target)) row.push_back(PageFacts(browser, tab));
+  for (tabs::TabInterface* tab : RowPages(browser->GetTabStripModel(), target)) row.push_back(PageFacts(browser, tab, space));
   return RowJoinAnswer(pages, row);
 }
 
-bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabInterface* before) {
-  if (RowJoinFor({dragged}, target) != RowJoin::kYes) return false;
+bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabInterface* before, const std::string& in_space, bool bring_front) {
+  if (RowJoinFor({dragged}, target, in_space) != RowJoin::kYes) return false;
   BrowserWindowInterface* browser = target->GetBrowserWindowInterface();
   TabStripModel* model = browser->GetTabStripModel();
   const bool pinned = target->IsPinned();
@@ -117,6 +124,11 @@ bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabI
   // pin that leaves the pins must not be left on an older page.
   LoadStashed(page->GetContents());
   if (row_here().empty()) return false;
+  // A Favorite leaves the grid, to the head of the pins; the steps below take it on from there.
+  if (IsFavorite(page->GetContents())) {
+    LeaveFavorites(browser, page.get(), space);
+    if (row_here().empty()) return false;
+  }
   if (page->IsPinned() != pinned) {
     if (pinned) {
       model->SetTabPinned(model->GetIndexOfTab(page.get()), true);
@@ -181,8 +193,8 @@ bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabI
   }
   if (pinned)
     for (tabs::TabInterface* tab : RowPages(model, page.get())) SetTabFolder(tab->GetContents(), folder);
-  // The page that was dropped comes to the front, in its split view.
-  model->ActivateTabAt(model->GetIndexOfTab(page.get()));
+  // The page that was dropped comes to the front, in its split view. (On the card of a Space the window does not show the page in front stays.)
+  if (bring_front) model->ActivateTabAt(model->GetIndexOfTab(page.get()));
   if (window) {
     PlayInteractionFeedback(window->GetProfile(), /*reorder=*/true);
     RefreshSpaces(window.get(), false);

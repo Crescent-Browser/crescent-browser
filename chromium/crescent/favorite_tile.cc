@@ -6,15 +6,24 @@
 #include <memory>
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/layout_constants.h"
+#include "crescent/playing_notes.h"
 #include "crescent/sidebar_header_policy.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
+#include "ui/compositor/layer.h"
+#include "ui/gfx/animation/animation.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/color_analysis.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/text_utils.h"
 #include "ui/gfx/color_utils.h"
@@ -25,6 +34,9 @@
 #include "ui/views/border.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/label.h"
+#include "ui/views/view_class_properties.h"
+#include "ui/views/view_utils.h"
+#include "ui/views/widget/widget.h"
 
 namespace crescent {
 namespace {
@@ -40,6 +52,74 @@ gfx::FontList HintFont(bool title, bool narrow) {
 constexpr float kSlotRadius = 10;
 constexpr int kTileIcon = 16;
 constexpr SkScalar kDashes[] = {5, 4};
+
+// How often the notes look whether their window can be seen again.
+constexpr base::TimeDelta kNotesLook = base::Seconds(1);
+
+class PlayingNotes : public views::View {
+  METADATA_HEADER(PlayingNotes, views::View)
+ public:
+  PlayingNotes() {
+    SetProperty(views::kViewIgnoredByLayoutKey, true);
+    SetCanProcessEventsWithinSubtree(false);
+    GetViewAccessibility().SetIsIgnored(true);
+    // A layer of its own: a frame of the notes draws nothing of the sidebar anew.
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    SetVisible(false);
+  }
+  void SetNotes(bool playing, SkColor color) {
+    if (color != color_) {
+      color_ = color;
+      SchedulePaint();
+    }
+    if (playing == playing_) return;
+    playing_ = playing;
+    began_ = base::TimeTicks::Now();
+    SetVisible(playing);
+    if (playing) {
+      Tick();
+    } else {
+      timer_.Stop();
+    }
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    const double seconds = (base::TimeTicks::Now() - began_).InSecondsF();
+    for (const PlayingNote& note : PlayingNotesAt(seconds, gfx::Animation::PrefersReducedMotion())) {
+      if (note.alpha > 0) PaintNote(canvas, note);
+    }
+  }
+
+ private:
+  void Tick() {
+    SchedulePaint();
+    // Nothing moves with reduced motion, nor in a window that is minimized or covered; both are looked at again now and then.
+    const views::Widget* widget = GetWidget();
+    const bool moves = !gfx::Animation::PrefersReducedMotion() && IsDrawn() && widget && !widget->IsMinimized() && widget->IsVisibleOnScreen();
+    timer_.Start(FROM_HERE, moves ? base::Seconds(kPlayingNotesFrame) : kNotesLook, base::BindOnce(&PlayingNotes::Tick, base::Unretained(this)));
+  }
+  // An eighth note: a slanted head, a stem and a flag.
+  void PaintNote(gfx::Canvas* canvas, const PlayingNote& note) {
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(SkColorSetA(color_, static_cast<U8CPU>(255 * std::clamp(note.alpha, 0.f, 1.f))));
+    const float s = note.scale;
+    const auto at = [&note, s](float x, float y) { return SkPoint::Make(note.x + x * s, note.y + y * s); };
+    SkPathBuilder path;
+    path.addOval(SkRect::MakeLTRB(note.x - 2.3f * s, note.y - 1.7f * s, note.x + 2.1f * s, note.y + 1.7f * s));
+    path.moveTo(at(1.1f, 0)).lineTo(at(1.1f, -8)).lineTo(at(2.1f, -8));
+    path.quadTo(at(2.5f, -5.9f), at(4.6f, -5.0f)).lineTo(at(4.2f, -3.6f)).quadTo(at(2.9f, -4.3f), at(2.1f, -5.3f));
+    path.lineTo(at(2.1f, 0)).close();
+    canvas->DrawPath(path.detach(), flags);
+  }
+
+  bool playing_ = false;
+  SkColor color_ = SK_ColorWHITE;
+  base::TimeTicks began_;
+  base::OneShotTimer timer_;
+};
+BEGIN_METADATA(PlayingNotes)
+END_METADATA
 }  // namespace
 
 FavoriteTileLook FavoriteTileLookFor(const ThemeTokens& tokens, bool active) {
@@ -94,6 +174,22 @@ void PaintFavoriteDragTile(gfx::Canvas* canvas, gfx::RectF bounds, SkColor fill,
   if (icon.isNull()) return;
   canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), static_cast<int>(centre.x()) - kTileIcon / 2, static_cast<int>(centre.y()) - kTileIcon / 2,
                        kTileIcon, kTileIcon, /*filter=*/true);
+}
+
+std::unique_ptr<views::View> CreatePlayingNotes() { return std::make_unique<PlayingNotes>(); }
+
+void UpdatePlayingNotes(views::View* view, bool playing, const gfx::ImageSkia& icon, SkColor fill, SkColor ink, const gfx::Size& tile) {
+  auto* notes = views::AsViewClass<PlayingNotes>(view);
+  if (!notes) return;
+  SkColor color = ink;
+  if (playing && !icon.isNull() && icon.bitmap() && !icon.bitmap()->drawsNothing()) {
+    // (the icon's own colour, moved towards the ink until it can be seen on the tile)
+    color = color_utils::BlendForMinContrast(color_utils::CalculateKMeanColorOfBitmap(*icon.bitmap()), SkColorSetA(fill, SK_AlphaOPAQUE), ink, 2.6f).color;
+  }
+  const int middle = tile.width() / 2;
+  const int x = base::i18n::IsRTL() ? middle - kPlayingNotesFromIconX - kPlayingNotesWidth : middle + kPlayingNotesFromIconX;
+  notes->SetBounds(x, tile.height() / 2 + kPlayingNotesFromIconY - kPlayingNotesHeight, kPlayingNotesWidth, kPlayingNotesHeight);
+  notes->SetNotes(playing, color);
 }
 
 void PaintAttentionDot(gfx::Canvas* canvas, const AttentionDot& dot, SkColor red, SkColor ring) {

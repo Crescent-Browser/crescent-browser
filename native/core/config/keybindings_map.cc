@@ -160,6 +160,8 @@ constexpr PresetKey kChromePreset[] = {
     // Inspect Element's key while Mod+Shift+C is Copy Clean URL: Windows has no Ctrl+Alt, which is AltGr there.
     {"Mod+Alt+C", "", false, true, false},
     {"Mod+Shift+4", "", false, false, true},
+    // Crescent has no key for it: a press of F7 by mistake asked "Turn on Caret Browsing?".
+    {"F7", "caret_browsing.toggle", true, true, true},
     // Settings has no key in Chrome for Windows.
     {"Mod+Comma", "", false, false, true},
 };
