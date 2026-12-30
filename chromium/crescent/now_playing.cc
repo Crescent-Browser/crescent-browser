@@ -405,8 +405,9 @@ class NowPlayingSeekBar : public views::Slider,
   METADATA_HEADER(NowPlayingSeekBar, views::Slider)
 
  public:
-  explicit NowPlayingSeekBar(base::RepeatingCallback<void(base::TimeDelta)> seek)
-      : views::Slider(this), seek_(std::move(seek)) {
+  // `dragged`: the knob moved under the pointer, or the drag is over: DraggedTo() has changed.
+  NowPlayingSeekBar(base::RepeatingCallback<void(base::TimeDelta)> seek, base::RepeatingClosure dragged)
+      : views::Slider(this), seek_(std::move(seek)), dragged_(std::move(dragged)) {
     GetViewAccessibility().SetName(u"Position");
     self_observation_.Observe(this);
   }
@@ -438,6 +439,11 @@ class NowPlayingSeekBar : public views::Slider,
     duration_ = base::TimeDelta();
     shown_value_ = 0;
     if (!dragging_) SetQuietly(0);
+  }
+  // Where the media would go if the knob were let go now; none while it is not dragged, or would seek nothing.
+  std::optional<base::TimeDelta> DraggedTo() const {
+    if (!dragging_ || drag_cancelled_ || !seekable_) return std::nullopt;
+    return duration_ * GetValue();
   }
   // The card moved to another tab: a drag in progress no longer seeks.
   void CancelDrag() { drag_cancelled_ = dragging_; }
@@ -521,7 +527,11 @@ class NowPlayingSeekBar : public views::Slider,
   // views::SliderListener:
   void SliderValueChanged(views::Slider*, float value, float, views::SliderChangeReason reason) override {
     // A key or an accessibility action seeks at once; a drag on release.
-    if (reason != views::SliderChangeReason::kByUser || dragging_) return;
+    if (reason != views::SliderChangeReason::kByUser) return;
+    if (dragging_) {
+      dragged_.Run();
+      return;
+    }
     if (!seekable_) {
       // Nothing to seek: the knob goes back to where the media is. The inner
       // change comes back here as kByApi.
@@ -561,6 +571,7 @@ class NowPlayingSeekBar : public views::Slider,
   }
 
   base::RepeatingCallback<void(base::TimeDelta)> seek_;
+  base::RepeatingClosure dragged_;
   base::TimeDelta duration_;
   // Where the media is, as last shown or reported.
   float shown_value_ = 0;
@@ -1094,7 +1105,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
         [](NowPlayingCard* card, base::TimeDelta time) {
           if (card->shown_ && card->tracker_) card->tracker_->SeekTo(*card->shown_, time);
         },
-        base::Unretained(this))));
+        base::Unretained(this)), base::BindRepeating(&NowPlayingCard::UpdateProgress, base::Unretained(this))));
     left_ = AddChildView(std::make_unique<NowPlayingClock>(/*at_end=*/true));
     ShowBar(false);
     auto add = [this](void (NowPlayingTracker::*pressed)(int32_t)) {
@@ -1384,8 +1395,10 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     const media_session::MediaPosition& position = *watch->position();
     const base::TimeDelta at = position.GetPosition();
     seek_->Show(at, position.duration());
-    played_->Set(NowPlayingTime(at.InSecondsF()), dim);
-    left_->Set(NowPlayingTimeLeft(at.InSecondsF(), position.duration().InSecondsF()), dim);
+    // While the knob is dragged, the times are those of where it is.
+    const double told = seek_->DraggedTo().value_or(at).InSecondsF();
+    played_->Set(NowPlayingTime(told), dim);
+    left_->Set(NowPlayingTimeLeft(told, position.duration().InSecondsF()), dim);
     // Nothing to move on while paused, or while the window is minimized
     // (OnWidgetShowStateChanged starts it again).
     const views::Widget* widget = GetWidget();

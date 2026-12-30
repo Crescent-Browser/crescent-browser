@@ -41,6 +41,7 @@ test('the times beside the bar are painted, not labels: a label lays the sidebar
   const clock = crescent('now_playing.cc').split('class NowPlayingClock')[1].split('END_METADATA')[0];
   assert.match(clock, /SchedulePaint\(\);/);
   assert.ok(!/PreferredSizeChanged|InvalidateLayout|views::Label/.test(clock));
+  assert.match(crescent('now_playing.cc'), /const double told = seek_->DraggedTo\(\)\.value_or\(at\)\.InSecondsF\(\);/, 'and follow the knob while it is dragged');
 });
 
 test('a Favorite that plays shows its media where its preview would be, and keeps its icon under the notes', () => {
