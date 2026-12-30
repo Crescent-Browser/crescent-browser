@@ -73,6 +73,45 @@ inline bool HasUnreadBadge(std::u16string_view title) {
 // neither.
 inline bool CanEditPageLook(bool split) { return !split; }
 
+// The name a pin takes from the title another computer has for it: none when that is what the pin's own page calls itself, so that it goes on
+// following its page. `own_title`: the title of the page at its saved address, empty when it is not known. It is never the title of another page
+// the pin has gone on to: a name somebody gave would be lost because of what the pin happens to show.
+inline std::u16string NameFromTitle(std::u16string title, std::u16string_view own_title) {
+  if (title == own_title) return std::u16string();
+  if (title.size() > 256) {  // (the longest name, SetName)
+    size_t cut = 256;
+    if ((title[cut - 1] & 0xFC00) == 0xD800) --cut;  // not in the middle of a character
+    title.resize(cut);
+  }
+  return title;
+}
+
+// What the page at a pin's saved address calls itself, known also while the pin shows another page: that is what a closed pin says, which opens at its
+// saved address again, and what other windows, Profiles and computers are told.
+struct OwnPage {
+  std::u16string title;
+  GURL landing;  // where the saved address leads (to https, to "www."): that page is the pin's own as well
+  std::u16string before;  // the title before this one, and since when this one
+  int64_t since_ms = 0;
+
+  // A site that goes on to its next page without loading one may give it its title first and its address a moment later.
+  static constexpr int64_t kTitleFirstMs = 500;
+
+  bool Is(const GURL& committed, const GURL& saved) const {
+    return committed == saved || (landing.is_valid() && committed == landing);
+  }
+  void Heard(const std::u16string& text, int64_t now_ms) {
+    if (text.empty() || text == title) return;
+    before = std::exchange(title, text);
+    since_ms = now_ms;
+  }
+  // The page went on to another address by itself: a title it took just before was that one's.
+  void WentOn(int64_t now_ms) {
+    if (!before.empty() && now_ms - since_ms < kTitleFirstMs) title = before;
+    before.clear();
+  }
+};
+
 // What a pin was, kept on a tab that left the pins (unpinned, archived, or
 // joined to a split view in Today): its saved address, which waits with the tab
 // until it is pinned again. (Its name and emoji need no keeping: they are the

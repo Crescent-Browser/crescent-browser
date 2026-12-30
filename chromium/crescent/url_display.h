@@ -51,4 +51,11 @@ inline std::string DisplaySpec(const GURL& url) {
   return clean.is_valid() ? clean.spec() : std::string();
 }
 
+// What an address is called when its page's title is not known: its site ("youtube.com", without "www."), else the address.
+inline std::string SiteName(const GURL& url) {
+  std::string host = url.is_valid() && url.SchemeIsHTTPOrHTTPS() ? std::string(url.host()) : std::string();
+  if (host.starts_with("www.")) host.erase(0, 4);
+  return host.empty() ? DisplaySpec(url) : host;
+}
+
 }  // namespace crescent
