@@ -121,6 +121,13 @@
 #include <iterator>
 #include "crescent/prism_views.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/paint_recorder.h"
+#include "ui/gfx/paint_vector_icon.h"
+#include "ui/views/paint_info.h"
+#include "components/tabs/public/tab_alert.h"
+#include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
+#include "chrome/browser/ui/tabs/alert/tab_alert_icon.h"
+#include "crescent/attention_dot.h"
 #include "crescent/themes.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/widget/widget.h"
@@ -1057,6 +1064,12 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     if (!in_split_row) { TRACE_EVENT0("views", "Crescent.PinRow.Create.Button"); CreateRowButton(); }
     icon_url_ = tab->GetContents()->GetVisibleURL();
     icon_size_ = FaviconSizeOf(tab->GetContents());
+    marks_ = PageMarksOf(tab);
+    DescribeSound();
+    if (auto* alerts = tabs::TabAlertController::From(tab)) {
+      sound_changed_ = alerts->AddAlertToShowChangedCallback(base::BindRepeating(
+          [](FolderPinButton* row, std::optional<tabs::TabAlert>) { row->UpdateMarks(); }, base::Unretained(this)));
+    }
     mark_ = MarkOf(tab);
     if (mark_ != 0) ShowMark(mark_);
     // A split view's pages are made again with it (BlockKey keeps all they show); a single pin takes the changes in place.
@@ -1103,10 +1116,58 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
         : unloaded_row ? u"Unloaded pinned tab" : u"Pinned tab";
     if (description != description_) {
       description_ = description;
-      GetViewAccessibility().SetDescription(description);
+      DescribeSound();
     }
+    UpdateMarks();
     if (name_changed) GetViewAccessibility().SetName(AccessibleName());
     UpdateRowButton();
+  }
+  // The dot on its icon and the speaker (or camera, ...) at its end, as any other row of the sidebar shows them.
+  void UpdateMarks() {
+    if (!tab_) return;
+    const PageMarks marks = PageMarksOf(tab_.get());
+    if (marks == marks_) return;
+    const bool room = (marks.alert < 0) != (marks_.alert < 0);
+    marks_ = marks;
+    DescribeSound();
+    if (room) {  // (the title's room changes: this row alone lays itself out again, as for its button)
+      if (auto* layout = GetLayoutManager()) layout->InvalidateLayout();
+      DeprecatedLayoutImmediately();
+    }
+    SchedulePaint();
+  }
+  // A row with a snooze indicator says "Due" there, or is asleep; the collapsed sidebar has room for the icon and its dot alone.
+  bool ShowsSound() const { return marks_.alert >= 0 && !indicator_ && !one_icon_; }
+  // What a screen reader hears beside the name: the speaker is a picture only.
+  void DescribeSound() {
+    GetViewAccessibility().SetDescription(
+        marks_.alert < 0 ? description_ : description_ + u", " + tabs::TabAlertController::GetTabAlertStateText(static_cast<tabs::TabAlert>(marks_.alert)));
+  }
+  gfx::Rect SoundRect() const {
+    const int end = row_button_ && row_button_->drawn() ? std::max(0, width() - 6) - kRowButtonSize - 2 : width() - (in_split_row_ ? 0 : kFolderRowAlertEnd);
+    return gfx::Rect(std::max(0, end - kSoundIconSize), (height() - kSoundIconSize) / 2, kSoundIconSize, kSoundIconSize);
+  }
+  // Over the icon, which is a view of its own.
+  void PaintChildren(const views::PaintInfo& paint_info) override {
+    views::LabelButton::PaintChildren(paint_info);
+    const ui::ColorProvider* colors = GetColorProvider();
+    if (!colors || indicator_ || (!marks_.attention && !ShowsSound())) return;
+    ui::PaintRecorder recorder(paint_info.context(), size());
+    gfx::Canvas* canvas = recorder.canvas();
+    if (marks_.attention && image_container_view()) {
+      const SkColor frame = colors->GetColor(ui::kColorFrameActive);
+      const SkColor fill = shown_mark_ == 0 || in_split_row_ ? frame
+          : colors->GetColor(shown_mark_ == 2 ? kColorTabBackgroundActiveFrameActive : kColorTabBackgroundSelectedFrameActive);
+      const gfx::Rect icon = image_container_view()->GetMirroredBounds();
+      PaintAttentionDot(canvas, RowIconDot(icon.CenterPoint().x() - 8, icon.CenterPoint().y() - 8, base::i18n::IsRTL()),
+                        AttentionRedFor(color_utils::IsDark(frame)), color_utils::GetResultingPaintColor(fill, frame));
+    }
+    if (ShowsSound()) {
+      const auto alert = static_cast<tabs::TabAlert>(marks_.alert);
+      canvas->Translate(GetMirroredRect(SoundRect()).OffsetFromOrigin());
+      gfx::PaintVectorIcon(canvas, tabs::GetAlertIcon(alert), kSoundIconSize,
+                           colors->GetColor(tabs::GetAlertIndicatorColor(alert, shown_mark_ == 2, !GetWidget() || GetWidget()->ShouldPaintAsActive())));
+    }
   }
   // The size of the page's own icon (empty when it has none yet).
   static gfx::Size FaviconSizeOf(content::WebContents* contents) {
@@ -1263,6 +1324,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     int end = width() - 6;
     if (indicator_ && indicator_->GetVisible()) end = std::min(end, indicator_->x() - 2);
     if (row_button_ && row_button_->drawn()) end = std::min(end, row_button_->x() - 2);
+    if (ShowsSound()) end = std::min(end, SoundRect().x() - 2);
     return gfx::Rect(start, 0, std::max(0, end - start), height());
   }
   void SetRenamePrefix(std::optional<std::u16string> prefix) override {
@@ -1339,6 +1401,11 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
         for (auto& child : layout.child_layouts)
           if (child.child_view == label()) child.bounds.set_width(std::max(0, room.x() - 2 - child.bounds.x()));
     }
+    // And before the speaker.
+    if (ShowsSound() && bounds.is_fully_bounded())
+      for (auto& child : layout.child_layouts)
+        if (child.child_view == label())
+          child.bounds.set_width(std::min(child.bounds.width(), std::max(0, SoundRect().x() - kSidebarIconGap - child.bounds.x())));
     return layout;
   }
   // In the collapsed sidebar: the icon alone, in the middle of a row 28 wide.
@@ -1455,8 +1522,11 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
   }
   static constexpr int kRowRadius = kFolderRowRadius;
   static constexpr int kRowButtonSize = 24;
+  static constexpr int kSoundIconSize = 16;
   base::WeakPtr<BrowserWindowInterface> window_;
   base::WeakPtr<tabs::TabInterface> tab_;
+  PageMarks marks_;
+  base::CallbackListSubscription sound_changed_;
   const bool in_split_row_;
   raw_ptr<PinRowButtonView> row_button_ = nullptr;
   PinRowButton row_kind_ = PinRowButton::kNone;  // what its icon shows

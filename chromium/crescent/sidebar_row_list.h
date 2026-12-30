@@ -84,6 +84,13 @@ struct SidebarRowListHooks {
 void ReadOutlineFacts(SpaceOutlineRow& row);
 // Whether the page wants the person (the red dot, but for what its icon shows meanwhile).
 bool TabWantsAttention(tabs::TabInterface* tab);
+// The dot and the sound (or camera, ...; tabs::TabAlert, -1 for none) of one page, as its row shows them.
+struct PageMarks {
+  bool attention = false;
+  int alert = -1;
+  bool operator==(const PageMarks&) const = default;
+};
+PageMarks PageMarksOf(tabs::TabInterface* tab);
 // A pin's row brought up to date: its text (a split view's pages joined) and its facts. True when something changed.
 bool RefreshOutlinePin(SpaceOutlineRow& row);
 // The outline model's entry for a row.

@@ -132,20 +132,18 @@ bool TabWantsAttention(tabs::TabInterface* tab) {
   return (helper && helper->needs_attention()) || PinNeedsAttention(tab);
 }
 
-namespace {
-// The dot and the sound (or camera, ...) of one page, as the sidebar shows them: no dot while its icon is the loading animation or a crashed page's.
-void ReadPageMarks(tabs::TabInterface* tab, bool* attention, int* alert) {
-  *attention = false;
-  *alert = -1;
-  if (!tab) return;
+// (no dot while its icon is the loading animation or a crashed page's)
+PageMarks PageMarksOf(tabs::TabInterface* tab) {
+  PageMarks marks;
+  if (!tab) return marks;
   content::WebContents* contents = tab->GetContents();
   const tabs::TabNetworkState state = tabs::TabNetworkStateForWebContents(contents);
   const bool loading = state == tabs::TabNetworkState::kWaiting || state == tabs::TabNetworkState::kLoading;
-  *attention = ShowsAttentionDot(TabWantsAttention(tab), loading, contents->IsCrashed());
+  marks.attention = ShowsAttentionDot(TabWantsAttention(tab), loading, contents->IsCrashed());
   if (auto* alerts = tabs::TabAlertController::From(tab); alerts && PinRowShowsAlert(tab->IsPinned(), IsPinUnloaded(tab)))
-    if (const auto shown = alerts->GetAlertToShow()) *alert = static_cast<int>(*shown);
+    if (const auto shown = alerts->GetAlertToShow()) marks.alert = static_cast<int>(*shown);
+  return marks;
 }
-}  // namespace
 
 void ReadOutlineFacts(SpaceOutlineRow& row) {
   tabs::TabInterface* tab = row.tab.get();
@@ -161,12 +159,17 @@ void ReadOutlineFacts(SpaceOutlineRow& row) {
   row.selected = tab->IsSelected();
   // Any page of a split view says it for the row.
   for (const SpaceRowPane& pane : row.panes) row.active = row.active || (pane.tab && pane.tab->IsActivated());
-  // A pin in a folder, or asleep, has the folders' own row in the sidebar, which shows none of these (a due one says "Due").
-  if (row.kind != SpaceOutlineRow::Kind::kSnoozed && row.list.empty()) {
-    row.alpha = TabOpacity(tab);
-    // (each page of a split view says its own, as its half of the sidebar's row does)
-    for (SpaceRowPane& pane : row.panes) ReadPageMarks(pane.tab.get(), &pane.attention, &pane.alert);
-    if (row.panes.empty()) ReadPageMarks(tab, &row.attention, &row.alert);
+  // A pin in a folder has the folders' own row in the sidebar, which is not dimmed; one asleep or due says so there and nothing else.
+  if (row.kind != SpaceOutlineRow::Kind::kSnoozed && row.list.empty()) row.alpha = TabOpacity(tab);
+  const auto mark = [](tabs::TabInterface* page, auto& shown) {
+    const PageMarks marks = PageMarksOf(page);
+    shown.attention = marks.attention;
+    shown.alert = marks.alert;
+  };
+  // (each page of a split view says its own, as its half of the sidebar's row does)
+  if (row.kind != SpaceOutlineRow::Kind::kSnoozed && row.chip.empty()) {
+    for (SpaceRowPane& pane : row.panes) mark(pane.tab.get(), pane);
+    if (row.panes.empty()) mark(tab, row);
   }
   row.handle = static_cast<int64_t>(tab->GetHandle().raw_value());
   content::WebContents* contents = tab->GetContents();
@@ -856,6 +859,7 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   int text_end = tab_row ? width() - kLead - (button ? kIconSize + kTabGap : 0) : button ? ButtonRect().x() - 2 : Highlight().right();
   if (!button && !data.chip.empty()) PaintSnoozeIndicator(canvas, &text_end);
   // The page's speaker (or camera, ...), at the end, before the button.
+  if (!tab_row && !button && data.panes.empty() && data.alert >= 0) text_end -= kFolderRowAlertEnd;
   PaintAlert(canvas, data.alert, data.active, ink, &text_end);
   if (folder_) {
     const gfx::Rect icon_at = GetMirroredRect(gfx::Rect(shape.icon, (local.height() - kIconSize) / 2, kIconSize, kIconSize));
