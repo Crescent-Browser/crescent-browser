@@ -1,8 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Pins that keep their names, a pin made of the page another pin went on to, and Favorites that stay loaded: tried in a throwaway browser with
+// Pins that keep their names and, closed, are called what their own page is; a pin made of the page another pin went on to, and Favorites that stay loaded: tried in a throwaway browser with
 // a person's clicks and keys (NSEvents posted inside it by tools/mac-test-real-events.m), with a quit, a kill and a start after each.
 // On a Mac whose screen is free (the test browser comes to the front; use neither mouse nor keyboard meanwhile):
-//   node tools/chromium-pins-keep-names-qa.mjs --app "<ad-hoc signed test app>" [--only names,below,favorites] [--shots <folder> --picture <program>] [--out <file.json>]
+//   node tools/chromium-pins-keep-names-qa.mjs --app "<ad-hoc signed test app>" [--only names,titles,below,favorites] [--shots <folder> --picture <program>] [--out <file.json>]
 // The Profile is written to the disk first: a Space with pins, a folder in a folder, Favorites. <program> <process> <window, or "screen:" and the window for its menus too> <file> makes a picture.
 // It exits 1 when a check fails.
 import {execFile} from 'node:child_process';
@@ -17,7 +17,7 @@ import {connectCDP} from './chromium-cdp-client.mjs';
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
-const {values: options} = parseArgs({options: {app: {type: 'string'}, only: {type: 'string', default: 'names,below,favorites'}, shots: {type: 'string'}, picture: {type: 'string'}, out: {type: 'string'}}});
+const {values: options} = parseArgs({options: {app: {type: 'string'}, only: {type: 'string', default: 'names,titles,below,favorites'}, shots: {type: 'string'}, picture: {type: 'string'}, out: {type: 'string'}}});
 if (process.platform !== 'darwin' || !options.app) { console.error('macOS only: --app <test app> is needed'); process.exit(2); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(what, condition, ms = 8000) {
@@ -36,6 +36,7 @@ const capital = text => text[0].toUpperCase() + text.slice(1).replaceAll('-', ' 
 const server = createServer((request, response) => {
   const site = request.headers.host.split('.')[0], path = request.url.slice(1).split('?')[0];
   if (path === 'favicon.ico') { response.writeHead(204).end(); return; }
+  if (site === 'moved' && !path) { response.writeHead(302, {location: 'http://landed.test/home'}).end(); return; }  // (an address that leads to another)
   asked[`${site}/${path}`] = (asked[`${site}/${path}`] ?? 0) + 1;
   const title = capital(path || site);
   // (a site such as a video one goes on to its next page without loading one: go())
@@ -63,7 +64,7 @@ const move = ([x, y]) => [{type: 'move', x: x - 6, y, after: 0}, {type: 'move', 
 // --- The Profile: ids are readable in a file of preferences
 const id = (kind, n) => `0000000${kind}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const SPACE = id(1, 1), OTHER = id(1, 2), FOLDER = id(2, 1), DEEP = id(2, 2);
-const PINS = [['tube'], ['news'], ['inner', FOLDER], ['deep', DEEP], ['deeper', DEEP], ['last'], ['song', '', true], ['mail', '', true]];
+const PINS = [['tube'], ['moved'], ['news'], ['inner', FOLDER], ['deep', DEEP], ['deeper', DEEP], ['last'], ['song', '', true], ['mail', '', true]];
 const pinId = site => id(3, PINS.findIndex(([name]) => name === site) + 1);
 async function seed(profile) {
   await mkdir(join(profile, 'Default'), {recursive: true});
@@ -238,6 +239,36 @@ async function names() {
   await b.end();
 }
 
+// A pin with no name of its own that is closed on another page: it opens at its own address again, and is called what that page is called.
+async function titles() {
+  let b = await new Browser().start({addresses: ['http://today.test/']});
+  const closed = async (site, name, how, what) => { if (how === 'minus') { const now = await b.row('Other'); const x = now.x + now.w - 14, y = now.spot[1]; await b.play([...move([x, y]), ...click([x, y])], 1100); } else await b.close();
+    const names = await b.names(); check(`${site}: ${what}`, names.includes(name) && await b.inPage(site, 'born') === undefined || names); };
+  await b.click('Tube'); await b.goOn('tube', 'some-video'); check('tube: open on another page, it says that page, as before', (await b.names()).includes('Some video') || await b.names()); await b.shot('titles-tube-open');
+  await closed('tube', 'Tube', 'key', 'another page, then Cmd+W'); await b.shot('titles-tube-closed');
+  await b.click('Tube'); await b.goOn('tube', 'other'); await closed('tube', 'Tube', 'minus', 'another page, then "−"');
+  await b.click('Tube'); await sleep(800); await b.inPage('tube', `go('next','Next video')`); await sleep(500); await closed('tube', 'Tube', 'key', 'the page went on by itself');
+  await b.click('Tube'); await sleep(800); await b.inPage('tube', `document.title='First the title'`); await sleep(60); await b.inPage('tube', `go('later','First the title')`); await sleep(500); await closed('tube', 'Tube', 'key', 'it went on by itself, its title first');
+  await b.click('Tube'); await sleep(800); await b.inPage('tube', `document.title='(3) Tube'`); await sleep(1200); await b.goOn('tube', 'more'); await closed('tube', '(3) Tube', 'key', 'the title its own page had last');
+  await b.click('Deep'); await b.goOn('deep', 'concert'); await closed('deep', 'Deep', 'key', 'in a folder in a folder');
+  await b.click('Moved'); await until('the page it leads to', () => b.inPage('landed', 'born')); await sleep(500); await b.goOn('landed', 'elsewhere'); await b.close(); check('an address that leads to another: what it leads to is its page', (await b.names()).includes('Home') || await b.names());
+  await b.click('Song'); await b.goOn('song', 'track'); await b.close(); check('a Favorite left with Cmd+W is open still, and says its page', (await b.names()).includes('Track') || await b.names());
+  await b.menu('Track', 'Unload Tab'); check('a Favorite unloaded: its own page', (await b.names()).includes('Song') || await b.names());
+  await b.play(move([60, 82]), 1500); await b.shot('titles-favorite-pointed-at'); await b.play(move([700, 600]), 500);
+  const all = ['(3) Tube', 'Deep', 'Home', 'Song', 'News', 'Mail'], none = ['Some video', 'Next video', 'First the title', 'More', 'Concert', 'Elsewhere', 'Track', 'Story'];
+  const right = names => all.every(n => names.includes(n)) && !none.some(n => names.some(m => m.endsWith(n))) || names;
+  await b.click('News'); await b.goOn('news', 'story');  // (open on another page when the browser stops)
+  const cards = async when => { const said = (await spacesPage(b)).filter(t => /^Open /.test(t.name)).map(t => t.name.replace(/^Open [^:]*: /, '')); check(`the cards of the Spaces page, ${when}`, right(said)); await b.shot(`titles-cards-${when.replaceAll(' ', '-')}`); };
+  for (const how of ['quit', 'kill']) {
+    b = await b.again(how); if (how === 'quit') await b.click('Today'); let names = await b.names();
+    if (names.some(n => n.endsWith('Story'))) { await b.click('Today'); names = await b.names(); if (names.some(n => n.endsWith('Story'))) { await b.click('Story'); await b.close(); names = await b.names(); } }  // (the page in front comes back open)
+    check(`after a ${how}: every pin says its own page`, right(names)); await cards(`after a ${how}`);
+    const kept = (await b.kept()).map(k => k.title); check(`after a ${how}: what the Profile keeps`, !none.some(n => kept.includes(n)) && kept.includes('Deep') && kept.includes('News') || kept);
+    if (how === 'quit') { b = await b.again('quit'); await b.click('News'); await b.goOn('news', 'story'); }
+  }
+  await b.end();
+}
+
 // "Pin Current Page Below": in a folder in a folder, before a folder, and at the end; the live page stays, and the pin is there again at its own address.
 async function below() {
   let b = await new Browser().start({addresses: ['http://today.test/']});
@@ -300,7 +331,7 @@ async function favorites() {
   const items = await b.menu('Song', undefined, 'favorites-menu'); check('the menu of a Favorite with music: Unload Tab can be chosen', items.includes('Unload Tab') || items);
   await b.menu('Song', 'Unload Tab'); check('Unload Tab: unloaded, its tile stays', await b.inPage('song', 'born') === undefined && has(await b.names(), 'Song') === true || await b.names());
   await b.click('Song'); await b.menu('Song', 'Unload Tab'); check('Unload Tab on the Favorite in front: the window leaves it, and it is unloaded', await b.inPage('song', 'born') === undefined && await b.shown() !== 'song/' || await b.shown());
-  await b.click('Song'); await b.goOn('song', 'track'); const close = (await b.menu('Track')).find(t => /^Close( Tab)?$/.test(t)); await b.menu('Track', close); check('Close in its menu unloads it as well', close && await b.inPage('song', 'born') === undefined); await b.click('Track'); check('… and it opens at its own address', await b.shown() === 'song/' || await b.shown());
+  await b.click('Song'); await b.goOn('song', 'track'); const close = (await b.menu('Track')).find(t => /^Close( Tab)?$/.test(t)); await b.menu('Track', close); check('Close in its menu unloads it as well', close && await b.inPage('song', 'born') === undefined); await b.click('Song'); check('… and it opens at its own address', await b.shown() === 'song/' || await b.shown());
   await b.close(); check('Cmd+W again: loaded still', await b.inPage('song', 'born') !== undefined); const loads = {...asked};
   for (const how of ['quit', 'kill']) { b = await b.again(how); check(`after a ${how}: the tiles are there, once, and not loaded`, (await b.names()).filter(n => n === 'Song' || n === 'Mail').length === 2 && asked['song/'] === loads['song/'] && asked['mail/'] === loads['mail/'] || {asked, loads}); }
   await b.end();
@@ -308,6 +339,7 @@ async function favorites() {
 
 try {
   if (groups.has('names')) await names();
+  if (groups.has('titles')) await titles();
   if (groups.has('below')) await below();
   if (groups.has('favorites')) await favorites();
 } catch (error) { check('the run went on to its end', false, error.stack); await browser?.shot('broke-off'); }

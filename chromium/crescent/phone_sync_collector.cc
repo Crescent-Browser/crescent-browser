@@ -119,10 +119,8 @@ std::optional<CollectedPin> PinOfTab(content::WebContents* contents) {
     return std::nullopt;
   }
   pin.url = DisplaySpec(url);
-  // A pin that has navigated away shows another page's title: its own is not known until it is back.
-  if (!fields.saved_url.is_valid() || contents->GetLastCommittedURL() == fields.saved_url) {
-    pin.title = RealTitle(base::UTF16ToUTF8(contents->GetTitle()), url);
-  }
+  // Never the title of another page the pin has gone on to, open or closed since: its own, empty while that is not known.
+  pin.title = RealTitle(base::UTF16ToUTF8(OwnTitle(contents)), url);
   pin.name = base::UTF16ToUTF8(fields.name);
   pin.space = fields.space;
   pin.folder = fields.folder;

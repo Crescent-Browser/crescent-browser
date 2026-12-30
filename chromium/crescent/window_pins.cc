@@ -192,10 +192,9 @@ Collected CollectPins(BrowserWindowInterface* source) {
     // A pin being closed on purpose, its page still asking whether to leave, is not one of the Profile's pins any more (ForgetPinWhenClosed).
     if (!url.is_valid() || spec.identity.empty() || IsPinClosing(contents)) continue;
     spec.url = url.spec();
-    // A pin that has navigated away shows another page's title; its copy
-    // takes the title its saved page gives when it loads.
-    if (!saved.is_valid() || contents->GetLastCommittedURL() == saved)
-      spec.title = base::UTF16ToUTF8(contents->GetTitle());
+    // A pin that has navigated away shows another page's title; its copy has
+    // the one of its own page.
+    spec.title = base::UTF16ToUTF8(OwnTitle(contents));
     spec.folder = TabFolder(contents);
     spec.name = PinName(contents);
     spec.emoji = PinEmoji(contents);
@@ -491,7 +490,7 @@ void RefreshSnapshot(Profile* profile) {
   if (it != Snapshots().end()) {
     for (const PinCopy& copy : it->second.unique)
       if (!fresh.specs.contains(copy.identity)) return;
-    // A pin that has gone on to another page says no title of its own (CollectPins): the one that is known stays.
+    // A pin on another page whose own title its tab does not know (CollectPins): the one that is known stays.
     for (auto& [identity, spec] : fresh.specs) {
       const auto known = it->second.specs.find(identity);
       if (spec.title.empty() && known != it->second.specs.end() && known->second.url == spec.url) spec.title = known->second.title;
@@ -513,6 +512,8 @@ void SnapshotUpsert(Profile* profile, const PinFacts& facts, const std::string& 
     spec.identity = facts.identity;
     spec.title = title;
     snapshot.unique.push_back({facts.identity, facts.space, std::string()});
+  } else if (spec.url != facts.saved_url) {
+    spec.title = title;  // (the old address's title is not the new one's)
   }
   spec.url = facts.saved_url;
   spec.folder = facts.folder;
@@ -1228,7 +1229,7 @@ void FlushNotes() {
       if (note.kind == PinChangeKind::kPinnedHere && source && facts.pinned) RecordPinInImport(source);
     }
     if (truth.pinned) {
-      SnapshotUpsert(profile, truth, source ? base::UTF16ToUTF8(source->GetTitle()) : std::string());
+      SnapshotUpsert(profile, truth, source ? base::UTF16ToUTF8(OwnTitle(source)) : std::string());
     } else if (KeepsPin(profile, truth.identity)) {
       SnapshotRemove(profile, truth.identity, note.why.value_or(removals::Why::kPersonDeleted));  // (unpinned in a window: the person's, unless the report was made under another reason, as the apply round's unpin or a Space's deletion)
     } else {
@@ -1247,8 +1248,7 @@ void FlushNotes() {
           SpaceTabSpec spec;
           spec.identity = truth.identity;
           spec.url = truth.saved_url;
-          if (source && SavedURL(source) == url && source->GetLastCommittedURL() == url)
-            spec.title = base::UTF16ToUTF8(source->GetTitle());
+          if (source && SavedURL(source) == url) spec.title = base::UTF16ToUTF8(OwnTitle(source));
           spec.folder = truth.folder;
           spec.name = base::UTF8ToUTF16(truth.name);
           spec.emoji = base::UTF8ToUTF16(truth.emoji);

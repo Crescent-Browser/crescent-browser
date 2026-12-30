@@ -4126,14 +4126,16 @@ index f2a9542aea..1a8d72afec 100644
    glic::RestoreGlicStateFromExtraData(web_contents.get(), extra_data);
    contextual_tasks::ContextualTasksTabRestoreData::RestoreFromExtraData(
        web_contents.get(), extra_data);
-@@ -93,6 +106,34 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+@@ -93,6 +106,36 @@ std::unique_ptr<WebContents> CreateRestoredTab(
        ContentSerializedNavigationBuilder::ToNavigationEntries(
            navigations, browser->GetProfile());
  
 +  if (crescent::IsStashed(web_contents.get())) {
 +    // A closed pin restarts at its saved URL with a fresh GET navigation, keeping no navigated-away page's form/POST
 +    // state, nor its title (a page it had left would name the placeholder): the title is kept only from the saved page.
-+    const auto title = entries[selected_navigation]->GetURL() == crescent::SavedURL(web_contents.get()) ? entries[selected_navigation]->GetTitle() : std::u16string();
++    // Of a pin that was on another page, the title its own page had, which its data keeps.
++    std::u16string title = entries[selected_navigation]->GetURL() == crescent::SavedURL(web_contents.get()) ? entries[selected_navigation]->GetTitle() : std::u16string();
++    if (title.empty()) title = crescent::OwnTitle(web_contents.get());
 +    entries.clear();
 +    auto entry = content::NavigationController::CreateNavigationEntry(
 +        crescent::SavedURL(web_contents.get()), content::Referrer(),
@@ -4161,13 +4163,14 @@ index f2a9542aea..1a8d72afec 100644
    blink::UserAgentOverride ua_override;
    ua_override.ua_string_override = user_agent_override.ua_string_override;
    ua_override.ua_metadata_override = blink::UserAgentMetadata::Demarshal(
-@@ -100,7 +141,9 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+@@ -100,7 +143,10 @@ std::unique_ptr<WebContents> CreateRestoredTab(
    web_contents->SetUserAgentOverride(ua_override, false);
    web_contents->GetController().Restore(selected_navigation,
                                          RestoreType::kRestored, &entries);
 +  crescent::ObserveLastTabBlank(*web_contents);
    DCHECK_EQ(0u, entries.size());
 +  if (crescent::IsStashed(web_contents.get())) crescent::ShowSavedLook(web_contents.get());
++  crescent::NoteOwnTitle(web_contents.get());
  
    return web_contents;
  }
@@ -4999,7 +5002,7 @@ index c3554a48d6..328ade8017 100644
  // Returns the tab-background color id for the default globe favicon, resolved
  // from the tab's active state and the window's active state. Bound into the
  // favicon model and queried at raster time, so the globe's light/dark variant
-@@ -146,13 +200,31 @@ base::CallbackListSubscription TabUIHelper::AddTabUIChangeCallback(
+@@ -146,13 +200,29 @@ base::CallbackListSubscription TabUIHelper::AddTabUIChangeCallback(
    return tab_ui_change_callbacks_.Add(std::move(callback));
  }
  
@@ -5012,9 +5015,7 @@ index c3554a48d6..328ade8017 100644
    }
  
 -  const std::u16string& contents_title = web_contents()->GetTitle();
-+  std::u16string contents_title = web_contents()->GetTitle();
-+  if (const std::u16string name = crescent::PinName(web_contents()); !name.empty())
-+    contents_title = name;
++  std::u16string contents_title = crescent::ShownTitle(web_contents());
    if (!contents_title.empty()) {
 +    if (tab().IsPinned()) {
 +      // Crescent: what comes before a pin's name
@@ -5033,7 +5034,7 @@ index c3554a48d6..328ade8017 100644
      return contents_title;
    }
  
-@@ -169,6 +241,9 @@ bool TabUIHelper::ShouldRenderLoadingTitle() {
+@@ -169,6 +239,9 @@ bool TabUIHelper::ShouldRenderLoadingTitle() {
  }
  
  bool TabUIHelper::ShouldThemifyFavicon() {
@@ -5043,7 +5044,7 @@ index c3554a48d6..328ade8017 100644
    content::NavigationEntry* const entry =
        tab().GetContents()->GetController().GetLastCommittedEntry();
    return entry && favicon::ShouldThemifyFaviconForEntry(entry);
-@@ -205,6 +280,9 @@ bool TabUIHelper::ShouldDisplayFavicon() {
+@@ -205,6 +278,9 @@ bool TabUIHelper::ShouldDisplayFavicon() {
  }
  
  bool TabUIHelper::IsMonochromeFavicon() {
@@ -5053,7 +5054,7 @@ index c3554a48d6..328ade8017 100644
    web_app::WebAppBrowserController* const web_app_browser_controller =
        GetWebAppBrowserController(&tab());
    return ShouldShowAppIcon(web_app_browser_controller, &tab()) &&
-@@ -212,6 +290,15 @@ bool TabUIHelper::IsMonochromeFavicon() {
+@@ -212,6 +288,15 @@ bool TabUIHelper::IsMonochromeFavicon() {
  }
  
  ui::ImageModel TabUIHelper::GetFavicon() {
@@ -5069,7 +5070,16 @@ index c3554a48d6..328ade8017 100644
    if (pending_navigation_state_.has_value()) {
      return pending_navigation_state_->favicon;
    }
-@@ -362,13 +449,25 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
+@@ -342,6 +427,8 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
+ }
+ 
+ void TabUIHelper::TitleWasSet(content::NavigationEntry* entry) {
++  // Crescent: what a pin's own page calls itself is kept for when it is closed.
++  crescent::NoteOwnTitle(web_contents());
+   tab_ui_change_callbacks_.Notify();
+ }
+ 
+@@ -362,13 +449,26 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
  
  void TabUIHelper::WasDiscarded() {
    // Notify observers that the tab should update its UI to show discard status.
@@ -5086,6 +5096,7 @@ index c3554a48d6..328ade8017 100644
  
  void TabUIHelper::DidFinishNavigation(
      content::NavigationHandle* navigation_handle) {
++  crescent::NotePageChange(navigation_handle);
 +  // Restore may make the first tab temporarily visible before selecting the
 +  // saved active tab. If that starts a real load, the pin is no longer unloaded.
 +  if (tab().IsPinned() && navigation_handle->HasCommitted() && navigation_handle->IsInPrimaryMainFrame() &&
@@ -5230,7 +5241,7 @@ new file mode 100644
 index 0000000000..debb0831c4
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,704 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5272,7 +5283,9 @@ index 0000000000..debb0831c4
 +#include "chrome/browser/sessions/session_service_factory.h"
 +#include "components/sessions/content/session_tab_helper.h"
 +#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_handle.h"
 +#include "content/public/browser/web_contents.h"
++#include "content/public/common/page_type.h"
 +
 +namespace crescent {
 +namespace {
@@ -5307,7 +5320,9 @@ index 0000000000..debb0831c4
 +  // A pin going to the Archive: the address it is recorded at (ArchiveAtSavedURL).
 +  GURL archive_at;
 +  // The person closed it, and its page stayed loaded (SetLeftOpen).
-+  bool left_open = false; };
++  bool left_open = false;
++  // What the pin's own page is called (OwnTitle).
++  OwnPage own; };
 +StashData* Data(content::WebContents* contents) {
 +  if (!contents->GetUserData(&kStashDataKey)) {
 +    contents->SetUserData(&kStashDataKey, std::make_unique<StashData>());
@@ -5322,6 +5337,20 @@ index 0000000000..debb0831c4
 +// Nonzero while imported pins are being created in bulk: those pins match
 +// their import record already, so rewriting the record per pin is skipped.
 +int g_import_store_pauses = 0;
++// The title of the page a pin's own address shows, taken from the page it is
++// on. An error page's is none.
++void HearOwnTitle(content::WebContents* contents) {
++  auto* state = Data(contents);
++  content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
++  if (!state->saved_url.is_valid() || !entry || entry->IsInitialEntry() || entry->GetPageType() == content::PAGE_TYPE_ERROR ||
++      !state->own.Is(entry->GetURL(), state->saved_url)) return;
++  state->own.Heard(entry->GetTitle(), base::Time::Now().InMillisecondsSinceUnixEpoch());
++}
++// The pin has another address from now on.
++void ForgetOwnPage(content::WebContents* contents) {
++  Data(contents)->own = OwnPage();
++  HearOwnTitle(contents);
++}
 +void Persist(content::WebContents* contents, bool update_store=false) {
 +  auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
 +  // Off-the-record Profiles stay entirely in memory.
@@ -5331,8 +5360,10 @@ index 0000000000..debb0831c4
 +  if(update_store && g_import_store_pauses == 0) {
 +  auto* state=Data(contents);
 +  auto library=profile->GetPrefs()->GetDict(kImportedLibraryPref).Clone();
++  auto title=!state->name.empty()?state->name:state->pinned_for_store?OwnTitle(contents):contents->GetTitle();
++  if(title.empty()) title=base::UTF8ToUTF16(SiteName(state->saved_url));
 +  if(UpdateImportedTab(library,state->archive_identity,state->pinned_for_store,
-+      state->saved_url.spec(),base::UTF16ToUTF8(state->name.empty()?contents->GetTitle():state->name),base::UTF16ToUTF8(state->emoji),
++      state->saved_url.spec(),base::UTF16ToUTF8(title),base::UTF16ToUTF8(state->emoji),
 +      state->space_id,state->folder_id,profile->GetPrefs()->GetDict(kWorkspaceRegistryPref)))
 +    profile->GetPrefs()->SetDict(kImportedLibraryPref,std::move(library));
 +  }
@@ -5352,6 +5383,8 @@ index 0000000000..debb0831c4
 +                           kPinNameKey, base::UTF16ToUTF8(state->name));
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
 +                           kPinEmojiKey, base::UTF16ToUTF8(state->emoji));
++  service->AddTabExtraData(helper->window_id(), helper->session_id(),
++                           kOwnTitleKey, base::UTF16ToUTF8(state->own.title));
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
 +                           kFavoriteKey, state->favorite ? "1" : "0");
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
@@ -5451,6 +5484,7 @@ index 0000000000..debb0831c4
 +  auto* state = Data(contents);
 +  if (!state->Replace(contents->GetLastCommittedURL(), contents->GetVisibleURL(),
 +                       tab->IsPinned(), tab->IsSplit())) return false;
++  ForgetOwnPage(contents);
 +  Persist(contents,true);
 +  NotifyPinChanged(contents, PinChangeKind::kEdit);
 +  return true;
@@ -5500,6 +5534,42 @@ index 0000000000..debb0831c4
 +
 +std::u16string PinName(content::WebContents* contents) { return Data(contents)->name; }
 +
++std::u16string OwnTitle(content::WebContents* contents) {
++  const auto* state = Data(contents);
++  if (!state->saved_url.is_valid() || contents->GetLastCommittedURL() == state->saved_url) return contents->GetTitle();
++  return state->own.title;
++}
++
++std::u16string PageTitle(content::WebContents* contents) {
++  const auto* state = Data(contents);
++  if (!state->stashed || !state->saved_url.is_valid() || state->own.Is(contents->GetLastCommittedURL(), state->saved_url)) return contents->GetTitle();
++  return state->own.title.empty() ? base::UTF8ToUTF16(SiteName(state->saved_url)) : state->own.title;
++}
++
++std::u16string ShownTitle(content::WebContents* contents) {
++  return Data(contents)->name.empty() ? PageTitle(contents) : Data(contents)->name;
++}
++
++void NoteOwnTitle(content::WebContents* contents) { HearOwnTitle(contents); }
++
++void NotePageChange(content::NavigationHandle* navigation) {
++  if (!navigation->HasCommitted() || !navigation->IsInPrimaryMainFrame() || navigation->IsErrorPage()) return;
++  content::WebContents* contents = navigation->GetWebContents();
++  auto* state = Data(contents);
++  if (!state->saved_url.is_valid()) return;
++  const bool was_own = state->own.Is(navigation->GetPreviousPrimaryMainFrameURL(), state->saved_url);
++  if (!navigation->IsSameDocument() && navigation->GetURL() != state->saved_url && !navigation->GetRedirectChain().empty() &&
++      navigation->GetRedirectChain().front() == state->saved_url) {
++    state->own.landing = navigation->GetURL();
++  }
++  if (state->own.Is(navigation->GetURL(), state->saved_url)) {
++    HearOwnTitle(contents);
++  } else if (was_own) {
++    if (navigation->IsSameDocument()) state->own.WentOn(NowMs());
++    Persist(contents);  // (kept, should the browser stop while it is away)
++  }
++}
++
 +bool SetPinName(tabs::TabInterface* tab, const std::u16string& name) {
 +  if (!tab || !Data(tab->GetContents())->SetName(name, tab->IsSplit()))
 +    return false;
@@ -5532,6 +5602,7 @@ index 0000000000..debb0831c4
 +    // The name and emoji are the page's own and go with it into Today; the
 +    // saved address waits with the tab until it is pinned again.
 +    state->LeavePins(state->kept);
++    state->own = OwnPage();
 +    state->folder_id.clear();
 +    state->favorite = false;
 +    state->snooze_until_ms = 0;
@@ -5548,6 +5619,7 @@ index 0000000000..debb0831c4
 +      const GURL url = contents->GetVisibleURL();
 +      if (IsSavablePinURL(url)) state->saved_url = url;
 +    }
++    HearOwnTitle(contents);
 +  }
 +  // A pin put into a window that holds a copy of it already (a restored or
 +  // dragged tab, a copy made by crescent/window_pins.h) carries that copy's
@@ -5558,7 +5630,15 @@ index 0000000000..debb0831c4
 +}
 +
 +void SetStashed(content::WebContents* contents, bool stashed) {
-+  Data(contents)->stashed = stashed;
++  auto* state = Data(contents);
++  state->stashed = stashed;
++  if (stashed && state->own.title.empty() && state->saved_url.is_valid()) {
++    // (a pin of an older session that was on another page: what the Profile keeps)
++    if (const auto kept = RetainedProfilePins(Profile::FromBrowserContext(contents->GetBrowserContext()))) {
++      for (const RetainedPin& pin : *kept)
++        if (pin.identity == state->archive_identity && GURL(pin.url) == state->saved_url) state->own.title = base::UTF8ToUTF16(pin.title);
++    }
++  }
 +  Persist(contents);
 +  // A pin loading or unloading changes what other windows' copies say.
 +  if (Data(contents)->pinned_for_store) NotifyPinChanged(contents, PinChangeKind::kLoad);
@@ -5570,7 +5650,7 @@ index 0000000000..debb0831c4
 +bool PinNeedsAttention(tabs::TabInterface* tab) {
 +  content::WebContents* contents = tab && tab->IsPinned() ? tab->GetContents() : nullptr;
 +  if (!contents) return false;
-+  return HasUnreadBadge(contents->GetTitle()) ||
++  return HasUnreadBadge(PageTitle(contents)) ||
 +         SnoozeStateAt(SnoozeUntil(contents), base::Time::Now().InMillisecondsSinceUnixEpoch()) == SnoozeState::kDue;
 +}
 +void SetFavorite(content::WebContents* contents, bool favorite) {
@@ -5670,6 +5750,7 @@ index 0000000000..debb0831c4
 +  Data(to)->favorite = Data(from)->favorite;
 +  Data(to)->pinned_for_store = Data(from)->pinned_for_store;
 +  Data(to)->saved_url = Data(from)->saved_url;
++  Data(to)->own = Data(from)->own;
 +  Data(to)->stashed = Data(from)->stashed;
 +  Data(to)->name = Data(from)->name;
 +  Data(to)->emoji = Data(from)->emoji;
@@ -5725,6 +5806,7 @@ index 0000000000..debb0831c4
 +  }
 +  if (fields.saved_url.is_valid() && state->saved_url != fields.saved_url) {
 +    state->saved_url = fields.saved_url;
++    ForgetOwnPage(contents);
 +    changed = true;
 +  }
 +  if (state->favorite != fields.favorite && (!fields.favorite || state->pinned_for_store)) {
@@ -5762,6 +5844,7 @@ index 0000000000..debb0831c4
 +  auto* state = Data(contents);
 +  if (!state->stashed || !IsSavablePinURL(state->saved_url)) return false;
 +  const GURL url = state->saved_url;
++  HearOwnTitle(contents);
 +  SetStashed(contents, false);
 +  content::NavigationController::LoadURLParams params(url);
 +  params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
@@ -5800,6 +5883,7 @@ index 0000000000..debb0831c4
 +  (*data)[kStashedKey] = state->stashed ? "1" : "0";
 +  (*data)[kPinNameKey] = base::UTF16ToUTF8(state->name);
 +  (*data)[kPinEmojiKey] = base::UTF16ToUTF8(state->emoji);
++  (*data)[kOwnTitleKey] = base::UTF16ToUTF8(state->own.title);
 +  (*data)[kFavoriteKey] = state->favorite ? "1" : "0";
 +  (*data)[kKeepLoadedKey] = IsKeptLoaded(contents) ? "1" : "0";
 +  (*data)[kSnoozeUntilKey] = base::NumberToString(state->snooze_until_ms);
@@ -5856,6 +5940,7 @@ index 0000000000..debb0831c4
 +  const GURL saved = found == data.end() ? GURL() : ReadSavedAddress(found->second);
 +  if (!saved.is_valid()) return;
 +  Data(contents)->saved_url = saved;
++  if (const auto own = data.find(kOwnTitleKey); own != data.end()) Data(contents)->own.title = base::UTF8ToUTF16(own->second);
 +  auto stashed = data.find(kStashedKey);
 +  Data(contents)->stashed = stashed != data.end() && stashed->second == "1";
 +
@@ -5866,7 +5951,7 @@ new file mode 100644
 index 0000000000..cdf08cc904
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,174 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5882,7 +5967,7 @@ index 0000000000..cdf08cc904
 +#include "url/gurl.h"
 +#include "crescent/archive_keys.h"
 +
-+namespace content { class WebContents; }
++namespace content { class NavigationHandle; class WebContents; }
 +namespace tabs { class TabInterface; }
 +
 +namespace crescent {
@@ -5901,6 +5986,8 @@ index 0000000000..cdf08cc904
 +inline constexpr char kSavedURLKey[] = "crescent.saved_url.v1";
 +inline constexpr char kStashedKey[] = "crescent.stashed.v1";
 +inline constexpr char kPinEmojiKey[] = "crescent.pin_emoji.v1";
++// What a pin's own page is called (OwnTitle), for a pin that is on another page.
++inline constexpr char kOwnTitleKey[] = "crescent.own_title.v1";
 +// Arc-style Favorites: pinned tabs shown as an icon grid at the top of the
 +// sidebar, in every Space.
 +inline constexpr char kFavoriteKey[] = "crescent.favorite.v1";
@@ -5931,6 +6018,17 @@ index 0000000000..cdf08cc904
 +// of a split view's pages, kept as it moves between those. Its row shows them.
 +// Empty when the page has none.
 +std::u16string PinName(content::WebContents* contents);
++// The titles of a page, without its name. OwnTitle: of the page at a pin's
++// saved address, whatever page the pin has gone on to; empty while it is not
++// known (what is stored and told of a pin beside its address). PageTitle: of
++// what the tab shows, which for a closed pin is its own page: it opens there.
++// ShownTitle: what the tab's row says, its name, else that.
++std::u16string OwnTitle(content::WebContents* contents);
++std::u16string PageTitle(content::WebContents* contents);
++std::u16string ShownTitle(content::WebContents* contents);
++// The page has a title, or has gone on to another address: what keeps OwnTitle.
++void NoteOwnTitle(content::WebContents* contents);
++void NotePageChange(content::NavigationHandle* navigation);
 +std::u16string PinEmoji(content::WebContents* contents);
 +bool HasPageLook(content::WebContents* contents);
 +// Rename and Choose Emoji, for a pin or a Today tab that is not in a split view.
@@ -6155,7 +6253,7 @@ index cc444160cb..c488df5a4e 100644
 +      const GURL saved = crescent::SavedURL(web_contents);
 +      serialized_tabs.Append(EncodeTab(saved.is_empty() ? entry->GetURL() : saved,
 +                                      crescent::PinName(web_contents), crescent::PinEmoji(web_contents), crescent::TabSpace(web_contents), crescent::TabFolder(web_contents), crescent::TabArchiveIdentity(web_contents), crescent::IsFavorite(web_contents),
-+                                      web_contents->GetTitle(), crescent::SnoozeUntil(web_contents),
++                                      crescent::OwnTitle(web_contents), crescent::SnoozeUntil(web_contents),
 +                                      crescent::PinAddedMs(web_contents), crescent::PinOpenedMs(web_contents)));
      }
    }
@@ -7311,7 +7409,7 @@ index 29bb29ba98..e02cfe1a19 100644
    pinned_ = pinned;
    pinned_state_changed_callback_list_.Notify(this, pinned_);
  }
-@@ -201,13 +209,29 @@ content::WebContents* TabModel::GetContents() const {
+@@ -201,13 +209,28 @@ content::WebContents* TabModel::GetContents() const {
  }
  
  void TabModel::LoadIfNeeded() {
@@ -7324,8 +7422,7 @@ index 29bb29ba98..e02cfe1a19 100644
  std::u16string TabModel::GetTitle() const {
 -  return contents_ ? contents_->GetTitle() : std::u16string();
 +  if (!contents_) return std::u16string();
-+  auto title = contents_->GetTitle();
-+  if (const std::u16string name = crescent::PinName(contents_); !name.empty()) title = name;
++  auto title = crescent::ShownTitle(contents_);
 +  if (pinned_) {
 +    switch (crescent::PinTitleMarkFor(
 +        crescent::PinOpenElsewhere(this), crescent::IsPinUnloaded(this),
@@ -7342,7 +7439,7 @@ index 29bb29ba98..e02cfe1a19 100644
  }
  
  GURL TabModel::GetURL() const {
-@@ -442,6 +466,7 @@ void TabModel::WriteIntoTrace(perfetto::TracedValue context) const {
+@@ -442,6 +465,7 @@ void TabModel::WriteIntoTrace(perfetto::TracedValue context) const {
  std::unique_ptr<content::WebContents> TabModel::DiscardContents(
      std::unique_ptr<content::WebContents> contents) {
    CHECK_EQ(contents_->GetBrowserContext(), contents->GetBrowserContext());
@@ -7350,7 +7447,7 @@ index 29bb29ba98..e02cfe1a19 100644
    CreateSessionServiceTabHelper(contents.get());
    will_discard_contents_callback_list_.Notify(this, contents_, contents.get());
    contents_->RemoveUserData(tabs::TabLookupFromWebContents::UserDataKey());
-@@ -456,6 +481,7 @@ std::unique_ptr<content::WebContents> TabModel::DiscardContents(
+@@ -456,6 +480,7 @@ std::unique_ptr<content::WebContents> TabModel::DiscardContents(
    SetSessionId(session_id.id());
  
    tabs::TabLookupFromWebContents::CreateForWebContents(contents_, this);
@@ -9356,16 +9453,15 @@ index 3a41b2269f..6f86e45cc6 100644
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
  #include "chrome/grit/branded_strings.h"
  #include "chrome/grit/generated_resources.h"
-@@ -122,13 +123,20 @@ std::u16string WindowMetadataController::GetWindowTitleForTab(
+@@ -122,13 +123,19 @@ std::u16string WindowMetadataController::GetWindowTitleForTab(
  
  std::u16string WindowMetadataController::GetTitleForTab(
      const tabs::TabHandle& tab) const {
 -  std::u16string title =
 -      FormatTitleForDisplay(tab.Get()->GetContents()->GetTitle());
 +  auto* target = tab.Get();
-+  std::u16string title = crescent::PinName(target->GetContents());
-+  if (title.empty()) title = target->GetContents()->GetTitle();
-+  title = FormatTitleForDisplay(title);
++  std::u16string title =
++      FormatTitleForDisplay(crescent::ShownTitle(target->GetContents()));
  
    if (title.empty()) {
      title = CoreTabHelper::GetDefaultTitle();

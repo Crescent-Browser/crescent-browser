@@ -1287,7 +1287,7 @@ base::DictValue BuildExportData(BrowserWindowInterface* browser) {
         if (!raw.is_valid() || (!raw.SchemeIsHTTPOrHTTPS() && !raw.SchemeIsFile())) continue;
         base::DictValue item;
         item.Set("url", DisplaySpec(raw));
-        item.Set("title", base::UTF16ToUTF8(contents->GetTitle()));
+        item.Set("title", base::UTF16ToUTF8(tab->IsPinned() ? OwnTitle(contents) : contents->GetTitle()));  // (the title of the address beside it)
         item.Set("pinned", tab->IsPinned());
         // A stable id, so a newer export's pages pair with an earlier import's.
         item.Set("id", TabArchiveIdentity(contents));

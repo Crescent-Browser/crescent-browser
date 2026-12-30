@@ -334,6 +334,31 @@ int main() {
   CHECK(crescent::NameFromTitle(u"", u"Tube").empty());
   CHECK(crescent::NameFromTitle(std::u16string(300, 'a'), u"").size() == 256);
   CHECK(crescent::NameFromTitle(std::u16string(255, 'a') + u"\U0001F600", u"").size() == 255);
+  {
+    // The title of a pin's own page, whatever page the pin has gone on to.
+    const GURL saved("http://tube.test/"), landing("https://www.tube.test/"), video("https://www.tube.test/watch");
+    crescent::OwnPage own;
+    CHECK(own.Is(saved, saved) && !own.Is(landing, saved) && !own.Is(GURL(), saved));
+    own.landing = landing;
+    CHECK(own.Is(saved, saved) && own.Is(landing, saved) && !own.Is(video, saved));
+    own.Heard(u"Tube", 1000);
+    own.Heard(u"", 1100);  // (a page with no title yet says nothing)
+    CHECK(own.title == u"Tube");
+    own.WentOn(9000);
+    CHECK(own.title == u"Tube");
+    own.Heard(u"(3) Tube", 10000);
+    own.Heard(u"Some video", 20000);  // The next page's title, before its address.
+    own.WentOn(20010);
+    CHECK(own.title == u"(3) Tube");
+    own.Heard(u"Tube", 30000);  // Its own new title, long before it goes on.
+    own.WentOn(31000);
+    CHECK(own.title == u"Tube");
+    crescent::OwnPage fresh;  // The first title there is stays: nothing better is known.
+    fresh.Heard(u"Tube", 100);
+    fresh.WentOn(150);
+    CHECK(fresh.title == u"Tube");
+    CHECK(crescent::SiteName(landing) == "tube.test" && crescent::SiteName(GURL("file:///a.pdf")) == "file:///a.pdf" && crescent::SiteName(GURL()).empty());
+  }
   using crescent::PageCloseFor;
   CHECK(PageCloseFor(true, false, true) == PageClose::kUnload);
   CHECK(PageCloseFor(true, true, true) == PageClose::kUnloadSplit);

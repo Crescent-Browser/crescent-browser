@@ -86,6 +86,32 @@ inline std::u16string NameFromTitle(std::u16string title, std::u16string_view ow
   return title;
 }
 
+// What the page at a pin's saved address calls itself, known also while the pin shows another page: that is what a closed pin says, which opens at its
+// saved address again, and what other windows, Profiles and computers are told.
+struct OwnPage {
+  std::u16string title;
+  GURL landing;  // where the saved address leads (to https, to "www."): that page is the pin's own as well
+  std::u16string before;  // the title before this one, and since when this one
+  int64_t since_ms = 0;
+
+  // A site that goes on to its next page without loading one may give it its title first and its address a moment later.
+  static constexpr int64_t kTitleFirstMs = 500;
+
+  bool Is(const GURL& committed, const GURL& saved) const {
+    return committed == saved || (landing.is_valid() && committed == landing);
+  }
+  void Heard(const std::u16string& text, int64_t now_ms) {
+    if (text.empty() || text == title) return;
+    before = std::exchange(title, text);
+    since_ms = now_ms;
+  }
+  // The page went on to another address by itself: a title it took just before was that one's.
+  void WentOn(int64_t now_ms) {
+    if (!before.empty() && now_ms - since_ms < kTitleFirstMs) title = before;
+    before.clear();
+  }
+};
+
 // What a pin was, kept on a tab that left the pins (unpinned, archived, or
 // joined to a split view in Today): its saved address, which waits with the tab
 // until it is pinned again. (Its name and emoji need no keeping: they are the

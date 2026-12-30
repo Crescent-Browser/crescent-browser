@@ -821,8 +821,7 @@ void ShowCreateFolder(BrowserWindowInterface* browser, std::string space = std::
 // none): the row's accessible description says it, and its button. While another
 // window has its page open, the emoji and name alone (crescent/window_pins_policy.h).
 std::u16string PinLabel(tabs::TabInterface* tab) {
-  auto label = PinName(tab->GetContents());
-  if (label.empty()) label = tab->GetContents()->GetTitle();
+  auto label = ShownTitle(tab->GetContents());
   if (label.empty()) label = u"Saved tab";
   const bool elsewhere = PinOpenElsewhere(tab);
   if (!elsewhere && IsPinAwayFromSavedURL(tab)) label = u"/ " + label;
@@ -1595,8 +1594,7 @@ class FolderPreviewContents : public views::View,
       std::u16string addresses;
       bool matches = false;
       for (auto* page : pages) {
-        auto name = PinName(page->GetContents());
-        if (name.empty()) name = page->GetContents()->GetTitle();
+        auto name = ShownTitle(page->GetContents());
         const auto saved = SavedURL(page->GetContents());
         if (name.empty()) name = base::UTF8ToUTF16(DisplaySpec(saved));
         if (name.empty()) name = u"Saved tab";
@@ -4356,8 +4354,7 @@ namespace {
 // What a page is called in the join indicator: its name and emoji as its row shows them, else its title.
 std::u16string PageName(tabs::TabInterface* tab) {
   content::WebContents* contents = tab->GetContents();
-  std::u16string name = PinName(contents);
-  if (name.empty()) name = contents->GetTitle();
+  std::u16string name = ShownTitle(contents);
   if (const auto emoji = PinEmoji(contents); !emoji.empty()) name = emoji + u" " + name;
   return name;
 }
@@ -6259,8 +6256,7 @@ namespace {
 std::u16string TodayLabel(tabs::TabInterface* tab) {
   content::WebContents* contents = tab ? tab->GetContents() : nullptr;
   if (!contents) return u"New Tab";
-  std::u16string label = PinName(contents);
-  if (label.empty()) label = contents->GetTitle();
+  std::u16string label = ShownTitle(contents);
   if (label.empty()) {
     const GURL url = contents->GetVisibleURL();
     label = base::UTF8ToUTF16(url.host().empty() ? url.spec() : url.host());
@@ -6604,8 +6600,7 @@ bool PinCurrentPageBelow(tabs::TabInterface* tab) {
   SpaceTabSpec spec;
   spec.identity = identity;
   spec.url = pin.saved_url.spec();
-  if (const auto kept = RetainedProfilePins(profile))
-    if (const auto own = std::ranges::find(*kept, identity, &RetainedPin::identity); own != kept->end()) spec.title = own->title;
+  spec.title = base::UTF16ToUTF8(OwnTitle(contents));
   spec.folder = pin.folder;
   spec.name = pin.name;
   spec.emoji = pin.emoji;
