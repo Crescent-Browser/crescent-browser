@@ -59,6 +59,9 @@ struct ApplyAction {
   std::string name, icon;
   std::string url, title;
   bool url_changed = false, title_changed = false;
+  // A pin that is made: this browser has or had one with this address, to which somebody gave this very title as a name. It is that pin, made anew in another place (a Space moved to another Profile), and the title is
+  // its name here too. The Hub cannot say whose a title is.
+  bool named = false;
   // For a kRemove of a Space: it may be the Profile's last Space (the Hub has the Profile with none, and the Space is in the Hub's Trash: the person deleted it with Delete Space elsewhere). The host removes it
   // as Delete Space does for a Profile's last Space, and the Profile is left with none.
   bool may_be_last = false;

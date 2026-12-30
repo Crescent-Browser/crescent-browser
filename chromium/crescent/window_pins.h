@@ -199,8 +199,7 @@ void ForgetRetainedPin(Profile* profile, const std::string& identity, removals::
 void ForgetQueuedPinReports(Profile* profile, const std::string& identity);
 
 // The pins the Profile keeps in Space `from` are kept in Space `to` instead, out of any folder (a move taken back removes the Space it had added: what the person pinned in it meanwhile is theirs).
-// The pins the move added (`moved_identities`) are not: they are the old Profile's, and are forgotten, never kept in two Profiles (profile_delete_policy.h: RehomeKeptPin).
-void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_view to, const std::set<std::string>& moved_identities);
+void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_view to);
 
 // The same, for a pinned tab about to be closed by such a command. A page with a beforeunload handler stays, still pinned, until it or the person answers ("Leave site?"), and a pin a
 // window holds that the Profile does not keep is kept again (RetainPin): so the tab is marked as closing, the pin is forgotten now and again when the page is gone, and the person

@@ -137,7 +137,7 @@ able to ask before leaving when the person has used any part of it: a gesture al
 same origin, which Chromium's record of gestures leaves out. `tools/chromium-frozen-unload-qa.mjs` and
 `tools/chromium-idle-unload-qa.mjs` check both in a running browser.
 
-- **2a. Critical pressure may unload idle pins and Favorites.** For the urgent reason only, Crescent's eligibility drops the
+- **2a. Critical pressure may unload idle pins and Favorites.** (Not Favorites since 2026-12-30: the owner wants one that was opened loaded all the time, `StaysLoaded` in `residency.h`.) For the urgent reason only, Crescent's eligibility drops the
   pinned-tab protection and keeps every other one (the pinned check in `DiscardEligibilityPolicy`; the urgent path already
   skips protected pages). An urgently unloaded pin reloads its current page when selected; a stashed (closed) pin still
   opens its saved address. Audit the places that assume a pin is either loaded or stashed: split dimming
@@ -158,7 +158,7 @@ same origin, which Chromium's record of gestures leaves out. `tools/chromium-fro
 
   It brings Chromium interface that must be restyled or hidden: the favicon discard ring and its animation, the hover-card
   "inactive tab" footer, the savings chip and its bubble, and the Performance settings page (mode, ring, site exceptions).
-- **2d. Idle pins and Favorites unload on a timer,** longer than for Today tabs, with Keep Loaded as the way to opt out.
+- **2d. Idle pins unload on a timer** (no Favorites, see 2a), longer than for Today tabs, with Keep Loaded as the way to opt out.
   Memory Saver's policy has one delay for all tabs, so a separate pin delay means extending that policy.
 - **2e. Hidden Profile windows and Peeks get an inactivity rule,** starting with pages that have no unsaved input; on
   critical pressure they are released through 1b. A Peek is never released while its own page has unsaved input.

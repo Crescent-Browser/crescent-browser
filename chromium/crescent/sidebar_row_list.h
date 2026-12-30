@@ -22,7 +22,10 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "crescent/attention_dot.h"
 #include "crescent/prism_views.h"
+#include "crescent/row_rename.h"
+#include "crescent/row_rename_policy.h"
 #include "crescent/sidebar_row_metrics.h"
 #include "crescent/sidebar_outline_model.h"
 #include "crescent/sidebar_row_list_policy.h"
@@ -82,6 +85,10 @@ struct SidebarRowListHooks {
 void ReadOutlineFacts(SpaceOutlineRow& row);
 // Whether the page wants the person (the red dot, but for what its icon shows meanwhile).
 bool TabWantsAttention(tabs::TabInterface* tab);
+// The dot and the sound of one page, as its row shows them.
+PageMarks PageMarksOf(tabs::TabInterface* tab);
+// What a shut folder says beside its name of the pages in it (", audio playing", ...), for a screen reader.
+std::u16string FolderMarksWords(const PageMarks& marks);
 // A pin's row brought up to date: its text (a split view's pages joined) and its facts. True when something changed.
 bool RefreshOutlinePin(SpaceOutlineRow& row);
 // The outline model's entry for a row.
@@ -114,7 +121,7 @@ class PageIconFinder {
 };
 
 // One row of the list, painted.
-class SidebarRowView : public views::View, public views::ContextMenuController {
+class SidebarRowView : public views::View, public views::ContextMenuController, public RenameRow {
   METADATA_HEADER(SidebarRowView, views::View)
  public:
   SidebarRowView(SidebarRowList* list, bool folder);
@@ -150,6 +157,16 @@ class SidebarRowView : public views::View, public views::ContextMenuController {
   void UpdateButton();
   // Pressed and not yet released (or dragged): such a row is never given back to the pool.
   bool Pressed() const;
+  // Its name is being typed in it: nor is this one.
+  bool Renaming() const { return rename_prefix_.has_value(); }
+
+  // crescent::RenameRow: a double click renames a page's row in place, and a new folder is named in its own, as in the sidebar.
+  views::View* RenameView() override;
+  Title RenameTitle() override;
+  tabs::TabInterface* RenameTab() override;
+  std::string RenameFolder() override;
+  gfx::Rect RenameArea() override;
+  void SetRenamePrefix(std::optional<std::u16string> prefix) override;
 
   // views::View:
   void OnPaint(gfx::Canvas* canvas) override;
@@ -166,10 +183,13 @@ class SidebarRowView : public views::View, public views::ContextMenuController {
   ui::Cursor GetCursor(const ui::MouseEvent& event) override;
   bool HandleAccessibleAction(const ui::AXActionData& action_data) override;
   void Layout(PassKey) override;
+  void AddedToWidget() override;
   // views::ContextMenuController:
   void ShowContextMenuForViewImpl(views::View* source, const gfx::Point& point, ui::mojom::MenuSourceType source_type) override;
 
  private:
+  SkColor TitleInk() const;
+  bool Bound() const;
   void LoadIcons();
   // Where the row's highlight is, in the row (the sidebar's: a folder's rows are narrower).
   gfx::Rect Highlight() const;
@@ -211,6 +231,8 @@ class SidebarRowView : public views::View, public views::ContextMenuController {
     int width = -1;
   };
   std::vector<Elided> elided_;  // the titles as they fit, by page
+  std::optional<std::u16string> rename_prefix_;  // while a name field is on the row: all that it paints of its title
+  bool rename_press_ = false;                    // the press going on is the second of a double click that renames
 };
 
 class SidebarRowList : public views::View, public views::ViewObserver {
@@ -245,6 +267,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   const std::vector<SpaceOutlineRow>& rows() const { return rows_; }
   const std::vector<std::string>& keys() const { return keys_; }
   bool IsOpen(const std::string& folder) const { return open_.contains(folder); }
+  // What the row of the folder at `index` shows while it is shut: of the pins in it that no other row in view shows (MarksOutOfView).
+  PageMarks FolderMarksAt(size_t index) const;
   const SpaceOutlineRow* FindFolder(const std::string& id) const;
   // Whether a rule sorts the folder `list`, or one that it is in.
   bool InSortedFolder(const std::string& list) const;
@@ -313,6 +337,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   void IndexHandles();
   void UpdateAX();
   void UpdateAXRow(size_t index);
+  // What a pin says changed: a shut folder that hides its row shows it.
+  void RepaintFolders();
   void FillAXRow(SidebarRowAX& node, size_t index, size_t position);
 
   ThemeTokens tokens_;

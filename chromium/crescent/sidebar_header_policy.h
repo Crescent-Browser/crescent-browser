@@ -224,4 +224,17 @@ inline constexpr FavoritesDrag StartFavoritesDrag(int favorites, int dragged, in
   drag.entered = dragged_favorites > 0;
   return drag;
 }
+// The same for a drag that moves nothing until its drop (the sidebar's drag by the insertion line, and every drag on a card of the Spaces page): the
+// dragged Favorites are brought like any other tab. Out of the area their tiles keep their places, so the grid is as tall as it was; in it their
+// tiles are taken out and slots are opened for all that is dragged.
+inline constexpr FavoritesDrag StartFavoritesLineDrag(int favorites, int dragged, int dragged_favorites,
+                                                      int columns, bool hint_dismissed = false) {
+  FavoritesDrag drag = StartFavoritesDrag(favorites, dragged, dragged_favorites, columns, hint_dismissed);
+  drag.brings = dragged;
+  drag.away_grid = FavoriteGridHeight(favorites, columns);
+  const int rest = drag.away_grid ? drag.away_grid : drag.empty_height;
+  drag.enter_above = std::max(drag.enter_above, rest + kFavoriteTileGap + 1);
+  drag.stay_above = std::max(drag.stay_above, drag.enter_above + kFavoritesDragSlack);
+  return drag;
+}
 }

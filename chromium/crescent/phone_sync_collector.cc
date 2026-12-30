@@ -119,6 +119,7 @@ std::optional<CollectedPin> PinOfTab(content::WebContents* contents) {
     return std::nullopt;
   }
   pin.url = DisplaySpec(url);
+  // Never the title of another page the pin has gone on to, open or closed since: its own, empty while that is not known.
   pin.title = RealTitle(PinPageTitle(contents), url);
   pin.name = base::UTF16ToUTF8(fields.name);
   pin.space = fields.space;

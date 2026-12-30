@@ -215,6 +215,14 @@ inline bool ShouldHideAfterCrash(const StartupWindowFacts& facts) {
   return facts.restored_by_session && facts.last_exit_crashed && !facts.hidden_mark && facts.front_known &&
          !facts.is_front_profile && facts.opened_at_start && facts.first_restore_of_profile;
 }
+// Whether a window that becomes active says which Profile the person is in. Not one the start itself brings up: session restore shows each Profile's window, which
+// activates it, BEFORE it says that the window is a restored one, and the Profile in front last time was forgotten for whichever came up last; the ones that had
+// been "in front" for a moment then stayed on the screen behind it. `restoring`: the Profile's first restore of the run is under way; `restored`: it has been;
+// `ms_since_start_opened_it`: none when the start did not open it. A Profile the start opens with nothing to restore counts again after a while.
+inline constexpr int kStartActivationsMs = 10000;
+inline bool ActivationIsThePersons(bool restoring, bool restored, std::optional<int64_t> ms_since_start_opened_it) {
+  return !restoring && (restored || !ms_since_start_opened_it || *ms_since_start_opened_it >= kStartActivationsMs);
+}
 // A restored window the session marked hidden stays hidden, unless it belongs to the Profile that was in front (the mark
 // may be older than the swap that put it in front: marks are only written out every few seconds).
 inline bool MayHideMarkedWindow(bool front_known, bool is_front_profile) { return !(front_known && is_front_profile); }

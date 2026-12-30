@@ -4,7 +4,7 @@
   "licence": "CC-BY-SA-4.0",
   "lists": [
     {
-      "bytes": 7020364,
+      "bytes": 7020562,
       "dropped": {
         "bad-domain": 205,
         "option-csp": 4,
@@ -17,8 +17,8 @@
         "too-broad": 2
       },
       "name": "ads",
-      "rules": 57002,
-      "sha256": "cd62ff855975e08301f19397967bf27d65cf2d6641b4b21bff9d82fa3e67c586",
+      "rules": 57003,
+      "sha256": "70115626964590526ca022478a556b7cfb3c62854ac8f6847350aa9e5502a026",
       "source": "https://easylist.to/easylist/easylist.txt",
       "sourceLastModified": "28 Nov 2026 04:50 UTC",
       "sourceLines": 79421,
@@ -27,7 +27,7 @@
       "title": "EasyList"
     },
     {
-      "bytes": 6160252,
+      "bytes": 6160450,
       "dropped": {
         "bad-domain-option": 1,
         "badfilter": 1,
@@ -46,8 +46,8 @@
         "~document": 1
       },
       "name": "trackers",
-      "rules": 56757,
-      "sha256": "34e53b6265c37a395b9a4aa00f6ddb7faf9013a23d0efec6325b89b032525ab3",
+      "rules": 56758,
+      "sha256": "08b1359492e9546863c0ca0394fcb97a58bd25e5fd4c38c3e52eb1017b3ac69d",
       "source": "https://easylist.to/easylist/easyprivacy.txt",
       "sourceLastModified": "28 Nov 2026 05:03 UTC",
       "sourceLines": 57670,
@@ -56,7 +56,7 @@
       "title": "EasyPrivacy"
     },
     {
-      "bytes": 1760273,
+      "bytes": 1760471,
       "commit": "a232f8f4baf1abdccb38de17702ad831d86d95ac",
       "dropped": {
         "bad-domain": 31,
@@ -65,8 +65,8 @@
         "procedural-or-unsafe-selector": 122
       },
       "name": "cookie-banners",
-      "rules": 9417,
-      "sha256": "401dc1bc6a9fdee0328fa3648cc4f2c2ec85377c7654e1fcb322cc117376949e",
+      "rules": 9418,
+      "sha256": "d126f91825ade01e78bda781335b2a4f6fe6d09a9862ff74199ad2f0e0fb1dd3",
       "source": "https://github.com/easylist/easylist/blob/a232f8f4baf1abdccb38de17702ad831d86d95ac/easylist-cookie.template",
       "sourceLastModified": "pinned at a232f8f4baf1",
       "sourceLines": 26242,
@@ -74,6 +74,6 @@
       "title": "EasyList Cookie List"
     }
   ],
-  "totalBytes": 14940889,
-  "totalRules": 123176
+  "totalBytes": 14941483,
+  "totalRules": 123179
 }
