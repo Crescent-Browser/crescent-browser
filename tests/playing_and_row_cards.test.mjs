@@ -46,6 +46,17 @@ test('Go to Tab and a click on the title are one way, which loads, stops and wak
   assert.ok(!/LoadStashed|SetSnoozeUntil|Resume\(|Suspend\(/.test(go));
 });
 
+test('Go to Tab brings the row into view too, also that of a pin in a shut folder', () => {
+  const card = crescent('now_playing.cc');
+  const go = card.slice(card.indexOf('  void GoToTab(base::WeakPtr<BrowserWindowInterface> from, int32_t id) {'), card.indexOf('  void TogglePlay(int32_t id) {'));
+  assert.ok(go.indexOf('model->ActivateTabAt(index);') < go.indexOf('RevealTabRow(window.get(), tab.get());'), 'once its page is in front');
+  const folders = crescent('folder_views.cc');
+  const reveal = folders.slice(folders.indexOf('views::View* ShownRowOf('), folders.indexOf('void RefreshFolderRow('));
+  assert.match(reveal, /AsViewClass<FolderPinButton>/);
+  assert.match(reveal, /GetActiveTab\(\) != tab\.get\(\)\) return;/);
+  assert.match(reveal, /SidebarListScrollOf\(row\)/);
+});
+
 test('a private window hears of no other page, and no other window of its pages', () => {
   const source = crescent('now_playing.cc');
   assert.match(source, /static Profile\* KeyOf\(Profile\* profile\) \{ return profile->IsOffTheRecord\(\) \? profile : nullptr; \}/);

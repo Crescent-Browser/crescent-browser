@@ -401,6 +401,9 @@ void RefreshFoldersPanel(BrowserWindowInterface* browser);
 // A tab's title, address, icon or load state changed: its row in a folder takes it in place (the folders are looked at again
 // only where the change can move rows).
 void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+// Scrolls the sidebar's list to the row of `tab`, the page in front, once the Space and the folders that show it are laid out. Chromium scrolls to a row of the
+// strip by itself when its page comes to the front; a pin in a folder has its row in the folder, which a shut folder shows only after that.
+void RevealTabRow(BrowserWindowInterface* browser, tabs::TabInterface* tab);
 // Whether the Profile's session is still being restored: the sidebar is brought up to date once when it is done, not once for every
 // tab restored (RefreshSpaces).
 bool SpaceRefreshWaitsForRestore(BrowserWindowInterface* browser);

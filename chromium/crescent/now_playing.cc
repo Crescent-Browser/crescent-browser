@@ -783,6 +783,8 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
     model->ActivateTabAt(index);
     if (window && CanUseSpaces(window.get())) RefreshSpaces(window.get());
     if (!window) return;
+    // Its row comes into view, also one far down the list in a shut folder.
+    if (tab) RevealTabRow(window.get(), tab.get());
     switch (way) {
       case NowPlayingWay::kHandOver:
         if (from) {

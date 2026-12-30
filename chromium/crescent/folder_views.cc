@@ -3423,6 +3423,39 @@ std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser
   if (!row || !row->IsDrawn() || row->height() <= 0) return std::nullopt;
   return row->GetBoundsInScreen();
 }
+namespace {
+// The row that shows for `tab` below `view`: a pin's in a folder, or a row of the strip; a split view's row has a view for each page.
+views::View* ShownRowOf(views::View* view, const tabs::TabInterface* tab) {
+  if (!view->GetVisible()) return nullptr;
+  if (auto* pin = views::AsViewClass<FolderPinButton>(view)) return pin->tab() == tab && pin->height() > 0 ? pin : nullptr;
+  if (auto* row = views::AsViewClass<TabView>(view)) return row->GetTabInterface() == tab && row->height() > 0 ? row : nullptr;
+  for (views::View* child : view->children()) {
+    if (views::View* found = ShownRowOf(child, tab)) return found;
+  }
+  return nullptr;
+}
+void RevealTabRowSoon(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> tab, int tries) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> tab, int tries) {
+        // (another page has come to the front since: its row is the one to see)
+        if (!window || !tab || window->GetTabStripModel()->GetActiveTab() != tab.get()) return;
+        auto* view = BrowserView::GetBrowserViewForBrowser(window.get());
+        views::View* sidebar = view ? view->crescent_sidebar() : nullptr;
+        if (!sidebar) return;
+        views::View* row = ShownRowOf(sidebar, tab.get());
+        views::ScrollView* list = row ? SidebarListScrollOf(row) : nullptr;
+        if (list && list->contents()) {
+          list->contents()->ScrollRectToVisible(views::View::ConvertRectToTarget(row, list->contents(), row->GetLocalBounds()));
+        } else if (tries > 0) {
+          RevealTabRowSoon(std::move(window), std::move(tab), tries - 1);
+        }
+      }, std::move(window), std::move(tab), tries),
+      base::Milliseconds(60));
+}
+}  // namespace
+void RevealTabRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  if (browser && tab) RevealTabRowSoon(browser->GetWeakPtr(), tab->GetWeakPtr(), /*tries=*/8);
+}
 void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   // Only a pin has a row here; a Today tab's title ticking is none of the folders' business.
   if (!tab || !tab->IsPinned()) return;
