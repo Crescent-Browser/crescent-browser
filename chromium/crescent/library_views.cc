@@ -13,6 +13,7 @@
 #include "crescent/download_choices_chromium.h"
 #include "crescent/download_indicator_policy.h"
 #include "crescent/page_bar.h"
+#include "crescent/page_bar_policy.h"
 #include "crescent/download_names.h"
 #include "crescent/download_warning_views.h"
 #include "crescent/download_filter_policy.h"
@@ -128,6 +129,7 @@
 #include "content/public/browser/download_manager.h"
 #include "services/data_decoder/public/cpp/decode_image.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/base/models/image_model.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
@@ -142,6 +144,7 @@
 #include "ui/compositor/layer_animator.h"
 #include "ui/compositor/scoped_layer_animation_settings.h"
 #include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/linear_animation.h"
 #include "ui/views/vector_icons.h"
 #include "ui/views/view_class_properties.h"
 #include "crescent/split_row_policy.h"
@@ -151,6 +154,8 @@
 #include "ui/gfx/image/image_skia_rep.h"
 #include "ui/gfx/paint_vector_icon.h"
 #include "ui/gfx/scoped_canvas.h"
+#include "base/i18n/icubridge/date_time_formatter.h"
+#include "base/i18n/icubridge/icu_bridge.h"
 #include "base/i18n/rtl.h"
 #include "ui/gfx/text_utils.h"
 #include "ui/native_theme/native_theme.h"
@@ -176,6 +181,7 @@
 #include "ui/views/widget/widget_observer.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/box_layout_view.h"
 #include "ui/views/layout/layout_provider.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "ui/views/view_utils.h"
@@ -224,6 +230,15 @@ constexpr gfx::PathElement kLibraryPath[] = {
     gfx::MOVE_TO, 8, 10.75f, gfx::H_LINE_TO, 12};
 constexpr gfx::VectorIconRep kLibraryReps[] = {{kLibraryPath}};
 constexpr gfx::VectorIcon kLibraryIcon(kLibraryReps, 1, "CrescentLibrary");
+// The download arrow inside the ring (DownloadRing): an arrow onto a line. An original Crescent glyph, on the same canvas.
+constexpr gfx::PathElement kDownloadArrowPath[] = {
+    gfx::CANVAS_DIMENSIONS, 20,
+    gfx::STROKE, 1.7f,
+    gfx::MOVE_TO, 10, 5, gfx::V_LINE_TO, 11.6f,
+    gfx::MOVE_TO, 7.1f, 9, gfx::LINE_TO, 10, 11.9f, gfx::LINE_TO, 12.9f, 9,
+    gfx::MOVE_TO, 7, 14.7f, gfx::H_LINE_TO, 13};
+constexpr gfx::VectorIconRep kDownloadArrowReps[] = {{kDownloadArrowPath}};
+constexpr gfx::VectorIcon kDownloadArrowIcon(kDownloadArrowReps, 1, "CrescentDownloadArrow");
 // The move cross on a Space card's footer (Arc's drag handle): an arrow up, down, left and right from the centre.
 constexpr gfx::PathElement kMoveCrossPath[] = {
     gfx::CANVAS_DIMENSIONS, 20,
@@ -364,6 +379,26 @@ std::u16string Age(base::Time time) {
 std::u16string DisplayName(Item* item) {
   return DownloadRowName(item);
 }
+// The site a download came from, for the hover list: the page it was started on, else the address of the file itself.
+std::u16string DownloadSite(Item* item) {
+  for (const GURL& url : {item->GetTabUrl(), item->GetOriginalUrl()})
+    if (url.SchemeIsHTTPOrHTTPS()) return PageBarHost(url);
+  return std::u16string();
+}
+bool StartedToday(Item* item) { return item->GetStartTime() >= base::Time::Now().LocalMidnight(); }
+// The hover list's second line of a finished download: "10 min ago · example.com", "Dec 4 · example.com".
+std::u16string DownloadWhereFromText(Item* item) {
+  const base::Time start = item->GetStartTime();
+  if (start.is_null()) return DownloadWhereFrom(std::nullopt, false, {}, DownloadSite(item));
+  base::Time::Exploded then, now;
+  start.LocalExplode(&then);
+  base::Time::Now().LocalExplode(&now);
+  const std::u16string date =
+      then.year == now.year
+          ? base::i18n::IcuBridge::GetInstance().date_time_formatter().Format(start, base::i18n::datetime_options::MD::Medium())
+          : base::TimeFormatShortDate(start);
+  return DownloadWhereFrom(base::Time::Now() - start, StartedToday(item), date, DownloadSite(item));
+}
 // What a row says under a download's name: for a held one what Chromium's popup
 // says, when a finished one started, else Chromium's progress or failure text.
 std::u16string DownloadStatus(Item* item, const ListedDownload& listed) {
@@ -473,20 +508,30 @@ void KeepFocusRingInside(views::Button* row) {
   views::InstallRoundRectHighlightPathGenerator(row, gfx::Insets(2), 10);
   views::FocusRing::Get(row)->SetOutsetFocusRingDisabled(true);
 }
-constexpr int kRecentWidth = 296;     // A hover list row with its Cancel button.
-constexpr int kListHeight = 400;             // The hover list's rows,
+constexpr int kRecentWidth = 316;     // A hover list row with its Cancel button.
+constexpr int kListHeight = 440;             // The hover list's rows in a bubble,
 constexpr int kListHeightWithWarning = 600;  // and with a warning open in it.
+constexpr int kListHeightInSidebar = 4000;   // The sidebar's own share of its height ends it (SidebarListBounds).
 constexpr int kRecentThumbnail = 40;  // Its picture or file icon.
-// The text beside it, never wider than a row with a Cancel button has room for:
-// a long name or status can't widen the list.
-constexpr int kRecentTextWidth = kRecentWidth - kRecentThumbnail - 32 - 6 - 10 - 6;
-// A hover list row, as in Arc: the picture of an image (else the file's type
-// icon, or Chromium's warning icon), its name, and when it started, how far it
-// has come, or why it is held.
+// The text beside it in a bubble, never wider than a row with a Cancel button has
+// room for: a long name or status can't widen the list. The sidebar's list is as
+// wide as the sidebar, and so is its text.
+constexpr int kRecentTextWidth = kRecentWidth - kRecentThumbnail - 32 - 8 - 10 - 6;
+// The quieter ink of the hover list: its groups' names and the rows' second lines.
+SkColor QuietInk(const views::View* view) {
+  const SkColor ink = view->GetColorProvider()->GetColor(kColorToolbarButtonIcon);
+  const auto* native = ui::NativeTheme::GetInstanceForNativeUi();
+  return native && native->preferred_contrast() == ui::NativeTheme::PreferredContrast::kMore ? ink : SkColorSetA(ink, 0xB0);
+}
+// A hover list row, as in Dia: the picture of an image (else the file's type
+// icon, or Chromium's warning icon), its name in bold, and when it started and
+// the site it came from, how far it has come, or why it is held. The entry
+// around it draws the surface under the pointer, which its buttons share.
 class RecentDownloadRow : public views::Button {
   METADATA_HEADER(RecentDownloadRow, views::Button)
  public:
-  RecentDownloadRow(const DownloadOwner& owner, Item* item, const ListedDownload& listed, bool expanded, PressedCallback pressed)
+  RecentDownloadRow(const DownloadOwner& owner, Item* item, const ListedDownload& listed, bool expanded, bool in_sidebar,
+                    PressedCallback pressed)
       : views::Button(std::move(pressed)), menu_(owner, item->GetGuid()), name_(DisplayName(item)),
         held_(listed.plan.held),
         warns_(listed.plan.click == DownloadRowClick::kShowWarning) {
@@ -496,7 +541,7 @@ class RecentDownloadRow : public views::Button {
     SetFocusBehavior(FocusBehavior::ALWAYS);
     KeepFocusRingInside(this);
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(6, 6), 10));
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(6, 8, 6, 6), 10));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     // A fixed square with the picture or icon in its middle. The image view
     // takes its image's size, so it places each new image.
@@ -516,15 +561,16 @@ class RecentDownloadRow : public views::Button {
         name_.empty() ? std::u16string(u"Preparing download…") : name_));
     title->SetElideBehavior(gfx::ELIDE_MIDDLE);
     title->SetEnabledColor(kColorToolbarButtonIcon);
+    title->SetFontList(title->font_list().DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
     detail_ = text->AddChildView(std::make_unique<views::Label>(
         std::u16string(), views::style::CONTEXT_LABEL, views::style::STYLE_SECONDARY));
-    title->SetMaximumWidthSingleLine(kRecentTextWidth);
+    if (!in_sidebar) title->SetMaximumWidthSingleLine(kRecentTextWidth);
     // Why a download is held takes more than a line.
     if (held_) {
       detail_->SetMultiLine(true);
-      detail_->SetMaximumWidth(kRecentTextWidth);
+      if (!in_sidebar) detail_->SetMaximumWidth(kRecentTextWidth);
       detail_->SetEnabledColor(listed.reading.text_color);
-    } else {
+    } else if (!in_sidebar) {
       detail_->SetMaximumWidthSingleLine(kRecentTextWidth);
     }
     for (views::Label* label : {title, detail_.get()}) {
@@ -540,21 +586,22 @@ class RecentDownloadRow : public views::Button {
       if (expanded) GetViewAccessibility().SetIsExpanded(); else GetViewAccessibility().SetIsCollapsed();
     }
     Describe(item, listed);
-    LoadPicture(item, listed);
+    DrawIcon(listed);
   }
   void UpdateProgress(Item* item, const ListedDownload& listed) { Describe(item, listed); }
-  void StateChanged(ButtonState old_state) override {
-    views::Button::StateChanged(old_state);
-    UpdateBackground();
+  // The list can be long: a file's picture or icon is looked for once its row is in view.
+  void LoadPictureOnce(Item* item) {
+    if (std::exchange(picture_asked_, true) || held_) return;
+    LoadPicture(item);
   }
   void OnThemeChanged() override {
     views::Button::OnThemeChanged();
-    UpdateBackground();
+    if (!held_) detail_->SetEnabledColor(QuietInk(this));
   }
 
  private:
   void Describe(Item* item, const ListedDownload& listed) {
-    const std::u16string status = DownloadStatus(item, listed);
+    const std::u16string status = !listed.plan.held && HasSafeFile(item) ? DownloadWhereFromText(item) : DownloadStatus(item, listed);
     detail_->SetText(status);
     // Held downloads wait for a choice: their bar would only mislead.
     const bool running = item->GetState() == Item::IN_PROGRESS && !held_;
@@ -569,7 +616,7 @@ class RecentDownloadRow : public views::Button {
     GetViewAccessibility().SetDescription(status);
     SetTooltipText(name + u"\n" + status);
   }
-  void LoadPicture(Item* item, const ListedDownload& listed) {
+  void DrawIcon(const ListedDownload& listed) {
     frame_->SetBackground(views::CreateRoundedRectBackground(SkColorSetA(SK_ColorGRAY, 24), 6));
     if (held_) {
       picture_->SetImage(ui::ImageModel::FromVectorIcon(
@@ -577,6 +624,10 @@ class RecentDownloadRow : public views::Button {
           listed.reading.icon ? listed.reading.icon_color : ui::ColorId(ui::kColorAlertMediumSeverityIcon), 24));
       return;
     }
+    // Until the row is in view, and where the system has no icon.
+    picture_->SetImage(ui::ImageModel::FromVectorIcon(vector_icons::kDraftIcon, kColorToolbarButtonIcon, 24));
+  }
+  void LoadPicture(Item* item) {
     base::FilePath path = item->GetTargetFilePath();
     if (path.empty()) path = item->GetFileNameToReportUser();
     if (HasSafeFile(item) && FileType(item).starts_with("image/")) {
@@ -586,7 +637,6 @@ class RecentDownloadRow : public views::Button {
     // The system's icon for this kind of file (the file system's type for it,
     // else its name's), looked up off this thread: shown until a picture
     // arrives, and for everything else.
-    picture_->SetImage(ui::ImageModel::FromVectorIcon(vector_icons::kDraftIcon, kColorToolbarButtonIcon, 24));
     IconManager* icons = g_browser_process->icon_manager();
     if (gfx::Image* icon = icons->LookupIconFromFilepath(path, IconLoader::NORMAL, 1.0f)) {
       ShowTypeIcon(*icon);
@@ -617,19 +667,11 @@ class RecentDownloadRow : public views::Button {
     picture_->SetCornerRadius(6);
     picture_->SetImage(ui::ImageModel::FromImageSkia(picture));
   }
-  void UpdateBackground() {
-    const bool hover = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
-    if (!hover || !GetColorProvider()) {
-      SetBackground(nullptr);
-      return;
-    }
-    SetBackground(views::CreateRoundedRectBackground(
-        SkColorSetA(GetColorProvider()->GetColor(kColorToolbarButtonIcon), 24), 10));
-  }
   DownloadRowMenu menu_;
   const std::u16string name_;
   const bool held_;
   const bool warns_;  // A click opens its warning.
+  bool picture_asked_ = false;
   bool has_picture_ = false;
   raw_ptr<views::View> frame_ = nullptr;
   raw_ptr<views::ImageView> picture_ = nullptr;
@@ -721,26 +763,29 @@ DownloadEntryState StateOf(Item* item, const ListedDownload& listed, bool expand
   return EntryStateOf(item, listed.reading, listed.plan, DownloadStatus(item, listed), HasSafeFile(item), expanded);
 }
 
-// One download in a list: its row, the × Chromium's popup would show, the
-// popup's row button and, once its row is clicked, its warning.
-class DownloadEntry : public views::View {
+// One download in a list: its row, the × Chromium's popup would show, in the
+// hover list the bin that takes a finished one off the list (while the pointer
+// or the keyboard is on the entry), the popup's row button and, once its row is
+// clicked, its warning.
+class DownloadEntry : public views::View, public views::ViewObserver {
   METADATA_HEADER(DownloadEntry, views::View)
  public:
   enum class Kind { kRecent, kLibrary, kTile };
   // The row's click: the download, and what its row showed (crescent/download_choices.h ClickToRun).
   using Clicked = base::RepeatingCallback<void(const std::string& guid, DownloadRowClick shown)>;
-  DownloadEntry(const DownloadOwner& owner, Item* item, const ListedDownload& listed, Kind kind, bool expanded, Clicked clicked,
-                base::RepeatingClosure close_list)
+  DownloadEntry(const DownloadOwner& owner, Item* item, const ListedDownload& listed, Kind kind, bool expanded, bool in_sidebar,
+                Clicked clicked, base::RepeatingClosure close_list)
       : owner_(owner), guid_(item->GetGuid()), clicked_(std::move(clicked)),
         state_(StateOf(item, listed, expanded)) {
     SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical))
         ->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
     auto* line = AddChildView(std::make_unique<views::View>());
+    line_ = line;
     auto* layout = line->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     const auto pressed = base::BindRepeating(&DownloadEntry::Click, base::Unretained(this));
     if (kind == Kind::kRecent) {
-      recent_ = line->AddChildView(std::make_unique<RecentDownloadRow>(owner, item, listed, expanded, pressed));
+      recent_ = line->AddChildView(std::make_unique<RecentDownloadRow>(owner, item, listed, expanded, in_sidebar, pressed));
       row_ = recent_;
     } else {
       library_ = line->AddChildView(std::make_unique<DownloadRow>(owner, item, listed, kind == Kind::kTile,
@@ -756,6 +801,21 @@ class DownloadEntry : public views::View {
       cancel_->SetTooltipText(u"Cancel Download");
     }
     if (kind == Kind::kTile) return;
+    if (recent_) {
+      SetNotifyEnterExitOnChild(true);
+      if (PlanDownloadMenu(listed.reading.facts, listed.plan).remove) {
+        bin_ = line->AddChildView(std::make_unique<LibraryTextButton>(
+            base::BindRepeating(&DownloadEntry::Remove, base::Unretained(this)), std::u16string()));
+        bin_->SetImageModel(views::Button::STATE_NORMAL,
+                            ui::ImageModel::FromVectorIcon(kTrashCanRefreshOldIcon, kColorToolbarButtonIcon, 18));
+        bin_->SetFocusBehavior(FocusBehavior::ALWAYS);
+        bin_->GetViewAccessibility().SetName(u"Remove from the list: " + DisplayName(item));
+        // Its file stays (as with "Remove from Download History").
+        bin_->SetTooltipText(u"Remove from List");
+        bin_->SetVisible(false);
+        for (views::View* watched : {row_.get(), static_cast<views::View*>(bin_)}) focus_.AddObservation(watched);
+      }
+    }
     // The choices of a held download go through its own Profile's popup.
     const Window choices = ChoiceWindow(owner);
     if (listed.plan.row_button) {
@@ -768,6 +828,21 @@ class DownloadEntry : public views::View {
     }
   }
   void AddedToWidget() override { guard_.Restart(); }
+  void OnThemeChanged() override {
+    views::View::OnThemeChanged();
+    ShowPointer();
+  }
+  void OnMouseEntered(const ui::MouseEvent&) override { ShowPointer(); }
+  void OnMouseExited(const ui::MouseEvent&) override { ShowPointer(); }
+  // views::ViewObserver: the keyboard came to the row or the bin, or left.
+  void OnViewFocused(views::View*) override { ShowPointer(); }
+  void OnViewBlurred(views::View*) override {
+    // After the focus has moved: from the row to the bin, it stays.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&DownloadEntry::ShowPointer, weak_.GetWeakPtr()));
+  }
+  // Some of the entry is in view: its file's picture is wanted.
+  void LoadPicture(Item* item) { if (recent_) recent_->LoadPictureOnce(item); }
   const std::string& guid() const { return guid_; }
   const DownloadOwner& owner() const { return owner_; }
   const DownloadEntryState& state() const { return state_; }
@@ -782,11 +857,15 @@ class DownloadEntry : public views::View {
   void Moved() {
     guard_.Restart();
     for (views::View* choices : choices_) RestartDownloadChoices(choices);
+    // Another entry may lie under the pointer now, which has not moved.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&DownloadEntry::ShowPointer, weak_.GetWeakPtr()));
   }
   // What a floating window over the list holds back here.
   void SetProtection(const DownloadProtection& protection) {
     row_->SetEnabled(!protection.row);
     if (cancel_) cancel_->SetEnabled(!protection.row);
+    if (bin_) bin_->SetEnabled(!protection.row);
     for (views::View* choices : choices_) SetDownloadChoicesCovered(choices, protection.choices);
     guard_.SetCovered(protection.row);
   }
@@ -800,6 +879,21 @@ class DownloadEntry : public views::View {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
         base::BindOnce(&DownloadAction, owner_, guid_, int(DownloadCommands::CANCEL)));
   }
+  // Off the list and out of the history, as the menu's "Remove from Download History": the file stays.
+  void Remove(const ui::Event& event) {
+    if (guard_.Ignores(event)) return;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+        base::BindOnce(&DownloadAction, owner_, guid_, kRemoveHistory));
+  }
+  // The hover list's surface and bin while the pointer is on the entry (the bin for the keyboard, too).
+  void ShowPointer() {
+    if (!recent_ || !GetColorProvider()) return;
+    const bool pointer = IsMouseHovered();
+    line_->SetBackground(pointer ? views::CreateRoundedRectBackground(
+                                       SkColorSetA(GetColorProvider()->GetColor(kColorToolbarButtonIcon), 24), 10)
+                                 : nullptr);
+    if (bin_) bin_->SetVisible(pointer || row_->HasFocus() || bin_->HasFocus());
+  }
   const DownloadOwner owner_;
   const std::string guid_;
   const Clicked clicked_;
@@ -808,9 +902,13 @@ class DownloadEntry : public views::View {
   raw_ptr<views::View> row_ = nullptr;
   raw_ptr<RecentDownloadRow> recent_ = nullptr;
   raw_ptr<DownloadRow> library_ = nullptr;
+  raw_ptr<views::View> line_ = nullptr;
   raw_ptr<views::Button> cancel_ = nullptr;
+  raw_ptr<LibraryTextButton> bin_ = nullptr;
   raw_ptr<views::View> warning_ = nullptr;
   std::vector<raw_ptr<views::View, VectorExperimental>> choices_;
+  base::ScopedMultiSourceObservation<views::View, views::ViewObserver> focus_{this};
+  base::WeakPtrFactory<DownloadEntry> weak_{this};
 };
 BEGIN_METADATA(DownloadEntry)
 END_METADATA
@@ -827,6 +925,7 @@ void ShowAllDownloads(Window window) {
     ShowLibrary(window.get(), true);
   else
     chrome::ShowDownloads(window.get());  // Not the command, which may open this list.
+  MarkDownloadsSeen(window->GetProfile());
 }
 
 // One Profile whose downloads a list shows: its manager, and the history the manager's saved downloads come from.
@@ -898,13 +997,16 @@ class DownloadsView : public views::View, public views::TextfieldController,
     public PictureInPictureOcclusionObserver {
   METADATA_HEADER(DownloadsView, views::View)
  public:
-  // `compact` is the download buttons' hover list; `newest_last` turns it
-  // round for one that opens above its button. `pin` keeps that list open
-  // while a warning in it is read, and `close` closes it.
+  // `compact` is the download buttons' hover list, as in Dia: a search field
+  // and a filter, then the downloads by day, newest first; `in_sidebar` says it
+  // is a part of the sidebar and no bubble of its own. `pin` keeps that list
+  // open while a warning in it is read or its search is used, and `close`
+  // closes it.
   DownloadsView(BrowserWindowInterface* browser, bool compact,
                 base::RepeatingClosure entered = {}, base::RepeatingClosure exited = {}, bool media = false,
-                bool newest_last = false, base::RepeatingClosure pin = {}, base::RepeatingClosure close = {})
-      : window_(browser->GetWeakPtr()), compact_(compact), media_(media), newest_last_(newest_last), page_(!compact && !media),
+                bool in_sidebar = false, base::RepeatingClosure pin = {}, base::RepeatingClosure close = {})
+      : window_(browser->GetWeakPtr()), compact_(compact), media_(media), page_(!compact && !media),
+        in_window_(compact && in_sidebar),
         entered_(entered), exited_(exited), pin_(pin), close_(close) {
     SetNotifyEnterExitOnChild(true);
     if (page_) {
@@ -915,44 +1017,37 @@ class DownloadsView : public views::View, public views::TextfieldController,
         filters_open_ = old->filters_open_;
       }
       LiveDownloadPages().push_back(this);
-      keyboard_ = std::make_unique<LibraryKeyboardWatch>(this);
     }
+    if (!media_) keyboard_ = std::make_unique<LibraryKeyboardWatch>(this);
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(8, 8), 6));
-    layout_ = layout;
-    if (!compact) {
+    {
       auto* header=AddChildView(std::make_unique<views::View>());
       auto* header_layout=header->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,gfx::Insets(),6));
       search_ = header->AddChildView(std::make_unique<LibrarySearchField>());
       header_layout->SetFlexForView(search_,1);
       if(!media_) {
-        filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&DownloadsView::ToggleFilters,weak_.GetWeakPtr()),ArchiveFilterButtonText(0)));
+        filter_button_=header->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&DownloadsView::ToggleFilters,weak_.GetWeakPtr()),compact ? std::u16string() : ArchiveFilterButtonText(0)));
         // Focusable even without full keyboard access (macOS): Esc and the return of focus from the panel need it.
         filter_button_->SetFocusBehavior(views::View::FocusBehavior::ALWAYS);
         UseLibraryRing(filter_button_,10,keyboard_->GetWeakPtr());
         filter_button_->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(vector_icons::kFilterOldIcon,kColorToolbarButtonIcon,18));
       }
       search_->GetViewAccessibility().SetName(media_ ? u"Search Media" : u"Search Downloads");
-      search_->SetPlaceholderText(media_ ? u"Search Media…" : u"Search Downloads…");
+      search_->SetPlaceholderText(media_ ? u"Search Media…" : compact ? u"Search" : u"Search Downloads…");
       search_->set_controller(this);
       search_->SetFontList(gfx::FontList().DeriveWithSizeDelta(2));
-    }
-    if (compact) {
-      // The hover list's title names the button and its key; this names the list.
-      auto* heading = AddChildView(std::make_unique<views::Label>(
-          u"Recent Downloads", views::style::CONTEXT_LABEL, views::style::STYLE_SECONDARY));
-      heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-      heading->SetSubpixelRenderingEnabled(false);
     }
     auto scroll = std::make_unique<views::ScrollView>();
     crescent::UseSubtleScrollBars(scroll.get());
     scroll->SetBackgroundColor(std::nullopt);
-    // Five rows, held ones included, show without scrolling.
-    scroll->ClipHeightTo(0, compact ? kListHeight : 2000);
+    scroll->ClipHeightTo(0, compact ? RowsHeight() : 2000);
+    // As wide as the sidebar and never wider.
+    if (in_window_) scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
     auto rows = std::make_unique<views::View>();
     rows->SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
-    if (page_) {
+        views::BoxLayout::Orientation::kVertical, gfx::Insets(), compact ? 2 : 4));
+    if (!media_) {
       // The filter panel and the rows share the one scroller.
       auto content = std::make_unique<views::View>();
       content->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 8));
@@ -967,14 +1062,17 @@ class DownloadsView : public views::View, public views::TextfieldController,
     // A warning scrolled into view starts its clock then.
     scrolled_ = scroll_->AddContentsScrolledCallback(base::BindRepeating(&DownloadsView::NoteShownWarnings, base::Unretained(this)));
     if (compact) {
-      auto* all = AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating([](Window window) {
+      footer_ = AddChildView(std::make_unique<views::BoxLayoutView>());
+      footer_->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+      auto* all = footer_->AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating([](Window window) {
         if (window) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
             base::BindOnce(&ShowAllDownloads, window));
       }, window_), u"All Downloads"));
       all->SetFocusBehavior(FocusBehavior::ALWAYS);
-      all->SetTextSubpixelRenderingEnabled(false);
+      all->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+      footer_->SetFlexForView(all, 1);
       // As tall as its rows (the bubble follows them).
-      layout->set_minimum_cross_axis_size(kRecentWidth);
+      if (!in_window_) layout->set_minimum_cross_axis_size(kRecentWidth);
     }
     AddSource(browser->GetProfile());
     if (page_) {
@@ -993,6 +1091,11 @@ class DownloadsView : public views::View, public views::TextfieldController,
   void OnThemeChanged() override {
     views::View::OnThemeChanged();
     if (panel_) panel_->SetBackground(views::CreateRoundedRectBackground(SkColorSetA(GetColorProvider()->GetColor(kColorToolbarButtonIcon), 16), 12));
+    // The hover list's groups (and its "nothing here") in the new colours.
+    if (compact_) {
+      for (views::View* child : rows_->children())
+        if (auto* label = views::AsViewClass<views::Label>(child)) label->SetEnabledColor(QuietInk(this));
+    }
   }
   // Esc folds an open filter panel (before the Library sees it).
   bool OnKeyPressed(const ui::KeyEvent& event) override {
@@ -1015,15 +1118,24 @@ class DownloadsView : public views::View, public views::TextfieldController,
   bool ShowsOnDownloadsPage(Item* item) const {
     return !compact_ && !media_ && IsDrawn() && !item->IsTransient() && Matches(item);
   }
-  // The hover list shown inside the sidebar (the sidebar's Library button), not
-  // in a bubble of its own: as wide as the sidebar and never wider, and part of
-  // the browser window, as the Library is.
-  void ShowInSidebar() {
-    if (!compact_) return;
-    in_window_ = true;
-    scroll_->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
-    layout_->set_minimum_cross_axis_size(0);
-    PreferredSizeChanged();
+  // The hover list's last line, at its other end: what the button opens and its
+  // key. A sidebar too narrow for it goes without.
+  void SetFooterTip(std::unique_ptr<views::View> tip) {
+    if (footer_) tip_ = footer_->AddChildView(std::move(tip));
+  }
+  // Something is looked for: the list keeps its height while the rows get fewer.
+  bool Narrowed() const { return compact_ && (filter_.count() > 0 || filters_open_ || !search_->GetText().empty()); }
+  // Escape is the filter panel's first, while the keyboard is in this list.
+  bool TakesEscape() const {
+    return filters_open_ && GetFocusManager() && Contains(GetFocusManager()->GetFocusedView());
+  }
+  // views::View:
+  void Layout(PassKey) override {
+    if (tip_) {
+      const int all = footer_->children().front()->GetPreferredSize().width();
+      tip_->SetVisible(all + tip_->GetPreferredSize().width() <= width() - 16);
+    }
+    LayoutSuperclass<views::View>(this);
   }
   // A floating window lies over this list's window, or no longer does. One may
   // move about the browser window without changing that, so the Library looks at
@@ -1038,6 +1150,8 @@ class DownloadsView : public views::View, public views::TextfieldController,
     }
     Protect();
   }
+  // Opened by a press on its button: ready to be searched, as Dia's.
+  void FocusSearch() { search_->RequestFocus(); }
   // The row the keyboard starts on: the newest waiting for a choice, else the
   // newest of all.
   views::View* RowToFocus() {
@@ -1046,16 +1160,22 @@ class DownloadsView : public views::View, public views::TextfieldController,
       auto* entry = views::AsViewClass<DownloadEntry>(child);
       if (!entry) continue;
       const bool waits = entry->state().plan.needs_choice;
-      // The newest is first, or last in a list above its button.
-      if (!chosen || (waits && !chosen->state().plan.needs_choice) ||
-          (newest_last_ && waits == chosen->state().plan.needs_choice))
-        chosen = entry;
+      // The newest is first.
+      if (!chosen || (waits && !chosen->state().plan.needs_choice)) chosen = entry;
     }
     return chosen ? chosen->row() : nullptr;
   }
   void OnMouseEntered(const ui::MouseEvent&) override { if (entered_) entered_.Run(); }
   void OnMouseExited(const ui::MouseEvent&) override { if (exited_) exited_.Run(); }
-  void ContentsChanged(views::Textfield*, const std::u16string&) override { Schedule(); }
+  void ContentsChanged(views::Textfield*, const std::u16string&) override {
+    if (pin_) pin_.Run();
+    Schedule();
+  }
+  // A click into the hover list's search: the list stays, wherever the pointer goes meanwhile.
+  bool HandleMouseEvent(views::Textfield*, const ui::MouseEvent& event) override {
+    if (event.type() == ui::EventType::kMousePressed && pin_) pin_.Run();
+    return false;
+  }
   void OnDownloadCreated(content::DownloadManager* manager, Item* item) override {
     if (ProfileDownloads* source = SourceOfManager(manager)) Observe(item, source);
     Schedule();
@@ -1163,14 +1283,16 @@ class DownloadsView : public views::View, public views::TextfieldController,
   bool Matches(Item* item) const {
     const auto mime=FileType(item);
     if (media_ && (!HasSafeFile(item) || !(mime.starts_with("image/") || mime.starts_with("video/")))) return false;
-    if (page_) {
+    if (!media_) {
       auto source = observed_.find(item);
       if (!DownloadFilterKeeps(filter_, source != observed_.end() ? source->second->key() : std::string(), mime, FileExtension(item),
                                item->GetState() == Item::IN_PROGRESS))
         return false;
     }
-    return !search_ || base::i18n::ToLower(DisplayName(item)).find(base::i18n::ToLower(search_->GetText())) !=
-                           std::u16string::npos;
+    const std::u16string wanted = base::i18n::ToLower(search_->GetText());
+    return base::i18n::ToLower(DisplayName(item)).find(wanted) != std::u16string::npos ||
+           // The hover list's rows say the site too.
+           (compact_ && DownloadSite(item).find(wanted) != std::u16string::npos);
   }
   // The panel that unfolds under the search field (Filter, Done, Esc), as the Archived Tabs page has: a title with Done, and a row of chips
   // for each question. The chips of "Profiles" follow the Profiles that have downloads (RefreshProfileChips).
@@ -1270,7 +1392,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
   void UpdateFilterButton() {
     if (!filter_button_) return;
     const size_t on = filter_.count();
-    filter_button_->SetText(ArchiveFilterButtonText(on));
+    filter_button_->SetText(!compact_ ? ArchiveFilterButtonText(on) : on ? base::NumberToString16(on) : std::u16string());
     filter_button_->SetSelected(filters_open_ || on > 0);
     filter_button_->GetViewAccessibility().SetName(on ? u"Filter Downloads, " + base::NumberToString16(on) + u" on" : u"Filter Downloads");
     if (filters_open_) filter_button_->GetViewAccessibility().SetIsExpanded();
@@ -1284,6 +1406,8 @@ class DownloadsView : public views::View, public views::TextfieldController,
     panel_->SetVisible(open);
     UpdateFilterButton();
     InvalidateLayout();
+    if (compact_) PreferredSizeChanged();
+    if (open && pin_) pin_.Run();
     // Opened, the keyboard goes into the panel (so Esc reaches this view, also after a click with the mouse); folded, back to the Filter button.
     if (open) FirstChip()->RequestFocus();
     else filter_button_->RequestFocus();
@@ -1378,11 +1502,9 @@ class DownloadsView : public views::View, public views::TextfieldController,
       std::vector<bool> under_way;
       for (auto* item : listed) under_way.push_back(item->GetState() == Item::IN_PROGRESS);
       std::vector<Item*> shown;
-      for (size_t i : RecentDownloadRows(under_way, newest_last_)) shown.push_back(listed[i]);
+      for (size_t i : RecentDownloadRows(under_way)) shown.push_back(listed[i]);
       listed.swap(shown);
     }
-    const bool to_newest = compact_ && newest_last_ && !listed.empty() &&
-                           ScrollsToNewest(shown_ids_, listed.back()->GetGuid());
     const std::vector<std::string> before = std::exchange(shown_ids_, {});
     for (auto* item : listed) shown_ids_.push_back(item->GetGuid());
     bool moved = before != shown_ids_;
@@ -1403,8 +1525,20 @@ class DownloadsView : public views::View, public views::TextfieldController,
                       : media_ ? DownloadEntry::Kind::kTile : DownloadEntry::Kind::kLibrary;
     for (auto* item : listed) {
       const std::string guid = item->GetGuid();
-      if (!compact_ && !media_) {
-        const auto day = item->GetStartTime() >= base::Time::Now().LocalMidnight() ? u"Today" : base::TimeFormatShortDate(item->GetStartTime());
+      if (compact_) {
+        const std::u16string_view day = DownloadGroupName(StartedToday(item));
+        if (day != previous_day) {
+          auto* heading = rows_->AddChildViewAt(std::make_unique<views::Label>(std::u16string(day)), position++);
+          heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+          heading->SetSubpixelRenderingEnabled(false);
+          heading->SetFontList(heading->font_list().DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+          heading->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(previous_day.empty() ? 6 : 12, 8, 4, 8)));
+          heading->GetViewAccessibility().SetRole(ax::mojom::Role::kHeading);
+          if (GetColorProvider()) heading->SetEnabledColor(QuietInk(this));
+          previous_day = day;
+        }
+      } else if (!media_) {
+        const auto day = StartedToday(item) ? u"Today" : base::TimeFormatShortDate(item->GetStartTime());
         if (day != previous_day) {
           auto* heading=rows_->AddChildViewAt(std::make_unique<views::Label>(day), position++);
           heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);heading->SetSubpixelRenderingEnabled(false);
@@ -1420,7 +1554,7 @@ class DownloadsView : public views::View, public views::TextfieldController,
         entry = it->second;
         rows_->ReorderChildView(entry, position++);
       } else {
-        auto made = std::make_unique<DownloadEntry>(OwnerFor(item), item, read, kind, expanded,
+        auto made = std::make_unique<DownloadEntry>(OwnerFor(item), item, read, kind, expanded, in_window_,
             base::BindRepeating(&DownloadsView::ClickRow, base::Unretained(this)), close_);
         if (media_) {
           if(count%2==0) {
@@ -1454,11 +1588,15 @@ class DownloadsView : public views::View, public views::TextfieldController,
     }
     if (rows_->children().empty()) {
       auto* label = rows_->AddChildView(std::make_unique<views::Label>(
-          filter_.count() || (search_ && !search_->GetText().empty()) ? u"No matching downloads." : u"No recent downloads"));
+          filter_.count() || !search_->GetText().empty() ? u"No matching downloads." : u"No recent downloads"));
       label->SetSubpixelRenderingEnabled(false);
+      if (compact_) {
+        label->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(16, 8)));
+        if (GetColorProvider()) label->SetEnabledColor(QuietInk(this));
+      }
     }
     // An open warning gets room to show whole.
-    if (compact_) scroll_->ClipHeightTo(0, expanded_.empty() ? kListHeight : kListHeightWithWarning);
+    if (compact_) scroll_->ClipHeightTo(0, RowsHeight());
     PreferredSizeChanged();
     InvalidateLayout();
     // A download made again keeps the keyboard on its row, never on another of
@@ -1474,29 +1612,44 @@ class DownloadsView : public views::View, public views::TextfieldController,
     NoteShownWarnings();
     // Again once the rows have their places (a row's visible bounds are read from its layout).
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&DownloadsView::NoteShownWarnings, weak_.GetWeakPtr()));
+        FROM_HERE, base::BindOnce(&DownloadsView::NoteShownRows, weak_.GetWeakPtr()));
     // An unanswered warning leaves the list after Chromium's five minutes.
     if (std::ranges::any_of(entries_, [](const auto& entry) { return entry.second->state().plan.needs_choice; }))
       expiry_.Start(FROM_HERE, base::Seconds(10), base::BindOnce(&DownloadsView::Schedule, weak_.GetWeakPtr()));
-    // A list longer than its room starts at its newest row, and follows a new
-    // one; a warning just opened comes into view.
-    // After the list has taken its new size.
-    if (to_newest || !reveal_.empty()) {
+    // A warning just opened comes into view, after the list has taken its new size.
+    if (!reveal_.empty()) {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE,
-          base::BindOnce(&DownloadsView::Reveal, weak_.GetWeakPtr(), to_newest, std::exchange(reveal_, {})),
+          base::BindOnce(&DownloadsView::Reveal, weak_.GetWeakPtr(), std::exchange(reveal_, {})),
           base::Milliseconds(50));
     }
   }
-  void Reveal(bool newest, const std::string& warning) {
+  void Reveal(const std::string& warning) {
     if (!GetWidget() || rows_->children().empty()) return;
     GetWidget()->LayoutRootViewIfNecessary();
-    if (newest) rows_->children().back()->ScrollViewToVisible();
     if (auto it = entries_.find(warning); it != entries_.end()) it->second->ScrollViewToVisible();
   }
-  // The held downloads in front of the person start Chromium's clock for an
-  // unanswered warning, once each.
+  // How tall the hover list's rows get before they scroll.
+  int RowsHeight() const { return in_window_ ? kListHeightInSidebar : expanded_.empty() ? kListHeight : kListHeightWithWarning; }
+  // Once the rows made just now have their places.
+  void NoteShownRows() {
+    if (!GetWidget()) return;
+    GetWidget()->LayoutRootViewIfNecessary();
+    // The Library's page is a look at the downloads; the hover list is one once
+    // it closes (LibraryButton).
+    if (page_ && window_ && IsDrawn()) MarkDownloadsSeen(window_->GetProfile());
+    NoteShownWarnings();
+  }
+  // The rows in view: their files' pictures are read, and the held downloads in
+  // front of the person start Chromium's clock for an unanswered warning, once
+  // each.
   void NoteShownWarnings() {
     if (!GetWidget()) return;
+    if (compact_ && IsDrawn()) {
+      for (auto& [guid, entry] : entries_) {
+        if (entry->GetVisibleBounds().IsEmpty()) continue;
+        if (Item* item = FindDownload(entry->owner(), guid)) entry->LoadPicture(item);
+      }
+    }
     // The Library (and the list in the sidebar) is part of the window: nothing
     // on it is seen while its sidebar or the window is out of sight.
     if (!OwnWindow() && (!IsDrawn() || !GetWidget()->IsVisible() || GetWidget()->IsMinimized())) return;
@@ -1513,10 +1666,11 @@ class DownloadsView : public views::View, public views::TextfieldController,
   // A list in a bubble of its own: the hover list, unless it is in the sidebar.
   bool OwnWindow() const { return compact_ && !in_window_; }
   Window window_;
-  const bool compact_, media_, newest_last_;
+  const bool compact_, media_;
   const bool page_;  // The Library's Downloads page: no hover list, no Media.
-  bool in_window_ = false;  // The hover list shown in the sidebar (ShowInSidebar).
-  raw_ptr<views::BoxLayout> layout_ = nullptr;
+  const bool in_window_;  // The hover list inside the sidebar: part of the browser window, as the Library is.
+  raw_ptr<views::BoxLayoutView> footer_ = nullptr;  // The hover list's last line: All Downloads,
+  raw_ptr<views::View> tip_ = nullptr;              // and SetFooterTip.
   base::RepeatingClosure entered_, exited_, pin_, close_;
   std::vector<std::unique_ptr<ProfileDownloads>> sources_;  // the Profiles listed; the window's own first
   std::map<raw_ptr<Item>, raw_ptr<ProfileDownloads>> observed_;  // every download listed, and the Profile it is of
@@ -1577,6 +1731,38 @@ void PaintDownloadBadge(gfx::Canvas* canvas, const std::u16string& text, const T
                                   gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_SUBPIXEL_RENDERING);
 }
 
+// The ring of a download button (DownloadRing) round `center`, `diameter`
+// across, on `behind`: a track in the button's ink, and on it in the theme's
+// accent as much as is filled, from the top clockwise. With nothing known it is
+// an arc that has turned to `turn` (0 to 1).
+void PaintDownloadRing(gfx::Canvas* canvas, const DownloadRing& ring, double filled, double turn, const gfx::PointF& center,
+                       float diameter, PrismColor behind, SkColor ink, const ThemeTokens& tokens) {
+  const DownloadRingColors colors = DownloadRingLook(tokens, behind, ink, IncreasedContrast());
+  constexpr float kStroke = 2.25f;
+  const float radius = (diameter - kStroke) / 2;
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setStyle(cc::PaintFlags::kStroke_Style);
+  flags.setStrokeWidth(kStroke);
+  flags.setColor(colors.track);
+  canvas->DrawCircle(center, radius, flags);
+  flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
+  // A paused one is drawn in the ink: it does not move.
+  flags.setColor(ring.state == DownloadRing::State::kPaused ? SkColorSetA(ink, 0x99) : SkColor(colors.fill));
+  if (ring.filled && filled >= 0.999) {
+    canvas->DrawCircle(center, radius, flags);
+    return;
+  }
+  // Its start shows even before the first bytes.
+  const double from = ring.filled ? 0 : turn;
+  const double much = ring.filled ? (ring.state == DownloadRing::State::kPaused ? filled : std::max(filled, 0.02)) : 0.25;
+  if (much <= 0) return;
+  SkPathBuilder arc;
+  arc.addArc(SkRect::MakeLTRB(center.x() - radius, center.y() - radius, center.x() + radius, center.y() + radius),
+             static_cast<float>(from * 360 - 90), static_cast<float>(much * 360));
+  canvas->DrawPath(arc.detach(), flags);
+}
+
 // The mark on a download button while a download waits for a choice: an
 // exclamation mark in a circle `diameter` across, ringed in the colour behind.
 void PaintDownloadWarning(gfx::Canvas* canvas, PrismColor behind, const gfx::PointF& center, float diameter) {
@@ -1605,7 +1791,7 @@ class ListWindowEvents : public ui::EventObserver {
   base::RepeatingCallback<void(const ui::Event&)> seen_;
 };
 
-// The sidebar Library button's recent downloads, as in Arc: not a bubble but a
+// The sidebar Library button's downloads, as in Arc and Dia: not a bubble but a
 // panel inside the sidebar, over its lowest rows, the sidebar's full width and
 // standing on its footer (crescent/download_indicator_policy.h
 // SidebarListBounds). It paints the sidebar's own backdrop, lined up with the
@@ -1622,7 +1808,7 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
   METADATA_HEADER(SidebarDownloadsPanel, views::View)
  public:
   SidebarDownloadsPanel(BrowserWindowInterface* browser, views::View* footer, views::View* button,
-                        const std::u16string& name, std::unique_ptr<views::View> title,
+                        std::unique_ptr<views::View> tip,
                         std::unique_ptr<DownloadsView> list, base::RepeatingClosure left,
                         base::RepeatingClosure schedule_close)
       : window_(browser->GetWeakPtr()), space_(ActiveSpace(browser)), footer_(footer),
@@ -1630,6 +1816,9 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
         schedule_close_(std::move(schedule_close)),
         events_(base::BindRepeating(&SidebarDownloadsPanel::WindowEvent, base::Unretained(this))) {
     SetProperty(views::kViewIgnoredByLayoutKey, true);
+    // Over the empty part of the sidebar, which drags the window: a press here is the list's
+    // (VerticalTabStripRegionView::IsPositionInWindowCaption).
+    SetID(kDownloadsPanelViewId);
     SetNotifyEnterExitOnChild(true);
     // The tab list paints on its own layer; the panel must lie above it. Not
     // opaque: its top fades.
@@ -1637,15 +1826,11 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
     layer()->SetFillsBoundsOpaquely(false);
     SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
     GetViewAccessibility().SetRole(ax::mojom::Role::kDialog);
-    GetViewAccessibility().SetName(name);
+    GetViewAccessibility().SetName(std::u16string(u"Recent Downloads"));
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kVertical, gfx::Insets::TLBR(kSidebarListFade - 6, 6, 0, 6)));
+        views::BoxLayout::Orientation::kVertical, gfx::Insets::TLBR(kSidebarListFade - 6, 4, 0, 4)));
     layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kStretch);
-    if (title) {
-      title->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-      AddChildView(std::move(title));
-    }
-    list->ShowInSidebar();
+    if (tip) list->SetFooterTip(std::move(tip));
     list_ = AddChildView(std::move(list));
     layout->SetFlexForView(list_, 1);
   }
@@ -1798,7 +1983,10 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
       return;
     }
     const int footer_top = views::View::ConvertPointToTarget(footer_, sidebar, gfx::Point()).y();
-    const gfx::Rect place = SidebarListBounds(sidebar->size(), footer_top, GetHeightForWidth(sidebar->width()));
+    // While something is looked for the list stays as tall as it was, and the
+    // search field under the pointer where it is.
+    const int wanted = std::max(GetHeightForWidth(sidebar->width()), list_->Narrowed() ? height() : 0);
+    const gfx::Rect place = SidebarListBounds(sidebar->size(), footer_top, wanted);
     if (place != bounds()) SetBoundsRect(place);
     // The backdrop is lined up with the sidebar's, which may have resized.
     SchedulePaint();
@@ -1808,7 +1996,7 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
     // A row's menu (or the button's) takes its own keys and presses.
     if (download_menu_depth || views::MenuController::GetActiveInstance()) return;
     if (event.type() == ui::EventType::kKeyPressed) {
-      if (event.AsKeyEvent()->key_code() == ui::VKEY_ESCAPE) LeaveSoon();
+      if (event.AsKeyEvent()->key_code() == ui::VKEY_ESCAPE && !list_->TakesEscape()) LeaveSoon();
       return;
     }
     if (event.type() != ui::EventType::kMousePressed || !event.IsLocatedEvent()) return;
@@ -1889,10 +2077,13 @@ END_METADATA
 
 // The sidebar footer's button (the Library), tabs on top's Downloads button (in
 // the tab strip) and the hidden sidebar's corner: all show the recent downloads
-// on hover and count the downloads running. A private window keeps no Library,
-// so there the footer's button is a Downloads button too. The footer's button
-// shows the list inside the sidebar (SidebarDownloadsPanel), unless the sidebar
-// is too narrow for it; the others show it in a bubble.
+// on hover and count the downloads running. While one runs, and after it until
+// the list was looked at, the button is a download arrow in a ring that fills
+// (DownloadRing), and a press opens the list instead of the Library. A private
+// window keeps no Library, so there the footer's button is a Downloads button
+// too. The footer's button shows the list inside the sidebar
+// (SidebarDownloadsPanel), unless the sidebar is too narrow for it; the others
+// show it in a bubble.
 class LibraryButton : public views::ImageButton, public views::ContextMenuController,
                       public ui::SimpleMenuModel::Delegate {
   METADATA_HEADER(LibraryButton, views::ImageButton)
@@ -1928,7 +2119,7 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
         [](base::WeakPtr<LibraryButton> button) -> std::optional<ShortcutTip> {
           if (!button || !button->window_) return std::nullopt;
           BrowserWindowInterface* window = button->window_.get();
-          const bool lists = !button->library_ || CanUseArchive(window) || button->Waiting();
+          const bool lists = !button->library_ || CanUseArchive(window) || button->ForDownloads();
           return ShortcutTip{.name = lists ? u"" : u"Library",
                              .shortcut = CurrentShortcut(window, button->Command()),
                              .help = button->Waiting() ? u"A download needs your choice"
@@ -1938,12 +2129,24 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
   }
   // Whether a download of this window's Profile waits for a choice.
   bool Waiting() const { return count_ && count_->waiting() > 0; }
+  // What the ring around the download arrow shows.
+  DownloadRing Ring() const { return count_ ? count_->ring() : DownloadRing(); }
+  // Whether the button stands for the downloads now, whatever it opens otherwise.
+  bool ForDownloads() const { return Ring().shown() || Waiting(); }
   bool ListPinned() const { return pinned_ && ListOpen(); }
   bool ListOpen() const { return (widget_ && !widget_->IsClosed()) || OpenPanel(); }
-  // Opens the recent downloads list on the keyboard, to stay until left.
-  void ShowList() {
+  // Opens the recent downloads list on the keyboard, to stay until left: at its
+  // newest row (one that waits for a choice first), or with `search` in its
+  // search field.
+  void ShowList(bool search = false) {
     ShowDownloads();
     if (!ListOpen()) return;
+    if (search && !Waiting() && List()) {
+      if (widget_ && !widget_->IsClosed()) widget_->Activate();
+      List()->FocusSearch();
+      Pin();
+      return;
+    }
     Pin();
     if (auto* list = List()) {
       if (views::View* row = list->RowToFocus()) row->RequestFocus();
@@ -1977,6 +2180,7 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
   }
   ~LibraryButton() override {
     weak_.InvalidateWeakPtrs();
+    turning_.Stop();
     // The sidebar may be going too, so nothing of it is touched now: the panel
     // goes after this task, if it is still there.
     if (auto* panel = OpenPanel()) panel->DismissLater();
@@ -1991,9 +2195,12 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     }
   }
   void PaintButtonContents(gfx::Canvas* canvas) override {
-    views::ImageButton::PaintButtonContents(canvas);
+    const DownloadRing ring = Ring();
+    if (!window_ || place_ == Place::kCorner || !ForDownloads()) views::ImageButton::PaintButtonContents(canvas);
     if (!window_) return;
-    const std::u16string badge = DownloadBadgeText(count_ ? count_->count() : 0);
+    const int count = count_ ? count_->count() : 0;
+    const std::u16string badge =
+        ShowsDownloadCount(count, ring.shown() && place_ != Place::kCorner) ? DownloadBadgeText(count) : std::u16string();
     const ThemeTokens tokens = CurrentThemeTokens(window_->GetProfile());
     // The button's canvas mirrors in a right-to-left window, which would turn
     // the count around: drawn unmirrored, at the mirrored places.
@@ -2005,6 +2212,15 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     }
     const bool strip = place_ == Place::kTabStrip;
     const PrismColor behind = (strip ? tokens.frame : tokens.sidebar_bottom) | 0xFF000000u;
+    if (ForDownloads()) {
+      const SkColor ink = GetColorProvider()->GetColor(kColorToolbarButtonIcon);
+      const gfx::PointF center(width() / 2.f, height() / 2.f);
+      if (ring.shown()) PaintDownloadRing(canvas, ring, RingFilled(), RingTurn(), center, strip ? 24 : 26, behind, ink, tokens);
+      gfx::ScopedCanvas scoped(canvas);
+      const int size = strip ? 18 : 20;
+      canvas->Translate(gfx::Vector2d((width() - size) / 2, (height() - size) / 2));
+      gfx::PaintVectorIcon(canvas, kDownloadArrowIcon, size, ink);
+    }
     if (!badge.empty()) {
       // The tab strip's button is smaller: its badge keeps to the corner.
       PaintBadgeAt(canvas, badge, tokens, strip ? gfx::Point(width(), 0) : gfx::Point(width() - 1, 1), behind,
@@ -2022,9 +2238,18 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     views::ImageButton::VisibilityChanged(starting_from, is_visible);
     if (!IsDrawn()) Close();
   }
+  // gfx::AnimationDelegate: the ring on its way to a new amount.
+  void AnimationProgressed(const gfx::Animation* animation) override {
+    if (animation == &ring_step_) SchedulePaint();
+    else views::ImageButton::AnimationProgressed(animation);
+  }
+  void AnimationEnded(const gfx::Animation* animation) override {
+    if (animation == &ring_step_) SchedulePaint();
+    else views::ImageButton::AnimationEnded(animation);
+  }
   void OnMouseEntered(const ui::MouseEvent& event) override {
     views::ImageButton::OnMouseEntered(event); close_.Stop();
-    hover_.Start(FROM_HERE, base::Milliseconds(350),
+    hover_.Start(FROM_HERE, kDownloadListOpens,
         base::BindOnce(&LibraryButton::ShowDownloads, weak_.GetWeakPtr()));
   }
   void OnMouseExited(const ui::MouseEvent& event) override {
@@ -2047,9 +2272,12 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     flags.setColor(IncreasedContrast() ? ink : tokens.panel_line);
     canvas->DrawRoundRect(chip, 10, flags);
     {
+      const gfx::PointF center = Mirrored(gfx::PointF(18, height() / 2.f));
+      if (const DownloadRing ring = Ring(); ring.shown())
+        PaintDownloadRing(canvas, ring, RingFilled(), RingTurn(), center, 23, surface, ink, tokens);
       gfx::ScopedCanvas scoped(canvas);
-      canvas->Translate(gfx::Vector2d(GetMirroredRect(gfx::Rect(10, 0, 16, 16)).x(), (height() - 16) / 2));
-      gfx::PaintVectorIcon(canvas, vector_icons::kDownloadIcon, 16, ink);
+      canvas->Translate(gfx::Vector2d(static_cast<int>(center.x()) - 9, (height() - 18) / 2));
+      gfx::PaintVectorIcon(canvas, kDownloadArrowIcon, 18, ink);
     }
     if (!badge.empty())
       PaintBadgeAt(canvas, badge, tokens, gfx::Point(width() - 8, (height() - 14) / 2), surface, 14);
@@ -2057,7 +2285,7 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     if (Waiting()) {
       PaintDownloadWarning(canvas, surface,
                            Mirrored(badge.empty() ? gfx::PointF(width() - 16, height() / 2.f)
-                                                  : gfx::PointF(25, height() - 9)),
+                                                  : gfx::PointF(27, height() - 8)),
                            badge.empty() ? 14 : 11);
     }
   }
@@ -2076,32 +2304,71 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
   // The command that opens what the button opens.
   int Command() const { return library_ ? kViewArchiveCommand : IDC_SHOW_DOWNLOADS; }
   void CountChanged() {
-    GetViewAccessibility().SetName(
-        DownloadButtonName(Name(), count_ ? count_->count() : 0, count_ ? count_->waiting() : 0));
+    const DownloadRing ring = Ring();
+    GetViewAccessibility().SetName(DownloadButtonName(ForDownloads() ? u"Downloads" : Name(), count_ ? count_->count() : 0,
+                                                      count_ ? count_->waiting() : 0,
+                                                      ring.state == DownloadRing::State::kFinished));
+    FollowRing(ring);
     SchedulePaint();
   }
+  // The ring fills towards the new amount, from where it is; a new download, less
+  // motion and an unknown length begin afresh. Without a length it turns.
+  void FollowRing(const DownloadRing& ring) {
+    const double to = ring.filled.value_or(0.0);
+    const bool moves = gfx::Animation::ShouldRenderRichAnimation() && !gfx::Animation::PrefersReducedMotion();
+    if (to != ring_to_) {
+      const double shown = RingFilled();
+      ring_from_ = moves && to > shown ? shown : to;
+      ring_to_ = to;
+      ring_step_.Stop();
+      if (ring_from_ != to) ring_step_.Start();
+    }
+    if (ring.state == DownloadRing::State::kRunning && !ring.filled && moves) {
+      if (!turning_.IsRunning()) {
+        turning_since_ = base::TimeTicks::Now();
+        turning_.Start(FROM_HERE, base::Milliseconds(33), base::BindRepeating(&LibraryButton::SchedulePaint, base::Unretained(this)));
+      }
+    } else {
+      turning_.Stop();
+    }
+  }
+  double RingFilled() const {
+    return ring_step_.is_animating() ? ring_step_.CurrentValueBetween(ring_from_, ring_to_) : ring_to_;
+  }
+  double RingTurn() const {
+    if (!turning_.IsRunning()) return 0;
+    constexpr base::TimeDelta kTurn = base::Milliseconds(1400);
+    return ((base::TimeTicks::Now() - turning_since_) % kTurn) / kTurn;
+  }
   void Open() {
-    // While a download waits for a choice, the button opens the list that
-    // answers it; pressed again, what it always opens. A press on the button
-    // closes the open list (it loses the keyboard) before it gets here.
+    // While the button stands for the downloads (one runs, has finished unseen
+    // or waits for a choice), it opens their list and keeps it open; pressed
+    // again, all of them. A press on the button closes the open list (it loses
+    // the keyboard) before it gets here.
     const bool leaving = ListPinned() || base::TimeTicks::Now() - left_list_ < base::Milliseconds(500);
-    if (Waiting() && !leaving) {
+    if (ForDownloads() && !leaving) {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-          base::BindOnce(&LibraryButton::ShowList, weak_.GetWeakPtr()));
+          base::BindOnce(&LibraryButton::ShowList, weak_.GetWeakPtr(), /*search=*/true));
       return;
     }
+    // Leaving a list is a look at it, which ends what the button stood for.
+    const bool downloads = ForDownloads() || leaving;
     Close();
+    Seen();
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-        base::BindOnce([](Window window, bool library) {
+        base::BindOnce([](Window window, bool library, bool downloads) {
           if (!window) return;
           // Without a Library (tabs on top, a private window) the full list is
           // the Downloads page.
-          if (library) ShowLibrary(window.get());
+          if (downloads) ShowAllDownloads(window);
+          else if (library) ShowLibrary(window.get());
           else chrome::ShowDownloads(window.get());
-        }, window_, library_));
+        }, window_, library_, downloads));
   }
+  // The downloads were looked at: a finished one is no news any more.
+  void Seen() { if (window_) MarkDownloadsSeen(window_->GetProfile()); }
   void ShowDownloads() {
-    if (!window_ || !GetVisible() || (library_ && !CanUseArchive(window_.get()) && !Waiting()) || !GetWidget()) return;
+    if (!window_ || !GetVisible() || (library_ && !CanUseArchive(window_.get()) && !ForDownloads()) || !GetWidget()) return;
     if (ListOpen()) return;
     if (ShowInSidebar()) return;
     widget_.reset(); bubble_.reset();
@@ -2117,11 +2384,12 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     bubble_->SetShowTitle(true);
     bubble_->SetButtons(0);
     bubble_->SetShowCloseButton(true);
-    bubble_->SetContentsView(MakeList(/*newest_last=*/!below));
+    bubble_->SetContentsView(MakeList(/*in_sidebar=*/false));
     widget_ = views::BubbleDialogDelegate::CreateBubble(bubble_.get(), base::BindOnce(
         [](base::WeakPtr<LibraryButton> button, uint64_t generation, views::Widget::ClosedReason) {
           if (!button) return;
           if (button->pinned_) button->left_list_ = base::TimeTicks::Now();
+          button->Seen();
           base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
               base::BindOnce(&LibraryButton::Cleanup, button, generation));
         }, weak_.GetWeakPtr(), generation));
@@ -2139,10 +2407,9 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
       return false;
     widget_.reset(); bubble_.reset();
     pinned_ = false;
-    // Above the button: the newest nearest it, as in the bubble.
     auto* panel = sidebar->AddChildView(std::make_unique<SidebarDownloadsPanel>(
-        window_.get(), /*footer=*/parent(), this, Name(), MakeTitle(/*in_sidebar=*/true),
-        MakeList(/*newest_last=*/true),
+        window_.get(), /*footer=*/parent(), this, MakeTitle(/*in_sidebar=*/true),
+        MakeList(/*in_sidebar=*/true),
         base::BindRepeating(&LibraryButton::LeaveList, weak_.GetWeakPtr()),
         base::BindRepeating(&LibraryButton::ScheduleClose, weak_.GetWeakPtr())));
     panel_.SetView(panel);
@@ -2150,15 +2417,16 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     return true;
   }
   // The recent downloads list, for the bubble or the sidebar.
-  std::unique_ptr<DownloadsView> MakeList(bool newest_last) {
+  std::unique_ptr<DownloadsView> MakeList(bool in_sidebar) {
     return std::make_unique<DownloadsView>(window_.get(), true,
         base::BindRepeating(&LibraryButton::CancelClose, weak_.GetWeakPtr()),
-        base::BindRepeating(&LibraryButton::ScheduleClose, weak_.GetWeakPtr()), /*media=*/false, newest_last,
+        base::BindRepeating(&LibraryButton::ScheduleClose, weak_.GetWeakPtr()), /*media=*/false, in_sidebar,
         base::BindRepeating(&LibraryButton::Pin, weak_.GetWeakPtr()),
         base::BindRepeating(&LibraryButton::Close, weak_.GetWeakPtr()));
   }
-  // The list's title row: the button's name and its keycaps. In the sidebar it
-  // reads as the sidebar's own words do.
+  // The button's name and its keycaps: the bubble's title row, and at the end of
+  // the last line of the sidebar's list, where it reads as the sidebar's own
+  // words do.
   std::unique_ptr<views::View> MakeTitle(bool in_sidebar) {
     auto title = std::make_unique<views::View>();
     title->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,
@@ -2167,8 +2435,8 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
         Name(), in_sidebar ? views::style::CONTEXT_LABEL : views::style::CONTEXT_DIALOG_TITLE));
     name->SetSubpixelRenderingEnabled(false);
     if (in_sidebar) {
-      name->SetFontList(name->font_list().DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
       name->SetEnabledColor(kColorToolbarButtonIcon);
+      title->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
     }
     if (auto keys = CreateShortcutKeycaps(CurrentShortcut(window_.get(), Command())))
       title->AddChildView(std::move(keys));
@@ -2199,7 +2467,7 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
     }
   }
   void ScheduleClose() {
-    close_.Start(FROM_HERE, base::Milliseconds(450),
+    close_.Start(FROM_HERE, kDownloadListCloses,
         base::BindOnce(&LibraryButton::CloseIfOutside, weak_.GetWeakPtr()));
   }
   void CloseIfOutside() {
@@ -2220,6 +2488,7 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
       if (focus && panel->Contains(focus->GetFocusedView()) && IsDrawn()) RequestFocus();
       panel->Dismiss();
       GetViewAccessibility().SetIsCollapsed();
+      Seen();
     }
   }
   // The list in the sidebar was left (Escape, a press elsewhere, another window
@@ -2242,6 +2511,11 @@ class LibraryButton : public views::ImageButton, public views::ContextMenuContro
   base::TimeTicks left_list_;  // When a pinned list was last left.
   std::unique_ptr<DownloadCount> count_;
   base::OneShotTimer hover_, close_;
+  // The ring: from and to which amount it moves, and the turning of an unknown one.
+  double ring_from_ = 0, ring_to_ = 0;
+  gfx::LinearAnimation ring_step_{kDownloadRingStep, gfx::LinearAnimation::kDefaultFrameRate, this};
+  base::RepeatingTimer turning_;
+  base::TimeTicks turning_since_;
   ui::SimpleMenuModel menu_{this};
   std::unique_ptr<views::MenuRunner> menu_runner_;
   std::unique_ptr<views::BubbleDialogDelegate> bubble_;
@@ -4665,8 +4939,7 @@ LibraryButton* ShownListButton(BrowserView* view) {
   if (!shown) shown = ShownDownloadCornerButton(view);
   return views::AsViewClass<LibraryButton>(shown);
 }
-}  // namespace
-bool ShowWaitingDownloads(BrowserWindowInterface* browser) {
+bool OpensWaitingDownloads(BrowserWindowInterface* browser) {
   BrowserView* view = browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
   if (!view || !PageBarsReplaceToolbar(view)) return false;
   if (auto* button = ShownListButton(view)) {
@@ -4680,6 +4953,13 @@ bool ShowWaitingDownloads(BrowserWindowInterface* browser) {
     return false;
   ShowLibrary(browser, true);
   return true;
+}
+}  // namespace
+bool ShowWaitingDownloads(BrowserWindowInterface* browser) {
+  if (OpensWaitingDownloads(browser)) return true;
+  // The Downloads page opens: the person sees them there.
+  if (browser) MarkDownloadsSeen(browser->GetProfile());
+  return false;
 }
 namespace {
 // Opens the window's list once Chromium's popup is gone, so that its closing
@@ -4695,7 +4975,7 @@ class ListAfterPopup : public views::WidgetObserver {
           BrowserView* view = window ? BrowserView::GetBrowserViewForBrowser(window.get()) : nullptr;
           if (!view || !view->GetWidget() || view->GetWidget()->IsClosed()) return;
           if (auto* button = ShownListButton(view)) button->ShowList();
-          else ShowWaitingDownloads(window.get());
+          else OpensWaitingDownloads(window.get());
         }, window_));
     delete this;
   }

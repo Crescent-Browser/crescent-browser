@@ -1,7 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The page controls panel, from the page bar's button, as in the owner's Arc
-// reference: Share, Capture, Copy Link and Zoom; the extensions (their popups
-// open at the button) with "+" for more; what the page uses or has blocked and
+// reference: Share, Capture, Copy Link and Zoom; all the extensions, each with
+// an eye that shows or hides its icon in the bar (page_bar_extensions.h), and
+// "+" for more; what the page uses or has blocked and
 // the site's settings; and the security chip, which opens Page Info, beside
 // "More", Chromium's own menu. Whatever a narrow bar has no room for is here.
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/i18n/case_conversion.h"
+#include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -69,6 +71,7 @@
 #include "ui/views/layout/box_layout_view.h"
 #include "ui/views/layout/table_layout_view.h"
 #include "ui/views/view.h"
+#include "ui/views/view_class_properties.h"
 #include "url/gurl.h"
 
 namespace crescent {
@@ -134,7 +137,62 @@ class PanelButton : public views::LabelButton {
 BEGIN_METADATA(PanelButton)
 END_METADATA
 
+// The eye in the corner of an extension's tile: whether its icon is in the bar,
+// and the way to change it.
+class ToolbarEye : public views::ImageButton {
+  METADATA_HEADER(ToolbarEye, views::ImageButton)
+
+ public:
+  static constexpr int kSide = 18;
+  // `focus_changed`: the keyboard came to it or left it.
+  ToolbarEye(PressedCallback pressed, base::RepeatingClosure focus_changed)
+      : views::ImageButton(std::move(pressed)), focus_changed_(std::move(focus_changed)) {
+    SetImageHorizontalAlignment(ALIGN_CENTER);
+    SetImageVerticalAlignment(ALIGN_MIDDLE);
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    SetInstallFocusRingOnFocus(true);
+    views::InstallCircleHighlightPathGenerator(this);
+  }
+  void SetOn(bool on, const std::u16string& extension) {
+    SetImageModel(STATE_NORMAL, ui::ImageModel::FromVectorIcon(
+                                    on ? vector_icons::kVisibilityOldIcon : vector_icons::kVisibilityOffOldIcon, ui::kColorIcon, 12));
+    const std::u16string does = on ? u"Hide from Toolbar" : u"Show in Toolbar";
+    SetTooltipText(does);
+    GetViewAccessibility().SetName(does + u": " + extension);
+  }
+  void OnThemeChanged() override {
+    views::ImageButton::OnThemeChanged();
+    UpdateSurface();
+  }
+  void StateChanged(ButtonState old_state) override {
+    views::ImageButton::StateChanged(old_state);
+    UpdateSurface();
+  }
+  void OnFocus() override {
+    views::ImageButton::OnFocus();
+    focus_changed_.Run();
+  }
+  void OnBlur() override {
+    views::ImageButton::OnBlur();
+    focus_changed_.Run();
+  }
+
+ private:
+  void UpdateSurface() {
+    if (!GetColorProvider()) return;
+    const bool hover = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+    SetBackground(hover ? views::CreateRoundedRectBackground(
+                              SkColorSetA(GetColorProvider()->GetColor(ui::kColorLabelForeground), 0x2E), kSide / 2)
+                        : nullptr);
+  }
+  const base::RepeatingClosure focus_changed_;
+};
+BEGIN_METADATA(ToolbarEye)
+END_METADATA
+
 // An extension's tile: its icon with its badge; a right click opens its menu.
+// Its eye is there under the pointer and for the keyboard, and always, crossed
+// out, on one that is hidden from the bar.
 class ExtensionTile : public PanelButton, public views::ContextMenuController {
   METADATA_HEADER(ExtensionTile, PanelButton)
 
@@ -150,19 +208,71 @@ class ExtensionTile : public PanelButton, public views::ContextMenuController {
       icon_changed_ = action->RegisterIconUpdateObserver(
           base::BindRepeating(&ExtensionTile::UpdateIcon, base::Unretained(this)));
     UpdateIcon();
+    // Which extensions show is not a private window's to change, nor the person's where an organization has decided.
+    auto* model = Model();
+    if (model && Action() && !browser_->GetProfile()->IsOffTheRecord() && !model->IsActionForcePinned(id_)) {
+      SetNotifyEnterExitOnChild(true);
+      eye_ = AddChildView(std::make_unique<ToolbarEye>(base::BindRepeating(&ExtensionTile::Toggle, base::Unretained(this)),
+                                                       base::BindRepeating(&ExtensionTile::FocusChanged, weak_.GetWeakPtr())));
+      eye_->SetProperty(views::kViewIgnoredByLayoutKey, true);
+      UpdateEye();
+    }
+  }
+  void Layout(PassKey) override {
+    LayoutSuperclass<PanelButton>(this);
+    if (eye_) eye_->SetBounds(width() - ToolbarEye::kSide, 0, ToolbarEye::kSide, ToolbarEye::kSide);
+  }
+  void OnMouseEntered(const ui::MouseEvent& event) override {
+    PanelButton::OnMouseEntered(event);
+    UpdateEye();
+  }
+  void OnMouseExited(const ui::MouseEvent& event) override {
+    PanelButton::OnMouseExited(event);
+    UpdateEye();
+  }
+  void OnFocus() override {
+    PanelButton::OnFocus();
+    FocusChanged();
+  }
+  void OnBlur() override {
+    PanelButton::OnBlur();
+    FocusChanged();
   }
   void ShowContextMenuForViewImpl(views::View*, const gfx::Point& point,
                                   ui::mojom::MenuSourceType source) override {
     auto* action = Action();
-    auto* model = action ? action->GetContextMenu(extensions::ExtensionContextMenuModel::ContextMenuSource::kMenuItem)
+    auto* model = action ? action->GetContextMenu(extensions::ExtensionContextMenuModel::ContextMenuSource::kToolbarAction)
                          : nullptr;
     if (!model) return;
     runner_ = std::make_unique<views::MenuRunner>(model, views::MenuRunner::CONTEXT_MENU);
     runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(point, gfx::Size()), views::MenuAnchorPosition::kTopLeft,
                        source);
+    // The menu may have shown or hidden it.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ExtensionTile::UpdateEye, weak_.GetWeakPtr()));
   }
 
  private:
+  ToolbarActionsModel* Model() { return browser_ ? ToolbarActionsModel::Get(browser_->GetProfile()) : nullptr; }
+  void Toggle() {
+    auto* model = Model();
+    if (!model || !model->HasAction(id_) || model->IsActionForcePinned(id_)) return;
+    model->SetActionVisibility(id_, !model->IsActionPinned(id_));
+    UpdateEye();
+  }
+  // The keyboard is on the tile or its eye, or left them: read once it has moved.
+  void FocusChanged() {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ExtensionTile::UpdateEye, weak_.GetWeakPtr()));
+  }
+  void UpdateEye() {
+    auto* model = Model();
+    auto* action = Action();
+    if (!eye_ || !model || !action) return;
+    const bool on = model->IsActionPinned(id_);
+    eye_->SetOn(on, action->GetActionName());
+    eye_->SetVisible(!on || IsMouseHovered() || HasFocus() || eye_->HasFocus());
+  }
   ToolbarActionViewModel* Action() {
     if (!browser_) return nullptr;
     auto* container = ExtensionsContainer::From(*browser_);
@@ -189,6 +299,8 @@ class ExtensionTile : public PanelButton, public views::ContextMenuController {
   base::WeakPtr<content::WebContents> page_;
   base::CallbackListSubscription icon_changed_;
   std::unique_ptr<views::MenuRunner> runner_;
+  raw_ptr<ToolbarEye> eye_ = nullptr;
+  base::WeakPtrFactory<ExtensionTile> weak_{this};
 };
 BEGIN_METADATA(ExtensionTile)
 END_METADATA

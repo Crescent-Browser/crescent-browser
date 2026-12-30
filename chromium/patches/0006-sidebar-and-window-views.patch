@@ -172,7 +172,7 @@ index de9138e2b2..1f102e6f5b 100644
      ":extensions_menu_coordinator",
      ":extensions_menu_view",
 diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
-index f2cd1d7b8a..42563e319a 100644
+index f2cd1d7b8a..a8c1586b9c 100644
 --- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
 +++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
 @@ -53,6 +53,7 @@
@@ -183,21 +183,46 @@ index f2cd1d7b8a..42563e319a 100644
  #include "extensions/browser/extension_util.h"
  #include "extensions/common/extension_features.h"
  #include "extensions/common/extension_id.h"
-@@ -583,7 +584,12 @@ void ExtensionsToolbarDesktop::AnchorAndShowWidgetImmediately(
+@@ -268,6 +269,10 @@ ExtensionsToolbarDesktop::ExtensionsToolbarDesktop(
+ }
+ 
+ ExtensionsToolbarDesktop::~ExtensionsToolbarDesktop() {
++  // Crescent: the page bars let go of what this owns
++  // (crescent/page_bar_extensions.h).
++  crescent_closing_.Notify();
++
+   // Eliminate the hover card first to avoid order-of-operation issues (e.g.
+   // avoid events during teardown).
+   action_hover_card_controller_.reset();
+@@ -463,6 +468,12 @@ void ExtensionsToolbarDesktop::ShowWidgetForExtension(
+                      base::UnsafeDangling(widget)));
+ }
+ 
++base::CallbackListSubscription
++ExtensionsToolbarDesktop::AddCrescentClosingCallback(
++    base::OnceClosure callback) {
++  return crescent_closing_.Add(std::move(callback));
++}
++
+ views::Widget*
+ ExtensionsToolbarDesktop::GetAnchoredWidgetForExtensionForTesting(
+     const std::string& extension_id) {
+@@ -583,7 +594,13 @@ void ExtensionsToolbarDesktop::AnchorAndShowWidgetImmediately(
    // * AnchorAndShowWidgetImmediately runs.
    // Revisit how to handle that, likely the Widget should Close on removal which
    // would remove the AnchoredWidget entry.
 -  views::View* const anchor_view = GetViewForId(iter->extension_id);
 +  views::View* anchor_view = GetViewForId(iter->extension_id);
 +  // Crescent: with page bars this toolbar is hidden; the dialog points at the
-+  // active page's bar (crescent/page_bar.h).
-+  if (views::View* bar = crescent::PageBarAnchor(browser_)) {
++  // extension's icon in the active page's bar (crescent/page_bar.h).
++  if (views::View* bar =
++          crescent::PageBarExtensionAnchor(browser_, iter->extension_id)) {
 +    anchor_view = bar;
 +  }
    widget->widget_delegate()->AsBubbleDialogDelegate()->SetAnchorView(
        anchor_view && anchor_view->GetVisible() ? anchor_view
                                                 : GetExtensionsButton());
-@@ -1244,6 +1250,11 @@ void ExtensionsToolbarDesktop::CollapseConfirmation() {
+@@ -1244,6 +1261,11 @@ void ExtensionsToolbarDesktop::CollapseConfirmation() {
  
  void ExtensionsToolbarDesktop::ShowContextMenuAsFallback(
      const extensions::ExtensionId& action_id) {
@@ -209,13 +234,30 @@ index f2cd1d7b8a..42563e319a 100644
    GetViewForId(action_id)->ShowContextMenuAsFallback();
  }
  
-@@ -1264,12 +1275,21 @@ views::FocusManager* ExtensionsToolbarDesktop::GetFocusManagerForAccelerator() {
+@@ -1251,11 +1273,15 @@ void ExtensionsToolbarDesktop::OnPopupShown(
+     const extensions::ExtensionId& action_id,
+     bool by_user) {
+   GetViewForId(action_id)->OnPopupShown(by_user);
++  // Crescent: the icon that shows is the page bar's.
++  crescent::PageBarExtensionPopup(browser_, action_id, /*open=*/true, by_user);
+ }
+ 
+ void ExtensionsToolbarDesktop::OnPopupClosed(
+     const extensions::ExtensionId& action_id) {
+   GetViewForId(action_id)->OnPopupClosed();
++  crescent::PageBarExtensionPopup(browser_, action_id, /*open=*/false,
++                                  /*by_user=*/false);
+ }
+ 
+ views::FocusManager* ExtensionsToolbarDesktop::GetFocusManagerForAccelerator() {
+@@ -1264,12 +1290,22 @@ views::FocusManager* ExtensionsToolbarDesktop::GetFocusManagerForAccelerator() {
  
  views::BubbleAnchor ExtensionsToolbarDesktop::GetReferenceButtonForPopup(
      const extensions::ExtensionId& action_id) {
-+  // Crescent: a popup opens at the active page's bar while this toolbar is
-+  // hidden (crescent/page_bar.h).
-+  if (views::View* bar = crescent::PageBarAnchor(browser_)) {
++  // Crescent: a popup opens at the extension's icon in the active page's bar
++  // while this toolbar is hidden (crescent/page_bar.h).
++  if (views::View* bar =
++          crescent::PageBarExtensionAnchor(browser_, action_id)) {
 +    return views::BubbleAnchor(bar);
 +  }
    ToolbarActionView* view = GetViewForId(action_id);
@@ -231,6 +273,40 @@ index f2cd1d7b8a..42563e319a 100644
    return views::BubbleAnchor(GetExtensionsButton());
  }
  
+diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h
+index b6de9f344d..9d15346516 100644
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h
+@@ -12,6 +12,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/callback_list.h"
+ #include "base/functional/callback_forward.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -125,6 +126,11 @@ class ExtensionsToolbarDesktop : public ToolbarIconContainerView,
+     return toolbar_view_model_.get();
+   }
+ 
++  // Crescent: `callback` runs as this goes, before the view model and its
++  // actions do (crescent/page_bar_extensions.h shows them too).
++  base::CallbackListSubscription AddCrescentClosingCallback(
++      base::OnceClosure callback);
++
+   // Gets the extension menu button for the toolbar.
+   ExtensionsToolbarButton* GetExtensionsButton() const {
+     return extensions_button_;
+@@ -349,6 +355,9 @@ class ExtensionsToolbarDesktop : public ToolbarIconContainerView,
+ 
+   DisplayMode display_mode_;
+ 
++  // Crescent: see AddCrescentClosingCallback().
++  base::OnceClosureList crescent_closing_;
++
+   // Controller for showing the toolbar action hover card.
+   std::unique_ptr<ToolbarActionHoverCardController>
+       action_hover_card_controller_;
 diff --git a/chrome/browser/ui/views/find_bar_view.cc b/chrome/browser/ui/views/find_bar_view.cc
 index 4f006792e1..1f69d95a6f 100644
 --- a/chrome/browser/ui/views/find_bar_view.cc
@@ -260,7 +336,7 @@ index 4f006792e1..1f69d95a6f 100644
  
  FindBarView::~FindBarView() = default;
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 55ba2ce1fa..1ea8f85dbd 100644
+index 55ba2ce1fa..a637f6bb14 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -522,6 +522,7 @@ source_set("horizontal_tab_strip_region_view") {
@@ -286,7 +362,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/archive_elsewhere.cc", "//crescent/tab_use.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/profile_id_service.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/favorite_tile.cc", "//crescent/card_favorites.cc", "//crescent/row_glide.cc", "//crescent/row_rename.cc" ]
++  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/archive_elsewhere.cc", "//crescent/tab_use.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/profile_id_service.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/page_bar_extensions.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/favorite_tile.cc", "//crescent/card_favorites.cc", "//crescent/row_glide.cc", "//crescent/row_rename.cc" ]
 +  if (is_mac) {
 +    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
 +    frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
@@ -3799,9 +3875,9 @@ index 6aab2644ff..0f7dea6ed5 100644
 +  // all of it takes clicks. In an empty Space the bottom container below the
 +  // tab list is the whole rest of the sidebar's height, and counts as window
 +  // caption: on macOS a press there starts a window drag and never reaches the
-+  // panel's buttons. The panel is tested first.
++  // panel's buttons. The panel is tested first, and so is the downloads list.
 +  for (views::View* child : children()) {
-+    if (child->GetID() == crescent::kCreateSpacePanelViewId &&
++    if ((child->GetID() == crescent::kCreateSpacePanelViewId || child->GetID() == crescent::kDownloadsPanelViewId) &&
 +        child->GetVisible() && IsHitInView(child, point)) {
 +      return false;
 +    }
@@ -11161,10 +11237,22 @@ index 92909fced5..4cb3a475af 100644
        GetPageActionViewInterface(action_id);
    if (view) {
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.h b/chrome/browser/ui/views/toolbar/toolbar_view.h
-index 23d7f3d6fe..1192d51482 100644
+index 23d7f3d6fe..321b5813f1 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.h
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
-@@ -414,6 +414,10 @@
+@@ -189,6 +189,11 @@ class ToolbarView : public views::AccessiblePaneView,
+   ExtensionsToolbarDesktop* extensions_container_for_testing() const {
+     return extensions_container_;
+   }
++  // Crescent: the extensions the page bars show too
++  // (crescent/page_bar_extensions.h); null without extensions.
++  ExtensionsToolbarDesktop* crescent_extensions() const {
++    return extensions_container_;
++  }
+   ToolbarButton* forward_button() const { return forward_; }
+   // Returns the Views extensions (puzzle piece) button, or null if the toolbar
+   // doesn't host the Views extensions container (e.g. when
+@@ -414,6 +419,10 @@ class ToolbarView : public views::AccessiblePaneView,
    raw_ptr<BatterySaverButton> battery_saver_button_ = nullptr;
    raw_ptr<PerformanceInterventionButton> performance_intervention_button_ =
        nullptr;
