@@ -803,9 +803,9 @@ id = "caret_browsing.toggle"
 description = "Turn Caret Browsing On or Off"
 group = "page"
 priority = "website"
-macos = ["F7"]
-linux = ["F7"]
-windows = ["F7"]
+macos = []
+linux = []
+windows = []
 
 [[command]]
 id = "site.toggle_blocking"

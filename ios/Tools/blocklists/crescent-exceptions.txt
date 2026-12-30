@@ -1,3 +1,8 @@
 ! Crescent's own exceptions to the lists, in Adblock Plus syntax (MIT, like the rest of the converter). They are appended to every list, because a WebKit
 ! rule list can only lift rules that are in the same list. Add a line here only for a breakage that has been confirmed on a real site, with a comment saying which.
-! (none yet)
+!
+! Gmail (2026-12-30). EasyList's ||mail-ads.google.com^ stops a request Gmail makes a few seconds after it opens, and Gmail then sends no change to its server any more: a mail that was
+! deleted, archived or marked as read looks so, "Leave site?" comes at every close, and the mail is back at the next visit. Measured with the filter and with an exception:
+! https://github.com/easylist/easylist/issues/26712; the same at https://github.com/uBlockOrigin/uAssets/issues/34447 and https://github.com/AdguardTeam/AdguardFilters/issues/242573.
+! Only this one request of Gmail's own page is let through. The ads it asks for may show in Gmail's Promotions and Social tabs.
+@@||mail-ads.google.com/mail/*/adsfe/main_jspb$xmlhttprequest,domain=mail.google.com

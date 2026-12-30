@@ -28,7 +28,7 @@ const host = rename.slice(rename.indexOf('class RenameHost : public views::View'
   // An OnKeyPressed that returns true (as here until 2026-12-27) uses up the letter before it is put into the field: nothing could be typed.
   assert.match(host, /void OnKeyEvent\(ui::KeyEvent\* event\) override \{\n#if BUILDFLAG\(IS_MAC\)\n\s*if \(event->is_char\(\)\) field_->InsertChar\(\*event\);\n#endif\n\s*event->SetHandled\(\);/, 'a key the field does not use stops at its parent, a letter goes in');
   assert.doesNotMatch(host, /OnKeyPressed\(const|StopPropagation\(\);/);
-  assert.match(rename, /field->GetViewAccessibility\(\)\.SetName\(u"Tab name"\)/);
+  assert.match(rename, /field->GetViewAccessibility\(\)\.SetName\(tab \? u"Tab name" : u"Folder name"\)/);
 });
 
 test('the name is saved as the dialog saves it, on the tab held by a weak pointer', () => {
@@ -39,10 +39,10 @@ test('the name is saved as the dialog saves it, on the tab held by a weak pointe
 });
 
 test('a row that is made again takes the field back, and a lost row saves the text', () => {
-  assert.match(rename, /void RowGone\(RenameRow\* row\)/);
+  assert.match(rename, /void RowGone\(RenameRow\* row, bool view_stays\)/);
   assert.match(rename, /draft_ = field->GetText\(\);\n\s*selection_ = field->GetSelectedRange\(\);/);
   assert.match(rename, /orphan_timer_\.Start/);
-  assert.match(rename, /for \(RenameRow\* row : Rows\(\)\) \{\n\s*if \(row->RenameTab\(\) == tab && IsUsable\(row\) && Attach\(row\)\) return;/);
+  assert.match(rename, /for \(RenameRow\* row : Rows\(\)\) \{\n\s*if \(!IsOf\(row\)\) continue;\n\s*if \(IsUsable\(row\)\) \{\n\s*if \(Attach\(row\)\) return;/);
 });
 
 test('a press anywhere but on the field saves, whatever takes the focus; the window going to the background does not end the field', () => {
@@ -98,7 +98,7 @@ test('a Today tab and a pin on its own (TabView) rename the same way', () => {
 });
 
 test('Rename Tab… in a menu uses the row when it is shown, else the dialog', () => {
-  assert.match(patch4, /if \(crescent::DialogBrowserFor\(tab->GetBrowserWindowInterface\(\)\) != tab->GetBrowserWindowInterface\(\) \|\| !crescent::BeginRowRenameFor\(tab\.get\(\)\)\)\n\+\s*ShowCrescentPinFieldDialog\(tab\.get\(\), CrescentPinField::kName\)/);
+  assert.match(patch4, /if \(!crescent::BeginRowRenameInFront\(tab\.get\(\)\)\)\n\+\s*ShowCrescentPinFieldDialog\(tab\.get\(\), CrescentPinField::kName\)/);
 });
 
 test('every new file is listed', () => {
@@ -123,8 +123,11 @@ test('Copy URL runs on every page: no fallback key and no committed-equals-visib
 
 test('review fixes: a typed name is saved before a command, a window close or a split', () => {
   assert.match(rename, /void CommitRowRename\(\) \{\n\s*if \(Session\* session = CurrentSession\(\)\.get\(\)\) session->Finish\(\/\*save=\*\/true/);
+  // Escape is the browser's command to stop a page that loads: it cancelled only when none did (until 2026-12-30), and saved what it should drop.
+  assert.match(rename, /case IDC_CLOSE_FIND_OR_STOP:\n\s*return session->Escaped\(\);/);
+  assert.match(rename, /bool Escaped\(\) \{[\s\S]{0,260}Finish\(\/\*save=\*\/false/);
   for (const edit of ['IDC_CUT', 'IDC_COPY', 'IDC_PASTE']) assert.match(rename, new RegExp('case ' + edit + ':'), edit + ' runs in the field itself');
-  assert.match(patch4, /DCHECK\(IsCommandEnabled\(id\)\)[^\n]*\n[^\n]*\n\+  \/\/ Crescent: a name being typed[\s\S]{0,260}crescent::CommitRowRenameForCommand\(id\);\n\+  \/\/ Crescent window commands/, 'before Split Right, Close Tab, Clear Today, Quit');
+  assert.match(patch4, /DCHECK\(IsCommandEnabled\(id\)\)[^\n]*\n[^\n]*\n\+  \/\/ Crescent: a name being typed[\s\S]{0,340}if \(crescent::CommitRowRenameForCommand\(id\)\) return true;\n\+  \/\/ Crescent window commands/, 'before Split Right, Close Tab, Clear Today, Quit');
   assert.match(tabs6, /void BrowserView::Close\(\) \{\n\+  \/\/ Crescent:[^\n]*\n\+  crescent::CommitRowRename\(\);/, 'quitting and commands close through Close()');
   assert.match(patch4, /application_lifetime_desktop\.cc[\s\S]*void CloseAllBrowsers\(\) \{\n\+  \/\/ Crescent: quitting[^\n]*\n\+  \/\/[^\n]*\n\+  crescent::CommitRowRename\(\);/, 'quitting');
   assert.match(tabs6, /OnWindowCloseRequested\(\) \{\n\+  \/\/ Crescent: a name being typed[^\n]*\n\+  crescent::CommitRowRename\(\);/);
@@ -137,7 +140,7 @@ test('review fixes: the saved name is flushed to the pin sync at once', () => {
 test('review fixes: the field leaves its session cleanly and a new row takes it at once', () => {
   assert.equal((rename.match(/set_controller\(nullptr\)/g) || []).length, 3, 'ForgetField, RemoveField, Orphan');
   const orphan = rename.slice(rename.indexOf('void Orphan() {'), rename.indexOf('void NoRow()'));
-  assert.match(orphan, /row->RenameView\(\) != going && row->RenameTab\(\) == tab && IsUsable\(row\) && Attach\(row\)\) return;[\s\S]*orphan_timer_\.Start/);
+  assert.match(orphan, /row->RenameView\(\) != going && IsOf\(row\) && IsUsable\(row\) && Attach\(row\)\) return;[\s\S]*orphan_timer_\.Start/);
 });
 
 test('review fixes: a dragged press is no rename, also on capture loss', () => {
@@ -176,7 +179,7 @@ test('an empty page (chrome://crescent-start/, with or without ?blank) is never 
 });
 
 test('the field follows the row\'s title colours (a row that turns active after the first click)', () => {
-  assert.match(rename, /void RefreshInk\(\) \{[\s\S]*tab->IsActivated\(\)[\s\S]*const SkColor ink = label->GetEnabledColor\(\);[\s\S]*host->SetInk\(ink_\)/);
+  assert.match(rename, /void RefreshInk\(\) \{[\s\S]*TextColorId\(\)[\s\S]*const SkColor ink = row_->RenameTitle\(\)\.ink;[\s\S]*host->SetInk\(ink_\)/);
   assert.match(rename, /ink_timer_\.Start\(/);
   assert.match(rename, /void Layout\(\) \{\n\s*RefreshInk\(\);/);
 });
@@ -195,4 +198,22 @@ test('nothing at startup reads a saved folder without looking at it first', () =
   const startup = live.slice(live.indexOf('void RefreshLiveFolders('));
   assert.equal((startup.match(/SidebarFolderRecord\(value\)/g) || []).length, 2);
   assert.doesNotMatch(startup, /value\.GetDict\(\)/);
+});
+
+test('a new folder is named in its row: made first as "New Folder", an empty name is never written', () => {
+  assert.match(crescent('row_rename_policy.h'), /kNewFolderName\[\] = u"New Folder"/);
+  const finish = rename.slice(rename.indexOf('void Finish(bool save, bool focus_page) {'), rename.indexOf('// views::TextfieldController:'));
+  assert.match(finish, /if \(profile_ && save\)\n\s*if \(const std::u16string name = CleanRowName\(typed\); !name\.empty\(\)\) NameSidebarFolder\(profile_\.get\(\), folder_, name\);/);
+  assert.match(rename, /field->SetGhost\(kNewFolderName\)/, 'the name it has, in grey, while the field is empty');
+  assert.match(folders, /MakeSidebarFolder\(profile, space, kNewFolderName, below\)[^\n]*\n[^\n]*NameFolderOnCard|BeginFolderNaming\(profile, id,/);
+  const make = folders.slice(folders.indexOf('void MakeFolderAndName('), folders.indexOf('// A pin\'s row text'));
+  assert.ok(make.indexOf('SpacesPageHasCard(profile, space)') < make.indexOf('ShowCreateFolderDialog('), 'the dialog is for a place with no row');
+  assert.match(folders, /class FolderPreviewTitle : public views::LabelButton, public views::ContextMenuController, public RenameRow/);
+  assert.match(crescent('sidebar_row_list.h'), /class SidebarRowView : public views::View, public views::ContextMenuController, public RenameRow/, 'the rows of the cards are named like the sidebar\'s');
+});
+
+test('"New Folder Below" is next to "Pin Current Page Below", for a pinned row, and puts the folder at its level', () => {
+  assert.match(patch4, /AddItem\(kPinPageBelowCommand, u"Pin Current Page Below"\);\n\+  \}\n(?:\+[^\n]*\n)*\+\s*crescent::CanMakeFolderBelow\(context_tab_ptr\)\) \{\n\+\s*AddItem\(kNewFolderBelowCommand, u"New Folder Below"\);/);
+  assert.match(patch4, /crescent::MakeFolderBelow\(tab\.get\(\)\)/);
+  assert.match(folders, /MoveInOrder\(rows, \{\*id, true\}, PlaceBelow\(rows, list, row\)\)/);
 });

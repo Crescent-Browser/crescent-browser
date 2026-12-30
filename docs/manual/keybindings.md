@@ -100,6 +100,7 @@ A line may name an entry of [`commands.jsonc`](config-folder.md#commandsjsonc) b
 | Mod+E | nothing | macOS. Chrome's Cmd+E (Use Selection for Find) is not a command and cannot be put back |
 | Mod+Alt+C | nothing | Linux, where it is Inspect Element's key |
 | Mod+Shift+4 | nothing | Windows, where it is Inspect Element's key |
+| F7 | Turn Caret Browsing on or off | Crescent gives it no key: pressed by mistake, F7 asked a question. Its switch is in Settings > Accessibility, "Navigate pages with a text cursor" |
 | Mod+Comma | nothing | Windows, where it opens Settings |
 
 ### Turning off groups

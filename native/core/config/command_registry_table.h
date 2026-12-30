@@ -130,7 +130,7 @@ CRESCENT_COMMAND("zoom.in", IDC_ZOOM_PLUS, "page", kWebsite, "Zoom In", "Mod+Shi
 CRESCENT_COMMAND("zoom.out", IDC_ZOOM_MINUS, "page", kWebsite, "Zoom Out", "Mod+Minus", "Mod+Minus Mod+Shift+Minus", "Mod+Minus Mod+Shift+Minus")
 CRESCENT_COMMAND("zoom.reset", IDC_ZOOM_NORMAL, "page", kWebsite, "Actual Size", "Mod+0", "Mod+0", "Mod+0")
 CRESCENT_COMMAND("reading_mode.show", IDC_SHOW_READING_MODE_KEYBOARD, "page", kWebsite, "Open Reading Mode", "Mod+Alt+R", "Alt+Shift+R", "Alt+Shift+R")
-CRESCENT_COMMAND("caret_browsing.toggle", IDC_CARET_BROWSING_TOGGLE, "page", kWebsite, "Turn Caret Browsing On or Off", "F7", "F7", "F7")
+CRESCENT_COMMAND("caret_browsing.toggle", IDC_CARET_BROWSING_TOGGLE, "page", kWebsite, "Turn Caret Browsing On or Off", "", "", "")
 CRESCENT_COMMAND("site.toggle_blocking", kToggleSiteBlockingCommand, "page", kBrowser, "Toggle Blocking on This Site", "", "", "")
 
 // ---- Links ----

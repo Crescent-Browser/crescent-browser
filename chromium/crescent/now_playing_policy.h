@@ -3,7 +3,7 @@
 // Arc's sidebar media player): a card at the foot of the sidebar for a page
 // still playing after you leave it. Pause, skip, mute, pop out or go back to
 // it without finding the tab. Which tab the card shows, when a paused one
-// keeps it, and where its buttons go are decided here. Pure; tested in sidebar_policy_smoke. The card is
+// keeps it, and which buttons it has are decided here. Pure; tested in sidebar_policy_smoke. The card is
 // now_playing.cc.
 #pragma once
 
@@ -27,10 +27,10 @@ namespace crescent {
 // treats media under five seconds as transient too.
 inline constexpr int kNowPlayingSustainedSeconds = 5;
 // A closed card returns when its tab starts playing after at least this much
-// quiet, not after a gap between tracks.
+// quiet, not after a gap between tracks. (A visit to the tab brings it back too.)
 inline constexpr int kNowPlayingRestSeconds = 10;
-// The sidebar shows this many cards at most, from any window of the Profile.
-inline constexpr int kMaxNowPlayingCards = 3;
+// Between two tracks a page may have no media at all for a moment: its card waits this long for the next one before it gives its place up.
+inline constexpr int kNowPlayingGapSeconds = 2;
 
 struct NowPlayingCandidate {
   int id = 0;
@@ -47,18 +47,25 @@ struct NowPlayingCandidate {
   // Paused while you weren't looking at it, so the card stays to resume it.
   // Paused in front of you, or visited while paused: no card.
   bool held = false;
-  // Closed from the card; it comes back when the tab plays again.
+  // Closed from the card; it comes back after a visit to the tab, or when the tab plays again (StaysDismissed).
   bool dismissed = false;
+  // What it played could be paused until a moment ago, and it may only be between tracks (kNowPlayingGapSeconds): silent, or
+  // playing the next one, which cannot be paused before its length is known.
+  bool gap = false;
+  bool muted = false;
+  // The Play/Pause key, and macOS's Now Playing, act on it: the browser's active media session is its. (Chromium's rule: the last page that asked
+  // for sound with media that can be paused, playing or paused, and not a muted one.)
+  bool keys = false;
   // When it last started playing; higher is newer.
   int64_t started = 0;
 };
 
-// The tabs the cards show, best first, at most `limit`. Off screen and not
+// The tabs that may have the card, best first. Off screen and not
 // closed; playing media that can be paused, or another sound that has
 // lasted; else held paused media that can be resumed. Playing beats paused,
 // media that can be paused beats other sound, then the newest start, then the
 // lower id (a stable order).
-inline std::vector<int> RankNowPlaying(const std::vector<NowPlayingCandidate>& candidates, size_t limit) {
+inline std::vector<int> RankNowPlaying(const std::vector<NowPlayingCandidate>& candidates) {
   std::vector<const NowPlayingCandidate*> eligible;
   for (const NowPlayingCandidate& candidate : candidates) {
     if (candidate.on_screen || candidate.dismissed) continue;
@@ -70,74 +77,31 @@ inline std::vector<int> RankNowPlaying(const std::vector<NowPlayingCandidate>& c
   auto key = [](const NowPlayingCandidate* c) { return std::tuple(c->playing, c->controllable, c->started, -c->id); };
   std::ranges::sort(eligible, [&key](const auto* a, const auto* b) { return key(a) > key(b); });
   std::vector<int> ids;
-  for (const NowPlayingCandidate* candidate : eligible) {
-    if (ids.size() == limit) break;
-    ids.push_back(candidate->id);
-  }
+  for (const NowPlayingCandidate* candidate : eligible) ids.push_back(candidate->id);
   return ids;
 }
-// The cards top to bottom, given the ones `shown` now and the tabs `known`
-// to have qualified lately (the stack keeps those for kNowPlayingRestSeconds).
-// Shown cards keep their places and order while their tabs still qualify, so
-// pausing or playing one, or a gap between tracks, never moves it, and a
-// second click lands on the same card. New playback (a tab that started
-// playing off screen, or that you left while it played, and wasn't known)
-// takes a free place at the bottom, else the place of the lowest ranked
-// paused card, else of the playing card that started first. A known tab that
-// didn't fit never replaces one. Other free places go to the best of the rest
-// (RankNowPlaying), oldest start first, at the bottom.
-inline std::vector<int> StackNowPlaying(const std::vector<NowPlayingCandidate>& candidates, size_t limit,
-                                        const std::vector<int>& shown = {}, const std::vector<int>& known = {}) {
-  const std::vector<int> ranked = RankNowPlaying(candidates, candidates.size());
-  auto find = [&candidates](int id) -> const NowPlayingCandidate& {
-    return *std::ranges::find(candidates, id, &NowPlayingCandidate::id);
-  };
-  std::vector<int> ids;
-  for (int id : shown) {
-    if (ids.size() < limit && std::ranges::contains(ranked, id) && !std::ranges::contains(ids, id)) {
-      ids.push_back(id);
-    }
-  }
-  // New playback takes free places, else replaces a card in its place.
-  std::vector<int> added;
-  std::vector<int> replaced;
-  for (int id : ranked) {
-    if (std::ranges::contains(ids, id) || std::ranges::contains(known, id) || !find(id).playing) continue;
-    if (ids.size() + added.size() < limit) {
-      added.push_back(id);
-      continue;
-    }
-    auto place = ids.end();
-    for (auto it = ranked.rbegin(); it != ranked.rend() && place == ids.end(); ++it) {
-      if (!find(*it).playing && !std::ranges::contains(replaced, *it)) place = std::ranges::find(ids, *it);
-    }
-    if (place == ids.end()) {
-      for (auto it = ids.begin(); it != ids.end(); ++it) {
-        if (!std::ranges::contains(replaced, *it) &&
-            (place == ids.end() || find(*it).started < find(*place).started)) {
-          place = it;
-        }
-      }
-    }
-    if (place == ids.end()) continue;
-    *place = id;
-    replaced.push_back(id);
-  }
-  // The rest of the free places: the best of the rest.
-  for (int id : ranked) {
-    if (ids.size() + added.size() == limit) break;
-    if (!std::ranges::contains(ids, id) && !std::ranges::contains(added, id)) added.push_back(id);
-  }
-  std::ranges::sort(added, [&find](int a, int b) {
-    return std::tuple(find(a).started, -a) < std::tuple(find(b).started, -b);
-  });
-  ids.insert(ids.end(), added.begin(), added.end());
-  return ids;
+
+// Whose card the sidebar shows, given whose it shows now: one page at most, the one the media keys act on.
+// It stays with its page although the keys have gone to one that was not started since:
+// - between two tracks, when the page has no media for a moment and the keys go elsewhere and come back;
+// - while the page is muted: the keys leave a muted page, and a second press of Mute has to find the same page.
+// The page the keys act on has no card when it is on screen, was closed from the card, or was paused by the person in the page itself (they know
+// it, and a page that sounds elsewhere would have no control at all), and in a private window, which knows only its own. The card then stays where it is, or goes to the best of the rest
+// (RankNowPlaying).
+inline std::optional<int> NowPlayingOwner(const std::vector<NowPlayingCandidate>& candidates, std::optional<int> shown = std::nullopt) {
+  const std::vector<int> ranked = RankNowPlaying(candidates);
+  auto find = [&candidates](int id) { return std::ranges::find(candidates, id, &NowPlayingCandidate::id); };
+  const auto now = shown ? find(*shown) : candidates.end();
+  const bool gap = now != candidates.end() && now->gap && !now->on_screen && !now->dismissed;
+  const bool stays = now != candidates.end() && (gap || std::ranges::contains(ranked, now->id));
+  const auto keys = std::ranges::find_if(ranked, [&find](int id) { return find(id)->keys; });
+  if (keys != ranked.end() && !(stays && (gap || now->muted) && find(*keys)->started < now->started)) return *keys;
+  if (stays) return now->id;
+  return ranked.empty() ? std::nullopt : std::optional<int>(ranked.front());
 }
-inline std::optional<int> PickNowPlaying(const std::vector<NowPlayingCandidate>& candidates) {
-  const std::vector<int> ids = RankNowPlaying(candidates, 1);
-  return ids.empty() ? std::nullopt : std::optional<int>(ids.front());
-}
+
+// Whether a Favorite's hover shows the media card (in place of its site preview): it plays something that can be paused, or is paused in it.
+inline bool FavoriteShowsMedia(bool playing, bool controllable, bool has_track) { return controllable && (playing || has_track); }
 
 // Whether a tab that is not playing keeps its card after a change.
 // `visited`: the front tab (or a page of the front split) of the window you
@@ -152,17 +116,45 @@ inline bool HoldsPausedCard(bool was_playing, bool playing, bool was_visited, bo
   return held;
 }
 
-// A closed card returns once the tab starts playing again after a rest
-// (`rested`: quiet for kNowPlayingRestSeconds), not after a short gap.
-inline bool StaysDismissed(bool was_playing, bool playing, bool rested, bool dismissed) {
+// Whether a closed card stays closed after a change. It returns
+// - once the tab starts playing again after a rest (`rested`: quiet for
+//   kNowPlayingRestSeconds), not after a short gap;
+// - once you go to the tab (`visited`, as above): the card is not there then,
+//   but it is when you leave the tab and it still plays. Only going there
+//   counts, not being there already when the card is closed from another window.
+inline bool StaysDismissed(bool was_playing, bool playing, bool rested, bool was_visited, bool visited, bool dismissed) {
+  if (visited && !was_visited) return false;
   return dismissed && !(playing && !was_playing && rested);
 }
 
-// The card's buttons besides Close (top right). Pause or Play needs media
-// that can be paused; previous and next track only when the page handles
-// them; picture-in-picture when the page's video can enter it (or leave it,
-// once in). Mute is always there.
-enum class NowPlayingButton { kPreviousTrack, kPlayPause, kNextTrack, kPictureInPicture, kMute };
+// How "Go to Tab" brings the page that plays to the person, from the window whose card was pressed. Its Space and the tab are chosen in its window
+// first, so that it comes with the page in front.
+enum class NowPlayingWay {
+  kNowhere,      // the tab is gone, or is not the one that plays any more (unloaded, asleep)
+  kHere,         // it is in this window
+  kOtherWindow,  // its window is on the screen or minimized: brought forward
+  kHandOver,     // its window is hidden behind this one (another Profile's): it takes this one's place, as with a Space of that Profile
+  kShowHidden,   // it is hidden, and this window cannot make room for it (a private one, a popup): shown beside it
+};
+struct NowPlayingTabFacts {
+  bool there = false;
+  bool unloaded = false;     // closed to its saved page, or asleep: another page than the one that played
+  bool this_window = false;
+  bool hidden = false;       // its window, by a switch to another Profile
+  bool can_hand_over = false;  // both are ordinary windows, neither private
+};
+inline constexpr NowPlayingWay NowPlayingWayTo(const NowPlayingTabFacts& tab) {
+  if (!tab.there || tab.unloaded) return NowPlayingWay::kNowhere;
+  if (tab.this_window) return NowPlayingWay::kHere;
+  if (!tab.hidden) return NowPlayingWay::kOtherWindow;
+  return tab.can_hand_over ? NowPlayingWay::kHandOver : NowPlayingWay::kShowHidden;
+}
+
+// The card's buttons besides Close (top right). In the middle of its lower row, previous, Pause or Play and next: the track buttons when the page
+// handles one of them, dim where it does not handle that one now, so that Pause does not move. Nothing there for a sound that cannot be paused.
+// At the left end Go to Tab, always, and beside it picture-in-picture when the page's video can enter it (or leave it, once in); Mute, always, at the
+// right end.
+enum class NowPlayingButton { kPreviousTrack, kPlayPause, kNextTrack };
 
 struct NowPlayingAbilities {
   bool controllable = false;
@@ -173,29 +165,26 @@ struct NowPlayingAbilities {
   bool in_picture_in_picture = false;
 };
 
-// Where the buttons go. With only Pause and Mute they sit on the card's one
-// row, before Close. With track or picture-in-picture buttons, or when
-// `two_rows` asks for it (a narrow card, or one that had a second row), the
-// card takes a second row: previous, Pause or Play and next on the left,
-// under the artwork; picture-in-picture and Mute on the right.
+struct NowPlayingControl {
+  NowPlayingButton button = NowPlayingButton::kPlayPause;
+  bool acts = true;
+  bool operator==(const NowPlayingControl&) const = default;
+};
 struct NowPlayingLayout {
-  bool two_rows = false;
-  std::vector<NowPlayingButton> left;
-  std::vector<NowPlayingButton> right;
+  std::vector<NowPlayingControl> transport;
+  bool picture_in_picture = false;
   bool operator==(const NowPlayingLayout&) const = default;
 };
 
-inline NowPlayingLayout LayOutNowPlaying(const NowPlayingAbilities& abilities, bool two_rows = false) {
-  const bool picture_in_picture = abilities.in_picture_in_picture ? abilities.exit_picture_in_picture
-                                                                  : abilities.enter_picture_in_picture;
+// `had_tracks`: the card has had track buttons for this page; it keeps them through a gap between tracks.
+inline NowPlayingLayout LayOutNowPlaying(const NowPlayingAbilities& abilities, bool had_tracks = false) {
   NowPlayingLayout layout;
-  layout.two_rows = two_rows || abilities.previous_track || abilities.next_track || picture_in_picture;
-  std::vector<NowPlayingButton>& transport = layout.two_rows ? layout.left : layout.right;
-  if (abilities.previous_track) transport.push_back(NowPlayingButton::kPreviousTrack);
-  if (abilities.controllable) transport.push_back(NowPlayingButton::kPlayPause);
-  if (abilities.next_track) transport.push_back(NowPlayingButton::kNextTrack);
-  if (picture_in_picture) layout.right.push_back(NowPlayingButton::kPictureInPicture);
-  layout.right.push_back(NowPlayingButton::kMute);
+  layout.picture_in_picture =
+      abilities.in_picture_in_picture ? abilities.exit_picture_in_picture : abilities.enter_picture_in_picture;
+  const bool tracks = abilities.previous_track || abilities.next_track || had_tracks;
+  if (tracks) layout.transport.push_back({NowPlayingButton::kPreviousTrack, abilities.previous_track});
+  if (abilities.controllable || tracks) layout.transport.push_back({NowPlayingButton::kPlayPause, abilities.controllable});
+  if (tracks) layout.transport.push_back({NowPlayingButton::kNextTrack, abilities.next_track});
   return layout;
 }
 
@@ -244,6 +233,12 @@ inline std::u16string NowPlayingTime(double seconds) {
                            : std::to_string(minutes);
   text += std::string(":") + (rest < 10 ? "0" : "") + std::to_string(rest);
   return std::u16string(text.begin(), text.end());
+}
+
+// What is left, after the bar: "-2:31".
+inline std::u16string NowPlayingTimeLeft(double position_seconds, double duration_seconds) {
+  // Whole seconds of each, so that the two times always add up to the length.
+  return u"-" + NowPlayingTime(std::floor(duration_seconds) - std::floor(std::max(0.0, position_seconds)));
 }
 
 // How often a playing card's bar moves on: about a pixel a step, between a

@@ -29,7 +29,6 @@ inline constexpr char kSpace[] = "space";
 enum class Why {
   kPersonDeleted,   // the person deleted it here, or a command made for them (also a move that makes the thing again under a new id: the old id is deleted)
   kApplied,         // the apply round took what another computer removed or moved
-  kSameIdElsewhere, // the same Hub id lives on in another list (the journaled Space move)
   kMoveTakenBack,   // a move that was taken back
   kLinking,         // linking a Profile to the Hub's, or the link's undo
   kImported,        // an import, or its rollback
@@ -41,7 +40,6 @@ constexpr const char* WhyName(Why why) {
   switch (why) {
     case Why::kPersonDeleted: return "deleted";
     case Why::kApplied: return "applied";
-    case Why::kSameIdElsewhere: return "same-id-elsewhere";
     case Why::kMoveTakenBack: return "move-taken-back";
     case Why::kLinking: return "linking";
     case Why::kImported: return "imported";
@@ -77,6 +75,12 @@ inline void SetMovedTo(Marker* m, const std::string& to, const std::string& to_p
   if (to.empty() || to_profile.empty() || to.size() > 128 || to_profile.size() > 128 || to == m->thing) return;
   m->to = to;
   m->to_profile = to_profile;
+}
+
+// Whether some of the markers are of things that were moved to another Profile, and are not over: the Hub has not let go of the old thing yet. These preferences are all that says so, and a Profile is not deleted meanwhile:
+// the Hub would keep the thing in its old place too, or trash it before it has the copy.
+inline bool HoldsMovedThings(const std::vector<Marker>& markers, const std::function<bool(const std::string& id)>& ended) {
+  return std::any_of(markers.begin(), markers.end(), [&](const Marker& m) { return !m.to.empty() && !ended(m.id); });
 }
 
 // Adds `marker` (its id already made). One marker for a thing is enough: the older one stays. True when it was added.
