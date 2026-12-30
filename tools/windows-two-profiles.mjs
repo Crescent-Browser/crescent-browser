@@ -56,13 +56,14 @@ export class TestBrowser {
   flag(what) { return join(this.flags, what); }
 
   // Starts the browser `binary` and takes its debugger. `qa`: what --crescent-row-move-qa says, as {step: true, slow: ms, ...}; a step's and `time`'s value is the file of that name in the flags folder.
-  async launch(binary, qa = {}) {
+  // `more`: switches after the ones every check starts with (the last --host-resolver-rules wins; the lists of --disable-features are made one).
+  async launch(binary, qa = {}, more = []) {
     await rm(join(this.data, 'DevToolsActivePort'), {force: true});
     const parts = Object.entries(qa).map(([what, value]) => value === true ? `${what}:${this.flag(what)}` : `${what}:${value}`);
     for (const what of Object.keys(qa)) await rm(this.flag(what), {force: true});
     this.child = spawn(binary, oneFeatureList(['--user-data-dir=' + this.data, '--use-mock-keychain', '--headless=new', '--window-size=1200,900', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
       '--crescent-safe-browsing-proxy=off', '--disable-features=SystemNotifications', ...WINDOWS_OFFLINE, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr',
-      '--crescent-config-dir=' + this.config, '--crescent-import-source-root=' + join(this.dir, 'no other browsers'), ...(parts.length ? ['--crescent-row-move-qa=' + parts.join(',')] : [])]),
+      '--crescent-config-dir=' + this.config, '--crescent-import-source-root=' + join(this.dir, 'no other browsers'), ...(parts.length ? ['--crescent-row-move-qa=' + parts.join(',')] : []), ...more]),
       {stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: {...process.env, CRESCENT_CONFIG_DIR: this.config}});
     const log = createWriteStream(this.log, {flags: 'a'});
     this.child.stdout.pipe(log, {end: false});

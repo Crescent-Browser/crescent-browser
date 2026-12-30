@@ -21,6 +21,32 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public POINT p; }
+  [DllImport("user32.dll")] static extern bool PeekMessage(out MSG msg, IntPtr h, uint a, uint b, uint remove);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] state);
+  [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] state);
+  // A key with Ctrl, Shift or Alt held, for this window alone: the thread of the window and this one share their input state while the two messages are read, and only that state says the modifiers are down.
+  // Neither thread is the one in front, so what the person at the computer types is not touched.
+  public static void Chord(IntPtr h, byte[] modifiers, int vk, int wait) {
+    uint pid; uint them = GetWindowThreadProcessId(h, out pid), me = GetCurrentThreadId();
+    MSG msg; PeekMessage(out msg, IntPtr.Zero, 0, 0, 0);
+    if (!AttachThreadInput(me, them, true)) throw new InvalidOperationException("the threads could not be joined");
+    var before = new byte[256];
+    try {
+      GetKeyboardState(before);
+      var held = (byte[])before.Clone();
+      foreach (var m in modifiers) held[m] = 0x80;
+      SetKeyboardState(held);
+      PostMessage(h, 0x100, (IntPtr)vk, (IntPtr)1);
+      PostMessage(h, 0x101, (IntPtr)vk, unchecked((IntPtr)(int)0xC0000001));
+      System.Threading.Thread.Sleep(wait);
+    } finally {
+      SetKeyboardState(before);
+      AttachThreadInput(me, them, false);
+    }
+  }
   public static List<object[]> Of(uint want) {
     var found = new List<object[]>();
     EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != want) return true;
@@ -40,6 +66,7 @@ function Get-Parts($handle) {
   $cache = [System.Windows.Automation.CacheRequest]::new()
   $cache.Add($A::NameProperty); $cache.Add($A::ControlTypeProperty); $cache.Add($A::BoundingRectangleProperty); $cache.Add($A::HasKeyboardFocusProperty)
   $cache.Add($A::IsInvokePatternAvailableProperty)
+  $cache.Add($A::IsEnabledProperty); $cache.Add($A::HelpTextProperty); $cache.Add([System.Windows.Automation.ValuePattern]::ValueProperty)
   $on = $cache.Activate()
   try { $A::FromHandle([IntPtr][long]$handle).FindAll($below, $everything) } finally { $on.Dispose() }
 }
@@ -48,7 +75,9 @@ function ConvertTo-Part($e) {
   $r = $c.BoundingRectangle
   $frame = $null
   if (-not $r.IsEmpty) { $frame = @{x = $r.X; y = $r.Y; width = $r.Width; height = $r.Height} }
-  @{label = $c.Name; role = ($c.ControlType.ProgrammaticName -replace '^ControlType\.', ''); frame = $frame; focused = $c.HasKeyboardFocus}
+  $value = $e.GetCachedPropertyValue([System.Windows.Automation.ValuePattern]::ValueProperty, $true)
+  if ($value -isnot [string]) { $value = $null }
+  @{label = $c.Name; role = ($c.ControlType.ProgrammaticName -replace '^ControlType\.', ''); frame = $frame; focused = $c.HasKeyboardFocus; enabled = $c.IsEnabled; help = $c.HelpText; value = $value}
 }
 # What is called so: exactly, else with it in the name (as written, else in any case). Of a role when one is asked for; one that can be pressed before one that cannot.
 function Find-Part($handle, $name, $role) {
@@ -123,6 +152,38 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $part = Find-Part $q.window $q.name $q.role
         if ($null -eq $part) { throw "nothing is called '$($q.name)'" }
         $part.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([string]$q.text)
+        $value = $true
+      }
+      'chord' {
+        $modifiers = [byte[]]@(@($q.modifiers) | ForEach-Object { switch ($_) { 'ctrl' { 0x11; 0xA2 } 'shift' { 0x10; 0xA0 } 'alt' { 0x12; 0xA4 } } })
+        [Win]::Chord($h, $modifiers, [int]$q.vk, 400)
+        $value = $true
+      }
+      'type' {
+        # Letters as the keyboard's input method gives them to the field that has the keyboard.
+        foreach ($c in [char[]][string]$q.text) { [void][Win]::PostMessage($h, 0x102, [IntPtr][int]$c, [IntPtr]1) }
+        $value = $true
+      }
+      'mouse' {
+        # `what`: 'click', 'double' or 'right' or 'move', on what is called so or at a place of the screen.
+        if ($q.name) {
+          $part = Find-Part $q.window $q.name $q.role
+          if ($null -eq $part) { throw "nothing is called '$($q.name)'" }
+          $p = Get-Spot $h $part
+        } else { $p = New-Object Win+POINT; $p.X = [int]$q.x; $p.Y = [int]$q.y }
+        [void][Win]::ScreenToClient($h, [ref]$p)
+        $at = New-LParam $p.X $p.Y
+        [void][Win]::PostMessage($h, 0x200, [IntPtr]0, $at)
+        if ($q.what -ne 'move') {
+          $down = if ($q.what -eq 'right') { 0x204 } else { 0x201 }
+          $held = if ($q.what -eq 'right') { 2 } else { 1 }
+          [void][Win]::PostMessage($h, $down, [IntPtr]$held, $at)
+          [void][Win]::PostMessage($h, $down + 1, [IntPtr]0, $at)
+          if ($q.what -eq 'double') {
+            [void][Win]::PostMessage($h, 0x203, [IntPtr]1, $at)
+            [void][Win]::PostMessage($h, 0x202, [IntPtr]0, $at)
+          }
+        }
         $value = $true
       }
       default { throw "unknown request $($q.do)" }
