@@ -591,7 +591,8 @@ std::string SpaceMarkdown(BrowserWindowInterface* browser, std::string_view id, 
       GURL url = tab->IsPinned() && SavedURL(contents).is_valid() ? SavedURL(contents) : contents->GetVisibleURL();
       if (!url.SchemeIsHTTPOrHTTPS()) continue;
       std::u16string title = PinName(contents);
-      if (title.empty()) title = contents->GetTitle();
+      if (title.empty()) title = tab->IsPinned() ? OwnTitle(contents) : contents->GetTitle();  // (of the address beside it, whatever page the pin has gone on to)
+      if (title.empty()) title = base::UTF8ToUTF16(SiteName(url));
       auto entry = std::make_pair(MarkdownText(base::UTF16ToUTF8(title)), DisplaySpec(url));
       if (tab->IsPinned()) pins[TabFolder(contents)].push_back(std::move(entry));
       else today.push_back(std::move(entry));
@@ -1604,8 +1605,8 @@ std::optional<SpaceTabSpec> CarriedPin(tabs::TabInterface* tab) {
   SpaceTabSpec spec;
   spec.identity = TabArchiveIdentity(contents);
   spec.url = DisplaySpec(url);
-  // (One that has gone on to another page shows that page's title: its copy opens at the pin's own address, and takes the title that page gives when it loads.)
-  if (!saved.is_valid() || contents->GetVisibleURL() == saved) spec.title = base::UTF16ToUTF8(contents->GetTitle());
+  // (One that has gone on to another page shows that page's title: its copy opens at the pin's own address, and is called what that is called.)
+  spec.title = base::UTF16ToUTF8(OwnTitle(contents));
   spec.pinned = true;
   spec.name = PinName(contents);
   spec.emoji = PinEmoji(contents);
@@ -2373,8 +2374,8 @@ Captured CaptureSpace(Profile* source, const std::string& space_id) {
       out.live_titles.insert(spec.identity);
       // What another Profile is given never has a user name or password (crescent/url_display.h).
       spec.url = DisplaySpec(url);
-      spec.title = base::UTF16ToUTF8(contents->GetTitle());
       spec.pinned = tab->IsPinned();
+      spec.title = base::UTF16ToUTF8(spec.pinned ? OwnTitle(contents) : contents->GetTitle());
       if (spec.pinned && !pins.insert(spec.identity).second) continue;
       // The page's name and emoji go with it, pinned or in Today.
       spec.name = PinName(contents);
@@ -4901,8 +4902,7 @@ static std::u16string StartRowMove(BrowserWindowInterface* from, bool is_folder,
     std::map<std::string, std::u16string> typed;  // the pages, by identity (a pin may be open in more than one window), and their names
     for (const auto& tab : now.held) {
       if (!tab || !MayHaveTypedText(tab.get())) continue;
-      const std::u16string name = PinName(tab->GetContents());
-      typed.emplace(TabArchiveIdentity(tab->GetContents()), name.empty() ? tab->GetContents()->GetTitle() : name);
+      typed.emplace(TabArchiveIdentity(tab->GetContents()), ShownTitle(tab->GetContents()));
     }
     if (!typed.empty()) {
       // (Favorites may come and go while the question is open: the slot is found again by its neighbours.)

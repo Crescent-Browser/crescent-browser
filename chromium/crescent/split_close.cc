@@ -655,8 +655,7 @@ class SplitRowButtonView : public views::ImageButton {
                     .before_show = put_away_};
     if (SplitRowButtonNamesCloseKey(button, facts->shown)) tip.shortcut = CurrentShortcut(window, IDC_CLOSE_TAB);
     for (tabs::TabInterface* member : PagesOf(page)) {
-      std::u16string title = PinName(member->GetContents());
-      if (title.empty()) title = member->GetContents()->GetTitle();
+      const std::u16string title = ShownTitle(member->GetContents());
       tip.help += (tip.help.empty() ? u"" : u", ") + title;
     }
     return tip;

@@ -19,8 +19,26 @@ void Residency() {
   kept.kept_loaded = true;
   CHECK(!crescent::ManualUnloadBlock(kept));
   CHECK(crescent::AutomaticUnloadBlock(kept) == UnloadBlock::kKeptLoaded);
-  CHECK(!crescent::ClosingPinUnloadsPage(true));
-  CHECK(crescent::ClosingPinUnloadsPage(false));
+  // The Close Tab key and "−": a pin unloads, one kept loaded and a Favorite are only left. Asked for in the menu, each unloads.
+  CHECK(crescent::ClosingPinUnloadsPage(/*kept_loaded=*/false, /*favorite=*/false, /*asked=*/false));
+  CHECK(!crescent::ClosingPinUnloadsPage(true, false, false));
+  CHECK(!crescent::ClosingPinUnloadsPage(false, true, false));
+  for (bool keep : {false, true})
+    for (bool favorite : {false, true}) CHECK(crescent::ClosingPinUnloadsPage(keep, favorite, /*asked=*/true));
+
+  // A Favorite that was opened is never unloaded on its own. By hand it is, also on screen or with its music on; what a person could lose still holds it.
+  ResidencyFacts favorite;
+  favorite.favorite = true;
+  CHECK(crescent::AutomaticUnloadBlock(favorite) == UnloadBlock::kFavorite);
+  CHECK(!crescent::UnloadBlockLabel(UnloadBlock::kFavorite).empty());
+  favorite.visible = favorite.playing_media = true;
+  CHECK(!crescent::ManualUnloadBlock(favorite));
+  CHECK(crescent::AutomaticUnloadBlock(favorite) == UnloadBlock::kVisible);
+  favorite.edited = true;
+  CHECK(crescent::ManualUnloadBlock(favorite) == UnloadBlock::kEdited);
+  // One nobody opened has nothing to keep.
+  favorite.loaded = false;
+  CHECK(crescent::ManualUnloadBlock(favorite) == UnloadBlock::kNotLoaded);
 
   // Protected regardless, even from an explicit Unload, and even when kept.
   struct Case { bool ResidencyFacts::* field; UnloadBlock block; };

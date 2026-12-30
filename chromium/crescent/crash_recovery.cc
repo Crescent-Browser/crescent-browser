@@ -2,6 +2,8 @@
 #include "crescent/crash_recovery.h"
 
 #include <algorithm>
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -26,14 +28,19 @@ RestoredWindows::RestoredWindows() = default;
 RestoredWindows::~RestoredWindows() = default;
 
 namespace {
-std::set<std::string>& OpenedAtStart() {
-  static base::NoDestructor<std::set<std::string>> opened;
+std::map<std::string, base::TimeTicks>& OpenedAtStart() {
+  static base::NoDestructor<std::map<std::string, base::TimeTicks>> opened;
   return *opened;
 }
 }  // namespace
 
-void NoteOpenedAtStart(const std::string& profile_key) { OpenedAtStart().insert(profile_key); }
+void NoteOpenedAtStart(const std::string& profile_key) { OpenedAtStart().emplace(profile_key, base::TimeTicks::Now()); }
 bool WasOpenedAtStart(const std::string& profile_key) { return OpenedAtStart().contains(profile_key); }
+std::optional<base::TimeDelta> SinceOpenedAtStart(const std::string& profile_key) {
+  const auto opened = OpenedAtStart().find(profile_key);
+  if (opened == OpenedAtStart().end()) return std::nullopt;
+  return base::TimeTicks::Now() - opened->second;
+}
 
 CrashPinsGuard& CrashPins() {
   static base::NoDestructor<CrashPinsGuard> guard;
