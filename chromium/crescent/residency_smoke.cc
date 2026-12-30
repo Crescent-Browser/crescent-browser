@@ -7,6 +7,7 @@
 
 namespace {
 using crescent::ResidencyFacts;
+using crescent::StayReason;
 using crescent::UnloadBlock;
 
 void Residency() {
@@ -19,26 +20,25 @@ void Residency() {
   kept.kept_loaded = true;
   CHECK(!crescent::ManualUnloadBlock(kept));
   CHECK(crescent::AutomaticUnloadBlock(kept) == UnloadBlock::kKeptLoaded);
-  // The Close Tab key and "−": a pin unloads, one kept loaded and a Favorite are only left. Asked for in the menu, each unloads.
-  CHECK(crescent::ClosingPinUnloadsPage(/*kept_loaded=*/false, /*favorite=*/false, /*asked=*/false));
-  CHECK(!crescent::ClosingPinUnloadsPage(true, false, false));
-  CHECK(!crescent::ClosingPinUnloadsPage(false, true, false));
-  for (bool keep : {false, true})
-    for (bool favorite : {false, true}) CHECK(crescent::ClosingPinUnloadsPage(keep, favorite, /*asked=*/true));
 
-  // A Favorite that was opened is never unloaded on its own. By hand it is, also on screen or with its music on; what a person could lose still holds it.
-  ResidencyFacts favorite;
-  favorite.favorite = true;
-  CHECK(crescent::AutomaticUnloadBlock(favorite) == UnloadBlock::kFavorite);
-  CHECK(!crescent::UnloadBlockLabel(UnloadBlock::kFavorite).empty());
-  favorite.visible = favorite.playing_media = true;
-  CHECK(!crescent::ManualUnloadBlock(favorite));
-  CHECK(crescent::AutomaticUnloadBlock(favorite) == UnloadBlock::kVisible);
-  favorite.edited = true;
-  CHECK(crescent::ManualUnloadBlock(favorite) == UnloadBlock::kEdited);
-  // One nobody opened has nothing to keep.
-  favorite.loaded = false;
-  CHECK(crescent::ManualUnloadBlock(favorite) == UnloadBlock::kNotLoaded);
+  // By hand a pin or a Favorite is unloaded also on screen, with its music on, or when its page asks first; what a person could lose without a question still holds it.
+  ResidencyFacts pin;
+  pin.pin = true;
+  CHECK(!crescent::AutomaticUnloadBlock(pin));
+  pin.visible = pin.playing_media = pin.beforeunload = true;
+  CHECK(!crescent::ManualUnloadBlock(pin));
+  CHECK(crescent::AutomaticUnloadBlock(pin) == UnloadBlock::kVisible);
+  CHECK(crescent::ProtectedRegardless(pin) == UnloadBlock::kVisible);
+  pin.edited = true;
+  CHECK(crescent::ManualUnloadBlock(pin) == UnloadBlock::kEdited);
+  pin.loaded = false;
+  CHECK(crescent::ManualUnloadBlock(pin) == UnloadBlock::kNotLoaded);
+  // One that may send notifications is never unloaded on its own, and by hand it is.
+  ResidencyFacts notifies;
+  notifies.pin = notifies.may_notify = true;
+  CHECK(crescent::AutomaticUnloadBlock(notifies) == UnloadBlock::kMayNotify);
+  CHECK(!crescent::ManualUnloadBlock(notifies));
+  CHECK(!crescent::UnloadBlockLabel(UnloadBlock::kMayNotify).empty());
 
   // Protected regardless, even from an explicit Unload, and even when kept.
   struct Case { bool ResidencyFacts::* field; UnloadBlock block; };
@@ -76,9 +76,42 @@ void Residency() {
   CHECK(crescent::ManualUnloadBlock(busy) == UnloadBlock::kVisible);
   std::cout << "RESIDENCY_POLICY_PASS\n";
 }
+
+// What the Close Tab key does to a pin or a Favorite, for every mix of what its page does.
+void ClosingAPin() {
+  for (int mix = 0; mix < 64; ++mix) {
+    ResidencyFacts f;
+    f.pin = mix & 1;
+    f.kept_loaded = mix & 2;
+    f.may_notify = mix & 4;
+    f.playing_media = mix & 8;
+    f.loaded = mix & 16;
+    const bool asks = mix & 32;
+    const auto why = crescent::StaysWhenClosed(f, asks);
+    // One of the four reasons, or it unloads. A page that is not there has nothing to run on; Keep Loaded is the person's own word.
+    CHECK(why.has_value() == (f.kept_loaded || (f.loaded && (f.may_notify || f.playing_media || asks))));
+    if (f.kept_loaded) CHECK(why == StayReason::kKeptLoaded);
+    else if (why && f.may_notify) CHECK(why == StayReason::kMayNotify);
+    else if (why && f.playing_media) CHECK(why == StayReason::kPlaying);
+    else if (why) CHECK(why == StayReason::kAsksBeforeLeaving);
+  }
+  // Being on screen, a camera, a video in its own window or typed text are no reasons: as before, the page's own question is what guards what was typed.
+  ResidencyFacts busy;
+  busy.pin = busy.visible = busy.capturing = busy.picture_in_picture = busy.edited = busy.beforeunload = busy.owns_peek = true;
+  CHECK(!crescent::StaysWhenClosed(busy, /*would_ask=*/false));
+  CHECK(crescent::StaysWhenClosed(busy, /*would_ask=*/true) == StayReason::kAsksBeforeLeaving);
+  // "−" on a pin that is not in front unloads it, whatever it does; Keep Loaded holds.
+  CHECK(crescent::ClosingPinUnloadsWhateverItDoes(/*in_front=*/false, /*kept_loaded=*/false));
+  CHECK(!crescent::ClosingPinUnloadsWhateverItDoes(true, false));
+  CHECK(!crescent::ClosingPinUnloadsWhateverItDoes(false, true));
+  for (const StayReason reason : {StayReason::kKeptLoaded, StayReason::kMayNotify, StayReason::kPlaying, StayReason::kAsksBeforeLeaving})
+    CHECK(!crescent::StayReasonLabel(reason).empty());
+  std::cout << "CLOSING_A_PIN_PASS\n";
+}
 }  // namespace
 
 int main() {
   Residency();
+  ClosingAPin();
   return 0;
 }

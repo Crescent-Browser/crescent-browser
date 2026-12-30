@@ -3843,7 +3843,7 @@ void SettleSnoozedTab(tabs::TabInterface* tab) {
     if (next) model->ActivateTabAt(model->GetIndexOfTab(next));
     else EnsureSpaceSurvivor(browser, leaving);
   }
-  if (!TabUnloadBlock(tab)) UnloadTab(tab);
+  if (!TabInUse(tab)) UnloadTab(tab);
   RefreshSpaces(browser, false);
 }
 bool SnoozeTab(tabs::TabInterface* tab, int64_t until_ms) {
