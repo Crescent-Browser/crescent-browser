@@ -3,7 +3,7 @@
 // loaded, their alerts from there, and that nobody is asked "Leave site?" (closing, asking, alerts, idle); and that F7 is the page's (f7): tried in a throwaway browser with
 // a person's clicks and keys (NSEvents posted inside it by tools/mac-test-real-events.m), with a quit, a kill and a start after each.
 // On a Mac whose screen is free (the test browser comes to the front; use neither mouse nor keyboard meanwhile):
-//   node tools/chromium-pins-keep-names-qa.mjs --app "<ad-hoc signed test app>" [--only names,titles,below,favorites,closing,asking,alerts,idle,f7] [--shots <folder> --picture <program>] [--out <file.json>]
+//   node tools/chromium-pins-keep-names-qa.mjs --app "<ad-hoc signed test app>" [--only names,titles,below,favorites,closing,split,asking,alerts,idle,f7] [--shots <folder> --picture <program>] [--out <file.json>]
 // The Profile is written to the disk first: a Space with pins, a folder in a folder, Favorites. <program> <process> <window, or "screen:" and the window for its menus too> <file> makes a picture.
 // It exits 1 when a check fails.
 import {execFile} from 'node:child_process';
@@ -18,7 +18,7 @@ import {connectCDP} from './chromium-cdp-client.mjs';
 
 const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
-const {values: options} = parseArgs({options: {app: {type: 'string'}, only: {type: 'string', default: 'names,titles,below,favorites,closing,asking,alerts,idle,f7'}, shots: {type: 'string'}, picture: {type: 'string'}, out: {type: 'string'}}});
+const {values: options} = parseArgs({options: {app: {type: 'string'}, only: {type: 'string', default: 'names,titles,below,favorites,closing,split,asking,alerts,idle,f7'}, shots: {type: 'string'}, picture: {type: 'string'}, out: {type: 'string'}}});
 if (process.platform !== 'darwin' || !options.app) { console.error('macOS only: --app <test app> is needed'); process.exit(2); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(what, condition, ms = 8000) {
@@ -135,10 +135,10 @@ class Browser {
   // The sidebar's rows and tiles, by where they are: {name, tile, x, y, w, h, spot}.
   async rows() {
     return (await this.things()).filter(t => t.role === 'AXRadioButton' && t.x < 240 && t.w > 12).map(t => ({...t, tile: t.w < 120 && t.y < 300,
-      name: t.name.replace(/ - (Memory usage|Pinned|Audio|Unloaded|Away from).*$/i, '').replace(/^Open (pin|Favorite): /, ''), spot: [Math.round(t.x + Math.min(90, t.w / 2)), Math.round(t.y + t.h / 2)]}));
+      name: t.name.replace(/ - (Memory usage|Pinned|Audio|Unloaded|Away from|Left view|Right view).*$/i, '').replace(/^Open (pin|Favorite): /, ''), spot: [Math.round(t.x + Math.min(90, t.w / 2)), Math.round(t.y + t.h / 2)]}));
   }
   async names() { return (await this.rows()).map(r => r.name); }
-  async row(name) { return until(`a row "${name}"`, async () => (await this.rows()).find(r => r.name === name || r.name === '/ ' + name)); }
+  async row(name) { return until(`a row "${name}"`, async () => (await this.rows()).find(r => r.name === name || r.name === '/ ' + name)).catch(async e => { throw new Error(e.message + ' among ' + (await this.things()).filter(t => t.x < 240).map(t => t.role + ' ' + t.name).join(' | ')); }); }
   async click(name) { await this.front(); await this.play(click((await this.row(name)).spot), 900); }
   async rename(name, to) {
     if (process.env.RENAME_BY_MENU) { await this.menu(name, this.today ? 'Rename Tab…' : 'Rename Pinned Tab…'); await this.play([...typed(to), ...key('Return')], 900); return; }  // (v0.1.5 has no double click)
@@ -187,7 +187,7 @@ class Browser {
   async goOn(site, path) { await this.inPage(site, `location.href='/${path}'`); await until('the page ' + path, () => this.inPage(site, `document.readyState==='complete'&&location.pathname==='/${path}'`)); await sleep(500); }
   async kept() { return JSON.parse(await readFile(join(this.profile, 'Default/Preferences'), 'utf8')).crescent.kept_pins; }
   // The dialog the browser shows, if any: a picture of it.
-  async dialog(name) { const [box] = (await this.state()).others.filter(o => !/Popup|Tooltip|Menu/i.test(o.class)); if (box && options.shots && options.picture) await run(options.picture, [String(this.pid), String(box.window), join(options.shots, name + '.png')]).catch(e => console.log('no picture', e.message)); return box; }
+  async dialog(name) { const others = (await this.state()).others, [box] = others.filter(o => !/Popup|Tooltip|Menu/i.test(o.class)); if (process.env.DEBUG) console.log(JSON.stringify(others)); if (box && options.shots && options.picture) await run(options.picture, [String(this.pid), String(box.window), join(options.shots, name + '.png')]).catch(e => console.log('no picture', e.message)); return box; }
   async shot(name, of) { if (options.shots && options.picture) await run(options.picture, [String(this.pid), (of ? of + ':' : '') + (await this.state()).window, join(options.shots, name + '.png')]).catch(e => console.log('no picture', e.message)); }
   async end(how) {
     if (how === 'kill') process.kill(this.pid, 'SIGKILL'); else await this.cdp.send('Browser.close').catch(() => {});
@@ -266,8 +266,8 @@ async function titles() {
   await b.click('Tube'); await sleep(800); await b.inPage('tube', `document.title='(3) Tube'`); await sleep(1200); await b.goOn('tube', 'more'); await closed('tube', '(3) Tube', 'key', 'the title its own page had last');
   await b.click('Deep'); await b.goOn('deep', 'concert'); await closed('deep', 'Deep', 'key', 'in a folder in a folder');
   await b.click('Moved'); await until('the page it leads to', () => b.inPage('landed', 'born')); await sleep(500); await b.goOn('landed', 'elsewhere'); await b.close(); check('an address that leads to another: what it leads to is its page', (await b.names()).includes('Home') || await b.names());
-  await b.click('Song'); await b.goOn('song', 'track'); await b.close(); check('a Favorite left with Cmd+W is open still, and says its page', (await b.names()).includes('Track') || await b.names());
-  await b.menu('Track', 'Unload Tab'); check('a Favorite unloaded: its own page', (await b.names()).includes('Song') || await b.names());
+  await b.click('Song'); await b.goOn('song', 'track'); await b.close(); check('a Favorite closed with Cmd+W on another page: its own page', (await b.names()).includes('Song') || await b.names());
+  await b.click('Song'); await b.goOn('song', 'track'); check('a Favorite open on another page says that page', (await b.names()).includes('Track') || await b.names()); await b.menu('Track', 'Unload Tab'); check('a Favorite unloaded: its own page', (await b.names()).includes('Song') || await b.names());
   await b.play(move([60, 82]), 1500); await b.shot('titles-favorite-pointed-at'); await b.play(move([700, 600]), 500);
   const all = ['(3) Tube', 'Deep', 'Home', 'Song', 'News', 'Mail'], none = ['Some video', 'Next video', 'First the title', 'More', 'Concert', 'Elsewhere', 'Track', 'Story'];
   const right = names => all.every(n => names.includes(n)) && !none.some(n => names.some(m => m.endsWith(n))) || names;
@@ -394,6 +394,18 @@ async function closing() {
   await b.end();
 }
 
+// A pinned split view closes as one, and each of its pages goes by the rule of a pin on its own.
+async function split() {
+  const b = await new Browser().start({addresses: ['http://today.test/', 'http://left.test/', 'http://right.test/']}); await b.click('Left'); await b.menu('Right', 'New Split View with Current Tab'); await sleep(800); await b.front(); await b.play(key('d', CMD), 1500);
+  const left = await ready(b, 'left'); let right = await ready(b, 'right'); await b.inPage('left', 'play()'); await sleep(1500); await b.shot('split-open'); await b.close(); await sleep(900); const front = () => b.shown();
+  check('a pinned split view with one page that plays: that one stays loaded, the other unloads, the window leaves both', await b.inPage('left', 'born') === left && await b.inPage('left', 'sound.state') === 'running' && await b.inPage('right', 'born') === undefined && await front() === 'today/' || {left: await b.inPage('left', 'born'), right: await b.inPage('right', 'born'), shown: await front()}); await b.shot('split-left');
+  await b.click('Right'); await until('the page on the right', () => b.inPage('right', 'born')); await sleep(800); check('… opened again: both pages are there, the one that played as it was', await b.inPage('left', 'born') === left);
+  await b.inPage('left', 'sound.close()'); await sleep(3000); right = await b.inPage('right', 'born'); const {width} = await b.state(); await b.play(click([width - 150, 600])); await b.inPage('right', 'guard()'); const q = await questions(b, 'right'); await b.close(); await sleep(900);
+  check('one page that would ask: it stays loaded with no question, the other unloads', q.heard.length === 0 && await b.inPage('right', 'born') === right && await b.inPage('left', 'born') === undefined && await front() === 'today/' || {heard: q.heard, right: await b.inPage('right', 'born'), was: right, left: await b.inPage('left', 'born'), shown: await front()});
+  const items = await b.menu('Right'), close = items.find(t => /^Close( Split View| Tab)?$/.test(t)); await b.menu('Right', close); const asks = q.heard.length; await b.play(key('Return'), 1500); check('Close in its menu: it asks, and "Leave" unloads it', asks === 1 && await b.inPage('right', 'born') === undefined || {items, asks, right: await b.inPage('right', 'born')}); q.close();
+  await b.end();
+}
+
 // A page that would ask "Leave site?": by the key it is left loaded and nobody is asked, with what was typed; by its menu it may ask.
 async function asking() {
   const b = await new Browser().start({addresses: ['http://today.test/']});
@@ -408,10 +420,13 @@ async function asking() {
   // By its menu, with nothing typed: the question is shown, and holds or lets go.
   for (const [site, item] of [['song', 'Unload Tab'], ['news', 'Unload Tab'], ['last', 'Close']]) {
     const name = capital(site); await b.click('Today'); await b.click(name); const born = await ready(b, site); await input(b); await b.inPage(site, 'guard()'); const q = await questions(b, site); await b.close(); const silent = q.heard.length === 0 && await b.inPage(site, 'born') === born;
-    const real = (await b.menu(name)).find(t => t === item || t === item + ' Tab'); await b.menu(name, real); const box = await b.dialog(`asking-question-${site}`); if (process.env.DEBUG) console.log(JSON.stringify((await b.state()).others)); const asks = q.heard.length; await b.play(key('Escape'), 900);
+    const real = (await b.menu(name)).find(t => t === item || t === item + ' Tab'); await b.menu(name, real); const box = await b.dialog(`asking-question-${site}`); const asks = q.heard.length; await b.play(key('Escape'), 900);
     check(`${site}: "${item}" in its menu asks, and "Cancel" keeps the page`, silent && asks === 1 && await b.inPage(site, 'born') === born || {silent, real, asks, now: await b.inPage(site, 'born')});
     await b.menu(name, real); await b.play(key('Return'), 1300); check(`… "Leave" unloads it`, q.heard.length === 2 && await b.inPage(site, 'born') === undefined || q.heard); q.close();
   }
+  // What is typed into a page that asks nothing goes with it, as it always did for a pin (told, not judged).
+  await b.click('Moved'); await until('the page it leads to', () => b.inPage('landed', 'born')); await b.play(click([400, 190])); await b.play(typed('lost')); const typedIn = await b.inPage('landed', `document.querySelector('input').value`); await b.close(); await sleep(600); await b.click('Home').catch(() => b.click('Moved')); await sleep(1500);
+  console.log(`      typed "${typedIn}" into a page with no question of its own, Cmd+W, opened again: "${await b.inPage('landed', `document.querySelector('input').value`)}"`);
   // Handlers that do not ask keep nothing.
   await b.click('Inner'); await b.click('Tube'); await b.menu('Tube', 'Close').catch(() => b.menu('Tube', 'Close Tab')); await b.play(key('Return'), 1300);
   await b.click('Tube'); await ready(b, 'tube'); await input(b); await b.inPage('tube', 'guard(false)'); await b.close(); check('a page with a handler that does not ask: unloaded', await b.inPage('tube', 'born') === undefined);
@@ -458,6 +473,7 @@ try {
   if (groups.has('below')) await below();
   if (groups.has('favorites')) await favorites();
   if (groups.has('closing')) await closing();
+  if (groups.has('split')) await split();
   if (groups.has('asking')) await asking();
   if (groups.has('alerts')) await alerts();
   if (groups.has('idle')) await idle();

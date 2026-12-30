@@ -1,6 +1,6 @@
 // Live regression check: closing a pinned split view never closes one of its pages alone, whatever
 // interrupts the close (crescent/split_close.cc and its hooks in the unload controller): quitting while the
-// pages run their unload handlers, a quit or a window close that is cancelled while a page is asked, and an
+// pages run their unload handlers, a quit or a window close that is cancelled after a page that would ask was left, and an
 // answer to "Leave site?" that arrives after the page shows another document.
 // What Reopen Closed Tab makes of it: a page kept by "Leave site?" is recorded when it does close; a tab reopened
 // into a saved tab group cuts no split view; after a quit no second copy of the restored window opens, whatever has
@@ -1485,19 +1485,17 @@ const ownCloseCases = [
       await tab.stop();
     }
   }],
-  ['A pinned split view page that closes itself stays when the other page asks to be kept', async folder => {
+  ['A pinned split view page that closes itself unloads, and the other page, which would ask, stays loaded', async folder => {
     const tab = await start(folder);
     try {
       await splitOfTwo(tab);
       await tab.show('one');
       await tab.protect('two');
       await tab.evaluate('one', 'setTimeout(() => window.close(), 50); true', true);
-      await tab.asked('two');
-      await tab.answer('two', false);
-      await pause(1000);
-      await wholePinnedSplit(tab, ['one', 'two'], 'after the page that was kept');
-      assert.ok((await tab.tabs()).filter(t => ['one', 'two'].includes(t.page)).every(t => !t.discarded),
-        brief(await tab.tabs()));
+      await tab.until(async () => (await tab.tabs()).find(t => t.page === 'one').discarded, 'one did not unload');
+      await pause(700);
+      await wholePinnedSplit(tab, ['one', 'two'], 'after window.close()');
+      assert.ok(!(await tab.tabs()).find(t => t.page === 'two').discarded && !await tab.prompted('two'), brief(await tab.tabs()));
     } finally {
       await tab.stop();
     }
@@ -1556,24 +1554,32 @@ const cases = [
       await tab.stop();
     }
   }],
-  ...['quit', 'window close'].map(kind => [`A ${kind} cancelled while a split page is asked: the split view closes again`,
+  // By the Close Tab key a page that would ask is asked in silence and stays loaded (crescent/residency_policy.h StaysWhenClosed); only the window's own close asks it aloud.
+  ...['quit', 'window close'].map(kind => [`Close Tab leaves a split page that would ask, and a cancelled ${kind} leaves it too`,
     async folder => {
       const tab = await start(folder);
+      const left = async when => {
+        await tab.until(async () => (await tab.tabs()).find(t => t.page === 'two').discarded, 'The other page did not unload ' + when);
+        await pause(700);
+        await wholePinnedSplit(tab, ['one', 'two'], when);
+        const all = await tab.tabs();
+        assert.ok(!all.find(t => t.page === 'one').discarded && all.find(t => t.page === 'other').active, when + ' ' + brief(all));
+        assert.ok(!await tab.prompted('one'), 'It asked ' + when);
+      };
       try {
         await splitOfTwo(tab);
         await tab.protect('one');
         await tab.press('closeTab', 'one');
-        await tab.asked('one');
+        await left('after the first close');
         if (kind === 'quit') tab.quit();
         else await tab.worker(`chrome.windows.getCurrent().then(w => { chrome.windows.remove(w.id).catch(() => {}); })`);
-        await pause(1000);
+        await tab.asked('one', 'The ' + kind + ' did not ask');
         await tab.answer('one', false);
         await wholePinnedSplit(tab, ['one', 'two'], `after the cancelled ${kind}`);
         await tab.show('one');
+        await tab.until(() => tab.evaluate('two', `document.readyState === 'complete'`), 'two did not load again');
         await tab.press('closeTab', 'one');
-        await tab.asked('one', 'Close Tab did nothing after the cancelled ' + kind);
-        await tab.answer('one', true);
-        await unloadedWhole(tab, ['one', 'two'], 'after the second close');
+        await left('after the second close');
       } finally {
         await tab.stop();
       }

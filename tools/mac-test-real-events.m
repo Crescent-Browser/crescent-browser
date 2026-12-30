@@ -197,9 +197,9 @@ static NSDictionary* Do(NSDictionary* command) {
     NSMutableArray* windows = [NSMutableArray array];
     for (NSWindow* each in NSApp.orderedWindows)
       if (each.visible && [NSStringFromClass(each.class) isEqualToString:@"BrowserNativeWidgetWindow"]) [windows addObject:@(each.windowNumber)];
-    // Dialogs and bubbles: what else the browser shows a window for (a tab's preview and a menu too), frontmost first.
+    // Dialogs and bubbles: what else the browser shows a window for (a tab's preview and a menu too).
     NSMutableArray* others = [NSMutableArray array];
-    for (NSWindow* each in NSApp.orderedWindows)
+    for (NSWindow* each in NSApp.windows)
       if (each.visible && each.alphaValue > 0 && ![NSStringFromClass(each.class) isEqualToString:@"BrowserNativeWidgetWindow"] && NSWidth(each.frame) > 150 && NSHeight(each.frame) > 60)
         [others addObject:@{@"window" : @(each.windowNumber), @"title" : each.title ?: @"", @"class" : NSStringFromClass(each.class), @"frame" : NSStringFromRect(each.frame)}];
     NSMutableDictionary* state = [@{@"active" : @(NSApp.active), @"key" : @(window.keyWindow), @"window" : @(window.windowNumber), @"windows" : windows, @"others" : others,
