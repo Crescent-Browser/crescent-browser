@@ -86,7 +86,7 @@ const other = c => c === a ? b : a;
 const switches = c => ['--user-data-dir=' + c.data, '--use-mock-keychain', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--media-router=0',
   '--disable-features=SystemNotifications,MediaRouter,DialMediaRouteProvider',  // (looking for cast devices opens a listener, which the firewall asks about)
   '--no-proxy-server', '--crescent-safe-browsing-proxy=off', ONLY_LOCAL_HOSTS, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr',
-  '--crescent-import-source-root=' + at('no other browsers'), '--crescent-accounts-origin=' + origin, ...(headed ? [] : ['--headless=new']),
+  '--crescent-import-source-root=' + at('no other browsers'), '--crescent-accounts-origin=' + origin, ...(headed ? [] : ['--headless=new', '--disable-gpu']),
   '--crescent-allow-welcome-tab',
   '--crescent-hub-move-qa',  // (nothing is moved here: with it a joined computer may go to a Hub on 127.0.0.1, sync_qa_run.h: SyncQaLoopbackMove)
   '--crescent-profile-deletion-qa=' + c.deletion,
