@@ -49,6 +49,8 @@ inline constexpr char16_t kPagesSavedText[] = u"Crescent did not close properly.
 // hidden again behind the one in front (crescent/space_picture_policy.h). One opened later is one the person asked for.
 void NoteOpenedAtStart(const std::string& profile_key);
 bool WasOpenedAtStart(const std::string& profile_key);
+// How long ago the start opened it; nullopt for one it did not open.
+std::optional<base::TimeDelta> SinceOpenedAtStart(const std::string& profile_key);
 
 // One tab of a saved session window, as far as recovery is concerned.
 struct RecoveryTab {

@@ -82,11 +82,10 @@ bool MenuOpen() {
   return SidebarMenuOpen() || internal::IsTrackingEvents() || views::MenuController::GetActiveInstance() != nullptr;
 }
 
-// The page's name: the one the person gave it, else its own title.
+// What the row says of the page (pin_state.h ShownTitle): the name the person gave it, else its title; a closed pin's is its own page's, whatever page
+// it was on.
 std::u16string TitleOf(tabs::TabInterface* tab) {
-  content::WebContents* contents = tab->GetContents();
-  std::u16string title = PinName(contents);
-  if (title.empty()) title = contents->GetTitle();
+  const std::u16string title = ShownTitle(tab->GetContents());
   return title.empty() ? tab->GetTitle() : title;
 }
 std::u16string SiteOf(tabs::TabInterface* tab) {
