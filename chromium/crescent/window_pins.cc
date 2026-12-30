@@ -491,6 +491,11 @@ void RefreshSnapshot(Profile* profile) {
   if (it != Snapshots().end()) {
     for (const PinCopy& copy : it->second.unique)
       if (!fresh.specs.contains(copy.identity)) return;
+    // A pin that has gone on to another page says no title of its own (CollectPins): the one that is known stays.
+    for (auto& [identity, spec] : fresh.specs) {
+      const auto known = it->second.specs.find(identity);
+      if (spec.title.empty() && known != it->second.specs.end() && known->second.url == spec.url) spec.title = known->second.title;
+    }
     it->second = std::move(fresh);
   } else {
     Snapshots()[profile->GetPath()] = std::move(fresh);
@@ -1131,6 +1136,8 @@ void FlushNotes() {
   std::set<BrowserWindowInterface*> changed;
   // The pins each window's fill names, from the moment they are queued: a later note of this pass that drops one is seen by the fill (AddBatch).
   std::map<BrowserWindowInterface*, std::shared_ptr<FillRefs>> fill_refs;
+  // The order of the pins in the window a new one was made in: the others get it at the same place among theirs.
+  std::map<BrowserWindowInterface*, std::vector<std::string>> made_in;
   std::map<Profile*, std::set<std::string>> touched;
   bool waiting = false;
   for (PinNote& note : notes) {
@@ -1250,6 +1257,12 @@ void FlushNotes() {
           spec.snooze_until_ms = truth.snooze_until_ms;
           spec.added_ms = truth.added_ms;
           adds[window].emplace_back(truth.space, std::move(spec));
+          if (source_window < windows.size()) {
+            std::vector<std::string>& order = made_in[window];
+            order.clear();
+            TabStripModel* from = windows[source_window]->GetTabStripModel();
+            for (int i = 0; i < from->IndexOfFirstNonPinnedTab(); ++i) order.push_back(TabArchiveIdentity(from->GetTabAtIndex(i)->GetContents()));
+          }
           std::shared_ptr<FillRefs>& refs = fill_refs[window];
           if (!refs) refs = std::make_shared<FillRefs>(profile->GetPath());
           refs->Name(truth.identity);
@@ -1312,6 +1325,7 @@ void FlushNotes() {
     plan->refs = fill_refs[window];
     // A pin that came back to the window it was torn out of goes where it was (not at the end), by what the window had before the detach.
     if (const auto session = TearOffFor(window, /*claim=*/false)) plan->order = session->capture.order;
+    else plan->order = made_in[window];
     std::vector<std::string> order;
     std::map<std::string, std::vector<SpaceTabSpec>> by_space;
     for (auto& [space, spec] : list) {

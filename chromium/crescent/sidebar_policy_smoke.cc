@@ -2550,6 +2550,15 @@ void RowDrops() {
   CHECK(placements.at("f").before_pin == std::string());
   CHECK_EQ(*placements.at("f").slot, 2);
 
+  // "Pin Current Page Below": the new pin goes before what follows the pin, a folder too, whatever place the folder's record says. A folder that holds the
+  // same id as no pin is not taken for one.
+  const auto below = [&](const char* pin) { return ids(crescent::MoveInOrder(order, {"x", false}, crescent::PlaceBelow(order, "list", pin))); };
+  CHECK_EQ(crescent::PlaceBelow(order, "list", "p1").list, "list");
+  CHECK_EQ(below("p1"), "p1,x,f,p4");
+  CHECK_EQ(below("p4"), "p1,f,p4,x");
+  CHECK_EQ(below("gone"), "p1,f,p4,x");
+  CHECK_EQ(below("f"), "p1,f,p4,x");
+
   // A folder can't go inside itself or its descendants.
   const std::map<std::string, std::string> parents = {{"f", ""}, {"g", "f"}, {"h", ""}};
   CHECK(crescent::IsWithinFolder(parents, "f", "f"));

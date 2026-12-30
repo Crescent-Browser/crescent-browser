@@ -73,6 +73,19 @@ inline bool HasUnreadBadge(std::u16string_view title) {
 // neither.
 inline bool CanEditPageLook(bool split) { return !split; }
 
+// The name a pin takes from the title another computer has for it: none when that is what the pin's own page calls itself, so that it goes on
+// following its page. `own_title`: the title of the page at its saved address, empty when it is not known. It is never the title of another page
+// the pin has gone on to: a name somebody gave would be lost because of what the pin happens to show.
+inline std::u16string NameFromTitle(std::u16string title, std::u16string_view own_title) {
+  if (title == own_title) return std::u16string();
+  if (title.size() > 256) {  // (the longest name, SetName)
+    size_t cut = 256;
+    if ((title[cut - 1] & 0xFC00) == 0xD800) --cut;  // not in the middle of a character
+    title.resize(cut);
+  }
+  return title;
+}
+
 // What a pin was, kept on a tab that left the pins (unpinned, archived, or
 // joined to a split view in Today): its saved address, which waits with the tab
 // until it is pinned again. (Its name and emoji need no keeping: they are the

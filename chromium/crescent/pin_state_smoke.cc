@@ -327,6 +327,13 @@ int main() {
   // alone, whatever its address: the whole split view closes. Only a Today
   // page, or a single pin with no saved address, closes.
   using crescent::PageClose;
+  // The title another computer has for a pin is its name here, unless its own page calls itself that.
+  CHECK(crescent::NameFromTitle(u"my videos", u"Tube") == u"my videos");
+  CHECK(crescent::NameFromTitle(u"Tube", u"Tube").empty());
+  CHECK(crescent::NameFromTitle(u"Some video", u"") == u"Some video");  // (the page's own title is not known: a pin on another page)
+  CHECK(crescent::NameFromTitle(u"", u"Tube").empty());
+  CHECK(crescent::NameFromTitle(std::u16string(300, 'a'), u"").size() == 256);
+  CHECK(crescent::NameFromTitle(std::u16string(255, 'a') + u"\U0001F600", u"").size() == 255);
   using crescent::PageCloseFor;
   CHECK(PageCloseFor(true, false, true) == PageClose::kUnload);
   CHECK(PageCloseFor(true, true, true) == PageClose::kUnloadSplit);

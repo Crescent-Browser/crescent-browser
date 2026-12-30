@@ -258,7 +258,7 @@ static NSDictionary* Do(NSDictionary* command) {
       if ([menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) [menu.delegate menuNeedsUpdate:menu];
       item = [menu itemWithTitle:title];
     }
-    if (!item) return @{@"titles" : [menu.itemArray valueForKey:@"title"] ?: @[]};
+    if (!item) return @{@"titles" : [menu.itemArray valueForKey:@"title"] ?: @[], @"enabled" : [menu.itemArray valueForKey:@"enabled"] ?: @[]};
     [gMenu cancelTrackingWithoutAnimation];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [menu performActionForItemAtIndex:[menu indexOfItem:item]]; });
     return @{@"picked" : @YES};

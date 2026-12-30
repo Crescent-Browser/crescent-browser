@@ -641,15 +641,16 @@ class Executor {
     }
     if (a.title_changed) {
       // What the phone calls it is the pin's name, unless that is the page's own title (then the pin keeps following its page). A name is at most 256 characters.
-      std::u16string name = base::UTF8ToUTF16(a.title);
-      if (name == copies.front()->GetContents()->GetTitle()) {
-        name.clear();
+      // The page's own title is that of its saved address: a pin that has gone on to another page, loaded or closed since, shows that one's, and what the Profile keeps is asked.
+      std::u16string own_title;
+      content::WebContents* shown = copies.front()->GetContents();
+      if (const GURL saved = SavedURL(shown); !saved.is_valid() || shown->GetLastCommittedURL() == saved) {
+        own_title = shown->GetTitle();
+      } else if (const auto kept = RetainedProfilePins(place.profile)) {
+        const auto own = std::ranges::find(*kept, *raw, &RetainedPin::identity);
+        if (own != kept->end()) own_title = base::UTF8ToUTF16(own->title);
       }
-      if (name.size() > 256) {
-        size_t cut = 256;
-        if (cut > 0 && (name[cut - 1] & 0xFC00) == 0xD800) --cut;  // not in the middle of a character
-        name.resize(cut);
-      }
+      const std::u16string name = NameFromTitle(base::UTF8ToUTF16(a.title), own_title);
       // Every copy at once, so that each window shows it now (the pin sync would bring the others in step only a moment later). A copy that is a page of a split view takes it too:
       // refused, the name the browser still had would be sent back over the phone's.
       for (tabs::TabInterface* copy : copies) {

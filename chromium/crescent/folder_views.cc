@@ -6255,11 +6255,12 @@ void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> weak_tabs, std
 // ---- The Spaces page's cards: a Space's pinned section as rows, and a row moved within it.
 
 namespace {
-// What a Today tab's row says: its page's title, else its address's site, else "New Tab".
+// What a Today tab's row says: the name it was given, else its page's title, else its address's site, else "New Tab".
 std::u16string TodayLabel(tabs::TabInterface* tab) {
   content::WebContents* contents = tab ? tab->GetContents() : nullptr;
   if (!contents) return u"New Tab";
-  std::u16string label = contents->GetTitle();
+  std::u16string label = PinName(contents);
+  if (label.empty()) label = contents->GetTitle();
   if (label.empty()) {
     const GURL url = contents->GetVisibleURL();
     label = base::UTF8ToUTF16(url.host().empty() ? url.spec() : url.host());
@@ -6576,6 +6577,70 @@ std::u16string PlaceSpaceRow(BrowserWindowInterface* window, const std::string& 
   return std::u16string();
 }
 
+
+bool CanPinCurrentPageBelow(tabs::TabInterface* tab) {
+  BrowserWindowInterface* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  if (!window || !CanUseFolders(window) || window->GetTabStripModel()->GetIndexOfTab(tab) == TabStripModel::kNoTab) return false;
+  // (what is on its way to another page, or is a page no pin may keep, cannot be pinned: CanReplaceSavedURL)
+  return !IsFavorite(tab->GetContents()) && !IsPinClosing(tab->GetContents()) && IsPinAwayFromSavedURL(tab) && CanReplaceSavedURL(tab);
+}
+
+bool PinCurrentPageBelow(tabs::TabInterface* tab) {
+  if (!CanPinCurrentPageBelow(tab)) return false;
+  // What was changed of the pin a moment ago (its name) is told now, while this tab still is that pin.
+  const base::WeakPtr<tabs::TabInterface> alive = tab->GetWeakPtr();
+  FlushPinSync();
+  if (!alive || !CanPinCurrentPageBelow(tab)) return false;
+  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  Profile* profile = window->GetProfile();
+  content::WebContents* contents = tab->GetContents();
+  const std::string space = SpaceForTab(window, tab), identity = TabArchiveIdentity(contents);
+  const PinFields pin = GetPinFields(contents);
+  const bool kept_loaded = IsTabKeptLoaded(tab);
+  // The row that follows it now, which will follow the new pin.
+  const RowPlace below = PlaceBelow(OutlineOrder(window, profile->GetPrefs()->GetDict(kSidebarFoldersPref), pin.folder, nullptr, {}, {}, space), pin.folder, identity);
+
+  // The pin, made again in its place and not loaded, with all that is its own.
+  SpaceTabSpec spec;
+  spec.identity = identity;
+  spec.url = pin.saved_url.spec();
+  if (const auto kept = RetainedProfilePins(profile))
+    if (const auto own = std::ranges::find(*kept, identity, &RetainedPin::identity); own != kept->end()) spec.title = own->title;
+  spec.folder = pin.folder;
+  spec.name = pin.name;
+  spec.emoji = pin.emoji;
+  spec.pinned = true;
+  spec.snooze_until_ms = pin.snooze_until_ms;
+  spec.added_ms = pin.added_ms;
+  spec.pinned_index = window->GetTabStripModel()->GetIndexOfTab(tab);
+
+  // The tab itself, with its live page, is a new pin from here on: nothing in it is loaded again.
+  RenewIdentity(contents);
+  PinFields page = pin;
+  page.name.clear();
+  page.emoji.clear();
+  page.saved_url = contents->GetLastCommittedURL();
+  page.snooze_until_ms = 0;
+  page.added_ms = page.folder.empty() ? 0 : NowMs();
+  ApplyPinFields(contents, page);
+  SetTabKeptLoaded(tab, false);
+  AddUnloadedSpaceTabs(window, {spec}, space);
+  if (kept_loaded) {
+    for (tabs::TabInterface* made : *window->GetTabStripModel()) {
+      if (!made->IsPinned() || TabArchiveIdentity(made->GetContents()) != identity) continue;
+      SetTabKeptLoaded(made, true);
+      LoadStashed(made->GetContents());
+      break;
+    }
+  }
+  // Right below it, before the folder or pin that followed it. (A folder that a rule orders shows it where the rule says.)
+  PlaceRowInSpace(window, space, tab, std::string(), page.folder, below);
+  NotifyPinChanged(contents, PinChangeKind::kPinnedHere);
+  FlushPinSync();
+  RefreshSpaces(window, /*follow_active=*/false);
+  PlayInteractionFeedback(profile, false);
+  return true;
+}
 
 void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left, bool also_in_space) {
   if (!browser || !CanUseSpaces(browser)) return;

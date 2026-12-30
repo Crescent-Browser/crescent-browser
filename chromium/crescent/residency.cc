@@ -19,6 +19,8 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "crescent/keep_loaded.h"
 #include "crescent/peek.h"
 #include "crescent/tab_use_policy.h"
@@ -105,6 +107,7 @@ ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
   facts.beforeunload = PageMayAskBeforeLeaving(contents);
   facts.kept_loaded = IsKeptLoaded(contents);
   facts.owns_peek = TabOwnsPeek(tab);
+  facts.favorite = tab->IsPinned() && IsFavorite(contents);
   return facts;
 }
 
@@ -134,10 +137,58 @@ bool MayUnloadOnItsOwn(content::WebContents* contents) {
   return !tab || !AutomaticUnloadBlock(TabResidencyFacts(tab));
 }
 
+namespace {
+// The person asked to unload this page (UnloadFavorite). Off again when the page, or the person, answers "stay".
+class UnloadRequest : public content::WebContentsObserver, public content::WebContentsUserData<UnloadRequest> {
+ public:
+  ~UnloadRequest() override = default;
+  bool asked = false;
+  void BeforeUnloadFired(bool proceed) override { asked = asked && proceed; }
+  void BeforeUnloadDialogCancelled() override { asked = false; }
+
+ private:
+  friend class content::WebContentsUserData<UnloadRequest>;
+  explicit UnloadRequest(content::WebContents* contents)
+      : content::WebContentsObserver(contents), content::WebContentsUserData<UnloadRequest>(*contents) {}
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+WEB_CONTENTS_USER_DATA_KEY_IMPL(UnloadRequest);
+}  // namespace
+
+bool UnloadAsked(content::WebContents* contents) {
+  const UnloadRequest* request = contents ? UnloadRequest::FromWebContents(contents) : nullptr;
+  return request && request->asked;
+}
+
+void UnloadAskedDone(content::WebContents* contents) {
+  if (UnloadRequest* request = contents ? UnloadRequest::FromWebContents(contents) : nullptr) request->asked = false;
+}
+
+void UnloadFavorite(tabs::TabInterface* tab) {
+  BrowserWindowInterface* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  TabStripModel* model = window ? window->GetTabStripModel() : nullptr;
+  if (!model || model->GetIndexOfTab(tab) == TabStripModel::kNoTab || !tab->IsPinned() || tab->IsSplit()) return;
+  content::WebContents* contents = tab->GetContents();
+  UnloadRequest::CreateForWebContents(contents);  // (nothing when it is there already)
+  UnloadRequest::FromWebContents(contents)->asked = true;
+  model->CloseWebContents(contents, TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+}
+
+bool StaysLoaded(content::WebContents* contents) {
+  if (IsKeptLoaded(contents)) return true;
+  tabs::TabInterface* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  return tab && tab->IsPinned() && IsFavorite(contents);
+}
+
 bool UnloadTab(tabs::TabInterface* tab) {
   // Chromium lets an explicit (EXTERNAL) discard through without checks, so
   // the protections that hold regardless are checked here first.
   if (!tab || TabUnloadBlock(tab)) return false;
+  // A Favorite may be on screen: the window leaves it first, or the page would load again at once.
+  if (tab->IsPinned() && !tab->IsSplit() && IsFavorite(tab->GetContents()) && !SavedURL(tab->GetContents()).is_empty()) {
+    UnloadFavorite(tab);
+    return true;
+  }
   auto* lifecycle =
       resource_coordinator::TabLifecycleUnitExternal::FromWebContents(tab->GetContents());
   return lifecycle &&

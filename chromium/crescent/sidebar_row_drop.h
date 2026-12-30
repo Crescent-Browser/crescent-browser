@@ -320,6 +320,12 @@ inline std::vector<SourceItem> MoveInOrder(std::vector<SourceItem> order, const 
   return order;
 }
 
+// The place right below the pin `id` in its list `list`, whose order is `order`: before what follows it now, a folder too, else the end.
+inline RowPlace PlaceBelow(const std::vector<SourceItem>& order, const std::string& list, const std::string& id) {
+  const auto at = std::ranges::find_if(order, [&](const SourceItem& item) { return !item.folder && item.id == id; });
+  return RowPlace{list, at != order.end() && std::next(at) != order.end() ? std::next(at)->id : std::string(), false};
+}
+
 // Folders that share a gap between pins keep the order of the folders array
 // (OrderOutlineList), so a drop reorders the array too: the folders named in
 // `order` take, in that order, the array slots they already hold. Every
