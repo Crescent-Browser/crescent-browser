@@ -4637,6 +4637,30 @@ index 94d977bdfc..c84a944eb0 100644
  
    if (ObsoleteSystem::IsObsoleteNowOrSoon()) {
      PrefService* local_state = g_browser_process->local_state();
+diff --git a/chrome/browser/ui/startup/profile_launch_observer.cc b/chrome/browser/ui/startup/profile_launch_observer.cc
+index 726499c4fa..5dee6e145a 100644
+--- a/chrome/browser/ui/startup/profile_launch_observer.cc
++++ b/chrome/browser/ui/startup/profile_launch_observer.cc
+@@ -13,6 +13,7 @@
+ #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+ #include "chrome/browser/ui/waap/initial_web_ui_manager.h"
+ #include "content/public/browser/browser_thread.h"
++#include "crescent/profile_handoff.h"
+ #include "ui/base/base_window.h"
+ 
+ ProfileLaunchObserver::ProfileLaunchObserver() {
+@@ -149,7 +150,10 @@
+     // |profile| may never get launched, e.g., if it only had
+     // incognito Windows and one of them was used to exit Chrome.
+     // So it won't have a browser in that case.
+-    if (browser) {
++    // Crescent: nor when its window is hidden behind the one in front (a Space
++    // switch, or after a crash, when the Profile last used is one that was
++    // saved before the last switch): activating it would show it again.
++    if (browser && !crescent::IsHiddenByHandOff(browser)) {
+       browser->GetWindow()->Activate();
+     }
+     // No need try to activate this profile again.
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
 index ca15bbc79a..603882775c 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
