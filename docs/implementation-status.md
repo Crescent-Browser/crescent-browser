@@ -10,7 +10,7 @@ Both as in Dia (owner request).
 - **Shown or hidden is Chromium's pinned list**, so a restart, Chromium's extension page and private windows (only the extensions allowed there; the choice cannot be changed there) follow it. A new extension is shown: Chromium 160's default (`kExtensionsPinnedByDefault`). The menu says "Hide from Toolbar" and "Show in Toolbar"; "Pin" is what is done to a tab.
 - **Once in each Profile, the extensions it had before are shown** (`ExtensionsToShowAtFirst`, `crescent.extensions_shown_once`): nobody could see that list until now, so not being on it was nobody's choice. One that Chromium had shown and somebody took off stays hidden.
 - **Page Controls lists them all**, as before. A crossed-out eye marks a hidden one; the eye on a tile shows or hides its icon.
-- **A narrow bar** keeps 240 points for the address (`PageBarExtensionsShown`); the icons leave from the last on, and push nothing else out.
+- **A narrow bar** keeps 200 points for the address (`PageBarExtensionsShown`); the icons leave from the last on, and push nothing else out.
 - **Split views:** the icons are in the active page's bar, as the page's own icons are. What they show is about that page.
 
 **The downloads** (`library_views.cc`, `download_count.{h,cc}`, `download_indicator_policy.h`).

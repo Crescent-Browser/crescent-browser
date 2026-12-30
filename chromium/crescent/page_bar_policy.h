@@ -145,9 +145,9 @@ inline constexpr int kPageBarCloseWidth = 150;
 inline constexpr int kPageBarBackWidth = 135;
 inline constexpr int kPageBarAddressWidth = 100;
 // What the extensions' icons leave the middle of the bar: the link icon and an
-// address of about 25 letters. The same for every page, so that the icons do not
+// address of about 20 letters. The same for every page, so that the icons do not
 // come and go with the length of an address.
-inline constexpr int kPageBarExtensionsLeave = 240;
+inline constexpr int kPageBarExtensionsLeave = 200;
 
 // What the plan's buttons, chips and icons take along the bar, the window
 // buttons' room included; the link or warning and the address in the middle
