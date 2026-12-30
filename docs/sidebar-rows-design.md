@@ -500,11 +500,11 @@ Owner report: a tab row dragged from the pinned section or Today could not be dr
 
 **Two drag paths, one resolver.**
 - A pin in a folder, or a folder, is dragged by `SidebarRowDrag` (a ghost and the line; as before).
-- Loose pins, Today's tabs, split views and a selection of them are dragged by Chromium's `TabDragController`. `crescent::DropsByLine` says a drag is drawn by the line: every tab is in one window's shown Space, none a Favorite or in a tab group. Then patch 0006 does not move the model as the pointer goes (`DraggedTabsContainer::HandleTabDragInContainer`, `HandleTabDragEnteredContainer`), keeps the places of rows dragged along with the held one (`CrescentKeepsPlaces`, the pinned vertical layout), and asks `crescent::UpdateTabsDrop` for the line on each move and after each scroll of the list (`OnDraggedScrolled`).
+- Loose pins, Today's tabs, split views and a selection of them are dragged by Chromium's `TabDragController`. `crescent::DropsByLine` says a drag is drawn by the line: every tab is in one window's shown Space or a Favorite (since 2026-12-30), none in a tab group. Then patch 0006 does not move the model as the pointer goes (`DraggedTabsContainer::HandleTabDragInContainer`, `HandleTabDragEnteredContainer`), keeps the places of rows dragged along with the held one (`CrescentKeepsPlaces`, the pinned vertical layout), and asks `crescent::UpdateTabsDrop` for the line on each move and after each scroll of the list (`OnDraggedScrolled`).
 - Both call `ResolveRowDragTarget` (`folder_views.cc`), which reads row bounds only: the Space icons, the Favorites, the rows of Today (`InsertionSlotAt` and `InsertionLineFor` in `sidebar_row_drop.h`) and the pinned outline (`ResolveRowDrop`, with depth). The dragged views are left out (`dragging`). No relayout per move.
 - A tab drag keeps its place in `SidebarDropTarget::plan` (`TabsDropPlan`), which `TabDragHandler::EndDrag` hands to `crescent::ApplyTabsDrop` once the controller is done: the rows are pinned or unpinned as the place is and put there together in the order they had (`PlacementOrder`). Space icons, a row's middle and a full split view keep the old pending drop (`ApplyCrescentDrop`).
 
-**Not by the line (Chromium's own live drag, as before).** A Favorite's tile and anything over the Favorites area, tabs in a tab group, tabs dragged in from another window or Space, a tear-off.
+**Not by the line (Chromium's own live drag, as before).** Tabs in a tab group, tabs dragged in from another window or Space, a tear-off.
 
 ## 16. Joining a split view at a place: left, between, right (design, 2026-12-18; amended after review)
 

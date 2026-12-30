@@ -442,7 +442,45 @@ SidebarRowView::SidebarRowView(SidebarRowList* list, bool folder) : list_(list),
   set_context_menu_controller(this);
 }
 
-SidebarRowView::~SidebarRowView() = default;
+SidebarRowView::~SidebarRowView() { RenameRowRemoved(this); }
+
+void SidebarRowView::AddedToWidget() {
+  views::View::AddedToWidget();
+  if (!key_.empty()) RenameRowAdded(this);
+}
+
+views::View* SidebarRowView::RenameView() { return this; }
+
+// (asked at any time, also while the list is given other rows and this view's place is not told yet)
+bool SidebarRowView::Bound() const {
+  return !key_.empty() && index_ < list_->rows().size() && list_->keys()[index_] == key_;
+}
+
+RenameRow::Title SidebarRowView::RenameTitle() {
+  if (!Bound()) return Title();
+  return {row().title, RowFont(folder_), TitleInk()};
+}
+
+// A page on its own that is one of the Space's pins or Today tabs (a page of a split view, a snoozed row and a pin that is no tab yet are not renamed here, as in the sidebar).
+tabs::TabInterface* SidebarRowView::RenameTab() {
+  if (!Bound() || folder_ || (row().kind != SpaceOutlineRow::Kind::kPin && row().kind != SpaceOutlineRow::Kind::kToday) || !row().tab || row().tab->IsSplit()) return nullptr;
+  return row().tab.get();
+}
+
+std::string SidebarRowView::RenameFolder() { return folder_ && Bound() ? row().id : std::string(); }
+
+gfx::Rect SidebarRowView::RenameArea() {
+  if (!Bound()) return gfx::Rect();
+  const int start = Shape().icon + kIconSize + (folder_ ? kFolderTitleGap : kIconGap);
+  const int end = HasEndButton() ? ButtonRect().x() - 2 : Highlight().right() - 6;
+  return gfx::Rect(start, 0, std::max(0, end - start), BodyHeight());
+}
+
+void SidebarRowView::SetRenamePrefix(std::optional<std::u16string> prefix) {
+  rename_prefix_ = std::move(prefix);
+  elided_.clear();
+  SchedulePaint();
+}
 
 const SpaceOutlineRow& SidebarRowView::row() const {
   return list_->rows()[index_];
@@ -451,6 +489,9 @@ const SpaceOutlineRow& SidebarRowView::row() const {
 void SidebarRowView::Bind(size_t index, bool reset) {
   index_ = index;
   const SpaceOutlineRow& data = list_->rows()[index];
+  const bool other_row = key_ != list_->keys()[index];
+  if (other_row && Renaming()) RenameRowRemoved(this, /*view_stays=*/true);
+  if (other_row) rename_prefix_.reset();
   key_ = list_->keys()[index];
   elided_.clear();
   if (reset) {
@@ -513,6 +554,8 @@ void SidebarRowView::Bind(size_t index, bool reset) {
   }
   if (button_view_) ConfigureButton();
   SchedulePaint();
+  // (a name that waits for its row, a new folder's or one whose row was built again, finds it here)
+  if (other_row && GetWidget()) RenameRowAdded(this);
 }
 
 // The end button as this row has it: a pin's "-" or "x", a snoozed row's wake, the Snoozed header's "Wake All"; none for the rest.
@@ -549,6 +592,10 @@ void SidebarRowView::UpdateButton() {
 }
 
 void SidebarRowView::Park() {
+  RenameRowRemoved(this, /*view_stays=*/true);
+  rename_prefix_.reset();
+  rename_press_ = false;
+  key_.clear();
   icons_.clear();
   hot_ = pressed_ = false;
   press_.reset();
@@ -801,9 +848,7 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
     flags.setColor(SkColor(tokens.tab_selected));
     canvas->DrawRoundRect(gfx::RectF(highlight), radius, flags);
   }
-  // (a pin in a folder, or asleep, is a plain button in the sidebar, with a button's text)
-  const bool label = !folder_ && !shape.loose;
-  const SkColor ink = data.active || data.selected ? SkColor(tokens.tab_selected_text) : label ? list_->LabelColor() : SkColor(tokens.tab_text);
+  const SkColor ink = TitleInk();
   const bool button = ButtonDrawn();
   // A tab's own row is laid out as its TabView does it (tab_view_vertical_layout.cc): kLead at both ends, the button, the alert and the title each kTabGap from the next. The rows of folders are
   // plain buttons.
@@ -870,6 +915,14 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
   }
 }
 
+SkColor SidebarRowView::TitleInk() const {
+  const SpaceOutlineRow& data = row();
+  const ThemeTokens& tokens = list_->tokens();
+  if (data.active || data.selected) return SkColor(tokens.tab_selected_text);
+  // (a pin in a folder, or asleep, is a plain button in the sidebar, with a button's text)
+  return !folder_ && !Shape().loose ? list_->LabelColor() : SkColor(tokens.tab_text);
+}
+
 void SidebarRowView::PaintAlert(gfx::Canvas* canvas, int shown, bool active, SkColor ink, int* end) {
   if (shown < 0) return;
   const auto alert = static_cast<tabs::TabAlert>(shown);
@@ -900,6 +953,11 @@ void SidebarRowView::PaintPage(gfx::Canvas* canvas, size_t pane, int x, int end,
   const gfx::Rect text_at = GetMirroredRect(gfx::Rect(x + kIconSize + gap, 0, std::max(0, end - x - kIconSize - gap), BodyHeight()));
   if (text_at.IsEmpty()) return;
   const gfx::FontList& font = RowFont(folder_);
+  if (rename_prefix_) {
+    // The name field stands where the name was; what comes before the name (a pin's emoji) stays.
+    canvas->DrawStringRectWithFlags(*rename_prefix_, font, ink, text_at, gfx::Canvas::DefaultCanvasTextAlignment() | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+    return;
+  }
   if (!folder_ && Shape().loose) {
     // The title of a tab fades out (TabTitle), where a folder's rows end in an ellipsis.
     auto text = gfx::RenderText::CreateRenderText();
@@ -969,6 +1027,11 @@ bool SidebarRowView::OnMousePressed(const ui::MouseEvent& event) {
   if (!event.IsOnlyLeftMouseButton()) return false;
   // The divider is no row to lift: only its "↓ Clear" takes the press.
   if (row().kind == SpaceOutlineRow::Kind::kDivider) return ClearShown() && ClearRect().Contains(event.location());
+  RowPress click;
+  click.left_only = true;
+  click.click_count = event.GetClickCount();
+  click.modifier = event.IsShiftDown() || event.IsControlDown() || event.IsAltDown() || event.IsCommandDown();
+  rename_press_ = RenameTab() && PressStartsRename(click);
   // The press shows at once: the row is painted pressed inside this event; what the click does follows its release.
   pressed_ = true;
   const bool draggable = row().kind != SpaceOutlineRow::Kind::kPending && row().kind != SpaceOutlineRow::Kind::kDivider && row().kind != SpaceOutlineRow::Kind::kSnoozeHeader &&
@@ -992,6 +1055,7 @@ bool SidebarRowView::OnMouseDragged(const ui::MouseEvent& event) {
 
 void SidebarRowView::OnMouseReleased(const ui::MouseEvent& event) {
   const bool had_press = press_.has_value();
+  const bool rename = std::exchange(rename_press_, false);
   press_.reset();
   pressed_ = false;
   SchedulePaint();
@@ -1002,12 +1066,17 @@ void SidebarRowView::OnMouseReleased(const ui::MouseEvent& event) {
     list_->hooks().select.Run(SpaceOutlineRow(row()), event.IsShiftDown(), IsSelectionModifierDown(event));
     return;
   }
+  // The second click of a double click: the first one has shown the page; this one renames it, as in the sidebar.
+  if (rename) {
+    RequestRowRename(this);
+    return;
+  }
   Activate();
 }
 
 void SidebarRowView::OnMouseCaptureLost() {
   press_.reset();
-  pressed_ = false;
+  pressed_ = rename_press_ = false;
   if (list_->hooks().press_ended) list_->hooks().press_ended.Run();
   SchedulePaint();
 }
@@ -1456,9 +1525,9 @@ std::vector<size_t> SidebarRowList::HeldPositions() const {
     if (neighbours) held.push_back(at + 1);
   };
   if (const SidebarRowView* row = FocusedRow()) add(row->index(), true);
-  // A row that is pressed stays (its release must find it), whatever a wheel scrolls.
+  // A row that is pressed stays (its release must find it), whatever a wheel scrolls; so does one whose name is being typed.
   for (const auto& [index, view] : built_)
-    if (view->Pressed()) add(index, false);
+    if (view->Pressed() || view->Renaming()) add(index, false);
   if (focus_hint_) add(*focus_hint_, true);
   if (!hold_key_.empty())
     if (const auto found = key_index_.find(hold_key_); found != key_index_.end()) add(found->second, false);

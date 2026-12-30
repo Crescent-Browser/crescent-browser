@@ -78,7 +78,7 @@ test('a drag over a card: the pinned rows by the sidebar\'s rule, the divider\'s
   assert.match(target, /CardZoneAt\(snoozed,divider,at_row\.y\(\)\)/);
   assert.match(target, /zone==CardZone::kPinned/);
   assert.match(target, /drop=ResolveRowDrop\(rows,at_row,area\)/, 'the pinned rows: the sidebar\'s own rule');
-  assert.match(target, /const TodaySlot at=TodaySlotAt\(today_rects,at_row\.y\(\)\)/, 'Today: the slot among the rows that stay');
+  assert.match(target, /TodaySlot at=TodaySlotAt\(today_rects,at_row\.y\(\)\)/, 'Today: the slot among the rows that stay');
   assert.match(target, /TodayInsertionLine\(at\.sorted,at\.slot,new_tab\.value_or\(\*divider\)\)/, 'and its line');
   assert.match(target, /if\(is_dragged\(listed\)\) \{if\(dragged_rows\.size\(\)==1\) own_place=today_rects\.size\(\);continue;\}/, 'the dragged row is not one of the rows it is placed among');
   assert.match(target, /TodaySlotIsOwnPlace\(at\.slot,\*own_place\)/, 'put back where it is: nothing');
