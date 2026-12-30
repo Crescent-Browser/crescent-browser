@@ -535,7 +535,8 @@ void Extensions() {
     CHECK(now <= last && now >= last - 1) << width;
     last = now;
   }
-  CHECK_EQ(shown(380, 8), 0);
+  CHECK_EQ(shown(340, 8), 0);
+  CHECK_GE(shown(447, 8), 2);  // A page of two, side by side in a window of 1180 points.
   // The sidebar's toggle takes its room from them.
   CHECK(shown(600, 8, true) <= shown(600, 8));
 
