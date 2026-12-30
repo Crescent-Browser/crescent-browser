@@ -9,8 +9,11 @@
 
 namespace crescent {
 
-// The longest name (SetPinName takes 256 UTF-16 units).
+// The longest name (SetPinName takes 256 UTF-16 units, and so does a folder's: NormalizeSpaceName).
 inline constexpr size_t kMaxRowName = 256;
+
+// What a new folder is called until it has a name of its own: it is made with it, its field shows it in grey, and left empty it stays.
+inline constexpr char16_t kNewFolderName[] = u"New Folder";
 
 // A mouse press on a row, as the rows see it.
 struct RowPress {

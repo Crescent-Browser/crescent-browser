@@ -3,6 +3,8 @@
 
 #include <string>
 
+#include "crescent/row_card_policy.h"
+
 class BrowserWindowInterface;
 namespace content {
 class WebContents;
@@ -30,6 +32,14 @@ bool IsCommandBarOpen(BrowserWindowInterface* browser);
 // open on it; Esc takes it away again. Nothing beside a pinned page or in a
 // split that is full.
 void OpenSplitPaneBeside(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool before);
+// The Split View button of the card beside a row (row_card.h): whether the row can take a new page beside its own, and what the button does: the row's page
+// comes to the front, with a new pane at its right end and the command bar in it. Of a pin or a Favorite a copy of its page does (row_card_policy.h). Esc takes
+// away what was made, and leaves the row's page in front.
+RowSplit RowSplitOf(tabs::TabInterface* tab);
+void OpenSplitPaneFromRow(tabs::TabInterface* tab);
+// "New Tab Below" in the menu of `below`'s row: the bar as Cmd+T opens it, and the page chosen there opens right below that row. A pin or a Favorite, which a new
+// tab never is: where Cmd+T puts it. `space`: the Space of the card it was asked on (the Spaces page), which the window shows once a page is chosen.
+void OpenCommandBarBelow(BrowserWindowInterface* browser, tabs::TabInterface* below, const std::string& space = std::string());
 // Whether `contents` is a blank split pane Crescent opened that nothing has
 // touched since: the page bar asks for an address there, as on the Start Page.
 bool IsCrescentBlankPane(content::WebContents* contents);

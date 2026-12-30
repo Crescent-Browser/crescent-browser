@@ -883,6 +883,17 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     return plan.actions.size() - 1;
   };
   auto profile_of = [&](const std::string& id) { return target_profile(id); };
+  std::optional<std::set<std::pair<std::string, std::string>>> names;  // the addresses of the pins that have a name here, each with it
+  const auto names_here = [&]() -> const std::set<std::pair<std::string, std::string>>& {
+    if (names) return *names;
+    names.emplace();
+    for (const auto& [id, entry] : record.entries) {
+      if (entry.type != "pin" || !entry.named || entry.content.empty()) continue;
+      const Json content = ParseJson(entry.content);
+      names->emplace(StrOf(content, "url"), StrOf(content, "title"));
+    }
+    return *names;
+  };
   for (const char* type : {"profile", "space", "folder", "pin"}) {
     for (const std::string& id : visible) {
       const auto t = taken.find(id);
@@ -899,6 +910,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
         action.icon = k.icon;
         action.url = k.url;
         action.title = k.title;
+        action.named = std::string(type) == "pin" && names_here().count({k.url, k.title}) > 0;
         action.snooze = k.snooze;
         create_at[id] = add(std::move(action));
         continue;

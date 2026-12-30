@@ -63,6 +63,7 @@
 #include "base/path_service.h"
 #include "chrome/common/chrome_paths.h"
 #include "crescent/phone_sync_collector.h"
+#include "crescent/profile_delete.h"
 #include "crescent/profile_id_service.h"
 #include "crescent/profile_restoring.h"
 #include "chrome/common/pref_names.h"
@@ -2469,7 +2470,7 @@ bool CloudAccount::MayAddHostedProfile(Profile* profile) const {
   auto* manager = g_browser_process->profile_manager();
   auto* entry = manager ? manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath()) : nullptr;
   return entry && phone_sync::ProfileMayBePublished(profile->IsRegularProfile(),
-      crescent::ProfileIsRestoring(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), entry->IsEphemeral());
+      crescent::ProfileIsRestoring(profile), crescent::IsProfileBeingDeleted(profile->GetPath()), entry->IsEphemeral());
 }
 
 void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {

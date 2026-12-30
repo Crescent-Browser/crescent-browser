@@ -380,40 +380,10 @@ std::map<std::string, uint64_t> LibraryKeys(const crescent::sync::PublishSnapsho
 // The Profiles of `now` whose library is not the one that was last sent.
 std::set<std::string> UnsentLibraries(const std::map<std::string, uint64_t>& now, const std::map<std::string, uint64_t>& sent);
 
-// A Space moved to another Profile, as the ids say (crescent/space_menu.cc): the Hub's id of each node stays, so that the move is a move and not a Space closed in one Profile and made in
-// another (docs/plans/profile-delete-and-snooze-integration.md, step 2). The ids of the receiving Profile are the browser's own (a Space and folders keep theirs unless taken there; the
-// pins keep theirs).
-struct MovedSpace {
-  std::string from_profile, to_profile;  // their crescent.profile_id
-  std::string space_from, space_to;
-  std::vector<std::pair<std::string, std::string>> folders;  // the folder's id there, its id here
-  std::vector<std::string> pins;                              // the identities of the pins that moved
-  // The Hub id each node had in the old Profile when the move began (by the node's id there: the Space's, each folder's, each pin's), resolved once from the ids as they were (ResolveMovedHubs) and
-  // written in the journal. With it the transfer is an assignment ("the receiving Profile's node is this Hub id"), which gives the same ids however often it is applied, whatever the old Profile's
-  // own ids say by then (a Space that goes A, B, A has no binding left to look at). Empty for a move whose ids could not be read: the transfer then looks at the ids as they are.
-  std::map<std::string, std::string> hubs;
-};
-// Fills `moved.hubs` from `ids` as they are now: the Hub id of the Space, its folders and its pins in the old Profile.
-void ResolveMovedHubs(MovedSpace* moved, const NodeIds& ids);
-// Binds the receiving Profile's node ids to the Hub ids the Space, its folders and its pins had in the Profile they came from (whatever those were: the browser's own, or a phone's). The made-up
-// Home of a Profile with no Space (home-<id>) cannot keep its id and is left. True when something was bound.
-// Idempotent: with `hubs` the transfer is an assignment (the receiving Profile's node has this Hub id, whoever else had it lets go), so a replay after a crash that landed the ids and not the
-// journal's clearing changes nothing, also when the Space went A, B, A and the Hub id is the one A would make. Without `hubs` (a move whose ids were not read) a node that already has an id of its
-// own on the Hub is left as it is. True when something was bound.
-bool KeepMovedSpace(const MovedSpace& moved, NodeIds* ids);
-// Whether `ids` already holds everything `moved` would bind: applying it again changes nothing (the ids file, read back, holds the move).
-bool MovedSpaceHolds(const MovedSpace& moved, const NodeIds& ids);
-// ids.json as it is on disk, through its two copies only (ReadIdsFile, WriteIdsFile): whether it holds every one of `moves` (read back, so that a move's entry is cleared only when it is there), and the
-// moves put into it when phone sync is off (what is read of the two copies, with the moves added, written to both). False when the file cannot be read, or the moves are not in it after. Blocks.
-bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves);
-bool KeepMovedSpacesInFile(const base::FilePath& file, const std::vector<MovedSpace>& moves);
 // A small file of the sync data (removals.json: what has come of the person's deletions) goes with the Hub when it moves from one computer to another within the same vault: the whole file, kept as it is. True
 // when `from_folder` has none, or it was written to `to_folder` and reads back the same; false when it is there and cannot be read or written (the move waits). A file of another vault does no harm (the ledger
 // ignores it). Blocks.
 bool CarrySyncFile(const base::FilePath& from_folder, const base::FilePath& to_folder, const char* name);
-// The same as text, for the journal of a move (Local State): the ids go with the Space only when the move is final, and a crash right after must not lose them.
-std::string MovedSpaceToJson(const MovedSpace& moved);
-std::optional<MovedSpace> MovedSpaceFromJson(std::string_view text);
 
 // The ids of the Profiles the record (published.json, as text) shows as LIVE at its last send: not marked as deleted, not dropped (`gone_at`), not in the Trash. Only those can have had their folder
 // removed without the host being told. A Profile the record already shows dropped or trashed was deleted before this feature shipped and is left alone, in the Hub's Trash, never purged (owner's

@@ -474,7 +474,7 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index e22927ed6c..992b14be2d 100644
+index d86b62eff1..bf42af38af 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -729,7 +729,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
@@ -778,7 +778,7 @@ index 515e31ba90..863e61291e 100644
                              browser_view_->GetLocationBar()->Bounds().bottom();
    }
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index e4936acd51..fc6f51586f 100644
+index 98500761b6..4d2478e555 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
@@ -1212,7 +1212,7 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index a4a5b8cfcc..3fc4c79078 100644
+index f949561a0e..ea8a953e6e 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1554,7 +1554,7 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 86e8a52ab6..826fb9960c 100644
+index 33e2af6f5b..0de9bc1e8b 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -362,6 +362,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
