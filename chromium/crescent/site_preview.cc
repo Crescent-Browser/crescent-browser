@@ -34,8 +34,11 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/common/referrer.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
+#include "crescent/dark_card.h"
 #include "crescent/hover_intent_policy.h"
 #include "crescent/memory_relief.h"
+#include "crescent/now_playing.h"
+#include "crescent/sidebar_hover_cards.h"
 #include "crescent/site_preview_policy.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom-forward.h"
@@ -339,7 +342,8 @@ class PreviewController : public ProfileObserver {
     }
     if (!tab || !tile->GetWidget()) return;
     const auto site = SitePreviewFor(const_cast<tabs::TabInterface*>(tab)->GetContents()->GetVisibleURL());
-    if (!site) return;
+    // A page that plays shows its media, whatever its site has (now_playing.h).
+    if (!site && !TabShowsMediaCard(tab)) return;
     if (widget_ && anchor_.view() == tile) return;  // Already showing it.
     pending_anchor_.SetView(tile);
     pending_window_ = const_cast<tabs::TabInterface*>(tab)->GetBrowserWindowInterface()
@@ -378,7 +382,16 @@ class PreviewController : public ProfileObserver {
 
   void Show() {
     views::View* tile = pending_anchor_.view();
-    if (!tile || !tile->GetWidget() || !tile->IsMouseHovered() || !pending_site_ || !pending_window_) return;
+    if (!tile || !tile->GetWidget() || !tile->IsMouseHovered() || !pending_window_ || !pending_tab_ ||
+        SidebarHoverCards().dragging()) {
+      return;
+    }
+    // (asked now, not when the pointer came: the page may have begun to play, or stopped, meanwhile)
+    if (TabShowsMediaCard(pending_tab_.get())) {
+      ShowMedia(tile);
+      return;
+    }
+    if (!pending_site_) return;
     Close();
     Profile* profile = pending_window_->GetProfile();
     content::WebContents* contents = Warm(profile, *pending_site_);  // Promotes it, then trims the others.
@@ -400,21 +413,37 @@ class PreviewController : public ProfileObserver {
     bubble_->set_margins(gfx::Insets());
     bubble_->set_close_on_deactivate(false);
     bubble_->SetContentsView(std::move(view));
+    Open(tile, profile);
+    // Another page's own expiry keeps running; only this page's has ended.
+    ScheduleExpiry();
+  }
+
+  // The media card of a Favorite that plays, where its preview would be.
+  void ShowMedia(views::View* tile) {
+    Close();
+    auto view = CreateMediaCardBeside(pending_tab_.get(), base::BindRepeating(&PreviewController::Close, weak_.GetWeakPtr()));
+    if (!view) return;
+    bubble_ = std::make_unique<views::BubbleDialogDelegate>(tile, views::BubbleBorder::TOP_LEFT);
+    SetUpDarkCardBubble(bubble_.get(), DarkCardLookFor(tile));
+    bubble_->SetContentsView(std::move(view));
+    Open(tile, pending_window_->GetProfile());
+  }
+
+  void Open(views::View* tile, Profile* profile) {
     widget_ = views::BubbleDialogDelegate::CreateBubble(bubble_.get());
     widget_->ShowInactive();
     anchor_.SetView(tile);
     shown_profile_ = profile;
-    leave_ = HoverLeaveTracker();
+    if (!observations_.IsObservingSource(profile)) observations_.AddObservation(profile);
+    leave_ = HoverLeaveTracker(FavoriteHoverTiming());
     poll_.Start(FROM_HERE, kPollInterval, base::BindRepeating(&PreviewController::Poll, base::Unretained(this)));
-    // Another page's own expiry keeps running; only this page's has ended.
-    ScheduleExpiry();
   }
 
   // The preview stays while the pointer is over the tile or the preview (web
   // content does not report pointer exits to the tile, so poll).
   void Poll() {
     views::View* tile = anchor_.view();
-    if (!widget_ || !tile || !tile->GetWidget()) {
+    if (!widget_ || !tile || !tile->GetWidget() || SidebarHoverCards().dragging()) {
       Close();
       return;
     }
@@ -561,6 +590,8 @@ void SitePreviewHover(views::View* tile, const tabs::TabInterface* tab, bool ent
 
 bool HoverCardShownForTab(const tabs::TabInterface* tab, bool favorite) {
   content::WebContents* contents = tab ? const_cast<tabs::TabInterface*>(tab)->GetContents() : nullptr;
+  // (a Favorite that plays shows its media there)
+  if (favorite && TabShowsMediaCard(tab)) return false;
   return HoverCardShownFor(favorite, contents && SitePreviewFor(contents->GetVisibleURL()).has_value());
 }
 

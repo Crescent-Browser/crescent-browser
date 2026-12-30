@@ -449,6 +449,15 @@
     "crescent_export_writer.h": {
       "provenance": "crescent"
     },
+    "dark_card.cc": {
+      "provenance": "crescent"
+    },
+    "dark_card.h": {
+      "provenance": "crescent"
+    },
+    "dark_card_look.h": {
+      "provenance": "crescent"
+    },
     "default_browser.cc": {
       "provenance": "crescent"
     },
@@ -1458,6 +1467,9 @@
     "plan_end_text_smoke.cc": {
       "provenance": "crescent"
     },
+    "playing_notes.h": {
+      "provenance": "crescent"
+    },
     "prefs_on_disk.cc": {
       "provenance": "crescent"
     },
@@ -1603,6 +1615,15 @@
       "provenance": "crescent"
     },
     "row_block.h": {
+      "provenance": "crescent"
+    },
+    "row_card.cc": {
+      "provenance": "crescent"
+    },
+    "row_card.h": {
+      "provenance": "crescent"
+    },
+    "row_card_policy.h": {
       "provenance": "crescent"
     },
     "row_glide.cc": {

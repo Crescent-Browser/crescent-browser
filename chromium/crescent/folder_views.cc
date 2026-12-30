@@ -148,6 +148,7 @@
 #include "crescent/clear_today.h"
 #include "crescent/command_bar.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "crescent/row_card.h"
 #include "crescent/shortcut_tooltip.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/controls/highlight_path_generator.h"
@@ -1033,7 +1034,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     description_ = tab->IsActivated() ? u"Active pinned tab" : unloaded_row ? u"Unloaded pinned tab" : u"Pinned tab";
     GetViewAccessibility().SetDescription(description_);
     GetViewAccessibility().SetName(u"Open pin: " + label);
-    SetTooltipText(label);
+    // (its whole title is on the card beside the row: crescent/row_card.h)
     set_context_menu_controller(this);
     if (!in_split_row) { TRACE_EVENT0("views", "Crescent.PinRow.Create.Button"); CreateRowButton(); }
     icon_url_ = tab->GetContents()->GetVisibleURL();
@@ -1062,7 +1063,6 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     if (label != base_label_) {
       base_label_ = label;
       if (!rename_prefix_) SetText(label);  // (a field is on the row: it keeps the start of the title only)
-      SetTooltipText(label);
       name_changed = true;
     }
     // The icon is looked for again only when the page's address or its own icon changed.
@@ -1177,6 +1177,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
               const PinRowButton kind = PinRowButtonOf(target.get());
               if (kind == PinRowButton::kNone) return std::nullopt;
               ShortcutTip tip{.name = PinRowButtonName(kind)};
+              tip.before_show = base::BindRepeating(&CloseRowCard);  // it would cover the bubble
               if (PinRowButtonNamesCloseKey(kind, target->IsActivated()))
                 tip.shortcut = CurrentShortcut(target->GetBrowserWindowInterface(), IDC_CLOSE_TAB);
               return tip;
@@ -1350,13 +1351,23 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kRowRadius, flags);
     }
   }
+  // The card beside the row (crescent/row_card.h); a split view's page has it beside the whole row.
+  views::View* CardRow() { return in_split_row_ && parent() ? parent() : this; }
   void OnMouseEntered(const ui::MouseEvent& event) override {
     views::LabelButton::OnMouseEntered(event);
     if (indicator_) indicator_->Update();
+    SidebarHoverCards().PointerMoved(event.IsSynthesized());
+    RowCardHover(CardRow(), tab_.get(), /*entered=*/true, event.IsSynthesized());
+  }
+  void OnMouseMoved(const ui::MouseEvent& event) override {
+    views::LabelButton::OnMouseMoved(event);
+    SidebarHoverCards().PointerMoved(event.IsSynthesized());
+    RowCardMoved(CardRow(), tab_.get(), event.IsSynthesized());
   }
   void OnMouseExited(const ui::MouseEvent& event) override {
     views::LabelButton::OnMouseExited(event);
     if (indicator_) indicator_->Update();
+    RowCardHover(CardRow(), tab_.get(), /*entered=*/false, event.IsSynthesized());
   }
   void OnFocus() override {
     views::LabelButton::OnFocus();
@@ -6028,6 +6039,7 @@ std::unique_ptr<HoverCardDragScope> HoldHoverCardsForDrag(views::View* in_window
   // The card that shows, or waits to open (the same call cancels the timer): the scope keeps the next ones from being asked for.
   if (TabHoverCardController* controller = sidebar ? sidebar->GetHoverCardController() : nullptr)
     controller->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
+  CloseRowCard();
   return scope;
 }
 

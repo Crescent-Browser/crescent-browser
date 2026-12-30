@@ -51,6 +51,7 @@
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "crescent/dark_card.h"
 #include "crescent/now_playing_policy.h"
 #include "crescent/workspace_commands.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -78,11 +79,15 @@
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_operations.h"
 #include "ui/gfx/scoped_canvas.h"
+#include "ui/gfx/text_constants.h"
+#include "ui/gfx/text_utils.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/label.h"
-#include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/fill_layout.h"
+#include "ui/views/style/typography.h"
+#include "ui/views/style/typography_provider.h"
 #include "ui/views/view.h"
 #include "ui/views/view_observer.h"
 #include "ui/views/widget/widget.h"
@@ -103,24 +108,34 @@ namespace {
 using media_session::mojom::MediaSessionAction;
 using media_session::mojom::MediaSessionInfo;
 
-// A card with only Pause and Mute is one row; with track or
-// picture-in-picture buttons it has a second row under the first.
-constexpr int kCardHeight = 48;
-constexpr int kTopRowHeight = 44;
-constexpr int kControlsRowHeight = 26;
-constexpr int kButtonSize = 24;
-// The artwork tile, and the artwork asked of the page (pixels).
-constexpr int kArtSize = 32;
+// The card at the foot of the sidebar: the artwork with the title and the artist beside it, the bar with its times (only for media with a length), and
+// the buttons in the middle of the last row.
+constexpr int kDockArt = 40;
+constexpr int kDockTop = 9;       // above the artwork
+constexpr int kDockSide = 9;
+constexpr int kDockSeekHeight = 14;
+constexpr int kDockButtonsHeight = 30;
+// The card beside a Favorite, wide and low, as Dia's: the artwork, the title and the artist, the buttons at the right, the bar under them.
+constexpr int kBesideWidth = 344;
+constexpr int kBesideHeight = 86;
+constexpr int kBesideArt = 64;
+constexpr int kBesideSide = 11;
+constexpr int kButtonSize = 26;
+constexpr int kPlayButtonSize = 32;
+constexpr int kCloseSize = 20;
+// The page's icon on the corner of the artwork: how far it stands out of it.
+constexpr int kBadge = 18;
+constexpr int kBadgeOut = 4;
+// The room for a time at either end of the bar ("-1:02:05" fits).
+constexpr int kTimeWidth = 34;
+constexpr int kLongTimeWidth = 44;
+// The artwork asked of the page (pixels), which is also the size it is kept at.
 constexpr int kArtMinimumPx = 32;
 constexpr int kArtDesiredPx = 128;
 // How often a page partly covered by other windows is measured again.
 constexpr base::TimeDelta kCoverRecheck = base::Seconds(1);
-// Where the title, subtitle and seek bar start, right of the artwork.
-constexpr int kTextInset = 8 + kArtSize + 8;
 // Narrower than this (a collapsed sidebar), the card takes no room.
 constexpr int kMinCardWidth = 150;
-// Narrower than this, the buttons go on a second row so the title has room.
-constexpr int kOneRowMinWidth = 200;
 
 // One tab's media session: whether it plays, can be paused, and what it is.
 class MediaWatch : public media_session::mojom::MediaSessionObserver {
@@ -194,7 +209,7 @@ std::u16string SiteOf(const GURL& url) {
   return base::UTF8ToUTF16(host);
 }
 
-// The middle of a picture, square, at the tile's size. The page's artwork
+// The middle of a picture, square, at the size it is asked for (drawn smaller, it is sharp on every screen). The page's artwork
 // comes back as RGBA; images on screen need the native pixel order.
 gfx::ImageSkia CoverSquare(const SkBitmap& bitmap) {
   const int side = std::min(bitmap.width(), bitmap.height());
@@ -207,59 +222,90 @@ gfx::ImageSkia CoverSquare(const SkBitmap& bitmap) {
     return gfx::ImageSkia();
   }
   square.setImmutable();
-  return gfx::ImageSkiaOperations::CreateResizedImage(gfx::ImageSkia::CreateFrom1xBitmap(square),
-                                                      skia::ImageOperations::RESIZE_BEST,
-                                                      gfx::Size(kArtSize, kArtSize));
+  const gfx::ImageSkia whole = gfx::ImageSkia::CreateFrom1xBitmap(square);
+  if (side <= kArtDesiredPx) return whole;
+  return gfx::ImageSkiaOperations::CreateResizedImage(whole, skia::ImageOperations::RESIZE_BEST,
+                                                      gfx::Size(kArtDesiredPx, kArtDesiredPx));
 }
 
-// The media's artwork in a rounded tile; without artwork, the site's favicon
-// on a faint tile.
+// The media's artwork in a rounded tile with the page's icon on its corner; without artwork, the icon alone in the tile. An icon stands on
+// white, as sites draw theirs for a light tab: a black one would not show on the card.
 class NowPlayingArt : public views::View {
   METADATA_HEADER(NowPlayingArt, views::View)
 
  public:
-  NowPlayingArt() { SetCanProcessEventsWithinSubtree(false); }
-  void Set(const gfx::ImageSkia& art, const ui::ImageModel& favicon, SkColor ink) {
+  // `badge`: the page's icon on the corner (not beside a Favorite, whose tile shows it).
+  NowPlayingArt(int size, bool badge) : size_(size), badge_(badge) { SetCanProcessEventsWithinSubtree(false); }
+  void Set(const gfx::ImageSkia& art, const ui::ImageModel& favicon, const DarkCardLook& look) {
     art_ = art;
     favicon_ = favicon;
-    ink_ = ink;
+    look_ = look;
     SchedulePaint();
   }
+  // The tile, and the room its badge takes beyond it.
+  int Extent() const { return size_ + (badge_ ? kBadgeOut : 0); }
   void OnPaint(gfx::Canvas* canvas) override {
-    const gfx::Rect tile(0, 0, kArtSize, kArtSize);
-    gfx::ScopedCanvas scoped(canvas);
-    canvas->ClipPath(SkPath::RRect(SkRRect::MakeRectXY(gfx::RectToSkRect(tile), 6, 6)), true);
-    if (!art_.isNull()) {
-      canvas->DrawImageInt(art_, 0, 0);
+    const gfx::Rect tile(0, 0, size_, size_);
+    if (art_.isNull()) {
+      PaintIcon(canvas, gfx::RectF(tile), 8, size_ >= kBesideArt ? 32 : 22);
       return;
     }
-    canvas->FillRect(tile, SkColorSetA(ink_, 28));
-    if (favicon_.IsEmpty() || !GetColorProvider()) return;
-    const gfx::ImageSkia icon = favicon_.Rasterize(GetColorProvider());
-    canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), (kArtSize - 16) / 2, (kArtSize - 16) / 2, 16, 16,
-                         true);
+    {
+      gfx::ScopedCanvas scoped(canvas);
+      canvas->ClipPath(SkPath::RRect(SkRRect::MakeRectXY(gfx::RectToSkRect(tile), 7, 7)), true);
+      canvas->DrawImageInt(art_, 0, 0, art_.width(), art_.height(), 0, 0, size_, size_, true);
+    }
+    if (!badge_ || favicon_.IsEmpty()) return;
+    const gfx::RectF plate(size_ + kBadgeOut - kBadge, size_ + kBadgeOut - kBadge, kBadge, kBadge);
+    // A ring of the card's own colour sets it off from the picture.
+    gfx::RectF ring = plate;
+    ring.Outset(1.5f);
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(look_.surface);
+    canvas->DrawRoundRect(ring, 6.5f, flags);
+    PaintIcon(canvas, plate, 5, 14);
   }
 
  private:
+  void PaintIcon(gfx::Canvas* canvas, const gfx::RectF& plate, float radius, int icon_size) {
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(SkColorSetRGB(0xF6, 0xF6, 0xF7));
+    canvas->DrawRoundRect(plate, radius, flags);
+    if (favicon_.IsEmpty() || !GetColorProvider()) return;
+    // The browser's own icon (a globe) takes the theme's colour, which may be as light as the plate.
+    const ui::ImageModel model = favicon_.IsVectorIcon()
+                                     ? ui::ImageModel::FromVectorIcon(*favicon_.GetVectorIcon().vector_icon(),
+                                                                      SkColorSetRGB(0x5F, 0x60, 0x66), icon_size)
+                                     : favicon_;
+    const gfx::ImageSkia icon = model.Rasterize(GetColorProvider());
+    canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(),
+                         static_cast<int>(plate.x() + (plate.width() - icon_size) / 2),
+                         static_cast<int>(plate.y() + (plate.height() - icon_size) / 2), icon_size, icon_size, true);
+  }
+
+  const int size_;
+  const bool badge_;
   gfx::ImageSkia art_;
   ui::ImageModel favicon_;
-  SkColor ink_ = SK_ColorWHITE;
+  DarkCardLook look_;
 };
 BEGIN_METADATA(NowPlayingArt)
 END_METADATA
 
-// The card's text area: artwork (or favicon), title and artist or site.
+// The card's text area: artwork (or the page's icon), title and artist or site.
 // Pressing it goes back to the tab.
 class NowPlayingBody : public views::Button {
   METADATA_HEADER(NowPlayingBody, views::Button)
 
  public:
-  explicit NowPlayingBody(PressedCallback callback) : views::Button(std::move(callback)) {
-    art_ = AddChildView(std::make_unique<NowPlayingArt>());
+  NowPlayingBody(PressedCallback callback, bool beside) : views::Button(std::move(callback)), beside_(beside) {
+    art_ = AddChildView(std::make_unique<NowPlayingArt>(beside ? kBesideArt : kDockArt, /*badge=*/!beside));
     title_ = AddChildView(std::make_unique<views::Label>());
-    title_->SetFontList(title_->font_list().DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
+    title_->SetFontList(title_->font_list().DeriveWithSizeDelta(beside ? 1 : 0).DeriveWithWeight(gfx::Font::Weight::SEMIBOLD));
     subtitle_ = AddChildView(std::make_unique<views::Label>());
-    subtitle_->SetFontList(subtitle_->font_list().DeriveWithSizeDelta(-1));
+    subtitle_->SetFontList(subtitle_->font_list().DeriveWithSizeDelta(beside ? 0 : -1));
     for (views::Label* label : {title_.get(), subtitle_.get()}) {
       label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
       label->SetElideBehavior(gfx::ELIDE_TAIL);
@@ -268,43 +314,83 @@ class NowPlayingBody : public views::Button {
       label->SetCanProcessEventsWithinSubtree(false);
     }
   }
-  void Set(const gfx::ImageSkia& art, const ui::ImageModel& favicon, SkColor ink, const std::u16string& title,
+  void Set(const gfx::ImageSkia& art, const ui::ImageModel& favicon, const DarkCardLook& look, const std::u16string& title,
            const std::u16string& subtitle) {
-    art_->Set(art, favicon, ink);
+    art_->Set(art, favicon, look);
     title_->SetText(title);
     subtitle_->SetText(subtitle);
+    title_->SetEnabledColor(SkColor(look.ink));
+    subtitle_->SetEnabledColor(SkColor(look.dim));
     GetViewAccessibility().SetName(base::StrCat({u"Go to ", title}));
     SetTooltipText(title);
   }
-  void SetInk(SkColor ink) {
-    title_->SetEnabledColor(ink);
-    subtitle_->SetEnabledColor(SkColorSetA(ink, 170));
-  }
-  // The two lines move up to leave the seek bar room under them.
-  void SetRaised(bool raised) {
-    if (raised_ == raised) return;
-    raised_ = raised;
+  // Where the two lines end (the buttons beside them begin), from the body's left edge, and whether the bar is under them.
+  void SetTextEnd(int end, bool bar) {
+    if (text_end_ == end && bar_ == bar) return;
+    text_end_ = end;
+    bar_ = bar;
     InvalidateLayout();
   }
+  static int TextInset(bool beside) { return beside ? kBesideSide + kBesideArt + 12 : kDockSide + kDockArt + kBadgeOut + 7; }
   void Layout(PassKey) override {
-    art_->SetBounds(8, (height() - kArtSize) / 2, kArtSize, kArtSize);
-    const int x = kTextInset;
-    const int w = std::max(0, width() - x - 4);
-    const int middle = height() / 2 - (raised_ ? 4 : 0);
-    title_->SetBounds(x, middle - 16, w, 16);
-    subtitle_->SetBounds(x, middle, w, 15);
+    const int x = TextInset(beside_);
+    const int w = std::max(0, std::min(text_end_, width()) - x);
+    if (beside_) {
+      art_->SetBounds(kBesideSide, (height() - kBesideArt) / 2, art_->Extent(), art_->Extent());
+      const int top = bar_ ? 13 : (height() - 36) / 2;
+      title_->SetBounds(x, top, w, 18);
+      subtitle_->SetBounds(x, top + 19, w, 17);
+      return;
+    }
+    art_->SetBounds(kDockSide, kDockTop, art_->Extent(), art_->Extent());
+    title_->SetBounds(x, kDockTop + 3, w, 17);
+    subtitle_->SetBounds(x, kDockTop + 21, w, 15);
   }
 
  private:
+  const bool beside_;
   raw_ptr<NowPlayingArt> art_ = nullptr;
   raw_ptr<views::Label> title_ = nullptr;
   raw_ptr<views::Label> subtitle_ = nullptr;
-  bool raised_ = false;
+  int text_end_ = 0;
+  bool bar_ = false;
 };
 BEGIN_METADATA(NowPlayingBody)
 END_METADATA
 
-// The card's seek bar: a thin line under the title showing how far the media
+// The time at one end of the bar. Painted, not a label: a label that says something else lays the whole sidebar out again, every second.
+class NowPlayingClock : public views::View {
+  METADATA_HEADER(NowPlayingClock, views::View)
+
+ public:
+  explicit NowPlayingClock(bool at_end) : at_end_(at_end) {
+    SetCanProcessEventsWithinSubtree(false);
+    // (the bar says both)
+    GetViewAccessibility().SetIsIgnored(true);
+    font_ = views::TypographyProvider::Get().GetFont(views::style::CONTEXT_LABEL, views::style::STYLE_PRIMARY).DeriveWithSizeDelta(-2);
+  }
+  void Set(const std::u16string& text, SkColor color) {
+    if (text == text_ && color == color_) return;
+    text_ = text;
+    color_ = color;
+    SchedulePaint();
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    canvas->DrawStringRectWithFlags(text_, font_, color_, GetLocalBounds(),
+                                    (at_end_ ? gfx::Canvas::TEXT_ALIGN_RIGHT : gfx::Canvas::TEXT_ALIGN_LEFT) |
+                                        gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  }
+
+ private:
+  const bool at_end_;
+  gfx::FontList font_;
+  std::u16string text_;
+  SkColor color_ = SK_ColorWHITE;
+};
+BEGIN_METADATA(NowPlayingClock)
+END_METADATA
+
+// The card's seek bar: a line between the two times showing how far the media
 // has played. Click or drag it to seek, or focus it and use the arrow keys
 // (a tenth of the length a step). Only for media whose page lets Crescent
 // seek and says how long it is; the card keeps it through a gap between
@@ -357,16 +443,16 @@ class NowPlayingSeekBar : public views::Slider,
     const gfx::RectF bounds(GetContentsBounds());
     // Between tracks (not seekable right now) it never looks grabbable.
     const bool active = seekable_ && (IsMouseHovered() || HasFocus() || dragging_);
-    const float thickness = active ? 3 : 2;
+    const float thickness = active ? 6 : 5;
     const float x = bounds.x() + kKnob;
     const float width = std::max(0.f, bounds.width() - 2 * kKnob);
     const float y = bounds.CenterPoint().y();
     const float played = GetAnimatingValue() * width;
     cc::PaintFlags flags;
     flags.setAntiAlias(true);
-    flags.setColor(SkColorSetA(ink_, 56));
+    flags.setColor(SkColorSetA(ink_, 72));
     canvas->DrawRoundRect(gfx::RectF(x, y - thickness / 2, width, thickness), thickness / 2, flags);
-    flags.setColor(SkColorSetA(ink_, active ? 255 : 190));
+    flags.setColor(SkColorSetA(ink_, active ? 255 : 225));
     canvas->DrawRoundRect(gfx::RectF(x, y - thickness / 2, played, thickness), thickness / 2, flags);
     if (active) canvas->DrawCircle(gfx::PointF(x + played, y), kKnob, flags);
   }
@@ -390,7 +476,7 @@ class NowPlayingSeekBar : public views::Slider,
   }
 
  private:
-  static constexpr float kKnob = 4;
+  static constexpr float kKnob = 5;
 
   void SetQuietly(float value) {
     SetEnableAccessibilityEvents(false);
@@ -410,7 +496,7 @@ class NowPlayingSeekBar : public views::Slider,
 
   // views::Slider:
   SkColor GetThumbColor() const override { return ink_; }
-  SkColor GetTroughColor() const override { return SkColorSetA(ink_, 56); }
+  SkColor GetTroughColor() const override { return SkColorSetA(ink_, 72); }
   void UpdateAccessibleValue() override {
     views::ScopedAccessibilityEventBlocker blocker(GetViewAccessibility());
     GetViewAccessibility().SetValue(
@@ -497,10 +583,10 @@ class VisibilityWatch : public content::WebContentsObserver {
 };
 
 // The Profile's tabs across all its windows, each with its sound and, from
-// its first sound on, its media session watched. Each window's stack of
-// cards picks from these, so a page playing in one window can be paused from
+// its first sound on, its media session watched. Each window's
+// card picks from these, so a page playing in one window can be paused from
 // another, and closing or pausing it from a card counts everywhere. One per
-// Profile, alive while a window shows cards. All event-driven.
+// Profile, alive while a window has a place for the card. All event-driven.
 class NowPlayingTracker : public TabStripModelObserver, public BrowserCollectionObserver, public ProfileObserver {
  public:
   class Observer : public base::CheckedObserver {
@@ -521,6 +607,12 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
     bool sustained = false;
     // Shown in a window, at least kNowPlayingShownFraction of it uncovered.
     bool seen = false;
+    // Its media is gone, or cannot be paused yet, since a moment ago: it may be between two tracks.
+    bool gap = false;
+    bool was_controllable = false;
+    base::TimeTicks lost_since;
+    // A card's button asked it to play.
+    bool asked = false;
     // Carried from update to update.
     bool was_playing = false;
     // In front of you: the front tab (or a page of the front split) of the
@@ -544,6 +636,12 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
       it = trackers.emplace(profile, base::WrapUnique(new NowPlayingTracker(profile))).first;
     }
     return it->second.get();
+  }
+  // The Profile's tracker when it has one, without making it.
+  static NowPlayingTracker* Existing(Profile* profile) {
+    auto& trackers = Trackers();
+    const auto it = trackers.find(profile);
+    return it == trackers.end() ? nullptr : it->second.get();
   }
   NowPlayingTracker(const NowPlayingTracker&) = delete;
   NowPlayingTracker& operator=(const NowPlayingTracker&) = delete;
@@ -616,6 +714,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
     if (entry->was_playing) {
       session->Suspend(media_session::mojom::MediaSession::SuspendType::kUI);
     } else {
+      entry->asked = true;
       session->Resume(media_session::mojom::MediaSession::SuspendType::kUI);
     }
   }
@@ -680,7 +779,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
   void OnBrowserActivated(BrowserWindowInterface*) override { ScheduleUpdate(); }
   void OnBrowserDeactivated(BrowserWindowInterface*) override { ScheduleUpdate(); }
 
-  // ProfileObserver: windows can outlive this. Their stacks hold weak
+  // ProfileObserver: windows can outlive this. Their cards hold weak
   // pointers, and are told to empty their cards first.
   void OnProfileWillBeDestroyed(Profile*) override {
     entries_.clear();
@@ -858,6 +957,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
   void Update() {
     const base::TimeTicks now = base::TimeTicks::Now();
     const base::TimeDelta sustain = base::Seconds(kNowPlayingSustainedSeconds);
+    const base::TimeDelta gap = base::Seconds(kNowPlayingGapSeconds);
     std::optional<base::TimeDelta> recheck;
     std::map<BrowserWindowInterface*, std::vector<gfx::Rect>> above;
     bool look_again = false;
@@ -878,7 +978,8 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
       if (playing && !entry.was_playing) {
         rested = entry.stopped_since.is_null() ||
                  now - entry.stopped_since >= base::Seconds(kNowPlayingRestSeconds);
-        entry.started = ++clock_;
+        if (StartsAnew(rested, visited, entry.asked)) entry.started = ++clock_;
+        entry.asked = false;
         entry.playing_since = now;
       } else if (!playing && entry.was_playing) {
         entry.stopped_since = now;
@@ -891,6 +992,14 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
       entry.seen = seen;
       entry.controllable = controllable;
       entry.sustained = playing && now - entry.playing_since >= sustain;
+      // Between two tracks a page has no media for a moment, or media that plays and cannot be paused until its length is known.
+      if (entry.was_controllable && !controllable) entry.lost_since = now;
+      entry.was_controllable = controllable;
+      entry.gap = !controllable && !entry.lost_since.is_null() && now - entry.lost_since < gap;
+      if (entry.gap) {
+        const base::TimeDelta wait = entry.lost_since + gap - now;
+        recheck = recheck ? std::min(*recheck, wait) : wait;
+      }
       // A sound that can't be paused is looked at again once it has lasted.
       if (playing && !controllable && !entry.sustained) {
         const base::TimeDelta wait = entry.playing_since + sustain - now;
@@ -928,41 +1037,38 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
   base::WeakPtrFactory<NowPlayingTracker> weak_factory_{this};
 };
 
-// One card: a tab the stack chose, with its buttons.
+// One tab's media with its buttons: at the foot of the sidebar, or (`beside`) in a bubble beside a Favorite.
 class NowPlayingCard : public views::View, public views::WidgetObserver {
   METADATA_HEADER(NowPlayingCard, views::View)
 
  public:
-  explicit NowPlayingCard(base::WeakPtr<NowPlayingTracker> tracker) : tracker_(std::move(tracker)) {
+  NowPlayingCard(base::WeakPtr<NowPlayingTracker> tracker, bool beside) : tracker_(std::move(tracker)), beside_(beside) {
     GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
     body_ = AddChildView(std::make_unique<NowPlayingBody>(
-        base::BindRepeating(&NowPlayingCard::Act, base::Unretained(this), &NowPlayingTracker::GoToTab)));
+        base::BindRepeating(&NowPlayingCard::Act, base::Unretained(this), &NowPlayingTracker::GoToTab), beside));
     // Right after the body: above it for clicks, and next in keyboard order.
+    played_ = AddChildView(std::make_unique<NowPlayingClock>(/*at_end=*/false));
     seek_ = AddChildView(std::make_unique<NowPlayingSeekBar>(base::BindRepeating(
         [](NowPlayingCard* card, base::TimeDelta time) {
           if (card->shown_ && card->tracker_) card->tracker_->SeekTo(*card->shown_, time);
         },
         base::Unretained(this))));
-    seek_->SetVisible(false);
+    left_ = AddChildView(std::make_unique<NowPlayingClock>(/*at_end=*/true));
+    ShowBar(false);
     auto add = [this](void (NowPlayingTracker::*pressed)(int32_t)) {
-      return AddChildView(std::make_unique<views::ImageButton>(
-          base::BindRepeating(&NowPlayingCard::Act, base::Unretained(this), pressed)));
+      return AddChildView(MakeDarkCardButton(base::BindRepeating(&NowPlayingCard::Act, base::Unretained(this), pressed)));
     };
     previous_ = add(&NowPlayingTracker::PreviousTrack);
     play_ = add(&NowPlayingTracker::TogglePlay);
     next_ = add(&NowPlayingTracker::NextTrack);
-    picture_in_picture_ = add(&NowPlayingTracker::TogglePictureInPicture);
-    mute_ = add(&NowPlayingTracker::ToggleMute);
-    close_ = add(&NowPlayingTracker::Dismiss);
-    close_->GetViewAccessibility().SetName(u"Close Now Playing");
-    close_->SetTooltipText(u"Close");
-    previous_->GetViewAccessibility().SetName(u"Previous track");
-    previous_->SetTooltipText(u"Previous track");
-    next_->GetViewAccessibility().SetName(u"Next track");
-    next_->SetTooltipText(u"Next track");
-    for (views::ImageButton* button : Buttons()) {
-      button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
-      button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
+    NameDarkCardButton(previous_, u"Previous track");
+    NameDarkCardButton(next_, u"Next track");
+    if (!beside_) {
+      picture_in_picture_ = add(&NowPlayingTracker::TogglePictureInPicture);
+      mute_ = add(&NowPlayingTracker::ToggleMute);
+      close_ = add(&NowPlayingTracker::Dismiss);
+      close_->GetViewAccessibility().SetName(u"Close Now Playing");
+      close_->SetTooltipText(u"Close");
     }
     SetVisible(false);
   }
@@ -979,55 +1085,23 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
 
   // views::View:
   gfx::Size CalculatePreferredSize(const views::SizeBounds& available) const override {
+    if (beside_) return gfx::Size(kBesideWidth, kBesideHeight);
     const int width = available.width().is_bounded() ? available.width().value() : 200;
-    return gfx::Size(width, width < kMinCardWidth ? 0 : Card().height() + 6);
+    return gfx::Size(width, width < kMinCardWidth ? 0 : Card().height() + 8);
   }
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
-    const bool fits = width() >= kMinCardWidth;
-    const bool narrow = width() < kOneRowMinWidth;
-    if (fits == fits_ && narrow == narrow_) return;
+    const bool fits = beside_ || width() >= kMinCardWidth;
+    if (fits == fits_) return;
     fits_ = fits;
-    narrow_ = narrow;
     face_.reset();
     Refresh();
   }
   void Layout(PassKey) override {
     const gfx::Rect card = Card();
-    const bool two_rows = TwoRows();
-    const gfx::Rect top(card.x(), card.y(), card.width(), two_rows ? kTopRowHeight : kCardHeight);
-    auto place = [](views::View* button, int x, int y, int row_height) {
-      button->SetBounds(x, y + (row_height - kButtonSize) / 2, kButtonSize, kButtonSize);
-    };
-    // Close, then (on a one-row card) the other buttons, right to left.
-    int right = top.right() - 6 - kButtonSize;
-    place(close_, right, top.y(), top.height());
-    const std::vector<NowPlayingButton> none;
-    const std::vector<NowPlayingButton>& left = face_ ? face_->layout.left : none;
-    const std::vector<NowPlayingButton>& rest = face_ ? face_->layout.right : none;
-    if (!two_rows) {
-      for (auto it = rest.rbegin(); it != rest.rend(); ++it) {
-        right -= kButtonSize + 2;
-        place(ButtonFor(*it), right, top.y(), top.height());
-      }
-    }
-    body_->SetBounds(top.x(), top.y(), std::max(0, right - 2 - top.x()), top.height());
-    // The seek bar under the two lines, as wide as they are, over the body's
-    // lower edge.
-    seek_->SetBounds(top.x() + kTextInset - 4, top.bottom() - 13, std::max(0, body_->width() - kTextInset), 12);
-    if (!two_rows) return;
-    // The second row: track buttons from the left, under the artwork;
-    // picture-in-picture and Mute from the right.
-    const int y = top.bottom();
-    int x = card.x() + 6;
-    for (NowPlayingButton button : left) {
-      place(ButtonFor(button), x, y, kControlsRowHeight);
-      x += kButtonSize + 4;
-    }
-    int end = card.right() - 6;
-    for (auto it = rest.rbegin(); it != rest.rend(); ++it) {
-      end -= kButtonSize;
-      place(ButtonFor(*it), end, y, kControlsRowHeight);
-      end -= 4;
+    if (beside_) {
+      LayOutBeside(card);
+    } else {
+      LayOutDock(card);
     }
   }
   void AddedToWidget() override {
@@ -1044,22 +1118,8 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     Refresh();
   }
   void OnPaint(gfx::Canvas* canvas) override {
-    if (!fits_) return;
-    const SkColor ink = Ink();
-    cc::PaintFlags fill;
-    fill.setAntiAlias(true);
-    fill.setColor(SkColorSetA(ink, 24));
-    canvas->DrawRoundRect(gfx::RectF(Card()), 10, fill);
-    cc::PaintFlags edge;
-    edge.setAntiAlias(true);
-    edge.setStyle(cc::PaintFlags::kStroke_Style);
-    edge.setStrokeWidth(1);
-    edge.setColor(SkColorSetA(ink, 36));
-    gfx::RectF outline(Card());
-    outline.Inset(0.5f);
-    canvas->DrawRoundRect(outline, 10, edge);
+    if (fits_) PaintDarkCard(canvas, gfx::RectF(Card()), DarkCardLookFor(this));
   }
-
 
  private:
   void Act(void (NowPlayingTracker::*action)(int32_t)) {
@@ -1079,9 +1139,61 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     bool in_picture_in_picture = false;
     bool seekable = false;
     NowPlayingLayout layout;
-    SkColor ink = SK_ColorTRANSPARENT;
+    DarkCardLook look;
     bool operator==(const Face&) const = default;
   };
+
+  static void Place(views::View* view, int x, int middle, int size) { view->SetBounds(x, middle - size / 2, size, size); }
+  // The buttons that act on the tracks, `gap` apart, from `x`. Returns where they end.
+  int PlaceTransport(int x, int middle, int gap) {
+    if (!face_) return x;
+    for (const NowPlayingControl& control : face_->layout.transport) {
+      const int size = SizeOf(control.button);
+      Place(ButtonFor(control.button), x, middle, size);
+      x += size + gap;
+    }
+    return x - gap;
+  }
+  static int SizeOf(NowPlayingButton button) { return button == NowPlayingButton::kPlayPause ? kPlayButtonSize : kButtonSize; }
+  int TransportWidth(int gap) const {
+    int width = 0;
+    if (face_) {
+      for (const NowPlayingControl& control : face_->layout.transport) width += SizeOf(control.button) + gap;
+    }
+    return std::max(0, width - gap);
+  }
+  // The bar from `x` to `end` with a time at either end.
+  void PlaceBar(int x, int end, int y, int height) {
+    const int time = long_times_ ? kLongTimeWidth : kTimeWidth;
+    played_->SetBounds(x, y, time, height);
+    left_->SetBounds(std::max(x, end - time), y, time, height);
+    seek_->SetBounds(x + time - 3, y, std::max(0, end - x - 2 * time + 6), height);
+  }
+  void LayOutDock(const gfx::Rect& card) {
+    body_->SetBounds(card.x(), card.y(), card.width(), kDockTop + kDockArt + kBadgeOut);
+    const int close = card.right() - 5 - kCloseSize;
+    close_->SetBounds(close, card.y() + 5, kCloseSize, kCloseSize);
+    body_->SetTextEnd(close - 2 - card.x(), false);
+    int y = card.y() + kDockTop + kDockArt + kBadgeOut + 3;
+    if (Bar()) {
+      PlaceBar(card.x() + kDockSide + 1, card.right() - kDockSide - 1, y, kDockSeekHeight);
+      y += kDockSeekHeight;
+    }
+    const int middle = y + kDockButtonsHeight / 2;
+    const int gap = card.width() < 200 ? 0 : 6;
+    PlaceTransport(card.x() + (card.width() - TransportWidth(gap)) / 2, middle, gap);
+    Place(picture_in_picture_, card.x() + 6, middle, kButtonSize);
+    Place(mute_, card.right() - 6 - kButtonSize, middle, kButtonSize);
+  }
+  void LayOutBeside(const gfx::Rect& card) {
+    constexpr int kGap = 2;
+    body_->SetBoundsRect(card);
+    const int end = card.right() - kBesideSide;
+    const int buttons = end - TransportWidth(kGap) + 3;
+    PlaceTransport(buttons, Bar() ? 31 : card.height() / 2, kGap);
+    body_->SetTextEnd(buttons - 8, Bar());
+    PlaceBar(NowPlayingBody::TextInset(true), end - 2, 58, 16);
+  }
 
   void Refresh() {
     NowPlayingTracker::Entry* entry = shown_ && tracker_ ? tracker_->Find(*shown_) : nullptr;
@@ -1105,7 +1217,8 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     const media_session::MediaMetadata& metadata = entry->watch ? entry->watch->metadata() : empty;
     face.title = NowPlayingTitle(metadata.title, tab_title);
     face.subtitle = NowPlayingSubtitle(metadata.artist, SiteOf(contents->GetLastCommittedURL()));
-    face.playing = entry->was_playing;
+    // (Between two tracks the button does not turn into Play for a moment.)
+    face.playing = entry->was_playing || entry->gap;
     face.muted = contents->IsAudioMuted();
     NowPlayingAbilities abilities;
     if (const MediaWatch* watch = entry->watch.get()) {
@@ -1120,7 +1233,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     const url::Origin origin = url::Origin::Create(contents->GetLastCommittedURL());
     // The seek bar stays through a gap between tracks (no position, or no
     // length yet, for a moment) while the tab stays on the site, like the
-    // second row below, so the two lines and focus don't move; meanwhile it
+    // track buttons below, so the card's height and focus don't move; meanwhile it
     // takes no input. Live media (no end) lets go of it.
     bool seekable = false;
     bool live = false;
@@ -1128,6 +1241,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
       const double duration = watch->position()->duration().InSecondsF();
       seekable = NowPlayingSeekable(watch->can(MediaSessionAction::kSeekTo), duration);
       live = !std::isfinite(duration);
+      long_times_ = !live && duration >= 3600;
     }
     // A gap lasts kNowPlayingRestSeconds at most: media that never reports
     // where it is (a live stream behind a second player) lets go of it then.
@@ -1145,65 +1259,59 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     }
     face.seekable = fits_ && seek_id_ == face.id;
     seek_->SetSeekable(seekable);
-    // Once the tab's card has a second row it keeps it, so the tab list above
-    // doesn't jump while picture-in-picture or the track buttons come and go
-    // (a second player, a gap between tracks). A narrow card always has two
-    // rows, leaving the title room on the first. Going to another site in
-    // that tab lets go.
-    if (LayOutNowPlaying(abilities).two_rows) {
-      two_rows_id_ = face.id;
-      two_rows_origin_ = origin;
-    } else if (two_rows_id_ != face.id || two_rows_origin_ != origin) {
-      two_rows_id_.reset();
+    // Once the tab's card has track buttons it keeps their places, dim, so that
+    // Pause doesn't move while they come and go (a second player, a gap between
+    // tracks). Going to another site in that tab lets go.
+    if (abilities.previous_track || abilities.next_track) {
+      tracks_id_ = face.id;
+      tracks_origin_ = origin;
+    } else if (tracks_id_ != face.id || tracks_origin_ != origin) {
+      tracks_id_.reset();
     }
-    face.layout = LayOutNowPlaying(abilities, /*two_rows=*/narrow_ || two_rows_id_ == face.id);
-    face.ink = Ink();
+    face.layout = LayOutNowPlaying(abilities, /*had_tracks=*/tracks_id_ == face.id);
+    face.look = DarkCardLookFor(this);
     if (face_ && *face_ == face && GetVisible()) {
       UpdateProgress();
       return;
     }
     GetViewAccessibility().SetName(base::StrCat({u"Now Playing: ", face.title}));
-    const bool resize = !face_ || face_->layout.two_rows != face.layout.two_rows;
+    const bool resize = !face_ || face_->seekable != face.seekable;
     const bool relayout = resize || face_->layout != face.layout;
     face_ = face;
 
-    body_->Set(entry->art, face.favicon, face.ink, face.title, face.subtitle);
-    body_->SetInk(face.ink);
+    const SkColor ink = SkColor(face.look.ink);
+    body_->Set(entry->art, face.favicon, face.look, face.title, face.subtitle);
     body_->SetVisible(fits_);
-    body_->SetRaised(face.seekable);
-    close_->SetVisible(fits_);
-    seek_->SetInk(face.ink);
-    if (seek_->GetVisible() != face.seekable) seek_->SetVisible(face.seekable);
+    seek_->SetInk(ink);
+    ShowBar(face.seekable);
     // Each button is shown or hidden once: hiding a focused button would move
     // keyboard and VoiceOver focus on.
-    for (NowPlayingButton button : {NowPlayingButton::kPreviousTrack, NowPlayingButton::kPlayPause,
-                                    NowPlayingButton::kNextTrack, NowPlayingButton::kPictureInPicture,
-                                    NowPlayingButton::kMute}) {
-      ButtonFor(button)->SetVisible(fits_ && (std::ranges::contains(face.layout.left, button) ||
-                                              std::ranges::contains(face.layout.right, button)));
+    for (NowPlayingButton button :
+         {NowPlayingButton::kPreviousTrack, NowPlayingButton::kPlayPause, NowPlayingButton::kNextTrack}) {
+      const auto control = std::ranges::find(face.layout.transport, button, &NowPlayingControl::button);
+      const bool there = fits_ && control != face.layout.transport.end();
+      ButtonFor(button)->SetVisible(there);
+      if (there) ButtonFor(button)->SetEnabled(control->acts);
     }
-    auto icon = [&face](const gfx::VectorIcon& vector) {
-      return ui::ImageModel::FromVectorIcon(vector, face.ink, 16);
-    };
-    previous_->SetImageModel(views::Button::STATE_NORMAL, icon(vector_icons::kSkipPreviousIcon));
-    next_->SetImageModel(views::Button::STATE_NORMAL, icon(vector_icons::kSkipNextIcon));
-    picture_in_picture_->SetImageModel(
-        views::Button::STATE_NORMAL,
-        icon(face.in_picture_in_picture ? vector_icons::kPipExitIcon : vector_icons::kPictureInPictureAltIcon));
-    const std::u16string pip_name = face.in_picture_in_picture ? u"Exit picture in picture" : u"Picture in picture";
-    picture_in_picture_->GetViewAccessibility().SetName(pip_name);
-    picture_in_picture_->SetTooltipText(pip_name);
-    play_->SetImageModel(views::Button::STATE_NORMAL,
-                         icon(face.playing ? vector_icons::kPauseIcon : vector_icons::kPlayArrowIcon));
-    play_->GetViewAccessibility().SetName(face.playing ? u"Pause" : u"Play");
-    play_->SetTooltipText(face.playing ? u"Pause" : u"Play");
-    mute_->SetImageModel(views::Button::STATE_NORMAL,
-                         icon(face.muted ? vector_icons::kVolumeOffIcon : vector_icons::kVolumeUpIcon));
-    mute_->GetViewAccessibility().SetName(face.muted ? u"Unmute" : u"Mute");
-    mute_->SetTooltipText(face.muted ? u"Unmute" : u"Mute");
-    close_->SetImageModel(views::Button::STATE_NORMAL,
-                          ui::ImageModel::FromVectorIcon(vector_icons::kCloseSmallIcon,
-                                                         SkColorSetA(face.ink, 200), 14));
+    SetDarkCardButtonIcon(previous_, vector_icons::kSkipPreviousFilledIcon, 20, face.look);
+    SetDarkCardButtonIcon(next_, vector_icons::kSkipNextFilledIcon, 20, face.look);
+    SetDarkCardButtonIcon(play_, face.playing ? vector_icons::kPauseFilledIcon : vector_icons::kPlayArrowFilledFlippableIcon, 26,
+                          face.look);
+    NameDarkCardButton(play_, face.playing ? u"Pause" : u"Play");
+    if (!beside_) {
+      picture_in_picture_->SetVisible(fits_ && face.layout.picture_in_picture);
+      mute_->SetVisible(fits_);
+      close_->SetVisible(fits_);
+      DarkCardLook quiet = face.look;
+      quiet.ink = face.look.dim;
+      SetDarkCardButtonIcon(picture_in_picture_,
+                            face.in_picture_in_picture ? vector_icons::kPipExitIcon : vector_icons::kPictureInPictureAltIcon, 16,
+                            quiet);
+      NameDarkCardButton(picture_in_picture_, face.in_picture_in_picture ? u"Exit picture in picture" : u"Picture in picture");
+      SetDarkCardButtonIcon(mute_, face.muted ? vector_icons::kVolumeOffIcon : vector_icons::kVolumeUpIcon, 16, quiet);
+      NameDarkCardButton(mute_, face.muted ? u"Unmute" : u"Mute");
+      SetDarkCardButtonIcon(close_, vector_icons::kCloseSmallIcon, 14, quiet);
+    }
     SetVisible(true);
     if (resize) {
       PreferredSizeChanged();
@@ -1223,13 +1331,19 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
       progress_.Stop();
       return;
     }
+    const SkColor dim = SkColor(face_->look.dim);
     if (!watch || !watch->position()) {
       seek_->Clear();
+      played_->Set(NowPlayingTime(0), dim);
+      left_->Set(std::u16string(), dim);
       progress_.Stop();
       return;
     }
     const media_session::MediaPosition& position = *watch->position();
-    seek_->Show(position.GetPosition(), position.duration());
+    const base::TimeDelta at = position.GetPosition();
+    seek_->Show(at, position.duration());
+    played_->Set(NowPlayingTime(at.InSecondsF()), dim);
+    left_->Set(NowPlayingTimeLeft(at.InSecondsF(), position.duration().InSecondsF()), dim);
     // Nothing to move on while paused, or while the window is minimized
     // (OnWidgetShowStateChanged starts it again).
     const views::Widget* widget = GetWidget();
@@ -1245,12 +1359,15 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     }
   }
 
-  bool TwoRows() const { return face_ && face_->layout.two_rows; }
-  gfx::Rect Card() const {
-    return gfx::Rect(0, 3, width(), TwoRows() ? kTopRowHeight + kControlsRowHeight + 4 : kCardHeight);
+  bool Bar() const { return face_ && face_->seekable; }
+  void ShowBar(bool shown) {
+    for (views::View* view : std::initializer_list<views::View*>{played_, seek_, left_}) {
+      if (view->GetVisible() != shown) view->SetVisible(shown);
+    }
   }
-  std::vector<views::ImageButton*> Buttons() const {
-    return {previous_, play_, next_, picture_in_picture_, mute_, close_};
+  gfx::Rect Card() const {
+    if (beside_) return gfx::Rect(0, 0, kBesideWidth, kBesideHeight);
+    return gfx::Rect(0, 4, width(), kDockTop + kDockArt + kBadgeOut + 3 + (Bar() ? kDockSeekHeight : 0) + kDockButtonsHeight + 5);
   }
   views::ImageButton* ButtonFor(NowPlayingButton button) const {
     switch (button) {
@@ -1260,35 +1377,32 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
         return play_;
       case NowPlayingButton::kNextTrack:
         return next_;
-      case NowPlayingButton::kPictureInPicture:
-        return picture_in_picture_;
-      case NowPlayingButton::kMute:
-        return mute_;
     }
     NOTREACHED();
   }
-  SkColor Ink() const {
-    return GetColorProvider() ? GetColorProvider()->GetColor(kColorToolbarButtonIcon) : SK_ColorWHITE;
-  }
 
   base::WeakPtr<NowPlayingTracker> tracker_;
+  const bool beside_;
   raw_ptr<NowPlayingBody> body_ = nullptr;
+  raw_ptr<NowPlayingClock> played_ = nullptr;
+  raw_ptr<NowPlayingSeekBar> seek_ = nullptr;
+  raw_ptr<NowPlayingClock> left_ = nullptr;
   raw_ptr<views::ImageButton> previous_ = nullptr;
   raw_ptr<views::ImageButton> play_ = nullptr;
   raw_ptr<views::ImageButton> next_ = nullptr;
+  // At the foot of the sidebar only.
   raw_ptr<views::ImageButton> picture_in_picture_ = nullptr;
   raw_ptr<views::ImageButton> mute_ = nullptr;
   raw_ptr<views::ImageButton> close_ = nullptr;
-  raw_ptr<NowPlayingSeekBar> seek_ = nullptr;
   base::RepeatingTimer progress_;
   base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
   std::optional<int32_t> shown_;
   std::optional<Face> face_;
   bool fits_ = true;
-  bool narrow_ = false;
-  // The tab whose card has had a second row, on this site; it keeps it.
-  std::optional<int> two_rows_id_;
-  url::Origin two_rows_origin_;
+  bool long_times_ = false;
+  // The tab whose card has had track buttons, on this site; it keeps their places.
+  std::optional<int> tracks_id_;
+  url::Origin tracks_origin_;
   // The same for the seek bar, and when its current gap began.
   std::optional<int> seek_id_;
   url::Origin seek_origin_;
@@ -1297,35 +1411,30 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
 BEGIN_METADATA(NowPlayingCard)
 END_METADATA
 
-// A window's cards, newest at the bottom next to the Space bar: up to
-// kMaxNowPlayingCards tabs of the Profile still playing, or paused from a
-// card, that aren't on screen. A tab in this window's front (or a page of
-// its front split) and a tab shown in any uncovered window need no card.
-class NowPlayingStack : public views::View, public NowPlayingTracker::Observer {
-  METADATA_HEADER(NowPlayingStack, views::View)
+// A window's place for the card, above the Space bar: one card at most, for the page of the Profile the media keys act on that isn't on screen
+// (now_playing_policy.h NowPlayingOwner). A tab in this window's front (or a page of its front split) and a tab shown in any uncovered window need
+// no card.
+class NowPlayingDock : public views::View, public NowPlayingTracker::Observer {
+  METADATA_HEADER(NowPlayingDock, views::View)
 
  public:
-  explicit NowPlayingStack(BrowserWindowInterface* browser)
+  explicit NowPlayingDock(BrowserWindowInterface* browser)
       : window_(browser->GetWeakPtr()), tracker_(NowPlayingTracker::For(browser->GetProfile())->GetWeakPtr()) {
-    GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
-    GetViewAccessibility().SetName(u"Now Playing");
-    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical));
-    for (int i = 0; i < kMaxNowPlayingCards; ++i) {
-      cards_.push_back(AddChildView(std::make_unique<NowPlayingCard>(tracker_)));
-    }
+    SetLayoutManager(std::make_unique<views::FillLayout>());
+    card_ = AddChildView(std::make_unique<NowPlayingCard>(tracker_, /*beside=*/false));
     tracker_->AddObserver(this);
     OnNowPlayingChanged();
   }
-  NowPlayingStack(const NowPlayingStack&) = delete;
-  NowPlayingStack& operator=(const NowPlayingStack&) = delete;
-  ~NowPlayingStack() override {
+  NowPlayingDock(const NowPlayingDock&) = delete;
+  NowPlayingDock& operator=(const NowPlayingDock&) = delete;
+  ~NowPlayingDock() override {
     if (tracker_) tracker_->RemoveObserver(this);
   }
 
   // NowPlayingTracker::Observer:
   void OnNowPlayingChanged() override {
-    std::vector<NowPlayingCandidate> candidates;
     if (!tracker_) return;
+    std::vector<NowPlayingCandidate> candidates;
     for (const auto& [id, entry] : tracker_->entries()) {
       if (!entry.window || !entry.tab || !entry.contents) continue;
       candidates.push_back({.id = id,
@@ -1335,24 +1444,13 @@ class NowPlayingStack : public views::View, public NowPlayingTracker::Observer {
                             .on_screen = entry.seen || InFront(entry),
                             .held = entry.held,
                             .dismissed = entry.dismissed,
+                            .gap = entry.gap,
+                            .muted = entry.contents->IsAudioMuted(),
                             .started = entry.started});
     }
-    // Tabs that qualified lately are known, so a gap between tracks, or a
-    // quick look at the tab, doesn't make it new playback.
-    const base::TimeTicks now = base::TimeTicks::Now();
-    std::erase_if(qualified_at_, [&now](const auto& item) {
-      return now - item.second >= base::Seconds(kNowPlayingRestSeconds);
-    });
-    std::vector<int> known;
-    for (const auto& [id, at] : qualified_at_) known.push_back(id);
-    // Filled from the top; unused cards take no room, so the newest sits
-    // next to the Space bar, and a new card doesn't shift the others' views.
-    shown_ = StackNowPlaying(candidates, cards_.size(), shown_, known);
-    for (int id : RankNowPlaying(candidates, candidates.size())) qualified_at_[id] = now;
-    for (size_t i = 0; i < cards_.size(); ++i) {
-      cards_[i]->Show(i < shown_.size() ? std::optional<int32_t>(shown_[i]) : std::nullopt);
-    }
-    SetVisible(!shown_.empty());
+    owner_ = NowPlayingOwner(candidates, owner_);
+    card_->Show(owner_ ? std::optional<int32_t>(*owner_) : std::nullopt);
+    SetVisible(owner_.has_value());
   }
 
  private:
@@ -1366,19 +1464,75 @@ class NowPlayingStack : public views::View, public NowPlayingTracker::Observer {
 
   base::WeakPtr<BrowserWindowInterface> window_;
   base::WeakPtr<NowPlayingTracker> tracker_;
-  std::vector<raw_ptr<NowPlayingCard>> cards_;
-  // The tabs the cards show, top to bottom, and when each tab last qualified
-  // for a card.
-  std::vector<int> shown_;
-  std::map<int, base::TimeTicks> qualified_at_;
+  raw_ptr<NowPlayingCard> card_ = nullptr;
+  std::optional<int> owner_;
 };
-BEGIN_METADATA(NowPlayingStack)
+BEGIN_METADATA(NowPlayingDock)
 END_METADATA
+
+// The tab's media, when a Favorite's hover shows it.
+bool ShowsMediaFor(const NowPlayingTracker::Entry* entry) {
+  const MediaWatch* watch = entry ? entry->watch.get() : nullptr;
+  return watch && FavoriteShowsMedia(watch->playing(), watch->controllable(), !watch->metadata().title.empty() || watch->position());
+}
+
+// The card beside a Favorite: whatever its page plays, on screen or not. It says when there is nothing to show any more.
+class NowPlayingBeside : public views::View, public NowPlayingTracker::Observer {
+  METADATA_HEADER(NowPlayingBeside, views::View)
+
+ public:
+  NowPlayingBeside(NowPlayingTracker* tracker, int32_t id, base::RepeatingClosure gone)
+      : tracker_(tracker->GetWeakPtr()), id_(id), gone_(std::move(gone)) {
+    SetLayoutManager(std::make_unique<views::FillLayout>());
+    card_ = AddChildView(std::make_unique<NowPlayingCard>(tracker_, /*beside=*/true));
+    tracker_->AddObserver(this);
+    card_->Show(id_);
+  }
+  NowPlayingBeside(const NowPlayingBeside&) = delete;
+  NowPlayingBeside& operator=(const NowPlayingBeside&) = delete;
+  ~NowPlayingBeside() override {
+    if (tracker_) tracker_->RemoveObserver(this);
+  }
+
+  // NowPlayingTracker::Observer:
+  void OnNowPlayingChanged() override {
+    const NowPlayingTracker::Entry* entry = tracker_ ? tracker_->Find(id_) : nullptr;
+    if (ShowsMediaFor(entry) || (entry && entry->gap)) {
+      card_->Show(id_);
+      return;
+    }
+    // Later: the bubble this is in goes with it, and the tracker is telling its observers.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, gone_);
+  }
+
+ private:
+  base::WeakPtr<NowPlayingTracker> tracker_;
+  const int32_t id_;
+  base::RepeatingClosure gone_;
+  raw_ptr<NowPlayingCard> card_ = nullptr;
+};
+BEGIN_METADATA(NowPlayingBeside)
+END_METADATA
+
+NowPlayingTracker* TrackerOf(const tabs::TabInterface* tab) {
+  BrowserWindowInterface* window = tab ? const_cast<tabs::TabInterface*>(tab)->GetBrowserWindowInterface() : nullptr;
+  return window ? NowPlayingTracker::Existing(window->GetProfile()) : nullptr;
+}
 
 }  // namespace
 
 std::unique_ptr<views::View> CreateNowPlayingCard(BrowserWindowInterface* browser) {
-  return std::make_unique<NowPlayingStack>(browser);
+  return std::make_unique<NowPlayingDock>(browser);
+}
+
+bool TabShowsMediaCard(const tabs::TabInterface* tab) {
+  NowPlayingTracker* tracker = TrackerOf(tab);
+  return tracker && ShowsMediaFor(tracker->Find(tab->GetHandle().raw_value()));
+}
+
+std::unique_ptr<views::View> CreateMediaCardBeside(const tabs::TabInterface* tab, base::RepeatingClosure gone) {
+  if (!TabShowsMediaCard(tab)) return nullptr;
+  return std::make_unique<NowPlayingBeside>(TrackerOf(tab), tab->GetHandle().raw_value(), std::move(gone));
 }
 
 }  // namespace crescent
