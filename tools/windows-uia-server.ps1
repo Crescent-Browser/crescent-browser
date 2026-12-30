@@ -175,6 +175,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           [void][Win]::PostMessage($h, $down, [IntPtr]$held, $at)
           [void][Win]::PostMessage($h, $down + 1, [IntPtr]0, $at)
           if ($q.what -eq 'double') {
+            Start-Sleep -Milliseconds 60  # (two presses with one time stamp count as one press in Chromium: MouseEvent::GetRepeatCount)
             [void][Win]::PostMessage($h, 0x203, [IntPtr]1, $at)
             [void][Win]::PostMessage($h, 0x202, [IntPtr]0, $at)
           }
