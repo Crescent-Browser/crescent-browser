@@ -346,9 +346,10 @@ void RememberFront(BrowserWindowInterface* browser) {
   if (file.empty() || name.empty() || FrontProfileName() == name) return;
   FrontProfileName() = name;
   // One sequence, so quick swaps are written in order; atomically (a temporary file, then a rename), so a crash never
-  // leaves half a name.
+  // leaves half a name. Not at the lowest priority: on a busy computer that waited for minutes, and after a crash the
+  // window of an earlier Profile came back.
   static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> writer(base::ThreadPool::CreateSequencedTaskRunner(
-      {base::MayBlock(), base::TaskPriority::BEST_EFFORT, base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
   (*writer)->PostTask(FROM_HERE, base::BindOnce([](base::FilePath path, std::string content) {
                      base::ImportantFileWriter::WriteFileAtomically(path, content);
                    }, file, name));
@@ -386,7 +387,10 @@ bool ClaimFirstRestore(const std::string& profile) {
 class FrontActivationObserver : public BrowserCollectionObserver {
  public:
   void OnBrowserActivated(BrowserWindowInterface* browser) override {
-    if (!IsHandOffWindow(browser) || OpenRestores().contains(ProfileDirectoryName(browser))) return;
+    if (!IsHandOffWindow(browser)) return;
+    const std::string name = ProfileDirectoryName(browser);
+    const std::optional<base::TimeDelta> since = SinceOpenedAtStart(browser->GetProfile()->GetPath().AsUTF8Unsafe());
+    if (!ActivationIsThePersons(OpenRestores().contains(name), SpentRestores().contains(name), since ? std::optional<int64_t>(since->InMilliseconds()) : std::nullopt)) return;
     RememberFront(browser);
   }
 };

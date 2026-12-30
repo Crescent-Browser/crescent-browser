@@ -237,6 +237,10 @@ bool PlaceTodayTab(BrowserWindowInterface* window, tabs::TabInterface* tab, tabs
 // drop in the sidebar does: before `before` (an item of `list`; empty: at the end), or first with `first`. What to tell the person when that place, or the row, is not there any more; empty when it was moved, or is where it was.
 std::u16string PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, tabs::TabInterface* tab, const std::string& folder,
                    const std::string& from_list, const std::string& list, const std::string& before, bool first);
+// "Pin Current Page Below" in the menu of a pin that has gone on to another page: the tab, with its live page (nothing loads again), becomes a new pin right below, at the same level, and the pin it
+// was is there again at its own address, unloaded, with its name and emoji. Not for a Favorite, which has no row, nor for a page of a split view.
+bool CanPinCurrentPageBelow(tabs::TabInterface* tab);
+bool PinCurrentPageBelow(tabs::TabInterface* tab);
 // `browser` shows a Space that `left` (tabs of this window) just left: when one of them was in front, the nearest tab of the Space the window shows takes its place (a sleeping one
 // does not), or a new tab does; the window keeps showing its Space. `also_in_space`: for tabs about to close, which are still in the Space (otherwise only tabs the Space no longer
 // holds are looked at).
@@ -384,7 +388,7 @@ uint8_t TabOpacity(tabs::TabInterface* tab);
 // New Folder in a given Space (the Space menu): the folder is there at once, called "New Folder", and its name is typed in its row (row_rename.h), in the sidebar or on the card of the Spaces
 // page the person is on. Where neither shows the Space (the menu of another Space's icon in the footer, a collapsed or hidden sidebar) a dialog asks for the name first.
 void ShowCreateFolderInSpace(BrowserWindowInterface* browser, const std::string& space_id);
-// "New folder below" in the menu of a pinned row: the same, right below that row and at its level.
+// "New Folder Below" in the menu of a pinned row: the same, right below that row and at its level.
 bool CanMakeFolderBelow(tabs::TabInterface* tab);
 void MakeFolderBelow(tabs::TabInterface* tab);
 // Writes a new folder of `space` called `name`: where new folders go, or right below the row of `below`. Its id; "" when it was not made. And a new name for one (never an empty one).

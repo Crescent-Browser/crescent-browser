@@ -40,7 +40,16 @@ std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab);
 // split view, a page that asks before leaving and a page with a Peek over it. True for a page that is no tab, which Chromium's checks answer for.
 bool MayUnloadOnItsOwn(content::WebContents* contents);
 
+// Whether the page is never unloaded unless the person asks for it: Keep Loaded, or a Favorite. DiscardEligibilityPolicy (patch 0008) asks this before anything else, also when memory is short.
+bool StaysLoaded(content::WebContents* contents);
+
 // Releases the page and keeps the tab. Returns false if it is protected.
 bool UnloadTab(tabs::TabInterface* tab);
+
+// Unload Tab and Close in the menu of a Favorite: its page unloads and it goes back to its saved address, as a pin does with the Close Tab key. A page that asks before leaving is asked first.
+void UnloadFavorite(tabs::TabInterface* tab);
+// Whether that is what the close going on is for (TabStripModel::CloseWebContents), also after the page's question was answered with yes; and that it is done.
+bool UnloadAsked(content::WebContents* contents);
+void UnloadAskedDone(content::WebContents* contents);
 
 }  // namespace crescent

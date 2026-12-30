@@ -4126,14 +4126,16 @@ index f2a9542aea..1a8d72afec 100644
    glic::RestoreGlicStateFromExtraData(web_contents.get(), extra_data);
    contextual_tasks::ContextualTasksTabRestoreData::RestoreFromExtraData(
        web_contents.get(), extra_data);
-@@ -93,6 +106,34 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+@@ -93,6 +106,36 @@ std::unique_ptr<WebContents> CreateRestoredTab(
        ContentSerializedNavigationBuilder::ToNavigationEntries(
            navigations, browser->GetProfile());
  
 +  if (crescent::IsStashed(web_contents.get())) {
 +    // A closed pin restarts at its saved URL with a fresh GET navigation, keeping no navigated-away page's form/POST
 +    // state, nor its title (a page it had left would name the placeholder): the title is kept only from the saved page.
-+    const auto title = entries[selected_navigation]->GetURL() == crescent::SavedURL(web_contents.get()) ? entries[selected_navigation]->GetTitle() : std::u16string();
++    // Of a pin that was on another page, the title its own page had, which its data keeps.
++    std::u16string title = entries[selected_navigation]->GetURL() == crescent::SavedURL(web_contents.get()) ? entries[selected_navigation]->GetTitle() : std::u16string();
++    if (title.empty()) title = crescent::OwnTitle(web_contents.get());
 +    entries.clear();
 +    auto entry = content::NavigationController::CreateNavigationEntry(
 +        crescent::SavedURL(web_contents.get()), content::Referrer(),
@@ -4161,13 +4163,14 @@ index f2a9542aea..1a8d72afec 100644
    blink::UserAgentOverride ua_override;
    ua_override.ua_string_override = user_agent_override.ua_string_override;
    ua_override.ua_metadata_override = blink::UserAgentMetadata::Demarshal(
-@@ -100,7 +141,9 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+@@ -100,7 +143,10 @@ std::unique_ptr<WebContents> CreateRestoredTab(
    web_contents->SetUserAgentOverride(ua_override, false);
    web_contents->GetController().Restore(selected_navigation,
                                          RestoreType::kRestored, &entries);
 +  crescent::ObserveLastTabBlank(*web_contents);
    DCHECK_EQ(0u, entries.size());
 +  if (crescent::IsStashed(web_contents.get())) crescent::ShowSavedLook(web_contents.get());
++  crescent::NoteOwnTitle(web_contents.get());
  
    return web_contents;
  }
@@ -4637,6 +4640,30 @@ index 94d977bdfc..c84a944eb0 100644
  
    if (ObsoleteSystem::IsObsoleteNowOrSoon()) {
      PrefService* local_state = g_browser_process->local_state();
+diff --git a/chrome/browser/ui/startup/profile_launch_observer.cc b/chrome/browser/ui/startup/profile_launch_observer.cc
+index 726499c4fa..5dee6e145a 100644
+--- a/chrome/browser/ui/startup/profile_launch_observer.cc
++++ b/chrome/browser/ui/startup/profile_launch_observer.cc
+@@ -13,6 +13,7 @@
+ #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+ #include "chrome/browser/ui/waap/initial_web_ui_manager.h"
+ #include "content/public/browser/browser_thread.h"
++#include "crescent/profile_handoff.h"
+ #include "ui/base/base_window.h"
+ 
+ ProfileLaunchObserver::ProfileLaunchObserver() {
+@@ -149,7 +150,10 @@
+     // |profile| may never get launched, e.g., if it only had
+     // incognito Windows and one of them was used to exit Chrome.
+     // So it won't have a browser in that case.
+-    if (browser) {
++    // Crescent: nor when its window is hidden behind the one in front (a Space
++    // switch, or after a crash, when the Profile last used is one that was
++    // saved before the last switch): activating it would show it again.
++    if (browser && !crescent::IsHiddenByHandOff(browser)) {
+       browser->GetWindow()->Activate();
+     }
+     // No need try to activate this profile again.
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
 index ca15bbc79a..603882775c 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
@@ -4975,14 +5002,20 @@ index c3554a48d6..328ade8017 100644
  // Returns the tab-background color id for the default globe favicon, resolved
  // from the tab's active state and the window's active state. Bound into the
  // favicon model and queried at raster time, so the globe's light/dark variant
-@@ -151,8 +205,24 @@ std::u16string TabUIHelper::GetTitle() const {
+@@ -146,13 +200,29 @@ base::CallbackListSubscription TabUIHelper::AddTabUIChangeCallback(
+   return tab_ui_change_callbacks_.Add(std::move(callback));
+ }
+ 
+ std::u16string TabUIHelper::GetTitle() const {
+-  if (pending_navigation_state_.has_value()) {
++  // Crescent: a name somebody gave the tab comes before any page's title.
++  if (pending_navigation_state_.has_value() &&
++      crescent::PinName(web_contents()).empty()) {
      return pending_navigation_state_->title;
    }
  
 -  const std::u16string& contents_title = web_contents()->GetTitle();
-+  std::u16string contents_title = web_contents()->GetTitle();
-+  if (const std::u16string name = crescent::PinName(web_contents()); !name.empty())
-+    contents_title = name;
++  std::u16string contents_title = crescent::ShownTitle(web_contents());
    if (!contents_title.empty()) {
 +    if (tab().IsPinned()) {
 +      // Crescent: what comes before a pin's name
@@ -5037,7 +5070,16 @@ index c3554a48d6..328ade8017 100644
    if (pending_navigation_state_.has_value()) {
      return pending_navigation_state_->favicon;
    }
-@@ -362,13 +447,25 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
+@@ -342,6 +427,8 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
+ }
+ 
+ void TabUIHelper::TitleWasSet(content::NavigationEntry* entry) {
++  // Crescent: what a pin's own page calls itself is kept for when it is closed.
++  crescent::NoteOwnTitle(web_contents());
+   tab_ui_change_callbacks_.Notify();
+ }
+ 
+@@ -362,13 +449,26 @@ void TabUIHelper::OnVisibilityChanged(content::Visibility visiblity) {
  
  void TabUIHelper::WasDiscarded() {
    // Notify observers that the tab should update its UI to show discard status.
@@ -5054,6 +5096,7 @@ index c3554a48d6..328ade8017 100644
  
  void TabUIHelper::DidFinishNavigation(
      content::NavigationHandle* navigation_handle) {
++  crescent::NotePageChange(navigation_handle);
 +  // Restore may make the first tab temporarily visible before selecting the
 +  // saved active tab. If that starts a real load, the pin is no longer unloaded.
 +  if (tab().IsPinned() && navigation_handle->HasCommitted() && navigation_handle->IsInPrimaryMainFrame() &&
@@ -5198,7 +5241,7 @@ new file mode 100644
 index 0000000000..debb0831c4
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
-@@ -0,0 +1,624 @@
+@@ -0,0 +1,704 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5240,7 +5283,9 @@ index 0000000000..debb0831c4
 +#include "chrome/browser/sessions/session_service_factory.h"
 +#include "components/sessions/content/session_tab_helper.h"
 +#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/navigation_handle.h"
 +#include "content/public/browser/web_contents.h"
++#include "content/public/common/page_type.h"
 +
 +namespace crescent {
 +namespace {
@@ -5273,7 +5318,11 @@ index 0000000000..debb0831c4
 +  // What a tab that left the pins was (crescent/pin_state.h KeptPin).
 +  std::optional<KeptPin> kept;
 +  // A pin going to the Archive: the address it is recorded at (ArchiveAtSavedURL).
-+  GURL archive_at; };
++  GURL archive_at;
++  // The person closed it, and its page stayed loaded (SetLeftOpen).
++  bool left_open = false;
++  // What the pin's own page is called (OwnTitle).
++  OwnPage own; };
 +StashData* Data(content::WebContents* contents) {
 +  if (!contents->GetUserData(&kStashDataKey)) {
 +    contents->SetUserData(&kStashDataKey, std::make_unique<StashData>());
@@ -5288,6 +5337,20 @@ index 0000000000..debb0831c4
 +// Nonzero while imported pins are being created in bulk: those pins match
 +// their import record already, so rewriting the record per pin is skipped.
 +int g_import_store_pauses = 0;
++// The title of the page a pin's own address shows, taken from the page it is
++// on. An error page's is none.
++void HearOwnTitle(content::WebContents* contents) {
++  auto* state = Data(contents);
++  content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
++  if (!state->saved_url.is_valid() || !entry || entry->IsInitialEntry() || entry->GetPageType() == content::PAGE_TYPE_ERROR ||
++      !state->own.Is(entry->GetURL(), state->saved_url)) return;
++  state->own.Heard(entry->GetTitle(), base::Time::Now().InMillisecondsSinceUnixEpoch());
++}
++// The pin has another address from now on.
++void ForgetOwnPage(content::WebContents* contents) {
++  Data(contents)->own = OwnPage();
++  HearOwnTitle(contents);
++}
 +void Persist(content::WebContents* contents, bool update_store=false) {
 +  auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
 +  // Off-the-record Profiles stay entirely in memory.
@@ -5297,8 +5360,10 @@ index 0000000000..debb0831c4
 +  if(update_store && g_import_store_pauses == 0) {
 +  auto* state=Data(contents);
 +  auto library=profile->GetPrefs()->GetDict(kImportedLibraryPref).Clone();
++  auto title=!state->name.empty()?state->name:state->pinned_for_store?OwnTitle(contents):contents->GetTitle();
++  if(title.empty()) title=base::UTF8ToUTF16(SiteName(state->saved_url));
 +  if(UpdateImportedTab(library,state->archive_identity,state->pinned_for_store,
-+      state->saved_url.spec(),base::UTF16ToUTF8(state->name.empty()?contents->GetTitle():state->name),base::UTF16ToUTF8(state->emoji),
++      state->saved_url.spec(),base::UTF16ToUTF8(title),base::UTF16ToUTF8(state->emoji),
 +      state->space_id,state->folder_id,profile->GetPrefs()->GetDict(kWorkspaceRegistryPref)))
 +    profile->GetPrefs()->SetDict(kImportedLibraryPref,std::move(library));
 +  }
@@ -5318,6 +5383,8 @@ index 0000000000..debb0831c4
 +                           kPinNameKey, base::UTF16ToUTF8(state->name));
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
 +                           kPinEmojiKey, base::UTF16ToUTF8(state->emoji));
++  service->AddTabExtraData(helper->window_id(), helper->session_id(),
++                           kOwnTitleKey, base::UTF16ToUTF8(state->own.title));
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
 +                           kFavoriteKey, state->favorite ? "1" : "0");
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
@@ -5417,6 +5484,7 @@ index 0000000000..debb0831c4
 +  auto* state = Data(contents);
 +  if (!state->Replace(contents->GetLastCommittedURL(), contents->GetVisibleURL(),
 +                       tab->IsPinned(), tab->IsSplit())) return false;
++  ForgetOwnPage(contents);
 +  Persist(contents,true);
 +  NotifyPinChanged(contents, PinChangeKind::kEdit);
 +  return true;
@@ -5466,6 +5534,42 @@ index 0000000000..debb0831c4
 +
 +std::u16string PinName(content::WebContents* contents) { return Data(contents)->name; }
 +
++std::u16string OwnTitle(content::WebContents* contents) {
++  const auto* state = Data(contents);
++  if (!state->saved_url.is_valid() || contents->GetLastCommittedURL() == state->saved_url) return contents->GetTitle();
++  return state->own.title;
++}
++
++std::u16string PageTitle(content::WebContents* contents) {
++  const auto* state = Data(contents);
++  if (!state->stashed || !state->saved_url.is_valid() || state->own.Is(contents->GetLastCommittedURL(), state->saved_url)) return contents->GetTitle();
++  return state->own.title.empty() ? base::UTF8ToUTF16(SiteName(state->saved_url)) : state->own.title;
++}
++
++std::u16string ShownTitle(content::WebContents* contents) {
++  return Data(contents)->name.empty() ? PageTitle(contents) : Data(contents)->name;
++}
++
++void NoteOwnTitle(content::WebContents* contents) { HearOwnTitle(contents); }
++
++void NotePageChange(content::NavigationHandle* navigation) {
++  if (!navigation->HasCommitted() || !navigation->IsInPrimaryMainFrame() || navigation->IsErrorPage()) return;
++  content::WebContents* contents = navigation->GetWebContents();
++  auto* state = Data(contents);
++  if (!state->saved_url.is_valid()) return;
++  const bool was_own = state->own.Is(navigation->GetPreviousPrimaryMainFrameURL(), state->saved_url);
++  if (!navigation->IsSameDocument() && navigation->GetURL() != state->saved_url && !navigation->GetRedirectChain().empty() &&
++      navigation->GetRedirectChain().front() == state->saved_url) {
++    state->own.landing = navigation->GetURL();
++  }
++  if (state->own.Is(navigation->GetURL(), state->saved_url)) {
++    HearOwnTitle(contents);
++  } else if (was_own) {
++    if (navigation->IsSameDocument()) state->own.WentOn(NowMs());
++    Persist(contents);  // (kept, should the browser stop while it is away)
++  }
++}
++
 +bool SetPinName(tabs::TabInterface* tab, const std::u16string& name) {
 +  if (!tab || !Data(tab->GetContents())->SetName(name, tab->IsSplit()))
 +    return false;
@@ -5479,6 +5583,9 @@ index 0000000000..debb0831c4
 +  SaveLookEdit(tab);
 +  return true;
 +}
++
++void SetLeftOpen(content::WebContents* contents, bool left) { Data(contents)->left_open = left; }
++bool IsLeftOpen(content::WebContents* contents) { return Data(contents)->left_open; }
 +
 +GURL SavedURL(content::WebContents* contents) { return Data(contents)->saved_url; }
 +bool IsStashed(content::WebContents* contents) { return Data(contents)->stashed; }
@@ -5495,6 +5602,7 @@ index 0000000000..debb0831c4
 +    // The name and emoji are the page's own and go with it into Today; the
 +    // saved address waits with the tab until it is pinned again.
 +    state->LeavePins(state->kept);
++    state->own = OwnPage();
 +    state->folder_id.clear();
 +    state->favorite = false;
 +    state->snooze_until_ms = 0;
@@ -5511,6 +5619,7 @@ index 0000000000..debb0831c4
 +      const GURL url = contents->GetVisibleURL();
 +      if (IsSavablePinURL(url)) state->saved_url = url;
 +    }
++    HearOwnTitle(contents);
 +  }
 +  // A pin put into a window that holds a copy of it already (a restored or
 +  // dragged tab, a copy made by crescent/window_pins.h) carries that copy's
@@ -5521,7 +5630,15 @@ index 0000000000..debb0831c4
 +}
 +
 +void SetStashed(content::WebContents* contents, bool stashed) {
-+  Data(contents)->stashed = stashed;
++  auto* state = Data(contents);
++  state->stashed = stashed;
++  if (stashed && state->own.title.empty() && state->saved_url.is_valid()) {
++    // (a pin of an older session that was on another page: what the Profile keeps)
++    if (const auto kept = RetainedProfilePins(Profile::FromBrowserContext(contents->GetBrowserContext()))) {
++      for (const RetainedPin& pin : *kept)
++        if (pin.identity == state->archive_identity && GURL(pin.url) == state->saved_url) state->own.title = base::UTF8ToUTF16(pin.title);
++    }
++  }
 +  Persist(contents);
 +  // A pin loading or unloading changes what other windows' copies say.
 +  if (Data(contents)->pinned_for_store) NotifyPinChanged(contents, PinChangeKind::kLoad);
@@ -5533,7 +5650,7 @@ index 0000000000..debb0831c4
 +bool PinNeedsAttention(tabs::TabInterface* tab) {
 +  content::WebContents* contents = tab && tab->IsPinned() ? tab->GetContents() : nullptr;
 +  if (!contents) return false;
-+  return HasUnreadBadge(contents->GetTitle()) ||
++  return HasUnreadBadge(PageTitle(contents)) ||
 +         SnoozeStateAt(SnoozeUntil(contents), base::Time::Now().InMillisecondsSinceUnixEpoch()) == SnoozeState::kDue;
 +}
 +void SetFavorite(content::WebContents* contents, bool favorite) {
@@ -5633,6 +5750,7 @@ index 0000000000..debb0831c4
 +  Data(to)->favorite = Data(from)->favorite;
 +  Data(to)->pinned_for_store = Data(from)->pinned_for_store;
 +  Data(to)->saved_url = Data(from)->saved_url;
++  Data(to)->own = Data(from)->own;
 +  Data(to)->stashed = Data(from)->stashed;
 +  Data(to)->name = Data(from)->name;
 +  Data(to)->emoji = Data(from)->emoji;
@@ -5643,6 +5761,7 @@ index 0000000000..debb0831c4
 +  Data(to)->opened_ms = Data(from)->opened_ms;
 +  Data(to)->viewed_ms = Data(from)->viewed_ms;
 +  Data(to)->kept = Data(from)->kept;
++  Data(to)->left_open = Data(from)->left_open;
 +  Data(to)->SetIdentity(Data(from)->archive_identity);
 +  Data(to)->archive_identity_persisted = false;
 +}
@@ -5687,6 +5806,7 @@ index 0000000000..debb0831c4
 +  }
 +  if (fields.saved_url.is_valid() && state->saved_url != fields.saved_url) {
 +    state->saved_url = fields.saved_url;
++    ForgetOwnPage(contents);
 +    changed = true;
 +  }
 +  if (state->favorite != fields.favorite && (!fields.favorite || state->pinned_for_store)) {
@@ -5724,6 +5844,7 @@ index 0000000000..debb0831c4
 +  auto* state = Data(contents);
 +  if (!state->stashed || !IsSavablePinURL(state->saved_url)) return false;
 +  const GURL url = state->saved_url;
++  HearOwnTitle(contents);
 +  SetStashed(contents, false);
 +  content::NavigationController::LoadURLParams params(url);
 +  params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
@@ -5762,6 +5883,7 @@ index 0000000000..debb0831c4
 +  (*data)[kStashedKey] = state->stashed ? "1" : "0";
 +  (*data)[kPinNameKey] = base::UTF16ToUTF8(state->name);
 +  (*data)[kPinEmojiKey] = base::UTF16ToUTF8(state->emoji);
++  (*data)[kOwnTitleKey] = base::UTF16ToUTF8(state->own.title);
 +  (*data)[kFavoriteKey] = state->favorite ? "1" : "0";
 +  (*data)[kKeepLoadedKey] = IsKeptLoaded(contents) ? "1" : "0";
 +  (*data)[kSnoozeUntilKey] = base::NumberToString(state->snooze_until_ms);
@@ -5818,6 +5940,7 @@ index 0000000000..debb0831c4
 +  const GURL saved = found == data.end() ? GURL() : ReadSavedAddress(found->second);
 +  if (!saved.is_valid()) return;
 +  Data(contents)->saved_url = saved;
++  if (const auto own = data.find(kOwnTitleKey); own != data.end()) Data(contents)->own.title = base::UTF8ToUTF16(own->second);
 +  auto stashed = data.find(kStashedKey);
 +  Data(contents)->stashed = stashed != data.end() && stashed->second == "1";
 +
@@ -5828,7 +5951,7 @@ new file mode 100644
 index 0000000000..cdf08cc904
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,174 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5844,7 +5967,7 @@ index 0000000000..cdf08cc904
 +#include "url/gurl.h"
 +#include "crescent/archive_keys.h"
 +
-+namespace content { class WebContents; }
++namespace content { class NavigationHandle; class WebContents; }
 +namespace tabs { class TabInterface; }
 +
 +namespace crescent {
@@ -5863,6 +5986,8 @@ index 0000000000..cdf08cc904
 +inline constexpr char kSavedURLKey[] = "crescent.saved_url.v1";
 +inline constexpr char kStashedKey[] = "crescent.stashed.v1";
 +inline constexpr char kPinEmojiKey[] = "crescent.pin_emoji.v1";
++// What a pin's own page is called (OwnTitle), for a pin that is on another page.
++inline constexpr char kOwnTitleKey[] = "crescent.own_title.v1";
 +// Arc-style Favorites: pinned tabs shown as an icon grid at the top of the
 +// sidebar, in every Space.
 +inline constexpr char kFavoriteKey[] = "crescent.favorite.v1";
@@ -5893,6 +6018,17 @@ index 0000000000..cdf08cc904
 +// of a split view's pages, kept as it moves between those. Its row shows them.
 +// Empty when the page has none.
 +std::u16string PinName(content::WebContents* contents);
++// The titles of a page, without its name. OwnTitle: of the page at a pin's
++// saved address, whatever page the pin has gone on to; empty while it is not
++// known (what is stored and told of a pin beside its address). PageTitle: of
++// what the tab shows, which for a closed pin is its own page: it opens there.
++// ShownTitle: what the tab's row says, its name, else that.
++std::u16string OwnTitle(content::WebContents* contents);
++std::u16string PageTitle(content::WebContents* contents);
++std::u16string ShownTitle(content::WebContents* contents);
++// The page has a title, or has gone on to another address: what keeps OwnTitle.
++void NoteOwnTitle(content::WebContents* contents);
++void NotePageChange(content::NavigationHandle* navigation);
 +std::u16string PinEmoji(content::WebContents* contents);
 +bool HasPageLook(content::WebContents* contents);
 +// Rename and Choose Emoji, for a pin or a Today tab that is not in a split view.
@@ -5914,6 +6050,12 @@ index 0000000000..cdf08cc904
 +bool IsStashed(content::WebContents* contents);
 +void SetPinned(content::WebContents* contents, bool pinned);
 +void SetStashed(content::WebContents* contents, bool stashed);
++// A Favorite (or a pin kept loaded) the person closed: its page stays loaded,
++// and until it is opened again no other close brings it to the front, as if it
++// were unloaded (crescent/last_tab_navigation.h CanSelectAfterTabClose). Not
++// kept across a restart, where it is unloaded.
++void SetLeftOpen(content::WebContents* contents, bool left);
++bool IsLeftOpen(content::WebContents* contents);
 +bool IsFavorite(content::WebContents* contents);
 +// Whether a pin (a Favorite too) shows the attention dot of its own: a web app
 +// announces unread messages in its title (WhatsApp, Mail, Slack…), or its
@@ -6111,7 +6253,7 @@ index cc444160cb..c488df5a4e 100644
 +      const GURL saved = crescent::SavedURL(web_contents);
 +      serialized_tabs.Append(EncodeTab(saved.is_empty() ? entry->GetURL() : saved,
 +                                      crescent::PinName(web_contents), crescent::PinEmoji(web_contents), crescent::TabSpace(web_contents), crescent::TabFolder(web_contents), crescent::TabArchiveIdentity(web_contents), crescent::IsFavorite(web_contents),
-+                                      web_contents->GetTitle(), crescent::SnoozeUntil(web_contents),
++                                      crescent::OwnTitle(web_contents), crescent::SnoozeUntil(web_contents),
 +                                      crescent::PinAddedMs(web_contents), crescent::PinOpenedMs(web_contents)));
      }
    }
@@ -6449,7 +6591,7 @@ index a7264840a5..96a078dfee 100644
      tab_data_.alert_state = alert_to_show;
      NotifyTabDataChanged(TabChangeType::kAll);
 diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
-index 001dffea4e..56ad75ef05 100644
+index 001dffea4e..f8fdb638b9 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
 @@ -3,7 +3,20 @@
@@ -6499,7 +6641,7 @@ index 001dffea4e..56ad75ef05 100644
  
  #if BUILDFLAG(ENABLE_EXTENSIONS)
  #include "chrome/browser/extensions/context_menu_matcher.h"
-@@ -76,8 +101,255 @@ using base::UserMetricsAction;
+@@ -76,8 +101,257 @@ using base::UserMetricsAction;
  
  namespace {
  constexpr int kTabMenuIconSize = 16;
@@ -6532,7 +6674,9 @@ index 001dffea4e..56ad75ef05 100644
 +constexpr int kTakeSnapshotTabCommand = 2127;
 +constexpr int kOpenLivePageTabCommand = 2128;
 +constexpr int kCopyLivePageLinkCommand = 2129;
-+// "New folder below", under "New tab below" (crescent/workspace_commands.h MakeFolderBelow).
++// "Pin Current Page Below" (crescent/workspace_commands.h PinCurrentPageBelow).
++constexpr int kPinPageBelowCommand = 2131;
++// "New Folder Below" (crescent/workspace_commands.h MakeFolderBelow).
 +constexpr int kNewFolderBelowCommand = 2130;
 +DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kCrescentSpaceChoice);
 +// Moves one tab (with its split) or a selection of several, all or nothing:
@@ -6604,8 +6748,8 @@ index 001dffea4e..56ad75ef05 100644
 +                   ui::DialogModel::Button::Params().SetLabel(u"Move"))
 +      .AddCancelButton(base::DoNothing()).Build();
 +  constrained_window::ShowBrowserModal(std::move(model), crescent::DialogWindowFor(tab->GetBrowserWindowInterface()));
-+}
-+
+ }
+ 
 +enum class CrescentPinField { kName, kEmoji };
 +
 +class CrescentPinFieldDelegate : public ui::DialogModelDelegate {
@@ -6711,8 +6855,8 @@ index 001dffea4e..56ad75ef05 100644
 +  std::vector<base::WeakPtr<tabs::TabInterface>> tabs_;
 +  std::vector<crescent::SnoozePreset> presets_;
 +};
- }
- 
++}
++
 +namespace {
 +// Crescent: what the menu's close item says for the tabs it closes
 +// (crescent/split_row.h).
@@ -6755,19 +6899,23 @@ index 001dffea4e..56ad75ef05 100644
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kAddANoteTabMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kSplitTabsMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kArrangeSplitTabsMenuItem);
-@@ -341,8 +613,31 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
-                                             : IDS_TAB_CXMENU_NEWTABTORIGHT);
+@@ -342,7 +616,35 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
    }
    SetElementIdentifierAt(GetItemCount() - 1, kAddNewTabAdjacentMenuItem);
+ 
+-  if (!context_tab_ptr->IsSplit()) {
++  // Crescent: the page a pin has gone on to can be a pin of its own, below it.
++  if (showing_vertical_tabs && num_tabs == 1 && context_tab_ptr->IsPinned() &&
++      !context_tab_ptr->IsSplit() &&
++      !crescent::IsFavorite(context_tab_ptr->GetContents())) {
++    AddItem(kPinPageBelowCommand, u"Pin Current Page Below");
++  }
 +  // Crescent: a folder goes right below a pinned row too, at its level.
 +  if (showing_vertical_tabs && (num_tabs == 1 || context_tab_ptr->IsSplit()) &&
 +      crescent::CanMakeFolderBelow(context_tab_ptr)) {
-+    // (written as the item above it is, whose words are Chromium's: "New Tab Below", or "New tab below" in another English)
-+    const bool title_case = l10n_util::GetStringUTF16(IDS_TAB_CXMENU_NEWTABBELOW).find(u"Tab") != std::u16string::npos;
-+    AddItem(kNewFolderBelowCommand, title_case ? u"New Folder Below" : u"New folder below");
++    AddItem(kNewFolderBelowCommand, u"New Folder Below");
 +  }
- 
--  if (!context_tab_ptr->IsSplit()) {
++
 +  // Crescent: a split of more than two pages has no start and end tab to swap
 +  // with or close; this tab can join a split with room instead.
 +  const std::optional<split_tabs::SplitTabId> crescent_active_split =
@@ -6788,7 +6936,7 @@ index 001dffea4e..56ad75ef05 100644
      if (tab_strip_->GetActiveTab()->IsSplit()) {
        swap_with_split_submenu_ =
            std::make_unique<SplitTabSwapMenuModel>(tab_strip_, context_tab);
-@@ -370,6 +665,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -370,6 +672,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        SetEnabledAt(add_to_split_index, num_tabs == 1 || num_tabs == 2);
        SetElementIdentifierAt(add_to_split_index, kSplitTabsMenuItem);
      }
@@ -6813,7 +6961,7 @@ index 001dffea4e..56ad75ef05 100644
    } else {
      arrange_split_view_submenu_ = std::make_unique<SplitTabMenuModel>(
          tab_strip_, SplitTabMenuModel::MenuSource::kTabContextMenu,
-@@ -535,6 +848,107 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -535,6 +855,107 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
              ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
    }
  
@@ -6921,7 +7069,7 @@ index 001dffea4e..56ad75ef05 100644
    // When the menu targets a single split, "Mute sites" opens a submenu that can
    // also mute the site in just one of the views.
    const std::optional<split_tabs::SplitTabId> split =
-@@ -554,7 +968,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -554,7 +975,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        will_mute ? IDS_TAB_CXMENU_SOUND_MUTE_SITE
                  : IDS_TAB_CXMENU_SOUND_UNMUTE_SITE,
        num_mute_tabs);
@@ -6932,7 +7080,7 @@ index 001dffea4e..56ad75ef05 100644
      split_mute_submenu_ = std::make_unique<SplitTabMuteMenuModel>(
          tab_strip_, context_tab, *split);
      AddSubMenu(TabStripModel::CommandToggleSiteMuted, mute_label,
-@@ -683,11 +1099,34 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -683,11 +1106,34 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
  
    // Separator Close Tab items
    AddSeparator(ui::NORMAL_SEPARATOR);
@@ -6971,7 +7119,7 @@ index 001dffea4e..56ad75ef05 100644
      AddItemWithStringId(TabStripModel::CommandCloseTabsToRight,
                          IDS_TAB_CXMENU_CLOSETABSBELOW);
    } else {
-@@ -717,7 +1156,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
+@@ -717,7 +1163,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
  
  // Overridden to check if the checked status of the item
  // should be evaluated by the extension matcher instead of the simple model.
@@ -7004,7 +7152,7 @@ index 001dffea4e..56ad75ef05 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdChecked(GetCommandIdAt(index));
-@@ -729,6 +1193,61 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
+@@ -729,6 +1200,62 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
  // Overridden to check if the enabled status of the item
  // should be evaluated by the extension matcher instead of the simple model.
  bool TabMenuModel::IsEnabledAt(size_t index) const {
@@ -7044,9 +7192,10 @@ index 001dffea4e..56ad75ef05 100644
 +           !crescent::TabUnloadBlock(tab_interface_.get());
 +  }
 +  if (command == kMoveToCommand) return crescent::CanMoveTabsTo(CrescentSelection());
-+  if (command == kNewFolderBelowCommand) return crescent::CanMakeFolderBelow(tab_interface_.get());
 +  if (command == kTakeSnapshotTabCommand || command == kOpenLivePageTabCommand || command == kCopyLivePageLinkCommand)
 +    return tab_interface_ && tab_strip_->GetIndexOfTab(tab_interface_.get()) != TabStripModel::kNoTab;
++  if (command == kPinPageBelowCommand) return crescent::CanPinCurrentPageBelow(tab_interface_.get());
++  if (command == kNewFolderBelowCommand) return crescent::CanMakeFolderBelow(tab_interface_.get());
 +  if (command == kSnoozeMenuCommand || command == kWakeCommand) return true;
 +  if (command == kMoveToFolderCommand)
 +    return tab_interface_ && tab_strip_->GetIndexOfTab(tab_interface_.get()) != TabStripModel::kNoTab &&
@@ -7066,7 +7215,7 @@ index 001dffea4e..56ad75ef05 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
-@@ -755,6 +1274,147 @@ void TabMenuModel::ActivatedAt(size_t index) {
+@@ -755,6 +1282,155 @@ void TabMenuModel::ActivatedAt(size_t index) {
  // Overridden to execute core context menu command logic on activation for
  // extension items.
  void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
@@ -7134,6 +7283,14 @@ index 001dffea4e..56ad75ef05 100644
 +                                 !crescent::IsTabKeptLoaded(tab_interface_.get()));
 +    } else {
 +      crescent::UnloadTab(tab_interface_.get());
++    }
++    return;
++  }
++  if (command == kPinPageBelowCommand) {
++    // After the menu has closed: the row it is on is made again.
++    if (tab_interface_) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
++          [](base::WeakPtr<tabs::TabInterface> tab) { if (tab) crescent::PinCurrentPageBelow(tab.get()); }, tab_interface_->GetWeakPtr()));
 +    }
 +    return;
 +  }
@@ -7268,7 +7425,7 @@ index 29bb29ba98..e02cfe1a19 100644
    pinned_ = pinned;
    pinned_state_changed_callback_list_.Notify(this, pinned_);
  }
-@@ -201,13 +209,29 @@ content::WebContents* TabModel::GetContents() const {
+@@ -201,13 +209,28 @@ content::WebContents* TabModel::GetContents() const {
  }
  
  void TabModel::LoadIfNeeded() {
@@ -7281,8 +7438,7 @@ index 29bb29ba98..e02cfe1a19 100644
  std::u16string TabModel::GetTitle() const {
 -  return contents_ ? contents_->GetTitle() : std::u16string();
 +  if (!contents_) return std::u16string();
-+  auto title = contents_->GetTitle();
-+  if (const std::u16string name = crescent::PinName(contents_); !name.empty()) title = name;
++  auto title = crescent::ShownTitle(contents_);
 +  if (pinned_) {
 +    switch (crescent::PinTitleMarkFor(
 +        crescent::PinOpenElsewhere(this), crescent::IsPinUnloaded(this),
@@ -7299,7 +7455,7 @@ index 29bb29ba98..e02cfe1a19 100644
  }
  
  GURL TabModel::GetURL() const {
-@@ -442,6 +466,7 @@ void TabModel::WriteIntoTrace(perfetto::TracedValue context) const {
+@@ -442,6 +465,7 @@ void TabModel::WriteIntoTrace(perfetto::TracedValue context) const {
  std::unique_ptr<content::WebContents> TabModel::DiscardContents(
      std::unique_ptr<content::WebContents> contents) {
    CHECK_EQ(contents_->GetBrowserContext(), contents->GetBrowserContext());
@@ -7307,7 +7463,7 @@ index 29bb29ba98..e02cfe1a19 100644
    CreateSessionServiceTabHelper(contents.get());
    will_discard_contents_callback_list_.Notify(this, contents_, contents.get());
    contents_->RemoveUserData(tabs::TabLookupFromWebContents::UserDataKey());
-@@ -456,6 +481,7 @@ std::unique_ptr<content::WebContents> TabModel::DiscardContents(
+@@ -456,6 +480,7 @@ std::unique_ptr<content::WebContents> TabModel::DiscardContents(
    SetSessionId(session_id.id());
  
    tabs::TabLookupFromWebContents::CreateForWebContents(contents_, this);
@@ -7319,7 +7475,7 @@ diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/
 index 8e4d6e5c76..eb824c0a79 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
-@@ -2,8 +2,22 @@
+@@ -2,8 +2,23 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
@@ -7334,6 +7490,7 @@ index 8e4d6e5c76..eb824c0a79 100644
 +#include "crescent/pin_state.h"
 +#include "crescent/split_layout.h"
 +#include "crescent/split_row.h"
++#include "crescent/residency.h"
 +#include "crescent/residency_policy.h"
 +#include "crescent/sidebar_reveal_policy.h"
 +
@@ -7342,7 +7499,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  #include <algorithm>
  #include <cstddef>
  #include <cstdint>
-@@ -50,6 +64,7 @@
+@@ -50,6 +65,7 @@
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/reading_list/reading_list_model_factory.h"
  #include "chrome/browser/resource_coordinator/tab_helper.h"
@@ -7350,7 +7507,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  #include "chrome/browser/search/search.h"
  #include "chrome/browser/send_tab_to_self/send_tab_to_self_util.h"
  #include "chrome/browser/ui/bookmarks/bookmark_utils.h"
-@@ -130,6 +145,14 @@ using content::WebContents;
+@@ -130,6 +146,14 @@ using content::WebContents;
  
  namespace {
  
@@ -7365,7 +7522,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  TabGroupModelFactory* factory_instance = nullptr;
  
  // Works similarly to base::AutoReset but checks for access from the wrong
-@@ -781,6 +804,13 @@ gfx::Range TabStripModel::InsertDetachedSplitTabAt(
+@@ -781,6 +805,13 @@ gfx::Range TabStripModel::InsertDetachedSplitTabAt(
    CHECK(!contents_data_->GetSplitTabCollection(
        split_collection->GetSplitTabId()));
  
@@ -7379,7 +7536,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    // Notify tab is added to model.
    for (tabs::TabInterface* tab : *split_collection) {
      static_cast<tabs::TabModel*>(tab)->OnAddedToModel(this);
-@@ -999,6 +1029,8 @@ gfx::Range TabStripModel::InsertDetachedCollectionImpl(
+@@ -999,6 +1030,8 @@ gfx::Range TabStripModel::InsertDetachedCollectionImpl(
      base::OnceClosure execute_insert_detached_tabs_operation,
      base::OnceClosure execute_tabs_notify_observer_operation) {
    for (const tabs::TabInterface* tab : *collection) {
@@ -7388,11 +7545,12 @@ index 8e4d6e5c76..eb824c0a79 100644
      delegate()->WillAddWebContents(tab->GetContents());
    }
  
-@@ -1177,6 +1209,14 @@ void TabStripModel::ActivateTab(tabs::TabInterface* tab,
+@@ -1177,6 +1210,15 @@ void TabStripModel::ActivateTab(tabs::TabInterface* tab,
        << "Tab does not belong to this TabStripModel.";
  
    TRACE_EVENT0("ui", "TabStripModel::ActivateTab");
 +  crescent::LoadStashed(tab->GetContents());
++  crescent::SetLeftOpen(tab->GetContents(), false);
 +  // Crescent: a split view shows all its pages, so each unloaded pin in it
 +  // opens its saved page with it (an unloaded pin can be joined to a split).
 +  if (tab->IsSplit()) {
@@ -7403,7 +7561,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    scrubbing_metrics_.IncrementPressCount(user_gesture);
  
-@@ -1433,6 +1473,11 @@ void TabStripModel::CloseAllTabsInGroup(const tab_groups::TabGroupId& group) {
+@@ -1433,6 +1475,11 @@ void TabStripModel::CloseAllTabsInGroup(const tab_groups::TabGroupId& group) {
      ExitFocusModeImpl(TabGroupFocusExitReason::kGroupClosed);
    }
  
@@ -7415,7 +7573,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    const int num_tabs_in_group = group_model_->GetTabGroup(group)->tab_count();
    if (count() == num_tabs_in_group) {
      // If the group about to be closed has all of the tabs in the browser, add a
-@@ -1479,7 +1524,10 @@ void TabStripModel::CloseTab(tabs::TabHandle tab, uint32_t close_types) {
+@@ -1479,7 +1526,10 @@ void TabStripModel::CloseTab(tabs::TabHandle tab, uint32_t close_types) {
  
    tabs::TabInterface* tab_ptr = tab.Get();
    CHECK(ContainsTab(tab_ptr));
@@ -7427,7 +7585,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  }
  
  void TabStripModel::CloseWebContents(content::WebContents* contents,
-@@ -1488,7 +1536,78 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
+@@ -1488,7 +1538,84 @@ void TabStripModel::CloseWebContents(content::WebContents* contents,
  
    CHECK(contents);
    CHECK_NE(GetIndexOfWebContents(contents), kNoTab);
@@ -7450,11 +7608,17 @@ index 8e4d6e5c76..eb824c0a79 100644
 +    }
 +    if (close == crescent::PageClose::kUnload) {
 +      crescent::SplitCloseLetsGo(contents);
++      // A Favorite, and a pin the user keeps loaded, are only left: the page
++      // stays loaded, so it is not asked whether it may go.
++      const bool unloads = crescent::ClosingPinUnloadsPage(
++          crescent::IsKeptLoaded(contents), crescent::IsFavorite(contents),
++          crescent::UnloadAsked(contents));
 +      // Keep Chromium's normal beforeunload confirmation/cancellation route.
-+      if (RunUnloadListenerBeforeClosing(contents)) {
++      if (unloads && RunUnloadListenerBeforeClosing(contents)) {
 +        TabCloseTypesData::CreateForWebContents(contents, close_types);
 +        return;
 +      }
++      crescent::UnloadAskedDone(contents);
 +      if (crescent::IsStashed(contents)) return;
 +      auto* lifecycle = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(contents);
 +      if (!lifecycle) return;
@@ -7477,8 +7641,8 @@ index 8e4d6e5c76..eb824c0a79 100644
 +          ActivateTabAt(next);
 +        }
 +      }
-+      // A pin the user keeps loaded is only left; its page stays loaded.
-+      if (!crescent::ClosingPinUnloadsPage(crescent::IsKeptLoaded(contents))) {
++      if (!unloads) {
++        crescent::SetLeftOpen(contents, true);
 +        NotifyTabChanged(GetTabAtIndex(index), TabChangeType::kAll);
 +        return;
 +      }
@@ -7507,7 +7671,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  }
  
  void TabStripModel::CloseWebContentsAt(int index, uint32_t close_types) {
-@@ -1797,8 +1916,9 @@ void TabStripModel::DeselectTab(tabs::TabHandle tab) {
+@@ -1797,8 +1924,9 @@ void TabStripModel::DeselectTab(tabs::TabHandle tab) {
      // If the tab is already deselected, no need to do anything.
      return;
    } else if (selection_model_.size() == 1 ||
@@ -7519,7 +7683,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      // One tab must be selected and this tab is currently selected so we can't
      // unselect it.
      return;
-@@ -2041,16 +2161,20 @@ void TabStripModel::AddTab(std::unique_ptr<tabs::TabModel> tab,
+@@ -2041,16 +2169,20 @@ void TabStripModel::AddTab(std::unique_ptr<tabs::TabModel> tab,
  }
  
  void TabStripModel::CloseSelectedTabs() {
@@ -7547,7 +7711,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    ExecuteCloseTabsCommand(std::move(get_tabs),
                            /*delete_groups=*/true);
-@@ -2078,6 +2202,13 @@ void TabStripModel::MoveTabPrevious() {
+@@ -2078,6 +2210,13 @@ void TabStripModel::MoveTabPrevious() {
    MoveTabRelative(TabRelativeDirection::kPrevious);
  }
  
@@ -7561,7 +7725,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  split_tabs::SplitTabData* TabStripModel::GetSplitData(
      split_tabs::SplitTabId split_id) const {
    const tabs::SplitTabCollection* split =
-@@ -2182,6 +2313,11 @@ void TabStripModel::UpdateTabInSplit(tabs::TabHandle split_tab,
+@@ -2182,6 +2321,11 @@ void TabStripModel::UpdateTabInSplit(tabs::TabHandle split_tab,
  
  void TabStripModel::ReverseTabsInSplit(split_tabs::SplitTabId split_id) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
@@ -7573,7 +7737,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    tabs::TabInterface* first_tab = GetSplitData(split_id)->ListTabs()[0];
    const int index_of_first_tab_in_split = GetIndexOfTab(first_tab);
-@@ -2196,7 +2332,9 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
+@@ -2196,7 +2340,9 @@ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
      split_tabs::SplitTabCreatedSource source) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
  
@@ -7584,7 +7748,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        << "Invalid index count: " << indices.size();
  
    // If there is only one entry in `indices`, use the active index as the pivot
-@@ -2252,7 +2390,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
+@@ -2252,7 +2398,8 @@ void TabStripModel::RestoreSplit(split_tabs::SplitTabId split_id,
                                   split_tabs::SplitTabVisualData visual_data) {
    ReentrancyCheck reentrancy_check(&reentrancy_guard_);
    CHECK(std::ranges::is_sorted(indices));
@@ -7594,7 +7758,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    // Ideally these are consecutive indices from the restore flow and the pivot
    // index does not matter. However, given there are numerous steps in restore
-@@ -2815,6 +2954,9 @@ void TabStripModel::NotifyTabGroupCreated(const tab_groups::TabGroupId& group) {
+@@ -2815,6 +2962,9 @@ void TabStripModel::NotifyTabGroupCreated(const tab_groups::TabGroupId& group) {
  }
  
  void TabStripModel::NotifyTabGroupClosed(const tab_groups::TabGroupId& group) {
@@ -7604,7 +7768,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    TabGroupChange change(
        this, group,
        TabGroupChange::CloseChange(
-@@ -2834,6 +2976,7 @@ void TabStripModel::NotifyTabGroupDetached(
+@@ -2834,6 +2984,7 @@ void TabStripModel::NotifyTabGroupDetached(
        TabGroupChange::CloseChange(
            TabGroupChange::TabGroupClosureReason::kDetachedToAnotherTabstrip,
            group_collection));
@@ -7612,7 +7776,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    for (auto& observer : observers_) {
      observer.OnTabGroupChanged(change);
    }
-@@ -2888,6 +3031,10 @@ void TabStripModel::NotifySplitTabCreated(
+@@ -2888,6 +3039,10 @@ void TabStripModel::NotifySplitTabCreated(
      const std::vector<std::pair<tabs::TabInterface*, int>>& tabs_with_indices,
      SplitTabChange::SplitTabAddReason reason,
      const split_tabs::SplitTabVisualData& visual_data) {
@@ -7623,7 +7787,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    SplitTabChange change(
        this, split_id,
        SplitTabChange::AddedChange(tabs_with_indices, reason, visual_data));
-@@ -2895,6 +3042,12 @@ void TabStripModel::NotifySplitTabCreated(
+@@ -2895,6 +3050,12 @@ void TabStripModel::NotifySplitTabCreated(
    for (auto& observer : observers_) {
      observer.OnSplitTabChanged(change);
    }
@@ -7636,7 +7800,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  }
  
  void TabStripModel::NotifySplitTabVisualsChanged(
-@@ -2923,6 +3076,18 @@ void TabStripModel::NotifySplitTabContentsUpdated(
+@@ -2923,6 +3084,18 @@ void TabStripModel::NotifySplitTabContentsUpdated(
    for (auto& observer : observers_) {
      observer.OnSplitTabChanged(change);
    }
@@ -7655,7 +7819,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  }
  
  void TabStripModel::NotifySplitTabRemoved(
-@@ -2935,6 +3100,12 @@ void TabStripModel::NotifySplitTabRemoved(
+@@ -2935,6 +3108,12 @@ void TabStripModel::NotifySplitTabRemoved(
    for (auto& observer : observers_) {
      observer.OnSplitTabChanged(change);
    }
@@ -7668,7 +7832,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  }
  
  void TabStripModel::NotifySplitTabDetached(
-@@ -3080,6 +3251,11 @@ bool TabStripModel::IsContextMenuCommandEnabled(
+@@ -3080,6 +3259,11 @@ bool TabStripModel::IsContextMenuCommandEnabled(
        return SupportsTabGroups();
  
      case CommandAddToSplit:
@@ -7680,7 +7844,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      case CommandSwapWithActiveSplit:
      case CommandArrangeSplit:
        return true;
-@@ -3207,7 +3383,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3207,7 +3391,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
        static_cast<tabs::TabModel*>(context_tab_ptr)->owning_model() != this) {
      return;
    }
@@ -7702,13 +7866,19 @@ index 8e4d6e5c76..eb824c0a79 100644
      MaybeActivateBrowserWindow(delegate());
    }
    switch (command_id) {
-@@ -3278,6 +3467,13 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3278,6 +3475,19 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
      }
  
      case CommandCloseTab: {
 +      // Crescent: of the tabs this closes, not of those that are selected.
 +      if (GetTabsForCommand(context_tab).size() == 1 &&
 +          context_tab_ptr->IsPinned() && !context_tab_ptr->IsSplit()) {
++        // Of a Favorite, Close is the way to unload it: the Close Tab key
++        // leaves it loaded.
++        if (crescent::IsFavorite(context_tab_ptr->GetContents())) {
++          crescent::UnloadFavorite(context_tab_ptr);
++          break;
++        }
 +        CloseWebContents(context_tab_ptr->GetContents(),
 +            TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
 +        break;
@@ -7716,7 +7886,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        base::UmaHistogramCounts1000("Tab.ContextMenu.CloseTab.SelectedTabsCount",
                                     selection_model_.size());
        base::RecordAction(UserMetricsAction("TabContextMenu_CloseTab"));
-@@ -3351,7 +3547,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
+@@ -3351,7 +3561,20 @@ void TabStripModel::ExecuteContextMenuCommand(tabs::TabHandle context_tab,
        std::vector<int> indices = GetSortedIndicesForTabs(tabs);
        base::OnceCallback<void()> callback = base::BindOnce(
            [](TabStripModel* model, std::vector<int> indices, bool pin_indices) {
@@ -7737,7 +7907,7 @@ index 8e4d6e5c76..eb824c0a79 100644
            },
            base::Unretained(this), indices, pin);
  
-@@ -3907,14 +4116,23 @@ TabStripModel::GetGroupsDestroyedFromRemovingTabs(
+@@ -3907,14 +4130,23 @@ TabStripModel::GetGroupsDestroyedFromRemovingTabs(
  void TabStripModel::ExecuteCloseTabs(
      base::RepeatingCallback<std::vector<tabs::TabHandle>()> get_tabs_to_close,
      uint32_t close_types) {
@@ -7763,7 +7933,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        tabs_to_close.push_back(t);
        web_contents_to_close.push_back(t->GetContents());
      }
-@@ -3933,9 +4151,49 @@ void TabStripModel::MarkTabGroupsForClosing(
+@@ -3933,9 +4165,49 @@ void TabStripModel::MarkTabGroupsForClosing(
    }
  }
  
@@ -7813,7 +7983,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    std::vector<tabs::TabHandle> tab_handles_to_close = get_tabs_to_close.Run();
    std::vector<tabs::TabInterface*> tabs_to_close;
    for (tabs::TabHandle handle : tab_handles_to_close) {
-@@ -4252,13 +4510,23 @@ std::vector<int> TabStripModel::GetIndicesForCommand(int index) const {
+@@ -4252,13 +4524,23 @@ std::vector<int> TabStripModel::GetIndicesForCommand(int index) const {
        std::vector<int> split_indices(index_range.length());
        std::iota(split_indices.begin(), split_indices.end(),
                  static_cast<int>(index_range.start()));
@@ -7838,7 +8008,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  }
  
  std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
-@@ -4276,8 +4544,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
+@@ -4276,8 +4558,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
        std::vector<tabs::TabHandle> handles;
        handles.reserve(split_tabs.size());
        for (tabs::TabInterface* split_tab : split_tabs) {
@@ -7850,7 +8020,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        return handles;
      }
      return {context_tab};
-@@ -4290,10 +4561,14 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
+@@ -4290,10 +4575,14 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
    // Callers such as `CommandDuplicate` rely on contiguous split tabs and
    // ascending tabstrip order.
    for (tabs::TabInterface* selected_tab : *this) {
@@ -7866,7 +8036,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    DCHECK(std::ranges::all_of(
        handles, [](tabs::TabHandle handle) { return handle.Get() != nullptr; }));
    return handles;
-@@ -4325,6 +4600,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+@@ -4325,6 +4614,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
    }
  
    std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
@@ -7878,7 +8048,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    for (auto it = start_it; it != end(); ++it) {
      tabs::TabInterface* tab = *it;
-@@ -4337,6 +4617,9 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+@@ -4337,6 +4631,9 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
      if (tab == invoked_tab || tab->IsPinned()) {
        continue;
      }
@@ -7888,7 +8058,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
      // If the tab that the context menu command is invoked on is not selected
      // and also in a split, also exclude tabs from that split from being closed.
-@@ -4424,6 +4707,13 @@ int TabStripModel::InsertTabAtImpl(
+@@ -4424,6 +4721,13 @@ int TabStripModel::InsertTabAtImpl(
    // tab. Guard every tab insertion against one ending up in the tab strip.
    CHECK(!tab->GetContents()->IsPrivileged());
  
@@ -7902,7 +8072,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    delegate()->WillAddWebContents(tab->GetContents());
  
    const bool active = (add_types & ADD_ACTIVE) != 0 || empty();
-@@ -4742,9 +5032,24 @@ bool TabStripModel::CloseWebContentses(
+@@ -4742,9 +5046,24 @@ bool TabStripModel::CloseWebContentses(
  }
  
  TabStripSelectionChange TabStripModel::SetSelection(
@@ -7928,7 +8098,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    bool exited_focus = false;
    if (std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
        focused_group.has_value()) {
-@@ -4862,6 +5167,7 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
+@@ -4862,6 +5181,7 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
    int index = (start_index + count() + delta) % count();
  
    auto is_tab_invalid = [this, &focused_group](int i) {
@@ -7936,7 +8106,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      // Do not select the tab if it is in a collapsed group.
      if (IsTabCollapsed(i)) {
        return true;
-@@ -4882,11 +5188,13 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
+@@ -4882,11 +5202,13 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
    }
  }
  
@@ -7953,7 +8123,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    tabs::TabInterface* active_tab = GetTabAtIndex(active_tab_index);
  
    // The range of indices being moved. This will either be the active tab, or
-@@ -4904,6 +5212,11 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4904,6 +5226,11 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
    int neighbor_index = direction == TabRelativeDirection::kNext
                             ? moving_index_range.end()
                             : moving_index_range.start() - 1;
@@ -7965,7 +8135,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    if (ContainsIndex(neighbor_index) &&
        IsTabPinned(moving_index_range.start()) == IsTabPinned(neighbor_index)) {
      int offset = 1;
-@@ -4911,8 +5224,9 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4911,8 +5238,9 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
          neighbor->IsSplit()) {
        offset = GetIndexRangeOfSplit(neighbor->GetSplit().value()).length();
      }
@@ -7977,7 +8147,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    }
  
    std::optional<tab_groups::TabGroupId> current_group =
-@@ -4951,7 +5265,14 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4951,7 +5279,14 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
                             : tabs_in_group.start();
          target_group = std::nullopt;
        } else {
@@ -7993,7 +8163,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        }
      }
    }
-@@ -5075,6 +5396,8 @@ split_tabs::SplitTabId TabStripModel::AddToSplitImpl(
+@@ -5075,6 +5410,8 @@ split_tabs::SplitTabId TabStripModel::AddToSplitImpl(
      int pivot_index,
      split_tabs::SplitTabVisualData visual_data,
      SplitTabChange::SplitTabAddReason reason) {
@@ -8002,7 +8172,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    std::vector<tabs::TabInterface*> tabs = {};
    for (int i : indices) {
      tabs::TabInterface* tab = GetTabAtIndex(i);
-@@ -5175,6 +5498,9 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
+@@ -5175,6 +5512,9 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
    split_tabs::SplitTabVisualData split_visual_data =
        *GetSplitData(split_id)->visual_data();
    const bool initial_split_active = split_tab_ptr->IsActivated();
@@ -8012,7 +8182,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    // Require that one of the tabs in the split must be active.
    CHECK(std::any_of(tabs_to_split.begin(), tabs_to_split.end(),
-@@ -5205,6 +5531,13 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
+@@ -5205,6 +5545,13 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
    RemoveSplitImpl(split_id,
                    SplitTabChange::SplitTabRemoveReason::kSplitTabUpdated);
  
@@ -8026,7 +8196,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    const int update_index = GetIndexOfTab(update_tab_ptr);
    if (update_type == SplitUpdateType::kReplace) {
      const int split_index = GetIndexOfTab(split_tab_ptr);
-@@ -5274,6 +5607,10 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
+@@ -5274,6 +5621,10 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
      return;
    }
  
@@ -8037,7 +8207,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    // Verify that the group id is not being used by any existing group. Group ids
    // are generated randomly but a conflict should be almost impossible in
    // practice.
-@@ -5364,6 +5701,10 @@ void TabStripModel::AddToExistingGroupImpl(const std::vector<int>& indices,
+@@ -5364,6 +5715,10 @@ void TabStripModel::AddToExistingGroupImpl(const std::vector<int>& indices,
    const TabGroup* group_object = group_model_->GetTabGroup(group);
  
    tabs::TabInterface* first_tab_in_group = group_object->GetFirstTab();
@@ -8048,7 +8218,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    CHECK(first_tab_in_group);
    int first_tab_index = GetIndexOfTab(first_tab_in_group);
  
-@@ -5405,6 +5746,18 @@ void TabStripModel::MoveTabsAndSetPropertiesImpl(
+@@ -5405,6 +5760,18 @@ void TabStripModel::MoveTabsAndSetPropertiesImpl(
      return;
    }
  
@@ -8067,7 +8237,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT};
    // TabStripCollection::MoveTabsRecursive moves tabs to the destination index
-@@ -5507,6 +5860,21 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
+@@ -5507,6 +5874,21 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
        DetermineNewSelectedIndex(tab_to_remove);
    const bool removed_tab_is_split = tab_to_remove->IsSplit();
    if (removed_tab_is_split) {
@@ -8089,7 +8259,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      next_selected_index = GetIndexOfTab(
          GetSplitData(tab_to_remove->GetSplit().value())->ListTabs()[0]);
      RemoveSplitImpl(tab_to_remove->GetSplit().value(),
-@@ -5514,6 +5882,7 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
+@@ -5514,6 +5896,7 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
    }
  
    if (tab_detach_reason == tabs::TabInterface::DetachReason::kDelete) {
@@ -8097,7 +8267,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      tab_to_remove->DestroyTabFeatures();
    }
  
-@@ -5580,6 +5949,9 @@ void TabStripModel::MoveTabToIndexImpl(
+@@ -5580,6 +5963,9 @@ void TabStripModel::MoveTabToIndexImpl(
    const std::optional<tab_groups::TabGroupId> initial_focused_group =
        GetFocusedGroup();
    tabs::TabInterface* const tab = GetTabAtIndex(initial_index);
@@ -8107,7 +8277,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    const bool initial_pinned_state = tab->IsPinned();
    const std::optional<tab_groups::TabGroupId> initial_group = tab->GetGroup();
  
-@@ -5589,6 +5961,12 @@ void TabStripModel::MoveTabToIndexImpl(
+@@ -5589,6 +5975,12 @@ void TabStripModel::MoveTabToIndexImpl(
      return;
    }
  
@@ -8120,7 +8290,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    MaybeRemoveSplitsForMove(initial_index, final_index, group, pin);
  
    // If the tab still has a split id after MaybeRemoveSplitsForMove, then it
-@@ -5661,6 +6039,12 @@ void TabStripModel::MoveTabsToIndexImpl(
+@@ -5661,6 +6053,12 @@ void TabStripModel::MoveTabsToIndexImpl(
      return;
    }
  
@@ -8133,7 +8303,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT, tabs::TabCollection::Type::GROUP};
  
-@@ -6024,6 +6408,7 @@ void TabStripModel::SetTabsPinned(std::vector<int> indices, bool pinned) {
+@@ -6024,6 +6422,7 @@ void TabStripModel::SetTabsPinned(std::vector<int> indices, bool pinned) {
  }
  
  int TabStripModel::SetTabPinnedImpl(int index, bool pinned) {
@@ -8141,7 +8311,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    if (pinned && selection_model_.focused_group().has_value()) {
      had_pinned_tabs_in_focus_session_ = true;
    }
-@@ -6043,6 +6428,7 @@ void TabStripModel::SetSplitPinnedImpl(tabs::SplitTabCollection* split,
+@@ -6043,6 +6442,7 @@ void TabStripModel::SetSplitPinnedImpl(tabs::SplitTabCollection* split,
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT};
    std::vector<tabs::TabInterface*> tabs = split->GetTabsRecursive();
@@ -8149,7 +8319,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    std::vector<int> tab_indices = {};
    for (size_t index = GetIndexOfTab(tabs[0]); tabs::TabInterface* _ : tabs) {
      tab_indices.push_back(index++);
-@@ -6256,6 +6642,11 @@ void TabStripModel::OnActiveTabChanged(
+@@ -6256,6 +6656,11 @@ void TabStripModel::OnActiveTabChanged(
    const tabs::TabInterface* old_opener = nullptr;
    int reason = selection.reason;
  
@@ -8161,7 +8331,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    if (new_tab->GetGroup()) {
      group_model_->OnTabGroupActivated(*(new_tab->GetGroup()),
                                        base::PassKey<TabStripModel>());
-@@ -6349,6 +6740,13 @@ int TabStripModel::DetermineInsertionIndex(ui::PageTransition transition,
+@@ -6349,6 +6754,13 @@ int TabStripModel::DetermineInsertionIndex(ui::PageTransition transition,
  void TabStripModel::GroupCloseStopped(const tab_groups::TabGroupId& group) {
    delegate_->GroupCloseStopped(group);
  
@@ -8175,7 +8345,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    gfx::Range tabs_in_group = group_model_->GetTabGroup(group)->ListTabs();
    RemoveFromGroup(tabs_in_group.ToIntVector());
  }
-@@ -6398,7 +6796,7 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6398,7 +6810,7 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
      // otherwise a legitimate selection, so it is kept separate from the
      // visibility check below.
      auto is_valid_for_focus = [this, &focused_group](int index) {
@@ -8184,7 +8354,7 @@ index 8e4d6e5c76..eb824c0a79 100644
          return false;
        }
        return !focused_group.has_value() ||
-@@ -6499,6 +6897,20 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6499,6 +6911,20 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
      return new_selected_index;
    }
  
@@ -8205,7 +8375,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    // Otherwise, prefer picking the tab after the last tab in the block.
    const int first_tab_in_block = static_cast<int>(block_tabs.start());
    const int last_tab_in_block = static_cast<int>(block_tabs.end() - 1);
-@@ -6594,11 +7006,31 @@ void TabStripModel::MaybeRemoveSplitsForMove(
+@@ -6594,11 +7020,31 @@ void TabStripModel::MaybeRemoveSplitsForMove(
  
    // If the move is within a split collection there is no need to remove any
    // split.
@@ -8239,7 +8409,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    // Remove the split of the origin tab if it is not moving within the
    // split collection.
-@@ -6678,8 +7110,10 @@ void TabStripModel::CreateHistoricalSplitIfClosing(
+@@ -6678,8 +7124,10 @@ void TabStripModel::CreateHistoricalSplitIfClosing(
          split_closing_counts[split_id.value()]++;
        }
      }
@@ -9299,16 +9469,15 @@ index 3a41b2269f..6f86e45cc6 100644
  #include "chrome/browser/ui/web_applications/app_browser_controller.h"
  #include "chrome/grit/branded_strings.h"
  #include "chrome/grit/generated_resources.h"
-@@ -122,13 +123,20 @@ std::u16string WindowMetadataController::GetWindowTitleForTab(
+@@ -122,13 +123,19 @@ std::u16string WindowMetadataController::GetWindowTitleForTab(
  
  std::u16string WindowMetadataController::GetTitleForTab(
      const tabs::TabHandle& tab) const {
 -  std::u16string title =
 -      FormatTitleForDisplay(tab.Get()->GetContents()->GetTitle());
 +  auto* target = tab.Get();
-+  std::u16string title = crescent::PinName(target->GetContents());
-+  if (title.empty()) title = target->GetContents()->GetTitle();
-+  title = FormatTitleForDisplay(title);
++  std::u16string title =
++      FormatTitleForDisplay(crescent::ShownTitle(target->GetContents()));
  
    if (title.empty()) {
      title = CoreTabHelper::GetDefaultTitle();

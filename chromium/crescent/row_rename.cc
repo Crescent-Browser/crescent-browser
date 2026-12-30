@@ -87,12 +87,11 @@ std::vector<RenameRow*>& Rows() {
   return *rows;
 }
 
-// The name a row shows for `tab`: its own name, else the page's title.
+// The name a row shows for `tab`: its own name, else the page's title (ShownTitle).
 std::u16string ShownName(tabs::TabInterface* tab) {
   content::WebContents* contents = tab ? tab->GetContents() : nullptr;
   if (!contents) return std::u16string();
-  std::u16string name = PinName(contents);
-  return name.empty() ? contents->GetTitle() : name;
+  return ShownTitle(contents);
 }
 
 // The text field.

@@ -1241,6 +1241,13 @@ void SpacePictures() {
   CHECK(!without([](auto& f) { f.opened_at_start = false; }));       // Opened later, from a menu or by its Space: asked for.
   CHECK(!without([](auto& f) { f.first_restore_of_profile = false; }));
   CHECK(crescent::kFirstRestoreWindowMs >= 500 && crescent::kFirstRestoreWindowMs <= 5000);
+  // What says which Profile the person is in: not a window the start brings up, before, while or just after its Profile's session is put back.
+  CHECK(!crescent::ActivationIsThePersons(/*restoring=*/false, /*restored=*/false, /*ms_since_start_opened_it=*/200));  // Shown before the restore says so.
+  CHECK(!crescent::ActivationIsThePersons(true, false, 300));
+  CHECK(!crescent::ActivationIsThePersons(true, false, std::nullopt));
+  CHECK(crescent::ActivationIsThePersons(false, true, 3000));                          // Its restore is over: a click on it.
+  CHECK(crescent::ActivationIsThePersons(false, false, std::nullopt));                 // A Profile the person opened themselves.
+  CHECK(crescent::ActivationIsThePersons(false, false, crescent::kStartActivationsMs));  // Opened at the start with nothing to restore: after a while it counts.
   // A swap that left the target inactive still makes it the last active browser, but never pulls Crescent forward.
   CHECK(crescent::ShouldActivateAfterSwap(true, false, false));
   CHECK(crescent::ShouldActivateAfterSwap(false, true, true));    // Settings was key; the hidden source was the last active.
@@ -2077,17 +2084,18 @@ void RowJoins() {
     CHECK((TodayDropAt({}, 100, yes) == TodayDrop{0, std::nullopt}));
   }
   {
-    // A folder made right below a row, at its level.
-    using crescent::PutBelow;
+    // A folder made right below a pin, at its level ("New Folder Below").
     using crescent::SourceItem;
     const std::vector<SourceItem> list = {{"f1", true}, {"p1", false}, {"p2", false}, {"f2", true}};
-    const auto ids = [](const std::vector<SourceItem>& order) { std::string out; for (const auto& item : order) out += item.id + " "; return out; };
-    CHECK(ids(PutBelow(list, {"new", true}, {"p1", false})) == "f1 p1 new p2 f2 ");
-    CHECK(ids(PutBelow(list, {"new", true}, {"p2", false})) == "f1 p1 p2 new f2 ");
-    CHECK(ids(PutBelow(list, {"new", true}, {"f2", true})) == "f1 p1 p2 f2 new ");
-    CHECK(ids(PutBelow(list, {"f2", true}, {"p1", false})) == "f1 p1 f2 p2 ");  // one that is in the list already moves
-    CHECK(ids(PutBelow(list, {"new", true}, {"gone", false})) == "f1 p1 p2 f2 new ");
-    CHECK(ids(PutBelow({}, {"new", true}, {"p1", false})) == "new ");
+    const auto below = [](const std::vector<SourceItem>& order, const std::string& pin) {
+      std::string out;
+      for (const auto& item : crescent::MoveInOrder(order, {"new", true}, crescent::PlaceBelow(order, "", pin))) out += item.id + " ";
+      return out;
+    };
+    CHECK(below(list, "p1") == "f1 p1 new p2 f2 ");
+    CHECK(below(list, "p2") == "f1 p1 p2 new f2 ");  // before a folder too
+    CHECK(below({{"p1", false}}, "p1") == "p1 new ");
+    CHECK(below(list, "gone") == "f1 p1 p2 f2 new ");
   }
   // A moving row's slot among the others: quarters and gaps reorder, a
   // middle half keeps it still (so that the row can be joined). Rows 34 tall
@@ -2578,6 +2586,15 @@ void RowDrops() {
   const auto placements = crescent::PlacementsForOrder(moved);
   CHECK(placements.at("f").before_pin == std::string());
   CHECK_EQ(*placements.at("f").slot, 2);
+
+  // "Pin Current Page Below": the new pin goes before what follows the pin, a folder too, whatever place the folder's record says. A folder that holds the
+  // same id as no pin is not taken for one.
+  const auto below = [&](const char* pin) { return ids(crescent::MoveInOrder(order, {"x", false}, crescent::PlaceBelow(order, "list", pin))); };
+  CHECK_EQ(crescent::PlaceBelow(order, "list", "p1").list, "list");
+  CHECK_EQ(below("p1"), "p1,x,f,p4");
+  CHECK_EQ(below("p4"), "p1,f,p4,x");
+  CHECK_EQ(below("gone"), "p1,f,p4,x");
+  CHECK_EQ(below("f"), "p1,f,p4,x");
 
   // A folder can't go inside itself or its descendants.
   const std::map<std::string, std::string> parents = {{"f", ""}, {"g", "f"}, {"h", ""}};

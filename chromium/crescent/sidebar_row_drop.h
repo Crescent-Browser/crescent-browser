@@ -320,13 +320,10 @@ inline std::vector<SourceItem> MoveInOrder(std::vector<SourceItem> order, const 
   return order;
 }
 
-// A list's order with `item` put right below the row `below` (a pin's, or a folder's), at the same level; at the end when that row is not there.
-inline std::vector<SourceItem> PutBelow(std::vector<SourceItem> order, const SourceItem& item, const SourceItem& below) {
-  const auto same = [](const SourceItem& a, const SourceItem& b) { return a.id == b.id && a.folder == b.folder; };
-  std::erase_if(order, [&](const SourceItem& other) { return same(other, item); });
-  auto at = std::ranges::find_if(order, [&](const SourceItem& other) { return same(other, below); });
-  order.insert(at == order.end() ? at : at + 1, item);
-  return order;
+// The place right below the pin `id` in its list `list`, whose order is `order`: before what follows it now, a folder too, else the end.
+inline RowPlace PlaceBelow(const std::vector<SourceItem>& order, const std::string& list, const std::string& id) {
+  const auto at = std::ranges::find_if(order, [&](const SourceItem& item) { return !item.folder && item.id == id; });
+  return RowPlace{list, at != order.end() && std::next(at) != order.end() ? std::next(at)->id : std::string(), false};
 }
 
 // Folders that share a gap between pins keep the order of the folders array

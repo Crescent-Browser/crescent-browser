@@ -608,7 +608,7 @@ index 91527dfe8d..26f57a2c46 100644
    kUserEdits = 27,
    kGlicShared = 28,
    kWebApp = 29,
-+  // Crescent: the user chose Keep Loaded for this tab.
++  // Crescent: the user chose Keep Loaded for this tab, or it is a Favorite.
 +  kKeptLoaded = 30,
 +  // Crescent: a visible split view, a page that asks before leaving, or a page
 +  // with a Peek open over it (crescent/residency.h, MayUnloadOnItsOwn).
@@ -637,12 +637,12 @@ index 2210d1a4ee..98d7aaf98b 100644
      return CanDiscardResult::kDisallowed;
    }
  
-+  // Crescent: Keep Loaded stops every discard the user did not ask for. Only
++  // Crescent: Keep Loaded, and being a Favorite, stop every discard the user did not ask for. Only
 +  // an explicit (EXTERNAL) discard, such as the tab's own Unload command, goes
 +  // through; crescent/residency.cc checks its protections first.
 +  if (discard_reason != DiscardReason::EXTERNAL) {
 +    if (const auto contents = page_node->GetWebContents();
-+        crescent::IsKeptLoaded(contents.get())) {
++        crescent::StaysLoaded(contents.get())) {
 +      add_reason(CannotDiscardReason::kKeptLoaded);
 +      return CanDiscardResult::kDisallowed;
 +    }

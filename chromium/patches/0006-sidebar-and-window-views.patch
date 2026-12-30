@@ -1339,7 +1339,7 @@ index eaab09bd42..1a3cf7dee3 100644
 +}
 +
 +bool CanSelectAfterTabClose(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
-+  return IsTabInActiveSpace(browser, tab) && !IsStashed(tab->GetContents()) && !IsTabAsleep(tab);
++  return IsTabInActiveSpace(browser, tab) && !IsStashed(tab->GetContents()) && !IsLeftOpen(tab->GetContents()) && !IsTabAsleep(tab);
 +}
 +
 +void ShowBlankAfterTabClose(BrowserWindowInterface* browser) {

@@ -212,8 +212,8 @@ test('a new folder is named in its row: made first as "New Folder", an empty nam
   assert.match(crescent('sidebar_row_list.h'), /class SidebarRowView : public views::View, public views::ContextMenuController, public RenameRow/, 'the rows of the cards are named like the sidebar\'s');
 });
 
-test('"New folder below" is under "New tab below", for a pinned row, and puts the folder at its level', () => {
-  assert.match(patch4, /kAddNewTabAdjacentMenuItem\);\n(?:\+[^\n]*\n)*\+\s*crescent::CanMakeFolderBelow\(context_tab_ptr\)\) \{\n\+\s*(?:[^\n]*\n){1,3}\+\s*AddItem\(kNewFolderBelowCommand, title_case \? u"New Folder Below" : u"New folder below"\);/);
+test('"New Folder Below" is next to "Pin Current Page Below", for a pinned row, and puts the folder at its level', () => {
+  assert.match(patch4, /AddItem\(kPinPageBelowCommand, u"Pin Current Page Below"\);\n\+  \}\n(?:\+[^\n]*\n)*\+\s*crescent::CanMakeFolderBelow\(context_tab_ptr\)\) \{\n\+\s*AddItem\(kNewFolderBelowCommand, u"New Folder Below"\);/);
   assert.match(patch4, /crescent::MakeFolderBelow\(tab\.get\(\)\)/);
-  assert.match(folders, /PutBelow\(OutlineOrder\(window, draft, list, nullptr, \{\}, \{\}, space\), \{\*id, true\}, \{row, false\}\)/);
+  assert.match(folders, /MoveInOrder\(rows, \{\*id, true\}, PlaceBelow\(rows, list, row\)\)/);
 });
