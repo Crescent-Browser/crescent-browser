@@ -48,10 +48,10 @@ test('only the sidebar button lists inside the sidebar; the others keep the bubb
   assert.match(inSidebar[1], /if \(place_ != Place::kSidebar \|\| !parent\(\)\) return false;/);
   assert.match(inSidebar[1], /SidebarListFits\(/, 'a collapsed or narrow sidebar keeps the bubble');
   assert.match(inSidebar[1], /crescent_sidebar\(\)/);
-  assert.match(inSidebar[1], /MakeList\(\/\*newest_last=\*\/true\)/, 'the newest stays nearest the button');
+  assert.match(inSidebar[1], /MakeList\(\/\*in_sidebar=\*\/true\)/, 'the list knows it is a part of the sidebar');
   assert.match(inSidebar[1], /BindRepeating\(&LibraryButton::ScheduleClose, weak_\.GetWeakPtr\(\)\)/);
   // The list is still the one DownloadsView, with every callback the bubble had.
-  const make = button.match(/std::unique_ptr<DownloadsView> MakeList\(bool newest_last\) \{([\s\S]*?)\n  \}\n/);
+  const make = button.match(/std::unique_ptr<DownloadsView> MakeList\(bool in_sidebar\) \{([\s\S]*?)\n  \}\n/);
   assert.ok(make, 'MakeList is missing');
   for (const callback of ['CancelClose', 'ScheduleClose', 'Pin', 'Close']) {
     assert.match(make[1], new RegExp(`&LibraryButton::${callback}\\b`), `the list keeps ${callback}`);
@@ -99,9 +99,38 @@ test('the panel lies over the rows in the sidebar backdrop, fades at its top and
   assert.match(views, /ProtectFromFloatingWindow\(OwnWindow\(\),/);
 });
 
+test('the hover list is a searched and filtered list by day, and its pictures wait for their rows', () => {
+  const list = classBody('DownloadsView');
+  // One list: the hover list has the Library page's search field and filter panel, not its own.
+  assert.match(list, /compact \? u"Search" : u"Search Downloads…"/);
+  assert.match(list, /if \(!media_\) keyboard_ = std::make_unique<LibraryKeyboardWatch>\(this\);/);
+  assert.match(list, /DownloadGroupName\(StartedToday\(item\)\)/, 'Today and Earlier');
+  assert.match(list, /RecentDownloadRows\(under_way\)/);
+  assert.match(list, /GetVisibleBounds\(\)\.IsEmpty\(\)\) continue;[\s\S]*?entry->LoadPicture\(item\)/, 'a file is read once its row is in view');
+  // Searching keeps the list open (Pin) and as tall as it was.
+  assert.match(list, /HandleMouseEvent\([\s\S]*?pin_\.Run\(\)/);
+  assert.match(classBody('SidebarDownloadsPanel'), /list_->Narrowed\(\) \? height\(\) : 0/);
+  // The bin takes a finished download off the list by the menu's own command, behind the guard against a press meant for another row.
+  const entry = classBody('DownloadEntry');
+  assert.match(entry, /PlanDownloadMenu\(listed\.reading\.facts, listed\.plan\)\.remove/, 'never on one that runs or is held');
+  assert.match(entry, /void Remove\(const ui::Event& event\) \{\s*if \(guard_\.Ignores\(event\)\) return;[\s\S]*?kRemoveHistory/);
+});
+
+test('the button is a download arrow in a ring while downloads run, and until a finished one was looked at', () => {
+  const button = classBody('LibraryButton');
+  assert.match(button, /bool ForDownloads\(\) const \{ return Ring\(\)\.shown\(\) \|\| Waiting\(\); \}/);
+  assert.match(button, /PaintDownloadRing\(/);
+  assert.match(button, /kDownloadListOpens/);
+  assert.match(button, /kDownloadListCloses/);
+  // The list that closes, in the sidebar or in a bubble, was looked at.
+  assert.match(button, /panel->Dismiss\(\);\s*GetViewAccessibility\(\)\.SetIsCollapsed\(\);\s*Seen\(\);/);
+  assert.match(button, /button->left_list_ = base::TimeTicks::Now\(\);\s*button->Seen\(\);/);
+  assert.match(smoke, /\n {2}DownloadRingRules\(\);\n/, 'the smoke runs the check');
+});
+
 test('the list geometry is a pure, smoke-tested policy', () => {
   assert.match(policy, /inline constexpr int kSidebarListFade = (2[4-9]|3[0-2]);/, 'a fade of 24 to 32 points');
-  assert.match(policy, /inline constexpr int kSidebarListMaxPercent = 60;/);
+  assert.match(policy, /inline constexpr int kSidebarListMaxPercent = 70;/);
   assert.match(policy, /inline gfx::Rect SidebarListBounds\(const gfx::Size& sidebar, int footer_top, int wanted\)/);
   assert.match(policy, /inline bool SidebarListFits\(int sidebar_width, bool collapsed\)/);
   assert.match(smoke, /\n  SidebarDownloadsList\(\);\n/, 'the smoke runs the check');
