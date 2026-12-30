@@ -3,7 +3,7 @@
 // right-click on it), from a right-click on a Space icon in the footer and from the
 // "⋯" in the footer of a Space's card on the Spaces page:
 //
-//   Change Space Icon…  Rename Space…  Edit Theme Color…  Set Profile ▸
+//   New Tab  ─  Change Space Icon…  Rename Space…  Edit Theme Color…  Set Profile ▸
 //   ─  New Folder  Live Folders ▸  ─  Share Space…  Export "Space" into Folder ▸
 //   ─  Manage Spaces…  ─  Delete Space
 //

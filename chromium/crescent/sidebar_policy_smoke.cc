@@ -2060,6 +2060,43 @@ void RowJoins() {
   CHECK(crescent::RowBandAt(rect, 125) == RowBand::kMiddle);
   CHECK(crescent::RowBandAt(rect, 126) == RowBand::kBottom);
   CHECK(crescent::RowBandAt(rect, 133) == RowBand::kBottom);
+  {
+    // Today's rows, for the sidebar and a card alike: a row that can be joined, by its middle; its quarters and the gaps place.
+    using crescent::TodayDrop;
+    using crescent::TodayDropAt;
+    const std::vector<gfx::Rect> today = {gfx::Rect(0, 100, 240, 34), gfx::Rect(0, 136, 240, 34), gfx::Rect(0, 172, 240, 34)};
+    const auto yes = [](size_t) { return RowJoin::kYes; };
+    const auto no = [](size_t) { return RowJoin::kNo; };
+    CHECK((TodayDropAt(today, 90, yes) == TodayDrop{0, std::nullopt}));
+    CHECK((TodayDropAt(today, 107, yes) == TodayDrop{0, std::nullopt}));  // the first row's top quarter
+    CHECK(TodayDropAt(today, 108, yes).join == 0u);
+    CHECK(TodayDropAt(today, 125, yes).join == 0u);
+    CHECK((TodayDropAt(today, 126, yes) == TodayDrop{1, std::nullopt}));  // its bottom quarter: between the two
+    CHECK((TodayDropAt(today, 135, yes) == TodayDrop{1, std::nullopt}));  // the gap
+    CHECK((TodayDropAt(today, 143, yes) == TodayDrop{1, std::nullopt}));
+    CHECK(TodayDropAt(today, 150, yes).join == 1u);
+    CHECK((TodayDropAt(today, 163, yes) == TodayDrop{2, std::nullopt}));
+    CHECK((TodayDropAt(today, 205, yes) == TodayDrop{3, std::nullopt}));
+    CHECK((TodayDropAt(today, 900, yes) == TodayDrop{3, std::nullopt}));
+    // A full split view is a join too (it says so), and what joins nothing has every place by the rows' halves.
+    CHECK(TodayDropAt(today, 150, [](size_t) { return RowJoin::kFull; }).join == 1u);
+    for (int y = 90; y < 220; ++y) CHECK((TodayDropAt(today, y, no) == TodayDrop{crescent::InsertionSlotAt(today, y), std::nullopt}));
+    CHECK((TodayDropAt({}, 100, yes) == TodayDrop{0, std::nullopt}));
+  }
+  {
+    // A folder made right below a pin, at its level ("New Folder Below").
+    using crescent::SourceItem;
+    const std::vector<SourceItem> list = {{"f1", true}, {"p1", false}, {"p2", false}, {"f2", true}};
+    const auto below = [](const std::vector<SourceItem>& order, const std::string& pin) {
+      std::string out;
+      for (const auto& item : crescent::MoveInOrder(order, {"new", true}, crescent::PlaceBelow(order, "", pin))) out += item.id + " ";
+      return out;
+    };
+    CHECK(below(list, "p1") == "f1 p1 new p2 f2 ");
+    CHECK(below(list, "p2") == "f1 p1 p2 new f2 ");  // before a folder too
+    CHECK(below({{"p1", false}}, "p1") == "p1 new ");
+    CHECK(below(list, "gone") == "f1 p1 p2 f2 new ");
+  }
   // A moving row's slot among the others: quarters and gaps reorder, a
   // middle half keeps it still (so that the row can be joined). Rows 34 tall
   // and 2 apart; a gap of one row (the dragged row's own) after the second.
@@ -7536,6 +7573,12 @@ void RowRename() {
   CHECK(cleared.change && cleared.name.empty());
   CHECK(!crescent::RowRenameFor(u"", u"Page title", u"").change);  // there is no name to take away
   CHECK(crescent::RowRenameFor(u"x", u"", u"").change);  // an untitled page
+
+  // A new folder's field: what is typed is its name, and nothing (or blanks) is none: it keeps "New Folder".
+  CHECK(std::u16string(crescent::kNewFolderName) == u"New Folder");
+  CHECK(crescent::CleanRowName(u"").empty() && crescent::CleanRowName(u" \t ").empty());
+  CHECK(crescent::CleanRowName(u" Trips ") == u"Trips");
+  CHECK(crescent::CleanRowName(std::u16string(300, u'x')).size() == crescent::kMaxRowName);
 
   // The row's own start of the title stays outside the field.
   CHECK(crescent::RowTitlePrefix(u"/ Docs", u"Docs") == u"/ ");

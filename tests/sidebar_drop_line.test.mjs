@@ -26,7 +26,7 @@ test('both drag paths ask one resolver, and a row of Today takes the drop before
   assert.match(folders, /^RowDragTarget ResolveRowDragTarget\(/m);
   assert.match(folders, /return ResolveRowDragTarget\(window_\.get\(\), region_\.view\(\), panel_\.view\(\), subject,/, 'a pin or folder dragged out of a folder');
   assert.match(folders, /ResolveRowDragTarget\(browser, sidebar, panel, subject, dragging, point_in_screen\)/, 'tabs dragged in the strip');
-  assert.match(folders, /size_t slot = InsertionSlotAt\(rects, point\.y\(\)\);/);
+  assert.match(folders, /const TodayDrop drop = TodayDropAt\(rects, point\.y\(\), join_of\);/);
   assert.match(folders, /found\.line = InsertionLineFor\(rects, slot\);/);
   assert.match(folders, /ShowRowDragTarget\(region, target_, browser\);/, 'the ghost\'s drag shows the same mark');
   assert.match(folders, /ShowRowDragTarget\(region, target, browser\);/, 'and a tab drag');
@@ -40,8 +40,13 @@ test('the dragged views are no rows to drop beside, in Today or among the pins',
   assert.match(folders, /if \(!child->GetVisible\(\) \|\| IsSpaceViewHidden\(child\) \|\| dragging\(\*child\)\) continue;/);
 });
 
-test('a drag by the line is for tabs of one window\'s shown Space that are no Favorite and in no group, and a split view stays in its section', () => {
-  assert.match(folders, /tab->GetGroup\(\) \|\| IsFavorite\(tab->GetContents\(\)\) \|\|\s*!IsTabInActiveSpace\(browser, tab\)/);
+test('a drag by the line is for tabs of one window\'s shown Space and Favorites, none in a group, and a split view stays in its section', () => {
+  const by_line = folders.slice(folders.indexOf('bool DropsByLine('), folders.indexOf('SidebarDropTarget UpdateTabsDrop('));
+  assert.match(by_line, /tab->GetGroup\(\) \|\| !IsTabInActiveSpace\(browser, tab\)/);
+  // A Favorite left out of it could only go to the top of Today or onto a row (until 2026-12-30).
+  assert.doesNotMatch(by_line, /IsFavorite/);
+  assert.match(folders, /if \(favorites\) subject\.sources\.clear\(\);/, 'no gap among the rows is a Favorite\'s own');
+  assert.match(folders, /if \(IsFavorite\(row->GetContents\(\)\)\) LeaveFavorites\(browser, row, active\);/, 'it leaves the grid with the drop, not before');
   assert.match(folders, /if \(row->IsSplit\(\) && row->IsPinned\(\) == plan->today\) return;/);
   assert.match(folders, /if \(split && !from_today\) found\.refusal = u"Split views stay with the pinned tabs";/);
   assert.match(folders, /if \(split && from_today\) target\.refusal = u"Split views stay in Today";/);
