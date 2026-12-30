@@ -389,7 +389,7 @@ export class Person extends Run {
   async lasted() {
     await pause(62000 - (Date.now() - this.since));
     if (!WINDOWS) return;
-    await this.visit();
+    assert.equal((await this.visit()).join(), '', 'a Space did not open after the start that asked');
     await pause(62000);
     for (const [i, {name}] of SPACES.entries()) {
       await this.go(i);
