@@ -1308,6 +1308,12 @@
     "page_bar.h": {
       "provenance": "crescent"
     },
+    "page_bar_extensions.cc": {
+      "provenance": "crescent"
+    },
+    "page_bar_extensions.h": {
+      "provenance": "crescent"
+    },
     "page_bar_mac.h": {
       "provenance": "crescent"
     },

@@ -15,9 +15,11 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/functional/function_ref.h"
+#include "base/i18n/case_conversion.h"
 #include "components/browser_apis/ui_controllers/toolbar/toolbar_ui_api_data_model.mojom-shared.h"
 #include "components/tabs/public/tab_alert.h"
 #include "components/url_formatter/url_formatter.h"
@@ -106,6 +108,7 @@ struct PageBarRequest {
   bool shield = false;       // Blocking ads, trackers and cookie banners has a shield for this page (content_blocking_policy.h ShieldVisible).
   int icons = 0;             // Page-action and site icons that want the bar.
   int icons_width = 0;       // The width they take, gaps included.
+  int extensions = 0;        // The extensions the person keeps in the toolbar (the active page's bar).
 };
 
 struct PageBarPlan {
@@ -126,6 +129,7 @@ struct PageBarPlan {
   bool site = true;           // Goes only to keep a warning, the capture icon or "Private" clear.
   bool split_button = false;  // Otherwise the split actions are in the panel.
   bool close = false;
+  int extensions = 0;         // How many of the extensions' icons show, from the first; the others are in the site panel, as all are.
 };
 
 // Widths below which each part leaves the bar, measured without the room the
@@ -140,6 +144,10 @@ inline constexpr int kPageBarSplitWidth = 165;
 inline constexpr int kPageBarCloseWidth = 150;
 inline constexpr int kPageBarBackWidth = 135;
 inline constexpr int kPageBarAddressWidth = 100;
+// What the extensions' icons leave the middle of the bar: the link icon and an
+// address of about 25 letters. The same for every page, so that the icons do not
+// come and go with the length of an address.
+inline constexpr int kPageBarExtensionsLeave = 240;
 
 // What the plan's buttons, chips and icons take along the bar, the window
 // buttons' room included; the link or warning and the address in the middle
@@ -151,7 +159,7 @@ inline int PageBarUsedWidth(const PageBarRequest& r, const PageBarPlan& p) {
   int used = 2 * kPageBarPadding + r.leading + buttons * kSlot;
   if (p.private_label) used += p.private_text ? r.private_width : kSlot;
   if (p.icons) used += r.icons_width;
-  return used;
+  return used + p.extensions * kSlot;
 }
 // Whether those parts and the warning's icon fit with none over another.
 inline bool PageBarFits(const PageBarRequest& r, const PageBarPlan& p) {
@@ -201,6 +209,15 @@ inline PageBarPlan PlanPageBar(const PageBarRequest& r) {
   return plan;
 }
 
+// How many of the extensions' icons `plan`, final but for them, has room for:
+// they take only what the address does not need, and push nothing out.
+inline int PageBarExtensionsShown(const PageBarRequest& r, PageBarPlan plan) {
+  if (!plan.address || !plan.site) return 0;
+  plan.extensions = 0;
+  constexpr int kSlot = kPageBarButton + kPageBarGap;
+  return std::clamp((r.width - PageBarUsedWidth(r, plan) - kPageBarExtensionsLeave) / kSlot, 0, std::max(0, r.extensions));
+}
+
 // A pane too narrow for the domain gives up one more thing for it, the most
 // dispensable first (each stays in the site panel): the link icon, Forward,
 // Reload, Split View, then Back (the blocking shield after the link icon). Close, the site button, a warning, the capture
@@ -213,6 +230,37 @@ inline bool GivePageAddressRoom(PageBarPlan& plan) {
     }
   }
   return false;
+}
+
+// --- The extensions ------------------------------------------------------------
+// Which extensions show is Chromium's own list of pinned ones, in its order; a
+// new one joins it as Chromium decides (ToolbarActionsModel: it is shown).
+// Before the bars had icons nobody could see that list, so an extension that is
+// not on it was not hidden by anybody: a Profile's first start with the icons
+// puts them all on it, once, by name after the ones that are there. The ones
+// Chromium had put on it and somebody took off stay hidden.
+struct InstalledExtension {
+  std::string id;
+  std::u16string name;
+  bool shown = false;
+  bool taken_off = false;  // It was shown when it was installed, and is not now.
+};
+inline std::vector<std::string> ExtensionsToShowAtFirst(std::vector<InstalledExtension> installed) {
+  std::ranges::sort(installed, [](const InstalledExtension& a, const InstalledExtension& b) {
+    return std::pair(base::i18n::ToLower(a.name), a.id) < std::pair(base::i18n::ToLower(b.name), b.id);
+  });
+  std::vector<std::string> ids;
+  for (const InstalledExtension& extension : installed)
+    if (!extension.shown && !extension.taken_off) ids.push_back(extension.id);
+  return ids;
+}
+// Where an icon dropped before the icon at `before` (the number of icons: after
+// the last) lands, when it was at `from`: its own place counts out.
+inline int ExtensionDropPlace(int from, int before) { return before > from ? before - 1 : before; }
+// The gap between the icons that `x`, along them, is nearest to: 0 before the first.
+inline int ExtensionDropGap(int x, int shown) {
+  constexpr int kSlot = kPageBarButton + kPageBarGap;
+  return std::clamp((x + kSlot / 2) / kSlot, 0, std::max(0, shown));
 }
 
 // --- The address ---------------------------------------------------------------

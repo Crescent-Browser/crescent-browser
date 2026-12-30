@@ -501,6 +501,64 @@ void WindowButtons() {
   std::cout << "PAGE_BAR_WINDOW_BUTTONS_PASS\n";
 }
 
+// The extensions' icons: as many as fit beside a readable address, and no other
+// part of the bar gives way to them.
+void Extensions() {
+  const auto shown = [](int width, int extensions, bool toggle = false) {
+    PageBarRequest r;
+    r.width = width;
+    r.toggle = toggle;
+    r.shield = true;
+    r.extensions = extensions;
+    PageBarPlan plan = PlanPageBar(r);
+    CHECK_EQ(plan.extensions, 0);  // Planned after everything else.
+    const PageBarPlan before = plan;
+    plan.extensions = PageBarExtensionsShown(r, plan);
+    CHECK(plan.extensions >= 0 && plan.extensions <= extensions);
+    CHECK(PageBarFits(r, plan)) << width;
+    if (plan.extensions) CHECK_GE(width - PageBarUsedWidth(r, plan), kPageBarExtensionsLeave) << width;
+    // Nothing else moved, and one more would have been too many.
+    CHECK_EQ(PageBarUsedWidth(r, plan) - PageBarUsedWidth(r, before), plan.extensions * (kPageBarButton + kPageBarGap));
+    if (plan.extensions < extensions && before.address && before.site)
+      CHECK_LT(width - PageBarUsedWidth(r, plan) - (kPageBarButton + kPageBarGap), kPageBarExtensionsLeave) << width;
+    return plan.extensions;
+  };
+  CHECK_EQ(shown(1200, 0), 0);
+  CHECK_EQ(shown(1200, 3), 3);
+  CHECK_EQ(shown(1200, 8), 8);
+  // A wide bar holds many, but not all of forty.
+  CHECK(shown(1200, 40) > 15 && shown(1200, 40) < 40);
+  // Narrower: from the last on they leave, one by one, then all.
+  int last = 8;
+  for (int width = 1200; width >= 40; --width) {
+    const int now = shown(width, 8);
+    CHECK(now <= last && now >= last - 1) << width;
+    last = now;
+  }
+  CHECK_EQ(shown(380, 8), 0);
+  // The sidebar's toggle takes its room from them.
+  CHECK(shown(600, 8, true) <= shown(600, 8));
+
+  // The first start with the icons shows what nobody has hidden.
+  CHECK(ExtensionsToShowAtFirst({}).empty());
+  CHECK(ExtensionsToShowAtFirst({{"b", u"beta"}, {"a", u"Alpha"}, {"s", u"Shown", true}, {"t", u"Taken off", false, true},
+                                 {"c", u"Alpha"}}) == (std::vector<std::string>{"a", "c", "b"}));
+
+  // Dragged among the others.
+  constexpr int kSlot = kPageBarButton + kPageBarGap;
+  CHECK_EQ(ExtensionDropGap(-5, 3), 0);
+  CHECK_EQ(ExtensionDropGap(3, 3), 0);
+  CHECK_EQ(ExtensionDropGap(kSlot - 3, 3), 1);
+  CHECK_EQ(ExtensionDropGap(kSlot + 3, 3), 1);
+  CHECK_EQ(ExtensionDropGap(500, 3), 3);
+  CHECK_EQ(ExtensionDropGap(10, 0), 0);
+  CHECK_EQ(ExtensionDropPlace(0, 3), 2);  // The first, to the end.
+  CHECK_EQ(ExtensionDropPlace(2, 0), 0);
+  CHECK_EQ(ExtensionDropPlace(1, 1), 1);  // Beside itself: it stays.
+  CHECK_EQ(ExtensionDropPlace(1, 2), 1);
+  std::cout << "PAGE_BAR_EXTENSIONS_PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -519,5 +577,6 @@ int main() {
   Names();
   SplitMenu();
   WindowButtons();
+  Extensions();
   std::cout << "PAGE_BAR_POLICY_PASS\n";
 }

@@ -7,6 +7,7 @@
 // Compiled into //chrome/browser/ui/views/frame:browser_view.
 #include "crescent/download_indicator.h"
 #include "crescent/page_bar.h"
+#include "crescent/page_bar_extensions.h"
 #include "crescent/page_bar_view.h"
 
 #include <algorithm>
@@ -447,9 +448,36 @@ views::View* PageBarActionAnchor(BrowserWindowInterface* browser, std::optional<
   return icon ? icon : site;
 }
 
+namespace {
+// The extension's icon in the active bar, laid out (one installed or shown just now included).
+ToolbarActionView* ShownExtensionIcon(BrowserWindowInterface* browser, const std::string& id) {
+  PageBar* bar = ActivePageBarView(browser);
+  if (!bar || !bar->IsDrawn() || !bar->extensions()) return nullptr;
+  bar->GetWidget()->LayoutRootViewIfNecessary();
+  return bar->extensions()->ShownIcon(id);
+}
+}  // namespace
+
+views::View* PageBarExtensionAnchor(BrowserWindowInterface* browser, const std::string& extension_id) {
+  views::View* site = PageBarAnchor(browser);
+  if (!site) return nullptr;
+  views::View* icon = ShownExtensionIcon(browser, extension_id);
+  return icon ? icon : site;
+}
+
+void PageBarExtensionPopup(BrowserWindowInterface* browser, const std::string& extension_id, bool open, bool by_user) {
+  // Closed: in whichever bar it was opened.
+  for (PageBar* bar : PageBarsOf(ViewOf(browser)))
+    if (bar->extensions()) bar->extensions()->PopupChanged(extension_id, open, by_user);
+}
+
 bool ShowExtensionMenuAtPageBar(BrowserWindowInterface* browser, ToolbarActionViewModel* action) {
   PageBar* bar = ActivePageBarView(browser);
   if (!bar || !bar->IsDrawn() || !action) return false;
+  if (ToolbarActionView* icon = ShownExtensionIcon(browser, action->GetId())) {
+    icon->ShowContextMenuAsFallback();
+    return true;
+  }
   auto* model = action->GetContextMenu(extensions::ExtensionContextMenuModel::ContextMenuSource::kToolbarAction);
   if (!model) return false;
   bar->ShowMenuAtSite(model);

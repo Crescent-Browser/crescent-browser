@@ -76,6 +76,7 @@ struct PageBarRole {
 class PageBarButton;
 class PageBarAddressButton;
 class PageBarChip;
+class PageBarExtensions;
 
 // What a narrow bar may leave to the site panel.
 enum class PageBarControl { kBack, kForward, kReload, kAddress, kSplit, kClose, kIcons };
@@ -148,6 +149,8 @@ class PageBar : public views::AccessiblePaneView,
   void CloseBlockingBubble();
   bool ShieldShown() const;
   views::View* shield_button() const;
+  // The extensions' icons (crescent/page_bar_extensions.h); null in a window without extensions.
+  PageBarExtensions* extensions() const { return extensions_; }
   // A menu (an extension action's) at the site button.
   void ShowMenuAtSite(ui::MenuModel* model);
 
@@ -201,6 +204,7 @@ class PageBar : public views::AccessiblePaneView,
   // The buttons that have such a bubble.
   std::vector<PageBarButton*> ShortcutButtons() const;
   void CreateIcons();
+  void CreateExtensions();
   void Attach(views::WebView* web_view);
   void Detach(views::WebView* web_view);
   void UpdateAddress();
@@ -248,6 +252,7 @@ class PageBar : public views::AccessiblePaneView,
   // The multiple-downloads permission, which Page Controls shows.
   std::unique_ptr<ContentSettingImageModel> downloads_setting_ = ContentSettingImageModel::CreateForContentType(
       ContentSettingImageModel::ImageType::kAutomaticDownloads);
+  raw_ptr<PageBarExtensions> extensions_ = nullptr;
   raw_ptr<PageBarButton> shield_ = nullptr;
   raw_ptr<PageBarButton> site_ = nullptr;
   raw_ptr<PageBarButton> split_ = nullptr;
