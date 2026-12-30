@@ -320,6 +320,15 @@ inline std::vector<SourceItem> MoveInOrder(std::vector<SourceItem> order, const 
   return order;
 }
 
+// A list's order with `item` put right below the row `below` (a pin's, or a folder's), at the same level; at the end when that row is not there.
+inline std::vector<SourceItem> PutBelow(std::vector<SourceItem> order, const SourceItem& item, const SourceItem& below) {
+  const auto same = [](const SourceItem& a, const SourceItem& b) { return a.id == b.id && a.folder == b.folder; };
+  std::erase_if(order, [&](const SourceItem& other) { return same(other, item); });
+  auto at = std::ranges::find_if(order, [&](const SourceItem& other) { return same(other, below); });
+  order.insert(at == order.end() ? at : at + 1, item);
+  return order;
+}
+
 // Folders that share a gap between pins keep the order of the folders array
 // (OrderOutlineList), so a drop reorders the array too: the folders named in
 // `order` take, in that order, the array slots they already hold. Every
@@ -401,6 +410,28 @@ inline size_t InsertionSlotAt(const std::vector<gfx::Rect>& rows, int y) {
   for (size_t i = 0; i < rows.size(); ++i)
     if (y < rows[i].CenterPoint().y()) return i;
   return rows.size();
+}
+
+// Where a drop among Today's rows lands, for the sidebar and for a card of the Spaces page alike: `rows` are the rows that stay, top to bottom, and
+// `join_of(i)` what row i says to the dragged row. Over a row that a page can join, its middle half joins it (`join`: that row) and its quarters
+// place the drop before or after it; anywhere else the nearest gap has it (InsertionSlotAt). `slot`: the place, when nothing is joined.
+struct TodayDrop {
+  size_t slot = 0;
+  std::optional<size_t> join;
+  friend bool operator==(const TodayDrop&, const TodayDrop&) = default;
+};
+template <typename JoinOf>
+inline TodayDrop TodayDropAt(const std::vector<gfx::Rect>& rows, int y, JoinOf&& join_of) {
+  TodayDrop drop{InsertionSlotAt(rows, y), std::nullopt};
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (y < rows[i].y() || y >= rows[i].bottom()) continue;
+    if (join_of(i) == RowJoin::kNo) break;
+    const RowBand band = RowBandAt(rows[i], y);
+    if (band == RowBand::kMiddle) drop.join = i;
+    else drop.slot = band == RowBand::kTop ? i : i + 1;
+    break;
+  }
+  return drop;
 }
 
 // The order in which `count` dragged rows are put at one place so that they keep the order they had: each goes before the same row (or at the

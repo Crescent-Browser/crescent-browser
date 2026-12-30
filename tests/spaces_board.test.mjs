@@ -352,7 +352,7 @@ test('the Favorites of a card: the sidebar\'s grid, tile, slot and empty card; a
   const grid = read('card_favorites.cc');
   const tile = read('favorite_tile.cc');
   const patch = readFileSync(resolve(root, 'chromium/patches/0006-sidebar-and-window-views.patch'), 'utf8');
-  for (const name of ['FavoriteTileAt(', 'FavoriteLayoutSlot(', 'FavoriteGridHeight(', 'StartFavoritesDrag(', 'kEmptyFavoritesRowHeight']) assert.ok(grid.includes(name), `the grid is laid out by ${name}`);
+  for (const name of ['FavoriteTileAt(', 'FavoriteLayoutSlot(', 'FavoriteGridHeight(', 'StartFavoritesLineDrag(', 'kEmptyFavoritesRowHeight']) assert.ok(grid.includes(name), `the grid is laid out by ${name}`);
   assert.match(grid, /FavoritesHintCard>\(base::RepeatingClosure\(\)\)/, 'the hint has no "x" here');
   assert.doesNotMatch(grid + views, /kFavoritesHintDismissedPref|IsFavoritesHintDismissed/, 'a tip closed in the sidebar is still a place to drop on here');
   assert.match(read('folder_views.cc'), /class FavoritesHint : public FavoritesHintCard/, 'the sidebar\'s own is the same card');
@@ -391,4 +391,44 @@ test('a drop on the Favorites, and a Favorite dropped anywhere, within the Profi
   assert.match(menu, /const bool pinned = tab->IsPinned\(\), favorite = pinned && IsFavorite\(contents\);/, 'and a Favorite is one there too');
   assert.match(menu, /PlaceFavorites\(to, favorites, move->slot\)/);
   assert.match(menu, /\(move_to && IsFavorite\(page->GetContents\(\)\)\)/, 'Move To in the menus keeps its rule');
+});
+
+test('a click on a card\'s row or tile stays on the Spaces page; its name is what enters the Space alone', () => {
+  const click = views.slice(views.indexOf('void ShowPinOfCard('), views.indexOf('class PageWhenBack'));
+  assert.doesNotMatch(click, /CloseLibrary/, 'the page is not closed');
+  assert.match(click, /StayOnSpacesPage\(s,w\)/);
+  for (const name of ['void NewTabOfCard(', 'void ShowFolderOfCard(', 'void ShowPageOfClosedProfile(']) {
+    const from = views.indexOf(name);
+    assert.ok(from > 0, name);
+    assert.doesNotMatch(views.slice(from, views.indexOf('\n}\n', from)), /CloseLibrary/, name);
+  }
+  // Another Profile's window takes over with the same page, in the same state.
+  const stay = views.slice(views.indexOf('void StayOnSpacesPage('), views.indexOf('void StayOnSpacesPageOfClosedProfile('));
+  assert.match(stay, /state=page->State\(\)/);
+  assert.match(stay, /ShowPageWith\(w\.get\(\),LibraryPage::kSpaces,state\)/);
+  assert.match(stay, /page->RestoreNow\(\*state\)/, 'scrolled again once the window has its size');
+  assert.match(board, /const base::RepeatingClosure show_space=[\s\S]{0,900}CloseLibrary\(s\.get\(\)\)/, 'the name');
+});
+
+test('a page dropped on the middle of a row of a card joins it, by the sidebar\'s rule, mark and move; never across Profiles', () => {
+  const target = views.slice(views.indexOf('SpacesPage::BoardTarget SpacesPage::ResolveRowTarget('), views.indexOf('void SpacesPage::ShowRowTarget()'));
+  assert.match(target, /RowJoinFor\(\{dragged\.tab\.get\(\)\},page\.get\(\),cards_\[i\]\.entry\.space\)/);
+  assert.match(target, /DropFacts\(i\)\.reach!=BoardReach::kOtherProfile/);
+  assert.match(target, /TodayDropAt\(at\.sorted,at_row\.y\(\),/);
+  assert.match(read('folder_views.cc'), /TodayDropAt\(rects, point\.y\(\), join_of\)/, 'one rule for both');
+  assert.match(views, /ShowCardJoin\(strip_,/, 'the sidebar\'s own drawing');
+  assert.match(views, /note=JoinTabToRowAt\(/);
+});
+
+test('the Space menu begins with New Tab', () => {
+  const menu = read('space_menu.cc');
+  assert.match(menu, /menu_\.AddItem\(kNewTab, u"New Tab"\);\n\s*menu_\.AddSeparator\(ui::NORMAL_SEPARATOR\);\n\s*menu_\.AddItem\(kIcon, /);
+  assert.match(menu, /command == kNewTab && window && NewTabOnSpacesPage\(window\.get\(\), profile, id\)/);
+});
+
+test('no line between the window buttons and the Favorites: Chromium\'s separator there stays hidden', () => {
+  const patch = readFileSync(resolve(root, 'chromium/patches/0006-sidebar-and-window-views.patch'), 'utf8');
+  // The tab list finds its place by the view, so it is hidden, not removed. (Its pixels: tools/spaces-page-parity.py, "no line".)
+  assert.match(patch, /top_button_separator_ = top_button_separator;\n(?:\+[^\n]*\n)*\+  top_button_separator->SetVisible\(false\);/);
+  assert.doesNotMatch(patch, /^\+.*top_button_separator_?->SetVisible\((?!false\))/m, 'nothing shows it again');
 });

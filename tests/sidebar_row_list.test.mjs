@@ -61,7 +61,7 @@ test('the list builds only the rows near what shows, keeps the held ones, and gi
   assert.match(list, /FocusNeighbour\(index_, -1\)/, 'Up and Down move by row');
   // Tab goes through the built rows top to bottom whatever their place among the children; a pressed row and the row with the keyboard (or its button) are never given back.
   assert.match(list, /view->InsertAfterInFocusList\(previous\)/);
-  assert.match(list, /if \(view->Pressed\(\)\) add\(index, false\);/);
+  assert.match(list, /if \(view->Pressed\(\) \|\| view->Renaming\(\)\) add\(index, false\);/);
   assert.match(list, /FocusedRow\(\)/);
   // A pin's button follows its page, and is a stop of the keyboard only while it is drawn.
   assert.match(list, /void SidebarRowView::OnMouseEntered\(const ui::MouseEvent&\) \{\n  hot_ = true;\n  RefreshButtonKind\(\);/);
@@ -84,7 +84,7 @@ test('a row\'s view that was given back is not asked for its row', () => {
   const drawn = list.slice(list.indexOf('bool SidebarRowView::ButtonDrawn() const {'));
   const none = drawn.indexOf('if (button_ == PinRowButton::kNone) return false;');
   assert.ok(none > 0 && none < drawn.indexOf('row()'), 'no button is asked about before the row');
-  assert.match(list.slice(list.indexOf('void SidebarRowView::Park() {')), /^[\s\S]{0,160}button_ = PinRowButton::kNone;\s+end_ = EndButton::kNone;/);
+  assert.match(list.slice(list.indexOf('void SidebarRowView::Park() {')), /^[\s\S]{0,320}button_ = PinRowButton::kNone;\s+end_ = EndButton::kNone;/);
 });
 
 test('a refresh compares the Space\'s rows with the card\'s list; the card is made again only when its header changed', () => {

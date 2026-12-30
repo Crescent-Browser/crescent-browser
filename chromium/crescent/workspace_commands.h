@@ -42,6 +42,7 @@ class GURL;
 namespace crescent {
 enum class RowJoin;
 struct SidebarFolderBlock;
+struct ThemeTokens;
 bool ShowCrescentSettings(BrowserWindowInterface* browser);
 // Settings > Account (the sync status button, prism_views.cc).
 bool ShowCrescentAccountSettings(BrowserWindowInterface* browser);
@@ -346,6 +347,8 @@ BrowserWindowInterface* DialogBrowserFor(BrowserWindowInterface* window);
 void ShowSidebarFolderMenu(BrowserWindowInterface* window, const std::string& folder, views::View* over, const gfx::Point& point, ui::mojom::MenuSourceType source);
 // Whether the window the person is in shows the Library's Spaces page.
 bool SpacesPageInFront();
+// "New Tab" of the Space menu for a Space with a card on the Spaces page that `shown` shows: as the card's own "New Tab" row. False when it shows none (the caller goes to the Space itself).
+bool NewTabOnSpacesPage(BrowserWindowInterface* shown, const base::FilePath& profile, const std::string& space);
 std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* browser);
 // "On your other computers": the collapsed section under Today with the open tabs of the other computers and phones (crescent/other_computers.h). It shows nothing until the window's
 // Space is known; RefreshOtherComputers looks again (the Space changed, or what the Hub said did).
@@ -378,8 +381,18 @@ bool IsFavoritesHintDismissed(BrowserWindowInterface* browser);
 // Profile asks for that).
 int FavoriteColumnsWanted(BrowserWindowInterface* browser);
 uint8_t TabOpacity(tabs::TabInterface* tab);
-// The New Folder dialog for a given Space (the Space menu).
+// New Folder in a given Space (the Space menu): the folder is there at once, called "New Folder", and its name is typed in its row (row_rename.h), in the sidebar or on the card of the Spaces
+// page the person is on. Where neither shows the Space (the menu of another Space's icon in the footer, a collapsed or hidden sidebar) a dialog asks for the name first.
 void ShowCreateFolderInSpace(BrowserWindowInterface* browser, const std::string& space_id);
+// "New folder below" in the menu of a pinned row: the same, right below that row and at its level.
+bool CanMakeFolderBelow(tabs::TabInterface* tab);
+void MakeFolderBelow(tabs::TabInterface* tab);
+// Writes a new folder of `space` called `name`: where new folders go, or right below the row of `below`. Its id; "" when it was not made. And a new name for one (never an empty one).
+std::string MakeSidebarFolder(Profile* profile, const std::string& space, const std::u16string& name, tabs::TabInterface* below);
+bool NameSidebarFolder(Profile* profile, const std::string& folder, const std::u16string& name);
+// Whether the window the person is in shows the Spaces page with a card of that Space; and the name field on that card's row of a folder that was just made.
+bool SpacesPageHasCard(Profile* profile, const std::string& space);
+void NameFolderOnCard(Profile* profile, const std::string& space, const std::string& folder);
 void RefreshFoldersPanel(BrowserWindowInterface* browser);
 // A tab's title, address, icon or load state changed: its row in a folder takes it in place (the folders are looked at again
 // only where the change can move rows).
@@ -394,7 +407,8 @@ bool MovePinToFolder(tabs::TabInterface* tab, std::string_view id);
 // `dragged` in `browser` is a single page's row, which can join rows.
 bool CanDragJoin(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& dragged);
 // What a drop of the dragged row onto the middle of `target`'s row would do.
-RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInterface* target);
+// `space`: the Space the row is in, for a card of the Spaces page (a page of any Space of the window can join it); "": the one the window shows.
+RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInterface* target, const std::string& space = std::string());
 // The dragged page joins `target`'s row in a split view, just before the row's
 // page `before`, or as the last page when `before` is null or is not (any more)
 // one of the row's pages (crescent::JoinSlotAt picks the place): it
@@ -404,7 +418,16 @@ RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInt
 // is touched; if a model observer closes, moves or adds a page while they are
 // being joined, it stops there and the steps already taken stay (the page may
 // have changed section or folder, or the row's split view be dissolved).
-bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabInterface* before = nullptr);
+// `space`: as in RowJoinFor. `bring_front`: false leaves the page in front (a row of a Space the window does not show).
+bool JoinRow(tabs::TabInterface* dragged, tabs::TabInterface* target, tabs::TabInterface* before = nullptr, const std::string& space = std::string(), bool bring_front = true);
+// A Favorite leaves the grid: it is a pin of `space`, the first at the top level, until the caller puts it where it goes.
+void LeaveFavorites(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& space);
+// A page dropped on the middle of a row of a card of the Spaces page, in the Space `space` of `window`: it joins that row (JoinRow), before the row's page `before` or last. From another Space
+// it moves there with it. What the person is told when it cannot; empty when it did.
+std::u16string JoinTabToRowAt(BrowserWindowInterface* window, tabs::TabInterface* tab, tabs::TabInterface* target, tabs::TabInterface* before, const std::string& space);
+// The mark of that: the row as the drop would leave it, drawn over `board` as the sidebar draws it over its own rows (one drawing, one rule for the place). `row`: the row's whole bounds on screen,
+// `shown`: the part of them in view. Returns the row's page the dragged one would go before (null: last).
+tabs::TabInterface* ShowCardJoin(views::View* board, tabs::TabInterface* dragged, tabs::TabInterface* target, const gfx::Rect& row, const gfx::Rect& shown, bool full, const gfx::Point& point, const ThemeTokens& tokens);
 // Before a pin's row leaves its place to join another row: the folders of its
 // list keep their places without it.
 void LeaveFolderPlaces(tabs::TabInterface* pin);
@@ -437,8 +460,8 @@ struct SidebarDropTarget {
   std::shared_ptr<const TabsDropPlan> plan;
 };
 // Whether a drag of `dragged` shows where it lands by the sidebar's line, as a drag of the pins in folders does, and changes nothing until the
-// drop: tabs of one window's shown Space that are not Favorites or in a tab group. Any other drag is Chromium's own, which moves the tabs as the
-// pointer goes (a Favorite's tile, a page from another window or Space).
+// drop: tabs of one window's shown Space, or Favorites (which are of every Space), none in a tab group. Any other drag is Chromium's own, which moves
+// the tabs as the pointer goes (a page from another window or Space, a tab group).
 bool DropsByLine(const std::vector<tabs::TabInterface*>& dragged);
 // The line for a drag of tabs that `DropsByLine`: the one insertion line (or the outline round a folder or Space icon, or the row a page joins)
 // at the closest place under `point_in_screen` in the pinned rows, Today and the footer, until EndSidebarDrop(). `region`: the vertical tab
@@ -462,8 +485,8 @@ void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favor
                      const std::vector<tabs::TabInterface*>& dragged);
 // The drop of `dragged` tabs on the Favorites grid, with the pointer at `point_in_screen` over it: the grid has opened a slot at the place they would
 // take (PinnedTabContainerView, by the strip's own drag), and the copy under the pointer is a tile the size of the grid's with the favicon alone, where
-// a row would be (the dragged views are made transparent, never moved, as under the join preview). No outline round the grid. Tabs that are Favorites
-// already are the grid's own tiles: nothing is added for them. Ended by EndSidebarDrop, or the next UpdateTabsDrop / ShowSectionDrop.
+// a row would be (the dragged views are made transparent, never moved, as under the join preview). No outline round the grid. A Favorite dragged is
+// shown the same way: its own tile is out of the grid meanwhile. Ended by EndSidebarDrop, or the next UpdateTabsDrop / ShowSectionDrop.
 void ShowFavoritesDrop(views::View* region, const gfx::Point& point_in_screen, const std::vector<tabs::TabInterface*>& dragged,
                        base::FunctionRef<bool(const views::View&)> dragging);
 // The dragged rows keep their places showing, dimmed, while a drag by the line (DropsByLine) carries the tabs' own views under the pointer: called
@@ -604,7 +627,9 @@ std::string SpaceForTab(BrowserWindowInterface* browser, const tabs::TabInterfac
 bool IsTabInActiveSpace(BrowserWindowInterface* browser, const tabs::TabInterface* tab);
 // Whether a command given on the tab `on` reaches `tab` too: the two are of one Space, which the window need not show (a card of the Spaces page). A Favorite is of every Space.
 bool SharesSpaceWith(BrowserWindowInterface* browser, const tabs::TabInterface* tab, const tabs::TabInterface* on);
-bool SwitchSpace(BrowserWindowInterface* browser, std::string_view id);
+// `open`: the tab of the window that comes to the front, in place of the one that was in front there last. `blank`: none of the Space's pages does, but its empty page (what "New Tab" shows behind
+// its dialog in a Space the window did not show).
+bool SwitchSpace(BrowserWindowInterface* browser, std::string_view id, tabs::TabInterface* open = nullptr, bool blank = false);
 // Which Space the window shows is settled at once; the walk over the tabs and the views that follow it run once per task however
 // many times this is asked (the tab strip tells of every tab, and a click can ask three times).
 void RefreshSpaces(BrowserWindowInterface* browser, bool follow_active = true);

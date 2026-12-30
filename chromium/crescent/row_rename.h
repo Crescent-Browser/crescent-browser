@@ -6,33 +6,51 @@
 //
 // The field belongs to the tab, not to the row: a row that is made again (the sidebar refreshes often), moved or hidden by a scroll takes the
 // field back, text and selection kept, and a tab that closes ends it. One field at a time, in any window.
+//
+// A new folder is named the same way (BeginFolderNaming): it is in the sidebar already, called "New Folder", and its row has an empty field with that
+// name in grey; what is typed becomes its name, and left empty, or cancelled, it stays "New Folder". The rows of the Spaces page's cards
+// (sidebar_row_list.h) are rows like the sidebar's.
 #pragma once
 
 #include <optional>
 #include <string>
 
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/rect.h"
 
 class BrowserWindowInterface;
+class Profile;
 namespace tabs {
 class TabInterface;
 }
 namespace views {
 class Label;
 class View;
+class Widget;
 }
 
 namespace crescent {
 
-// A row of the sidebar that shows one tab's title. TabView (tabs of the vertical strip) and the folder panel's pin rows are these.
+// A row of the sidebar that shows one tab's title, or a folder's name. TabView (tabs of the vertical strip), the folder panel's pin and folder rows, and
+// the rows of a card of the Spaces page are these.
 class RenameRow {
  public:
   virtual views::View* RenameView() = 0;
-  // The row's title.
-  virtual views::Label* RenameLabel() = 0;
+  // The row's title; null for a row that paints it itself (RenameTitle says what it paints).
+  virtual views::Label* RenameLabel();
+  struct Title {
+    std::u16string text;
+    gfx::FontList font;
+    SkColor ink = SK_ColorTRANSPARENT;
+  };
+  virtual Title RenameTitle();
   // The tab this row shows; null when this row cannot be renamed in place (a Favorites tile, a page of a split view, tabs on top).
   virtual tabs::TabInterface* RenameTab() = 0;
+  // The folder this row is of, by its id; empty for any other row.
+  virtual std::string RenameFolder();
   // Where the title may be written, in the row's coordinates: from where its text starts to where the buttons at the right end begin.
   // Empty when the row is too narrow (the collapsed sidebar).
   virtual gfx::Rect RenameArea() = 0;
@@ -47,7 +65,8 @@ class RenameRow {
 // A row that was added to a window or taken out of one, and one that is about to be deleted: the rows tell this to the registry that finds
 // the row to rename and gives a field back to a row made again.
 void RenameRowAdded(RenameRow* row);
-void RenameRowRemoved(RenameRow* row);
+// `view_stays`: the row's view lives on, for another row (a list that gives its views back to a pool): the field is taken out of it.
+void RenameRowRemoved(RenameRow* row, bool view_stays = false);
 
 // Starts renaming `row`'s tab in place, a moment from now (after the click that asked has done its work). Does nothing when the row has no
 // tab to rename.
@@ -56,6 +75,12 @@ void RequestRowRename(RenameRow* row);
 // Starts renaming `tab` in place on the row that shows it, when one is shown (Rename Tab… in a menu). False: no such row is visible, and
 // the caller opens the dialog.
 bool BeginRowRenameFor(tabs::TabInterface* tab);
+// The same, on a row of the window the person is in, which may be another one than the tab's (a card of the Spaces page).
+bool BeginRowRenameInFront(tabs::TabInterface* tab);
+
+// Names the folder `folder` of `profile`, just made, on its row in `window`, as soon as that row is there (it may still have to be built, or scrolled to:
+// `reveal` runs before each look for it, when given). When no row comes the folder keeps the name it has.
+void BeginFolderNaming(Profile* profile, const std::string& folder, views::Widget* window, base::RepeatingClosure reveal = {});
 
 // Saves what is typed in a name field now and ends it, at once. For anything that is about to act on the tab or the window: a command, a window that
 // starts to close (before the session or the restore record is written). CommitRowRenameForCommand leaves the editing commands alone (Cut, Copy and Paste

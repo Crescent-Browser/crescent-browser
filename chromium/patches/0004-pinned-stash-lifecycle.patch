@@ -6449,7 +6449,7 @@ index a7264840a5..96a078dfee 100644
      tab_data_.alert_state = alert_to_show;
      NotifyTabDataChanged(TabChangeType::kAll);
 diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
-index 001dffea4e..c1b7c61025 100644
+index 001dffea4e..56ad75ef05 100644
 --- a/chrome/browser/ui/tabs/tab_menu_model.cc
 +++ b/chrome/browser/ui/tabs/tab_menu_model.cc
 @@ -3,7 +3,20 @@
@@ -6499,7 +6499,7 @@ index 001dffea4e..c1b7c61025 100644
  
  #if BUILDFLAG(ENABLE_EXTENSIONS)
  #include "chrome/browser/extensions/context_menu_matcher.h"
-@@ -76,8 +101,253 @@ using base::UserMetricsAction;
+@@ -76,8 +101,255 @@ using base::UserMetricsAction;
  
  namespace {
  constexpr int kTabMenuIconSize = 16;
@@ -6532,6 +6532,8 @@ index 001dffea4e..c1b7c61025 100644
 +constexpr int kTakeSnapshotTabCommand = 2127;
 +constexpr int kOpenLivePageTabCommand = 2128;
 +constexpr int kCopyLivePageLinkCommand = 2129;
++// "New folder below", under "New tab below" (crescent/workspace_commands.h MakeFolderBelow).
++constexpr int kNewFolderBelowCommand = 2130;
 +DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kCrescentSpaceChoice);
 +// Moves one tab (with its split) or a selection of several, all or nothing:
 +// if a tab closed or left the window meanwhile, nothing moves.
@@ -6653,8 +6655,8 @@ index 001dffea4e..c1b7c61025 100644
 +  // It neither activates nor reloads that pin; the delegate keeps its identity.
 +  constrained_window::ShowBrowserModal(std::move(model),
 +      crescent::DialogWindowFor(tab->GetBrowserWindowInterface()));
- }
- 
++}
++
 +void SnoozeTabs(const std::vector<base::WeakPtr<tabs::TabInterface>>& weak, int64_t until_ms) {
 +  for (const auto& tab : weak)
 +    if (tab) crescent::SnoozeTab(tab.get(), until_ms);
@@ -6709,8 +6711,8 @@ index 001dffea4e..c1b7c61025 100644
 +  std::vector<base::WeakPtr<tabs::TabInterface>> tabs_;
 +  std::vector<crescent::SnoozePreset> presets_;
 +};
-+}
-+
+ }
+ 
 +namespace {
 +// Crescent: what the menu's close item says for the tabs it closes
 +// (crescent/split_row.h).
@@ -6753,9 +6755,17 @@ index 001dffea4e..c1b7c61025 100644
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kAddANoteTabMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kSplitTabsMenuItem);
  DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(TabMenuModel, kArrangeSplitTabsMenuItem);
-@@ -342,7 +612,23 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -341,8 +613,31 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+                                             : IDS_TAB_CXMENU_NEWTABTORIGHT);
    }
    SetElementIdentifierAt(GetItemCount() - 1, kAddNewTabAdjacentMenuItem);
++  // Crescent: a folder goes right below a pinned row too, at its level.
++  if (showing_vertical_tabs && (num_tabs == 1 || context_tab_ptr->IsSplit()) &&
++      crescent::CanMakeFolderBelow(context_tab_ptr)) {
++    // (written as the item above it is, whose words are Chromium's: "New Tab Below", or "New tab below" in another English)
++    const bool title_case = l10n_util::GetStringUTF16(IDS_TAB_CXMENU_NEWTABBELOW).find(u"Tab") != std::u16string::npos;
++    AddItem(kNewFolderBelowCommand, title_case ? u"New Folder Below" : u"New folder below");
++  }
  
 -  if (!context_tab_ptr->IsSplit()) {
 +  // Crescent: a split of more than two pages has no start and end tab to swap
@@ -6778,7 +6788,7 @@ index 001dffea4e..c1b7c61025 100644
      if (tab_strip_->GetActiveTab()->IsSplit()) {
        swap_with_split_submenu_ =
            std::make_unique<SplitTabSwapMenuModel>(tab_strip_, context_tab);
-@@ -370,6 +656,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -370,6 +665,24 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        SetEnabledAt(add_to_split_index, num_tabs == 1 || num_tabs == 2);
        SetElementIdentifierAt(add_to_split_index, kSplitTabsMenuItem);
      }
@@ -6803,7 +6813,7 @@ index 001dffea4e..c1b7c61025 100644
    } else {
      arrange_split_view_submenu_ = std::make_unique<SplitTabMenuModel>(
          tab_strip_, SplitTabMenuModel::MenuSource::kTabContextMenu,
-@@ -535,6 +839,107 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -535,6 +848,107 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
              ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
    }
  
@@ -6911,7 +6921,7 @@ index 001dffea4e..c1b7c61025 100644
    // When the menu targets a single split, "Mute sites" opens a submenu that can
    // also mute the site in just one of the views.
    const std::optional<split_tabs::SplitTabId> split =
-@@ -554,7 +959,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -554,7 +968,9 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
        will_mute ? IDS_TAB_CXMENU_SOUND_MUTE_SITE
                  : IDS_TAB_CXMENU_SOUND_UNMUTE_SITE,
        num_mute_tabs);
@@ -6922,7 +6932,7 @@ index 001dffea4e..c1b7c61025 100644
      split_mute_submenu_ = std::make_unique<SplitTabMuteMenuModel>(
          tab_strip_, context_tab, *split);
      AddSubMenu(TabStripModel::CommandToggleSiteMuted, mute_label,
-@@ -683,11 +1090,34 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+@@ -683,11 +1099,34 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
  
    // Separator Close Tab items
    AddSeparator(ui::NORMAL_SEPARATOR);
@@ -6961,7 +6971,7 @@ index 001dffea4e..c1b7c61025 100644
      AddItemWithStringId(TabStripModel::CommandCloseTabsToRight,
                          IDS_TAB_CXMENU_CLOSETABSBELOW);
    } else {
-@@ -717,7 +1147,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
+@@ -717,7 +1156,32 @@ extensions::ContextMenuMatcher* TabMenuModel::GetMatcherIfExtension(
  
  // Overridden to check if the checked status of the item
  // should be evaluated by the extension matcher instead of the simple model.
@@ -6994,7 +7004,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdChecked(GetCommandIdAt(index));
-@@ -729,6 +1184,60 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
+@@ -729,6 +1193,61 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
  // Overridden to check if the enabled status of the item
  // should be evaluated by the extension matcher instead of the simple model.
  bool TabMenuModel::IsEnabledAt(size_t index) const {
@@ -7034,6 +7044,7 @@ index 001dffea4e..c1b7c61025 100644
 +           !crescent::TabUnloadBlock(tab_interface_.get());
 +  }
 +  if (command == kMoveToCommand) return crescent::CanMoveTabsTo(CrescentSelection());
++  if (command == kNewFolderBelowCommand) return crescent::CanMakeFolderBelow(tab_interface_.get());
 +  if (command == kTakeSnapshotTabCommand || command == kOpenLivePageTabCommand || command == kCopyLivePageLinkCommand)
 +    return tab_interface_ && tab_strip_->GetIndexOfTab(tab_interface_.get()) != TabStripModel::kNoTab;
 +  if (command == kSnoozeMenuCommand || command == kWakeCommand) return true;
@@ -7055,7 +7066,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
-@@ -755,6 +1264,139 @@ void TabMenuModel::ActivatedAt(size_t index) {
+@@ -755,6 +1274,147 @@ void TabMenuModel::ActivatedAt(size_t index) {
  // Overridden to execute core context menu command logic on activation for
  // extension items.
  void TabMenuModel::ActivatedAt(size_t index, int event_flags) {
@@ -7126,6 +7137,14 @@ index 001dffea4e..c1b7c61025 100644
 +    }
 +    return;
 +  }
++  if (command == kNewFolderBelowCommand) {
++    // After the menu has closed: the folder's name is typed in its row.
++    if (tab_interface_) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
++          [](base::WeakPtr<tabs::TabInterface> tab) { if (tab) crescent::MakeFolderBelow(tab.get()); }, tab_interface_->GetWeakPtr()));
++    }
++    return;
++  }
 +  if (command == kWakeCommand) {
 +    for (auto* tab : CrescentSelection()) crescent::WakeTab(tab);
 +    return;
@@ -7177,7 +7196,7 @@ index 001dffea4e..c1b7c61025 100644
 +        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
 +            [](base::WeakPtr<tabs::TabInterface> tab) {
 +              if (!tab || !tab->GetBrowserWindowInterface()) return;
-+              if (crescent::DialogBrowserFor(tab->GetBrowserWindowInterface()) != tab->GetBrowserWindowInterface() || !crescent::BeginRowRenameFor(tab.get()))
++              if (!crescent::BeginRowRenameInFront(tab.get()))
 +                ShowCrescentPinFieldDialog(tab.get(), CrescentPinField::kName);
 +            }, tab_interface_->GetWeakPtr()));
 +        return;

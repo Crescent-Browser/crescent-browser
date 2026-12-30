@@ -1,7 +1,9 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/removal_prefs.h"
 #include "crescent/row_block.h"
+#include "crescent/row_rename_policy.h"
 #include "crescent/space_menu.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/space_card_footer_policy.h"
 #include "crescent/keyboard_parity.h"
@@ -3113,6 +3115,12 @@ void WithSpaceWindow(Window from, base::FilePath profile, std::string space,
   HandOffToProfile(from.get(), profile, space, std::move(action));
 }
 
+// "New Tab" in the Space `id` of `window`: the New Tab dialog (Cmd+T). A Space the window did not show comes with its empty page behind it.
+void OpenNewTabIn(BrowserWindowInterface* window, const std::string& id) {
+  if (ActiveSpace(window) != id && !SwitchSpace(window, id, /*open=*/nullptr, /*blank=*/true)) return;
+  chrome::ExecuteCommand(window, kCommandBarCommand);
+}
+
 class SpaceMenu : public ui::SimpleMenuModel::Delegate {
  public:
   SpaceMenu(BrowserWindowInterface* window, base::FilePath profile, std::string space,
@@ -3121,6 +3129,8 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
         on_closed_(std::move(on_closed)), menu_(this), profiles_(this), live_(this), export_(this) {
     Profile* owner = LoadedProfile(profile_);
     auto* prefs = owner->GetPrefs();
+    menu_.AddItem(kNewTab, u"New Tab");
+    menu_.AddSeparator(ui::NORMAL_SEPARATOR);
     menu_.AddItem(kIcon, u"Change Space Icon…");
     menu_.AddItem(kRename, u"Rename Space…");
     menu_.AddItem(kColor, u"Edit Theme Color…");
@@ -3260,6 +3270,7 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
           case kColor: ShowSpaceThemeEditor(w, id, nullptr); break;
           case kUseProfileTheme: UseProfileThemeForSpace(w, id); break;
           case kNewProfile: ShowNewProfileForSpace(w, id); break;
+          case kNewTab: OpenNewTabIn(w, id); break;
           case kNewFolder: ShowCreateFolderInSpace(w, id); break;
           case kLiveFeed: ShowNewLiveFolder(w, id); break;
           case kShare: ShowShareSpace(w, id); break;
@@ -3272,13 +3283,23 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
     }
     // Menu callbacks may destroy their anchor; act after the menu unwinds.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&WithSpaceWindow, window_, profile_, id, std::move(action)));
+        FROM_HERE, base::BindOnce(
+                       [](int command, Window window, base::FilePath profile, std::string id, base::OnceCallback<void(BrowserWindowInterface*)> action) {
+                         // On a card of the Spaces page these two leave the page where it is, of whichever Profile the card is.
+                         if (command == kNewTab && window && NewTabOnSpacesPage(window.get(), profile, id)) return;
+                         if (Profile* owner = LoadedProfile(profile); command == kNewFolder && SpacesPageHasCard(owner, id)) {
+                           if (const std::string made = MakeSidebarFolder(owner, id, kNewFolderName, nullptr); !made.empty()) NameFolderOnCard(owner, id, made);
+                           return;
+                         }
+                         WithSpaceWindow(window, profile, id, std::move(action));
+                       },
+                       command, window_, profile_, id, std::move(action)));
   }
 
  private:
   enum {
     kIcon = 1, kRename, kColor, kSetProfile, kNewProfile, kNewFolder, kLiveFolders, kLiveFeed,
-    kShare, kExport, kManage, kDelete, kUseProfileTheme, kAllSnoozed, kDeleteWhy,
+    kShare, kExport, kManage, kDelete, kUseProfileTheme, kAllSnoozed, kDeleteWhy, kNewTab,
     kProfileBase = 100,
     kExportBase = 300,
   };
