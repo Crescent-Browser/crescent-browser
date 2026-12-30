@@ -25,8 +25,8 @@ struct SidebarCardLook {
 // How far a card stands out: the contrast of its surface to the sidebar at least, and how much of the Space's colour it takes (1: as much as the
 // sidebar has).
 struct SidebarCardStrength {
-  double contrast = 1.65;
-  double colour = 1.4;
+  double contrast = 1.35;  // (the owner's choice, 2026-12-30, of this and 1.65)
+  double colour = 1.25;
 };
 
 // Where a card stands in the sidebar, 0 at its top and 1 at its foot (a Space may go from one colour to another).

@@ -31,10 +31,25 @@ test('the sidebar has one Now Playing card, for the owner the policy names', () 
   assert.equal([...region.matchAll(/CreateNowPlayingCard\(/g)].length, 1);
   const source = crescent('now_playing.cc');
   assert.match(source, /owner_ = NowPlayingOwner\(candidates, owner_\);/);
-  assert.equal([...source.matchAll(/std::make_unique<NowPlayingCard>\(tracker_, \/\*beside=\*\/false\)/g)].length, 1, 'one card in the dock');
+  assert.equal([...source.matchAll(/std::make_unique<NowPlayingCard>\(window_, tracker_, \/\*beside=\*\/false\)/g)].length, 1, 'one card in the dock');
   assert.match(source, /manager_->CreateActiveMediaController\(/, 'the card follows the page the media keys act on');
   assert.match(source, /entry\.keys = entry\.watch && keys_\.On\(entry\.contents\.get\(\)\);/);
   assert.ok(!/kMaxNowPlayingCards|StackNowPlaying/.test(source + crescent('now_playing_policy.h')), 'no stack of cards is left');
+});
+
+test('Go to Tab and a click on the title are one way, which loads, stops and wakes nothing', () => {
+  const source = crescent('now_playing.cc');
+  assert.equal([...source.matchAll(/base::BindRepeating\(&NowPlayingCard::GoToTab, base::Unretained\(this\)\)/g)].length, 2, 'the title and the button');
+  const go = source.slice(source.indexOf('  void GoToTab(base::WeakPtr<BrowserWindowInterface> from, int32_t id) {'), source.indexOf('  void TogglePlay(int32_t id) {'));
+  assert.match(go, /\.unloaded = IsPinUnloaded\(tab\.get\(\)\) \|\| IsTabAsleep\(tab\.get\(\)\)/);
+  assert.match(go, /HandOffToWindow\(from\.get\(\), window\.get\(\)\);/, 'another Profile comes by the hand-over a Space of it takes');
+  assert.ok(!/LoadStashed|SetSnoozeUntil|Resume\(|Suspend\(/.test(go));
+});
+
+test('a private window hears of no other page, and no other window of its pages', () => {
+  const source = crescent('now_playing.cc');
+  assert.match(source, /static Profile\* KeyOf\(Profile\* profile\) \{ return profile->IsOffTheRecord\(\) \? profile : nullptr; \}/);
+  assert.match(source, /if \(KeyOf\(browser->GetProfile\(\)\) != profile_ \|\| !ShowsCardsFor\(browser\)\) return true;/);
 });
 
 test('the times beside the bar are painted, not labels: a label lays the sidebar out every second', () => {

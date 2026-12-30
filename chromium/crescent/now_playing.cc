@@ -40,7 +40,9 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/recently_audible_helper.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/ui/tab_ui_helper.h"
+#include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -55,6 +57,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "crescent/sidebar_card.h"
 #include "crescent/now_playing_policy.h"
+#include "crescent/profile_handoff.h"
 #include "crescent/workspace_commands.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -140,6 +143,8 @@ constexpr int kArtDesiredPx = 128;
 constexpr base::TimeDelta kCoverRecheck = base::Seconds(1);
 // Narrower than this (a collapsed sidebar), the card takes no room.
 constexpr int kMinCardWidth = 150;
+// Narrower than this, a card with track buttons has no room for picture-in-picture (which its tab's page has too).
+constexpr int kAllButtonsWidth = 2 * 6 + 5 * kButtonSize + kPlayButtonSize;
 
 // One tab's media session: whether it plays, can be paused, and what it is.
 class MediaWatch : public media_session::mojom::MediaSessionObserver {
@@ -634,7 +639,7 @@ class VisibilityWatch : public content::WebContentsObserver {
   base::RepeatingClosure changed_;
 };
 
-// The Profile's tabs across all its windows, each with its sound and, from
+// The tabs of every Profile's windows (a private window's alone, for its own), each with its sound and, from
 // its first sound on, its media session watched. Each window's
 // card picks from these, so a page playing in one window can be paused from
 // another, and closing or pausing it from a card counts everywhere. One per
@@ -681,18 +686,21 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
     int art_serial = 0;
   };
 
+  // One for all Profiles: a page goes on playing when the window is handed to another Profile, and its card with it. A private window's pages are
+  // told to nobody else, and it is told of nobody's.
+  static Profile* KeyOf(Profile* profile) { return profile->IsOffTheRecord() ? profile : nullptr; }
   static NowPlayingTracker* For(Profile* profile) {
     auto& trackers = Trackers();
-    auto it = trackers.find(profile);
+    auto it = trackers.find(KeyOf(profile));
     if (it == trackers.end()) {
-      it = trackers.emplace(profile, base::WrapUnique(new NowPlayingTracker(profile))).first;
+      it = trackers.emplace(KeyOf(profile), base::WrapUnique(new NowPlayingTracker(KeyOf(profile)))).first;
     }
     return it->second.get();
   }
   // The Profile's tracker when it has one, without making it.
   static NowPlayingTracker* Existing(Profile* profile) {
     auto& trackers = Trackers();
-    const auto it = trackers.find(profile);
+    const auto it = trackers.find(KeyOf(profile));
     return it == trackers.end() ? nullptr : it->second.get();
   }
   NowPlayingTracker(const NowPlayingTracker&) = delete;
@@ -737,27 +745,62 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
   }
 
   // What a card's buttons do.
-  void GoToTab(int32_t id) {
+  // "Go to Tab", and a click on the title: the page comes to the front of `from`'s place on the screen, whichever window, Space or Profile it is in
+  // (NowPlayingWayTo). Nothing is loaded, stopped or started. Later, not now: the window whose button this is may be hidden by it.
+  void GoToTabFrom(BrowserWindowInterface* from, int32_t id) {
+    if (!from || !Find(id)) return;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&NowPlayingTracker::GoToTab, weak_factory_.GetWeakPtr(), from->GetWeakPtr(), id));
+  }
+  void GoToTab(base::WeakPtr<BrowserWindowInterface> from, int32_t id) {
     Entry* entry = Find(id);
-    if (!entry) return;
-    base::WeakPtr<tabs::TabInterface> tab = entry->tab;
+    if (!entry || !from) return;
+    const base::WeakPtr<tabs::TabInterface> tab = entry->tab;
     // The tab's window now, even if it moved since the last update.
     BrowserWindowInterface* current = tab->GetBrowserWindowInterface();
     if (!current) return;
-    base::WeakPtr<BrowserWindowInterface> window = current->GetWeakPtr();
-    // A page in another window: bring that window forward first.
-    if (ui::BaseWindow* frame = window->GetWindow(); frame && !frame->IsActive()) frame->Show();
+    const base::WeakPtr<BrowserWindowInterface> window = current->GetWeakPtr();
+    const auto ordinary = [](BrowserWindowInterface* browser) {
+      return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && !browser->GetProfile()->IsOffTheRecord();
+    };
+    const NowPlayingWay way =
+        NowPlayingWayTo({.there = window->GetTabStripModel()->GetIndexOfTab(tab.get()) != TabStripModel::kNoTab,
+                         .unloaded = IsPinUnloaded(tab.get()) || IsTabAsleep(tab.get()),
+                         .this_window = window.get() == from.get(),
+                         .hidden = IsHiddenByHandOff(window.get()),
+                         .can_hand_over = ordinary(from.get()) && ordinary(window.get())});
+    if (way == NowPlayingWay::kNowhere) return;
+    CloseLibrary(window.get());
     // Favorites belong to every Space: going to one keeps the current Space.
     if (window && tab && CanUseSpaces(window.get()) && !IsTabInActiveSpace(window.get(), tab.get())) {
-      SwitchSpace(window.get(), SpaceForTab(window.get(), tab.get()));
+      SwitchSpace(window.get(), SpaceForTab(window.get(), tab.get()), tab.get());
     }
-    // Showing a window or switching a Space runs observers: check again.
+    // Switching a Space runs observers: check again.
     if (!window || !tab || tab->GetBrowserWindowInterface() != window.get()) return;
     TabStripModel* model = window->GetTabStripModel();
     const int index = model->GetIndexOfTab(tab.get());
     if (index == TabStripModel::kNoTab) return;
     model->ActivateTabAt(index);
     if (window && CanUseSpaces(window.get())) RefreshSpaces(window.get());
+    if (!window) return;
+    switch (way) {
+      case NowPlayingWay::kHandOver:
+        if (from) {
+          HandOffToWindow(from.get(), window.get());
+          break;
+        }
+        [[fallthrough]];
+      case NowPlayingWay::kShowHidden:
+        ShowHandedOffWindow(window.get());
+        break;
+      case NowPlayingWay::kOtherWindow:
+        // (also brings back a minimized one)
+        if (ui::BaseWindow* frame = window->GetWindow()) frame->Show();
+        break;
+      case NowPlayingWay::kHere:
+      case NowPlayingWay::kNowhere:
+        break;
+    }
   }
   void TogglePlay(int32_t id) {
     Entry* entry = Find(id);
@@ -840,8 +883,9 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
   }
 
  private:
+  // `profile`: a private one; null for all the others.
   explicit NowPlayingTracker(Profile* profile) : profile_(profile) {
-    profile_observation_.Observe(profile);
+    if (profile) profile_observation_.Observe(profile);
     if (GlobalBrowserCollection* browsers = GlobalBrowserCollection::GetInstance()) {
       browsers_observation_.Observe(browsers);
     }
@@ -887,7 +931,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
            browser->GetType() == BrowserWindowInterface::TYPE_POPUP;
   }
 
-  // Every tab of the Profile's windows, each watched once. A tab that left
+  // Every tab of those windows, each watched once. A tab that left
   // its window but is still alive (moving to another window) is parked, so
   // it keeps its state when it arrives; tabs that are gone are dropped.
   void Sync() {
@@ -895,7 +939,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
     std::map<int32_t, Entry> next;
     if (GlobalBrowserCollection* browsers = GlobalBrowserCollection::GetInstance()) {
       browsers->ForEach([&](BrowserWindowInterface* browser) {
-        if (browser->GetProfile() != profile_ || !ShowsCardsFor(browser)) return true;
+        if (KeyOf(browser->GetProfile()) != profile_ || !ShowsCardsFor(browser)) return true;
         TabStripModel* model = browser->GetTabStripModel();
         if (!model || gone_.contains(model)) return true;
         if (observed_.insert(model).second) model->AddObserver(this);
@@ -935,8 +979,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
       });
     }
     gone_.clear();
-    // Parked only while between windows: a tab that went to an app window or
-    // another Profile's leaves.
+    // Parked only while between windows: a tab that went to an app window leaves.
     for (auto& [id, entry] : entries_) {
       if (entry.tab && entry.contents && !entry.tab->GetBrowserWindowInterface() && !next.contains(id)) {
         parked_.insert_or_assign(id, std::move(entry));
@@ -1095,10 +1138,12 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
   METADATA_HEADER(NowPlayingCard, views::View)
 
  public:
-  NowPlayingCard(base::WeakPtr<NowPlayingTracker> tracker, bool beside) : tracker_(std::move(tracker)), beside_(beside) {
+  // `window`: the one the card is in, or beside.
+  NowPlayingCard(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<NowPlayingTracker> tracker, bool beside)
+      : window_(std::move(window)), tracker_(std::move(tracker)), beside_(beside) {
     GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
     body_ = AddChildView(std::make_unique<NowPlayingBody>(
-        base::BindRepeating(&NowPlayingCard::Act, base::Unretained(this), &NowPlayingTracker::GoToTab), beside));
+        base::BindRepeating(&NowPlayingCard::GoToTab, base::Unretained(this)), beside));
     // Right after the body: above it for clicks, and next in keyboard order.
     played_ = AddChildView(std::make_unique<NowPlayingClock>(/*at_end=*/false));
     seek_ = AddChildView(std::make_unique<NowPlayingSeekBar>(base::BindRepeating(
@@ -1117,6 +1162,8 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     NameSidebarCardButton(previous_, u"Previous track");
     NameSidebarCardButton(next_, u"Next track");
     if (!beside_) {
+      go_ = AddChildView(MakeSidebarCardButton(base::BindRepeating(&NowPlayingCard::GoToTab, base::Unretained(this))));
+      NameSidebarCardButton(go_, u"Go to Tab");
       picture_in_picture_ = add(&NowPlayingTracker::TogglePictureInPicture);
       mute_ = add(&NowPlayingTracker::ToggleMute);
       close_ = add(&NowPlayingTracker::Dismiss);
@@ -1144,8 +1191,10 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
   }
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
     const bool fits = beside_ || width() >= kMinCardWidth;
-    if (fits == fits_) return;
+    const bool roomy = width() >= kAllButtonsWidth;
+    if (fits == fits_ && roomy == roomy_) return;
     fits_ = fits;
+    roomy_ = roomy;
     face_.reset();
     Refresh();
   }
@@ -1178,6 +1227,10 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
  private:
   void Act(void (NowPlayingTracker::*action)(int32_t)) {
     if (shown_ && tracker_) (tracker_.get()->*action)(*shown_);
+  }
+
+  void GoToTab() {
+    if (shown_ && tracker_) tracker_->GoToTabFrom(window_.get(), *shown_);
   }
 
   // What the card shows. Tab changes arrive for every title, favicon and
@@ -1235,8 +1288,15 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     }
     const int middle = y + kDockButtonsHeight / 2;
     const int gap = card.width() < 200 ? 0 : 6;
-    PlaceTransport(card.x() + (card.width() - TransportWidth(gap)) / 2, middle, gap);
-    Place(picture_in_picture_, card.x() + 6, middle, kButtonSize);
+    // The track buttons in the middle, or a little beside it where the buttons at the left need the room.
+    int left = card.x() + 6;
+    Place(go_, left, middle, kButtonSize);
+    left += kButtonSize;
+    if (face_ && face_->layout.picture_in_picture) {
+      Place(picture_in_picture_, left, middle, kButtonSize);
+      left += kButtonSize;
+    }
+    PlaceTransport(std::max(left, card.x() + (card.width() - TransportWidth(gap)) / 2), middle, gap);
     Place(mute_, card.right() - 6 - kButtonSize, middle, kButtonSize);
   }
   void LayOutBeside(const gfx::Rect& card) {
@@ -1323,6 +1383,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
       tracks_id_.reset();
     }
     face.layout = LayOutNowPlaying(abilities, /*had_tracks=*/tracks_id_ == face.id);
+    if (!beside_ && width() < kAllButtonsWidth && face.layout.transport.size() > 1) face.layout.picture_in_picture = false;
     face.look = look_;
     if (face_ && *face_ == face && GetVisible()) {
       UpdateProgress();
@@ -1353,11 +1414,13 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
                           face.look);
     NameSidebarCardButton(play_, face.playing ? u"Pause" : u"Play");
     if (!beside_) {
+      go_->SetVisible(fits_);
       picture_in_picture_->SetVisible(fits_ && face.layout.picture_in_picture);
       mute_->SetVisible(fits_);
       close_->SetVisible(fits_);
       SidebarCardLook quiet = face.look;
       quiet.ink = face.look.dim;
+      SetSidebarCardButtonIcon(go_, kTabIcon, 16, quiet);
       SetSidebarCardButtonIcon(picture_in_picture_,
                             face.in_picture_in_picture ? vector_icons::kPipExitIcon : vector_icons::kPictureInPictureAltIcon, 16,
                             quiet);
@@ -1437,6 +1500,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
     NOTREACHED();
   }
 
+  const base::WeakPtr<BrowserWindowInterface> window_;
   base::WeakPtr<NowPlayingTracker> tracker_;
   const bool beside_;
   raw_ptr<NowPlayingBody> body_ = nullptr;
@@ -1447,6 +1511,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
   raw_ptr<views::ImageButton> play_ = nullptr;
   raw_ptr<views::ImageButton> next_ = nullptr;
   // At the foot of the sidebar only.
+  raw_ptr<views::ImageButton> go_ = nullptr;
   raw_ptr<views::ImageButton> picture_in_picture_ = nullptr;
   raw_ptr<views::ImageButton> mute_ = nullptr;
   raw_ptr<views::ImageButton> close_ = nullptr;
@@ -1456,6 +1521,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
   std::optional<Face> face_;
   SidebarCardLook look_;  // the Space's (OnThemeChanged)
   bool fits_ = true;
+  bool roomy_ = true;  // all the buttons fit (kAllButtonsWidth)
   bool long_times_ = false;
   // The tab whose card has had track buttons, on this site; it keeps their places.
   std::optional<int> tracks_id_;
@@ -1468,7 +1534,7 @@ class NowPlayingCard : public views::View, public views::WidgetObserver {
 BEGIN_METADATA(NowPlayingCard)
 END_METADATA
 
-// A window's place for the card, above the Space bar: one card at most, for the page of the Profile the media keys act on that isn't on screen
+// A window's place for the card, above the Space bar: one card at most, for the page of any Profile the media keys act on that isn't on screen
 // (now_playing_policy.h NowPlayingOwner). A tab in this window's front (or a page of its front split) and a tab shown in any uncovered window need
 // no card.
 class NowPlayingDock : public views::View, public NowPlayingTracker::Observer {
@@ -1478,7 +1544,7 @@ class NowPlayingDock : public views::View, public NowPlayingTracker::Observer {
   explicit NowPlayingDock(BrowserWindowInterface* browser)
       : window_(browser->GetWeakPtr()), tracker_(NowPlayingTracker::For(browser->GetProfile())->GetWeakPtr()) {
     SetLayoutManager(std::make_unique<views::FillLayout>());
-    card_ = AddChildView(std::make_unique<NowPlayingCard>(tracker_, /*beside=*/false));
+    card_ = AddChildView(std::make_unique<NowPlayingCard>(window_, tracker_, /*beside=*/false));
     tracker_->AddObserver(this);
     OnNowPlayingChanged();
   }
@@ -1539,10 +1605,10 @@ class NowPlayingBeside : public views::View, public NowPlayingTracker::Observer 
   METADATA_HEADER(NowPlayingBeside, views::View)
 
  public:
-  NowPlayingBeside(NowPlayingTracker* tracker, int32_t id, base::RepeatingClosure gone)
+  NowPlayingBeside(base::WeakPtr<BrowserWindowInterface> window, NowPlayingTracker* tracker, int32_t id, base::RepeatingClosure gone)
       : tracker_(tracker->GetWeakPtr()), id_(id), gone_(std::move(gone)) {
     SetLayoutManager(std::make_unique<views::FillLayout>());
-    card_ = AddChildView(std::make_unique<NowPlayingCard>(tracker_, /*beside=*/true));
+    card_ = AddChildView(std::make_unique<NowPlayingCard>(window, tracker_, /*beside=*/true));
     tracker_->AddObserver(this);
     card_->Show(id_);
   }
@@ -1590,7 +1656,8 @@ bool TabShowsMediaCard(const tabs::TabInterface* tab) {
 
 std::unique_ptr<views::View> CreateMediaCardBeside(const tabs::TabInterface* tab, base::RepeatingClosure gone) {
   if (!TabShowsMediaCard(tab)) return nullptr;
-  return std::make_unique<NowPlayingBeside>(TrackerOf(tab), tab->GetHandle().raw_value(), std::move(gone));
+  return std::make_unique<NowPlayingBeside>(
+      const_cast<tabs::TabInterface*>(tab)->GetBrowserWindowInterface()->GetWeakPtr(), TrackerOf(tab), tab->GetHandle().raw_value(), std::move(gone));
 }
 
 }  // namespace crescent

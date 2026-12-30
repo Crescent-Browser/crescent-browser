@@ -86,7 +86,7 @@ inline std::vector<int> RankNowPlaying(const std::vector<NowPlayingCandidate>& c
 // - between two tracks, when the page has no media for a moment and the keys go elsewhere and come back;
 // - while the page is muted: the keys leave a muted page, and a second press of Mute has to find the same page.
 // The page the keys act on has no card when it is on screen, was closed from the card, or was paused by the person in the page itself (they know
-// it, and a page that sounds elsewhere would have no control at all). The card then stays where it is, or goes to the best of the rest
+// it, and a page that sounds elsewhere would have no control at all), and in a private window, which knows only its own. The card then stays where it is, or goes to the best of the rest
 // (RankNowPlaying).
 inline std::optional<int> NowPlayingOwner(const std::vector<NowPlayingCandidate>& candidates, std::optional<int> shown = std::nullopt) {
   const std::vector<int> ranked = RankNowPlaying(candidates);
@@ -122,9 +122,33 @@ inline bool StaysDismissed(bool was_playing, bool playing, bool rested, bool dis
   return dismissed && !(playing && !was_playing && rested);
 }
 
+// How "Go to Tab" brings the page that plays to the person, from the window whose card was pressed. Its Space and the tab are chosen in its window
+// first, so that it comes with the page in front.
+enum class NowPlayingWay {
+  kNowhere,      // the tab is gone, or is not the one that plays any more (unloaded, asleep)
+  kHere,         // it is in this window
+  kOtherWindow,  // its window is on the screen or minimized: brought forward
+  kHandOver,     // its window is hidden behind this one (another Profile's): it takes this one's place, as with a Space of that Profile
+  kShowHidden,   // it is hidden, and this window cannot make room for it (a private one, a popup): shown beside it
+};
+struct NowPlayingTabFacts {
+  bool there = false;
+  bool unloaded = false;     // closed to its saved page, or asleep: another page than the one that played
+  bool this_window = false;
+  bool hidden = false;       // its window, by a switch to another Profile
+  bool can_hand_over = false;  // both are ordinary windows, neither private
+};
+inline constexpr NowPlayingWay NowPlayingWayTo(const NowPlayingTabFacts& tab) {
+  if (!tab.there || tab.unloaded) return NowPlayingWay::kNowhere;
+  if (tab.this_window) return NowPlayingWay::kHere;
+  if (!tab.hidden) return NowPlayingWay::kOtherWindow;
+  return tab.can_hand_over ? NowPlayingWay::kHandOver : NowPlayingWay::kShowHidden;
+}
+
 // The card's buttons besides Close (top right). In the middle of its lower row, previous, Pause or Play and next: the track buttons when the page
 // handles one of them, dim where it does not handle that one now, so that Pause does not move. Nothing there for a sound that cannot be paused.
-// Picture-in-picture at the left end when the page's video can enter it (or leave it, once in); Mute, always, at the right end.
+// At the left end Go to Tab, always, and beside it picture-in-picture when the page's video can enter it (or leave it, once in); Mute, always, at the
+// right end.
 enum class NowPlayingButton { kPreviousTrack, kPlayPause, kNextTrack };
 
 struct NowPlayingAbilities {

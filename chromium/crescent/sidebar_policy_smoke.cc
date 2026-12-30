@@ -3315,6 +3315,17 @@ void NowPlaying() {
   CHECK(crescent::NowPlayingTitle(u"Song", u"Radio – Tab") == u"Song");
   CHECK(crescent::NowPlayingSubtitle(u"", u"example.com") == u"example.com");
   CHECK(crescent::NowPlayingSubtitle(u"Artist", u"example.com") == u"Artist");
+  // Go to Tab, from the window whose card was pressed.
+  using crescent::NowPlayingWay;
+  using crescent::NowPlayingWayTo;
+  CHECK(NowPlayingWayTo({.there = true, .this_window = true, .can_hand_over = true}) == NowPlayingWay::kHere);  // another Space, a Favorite: the same
+  CHECK(NowPlayingWayTo({.there = true, .can_hand_over = true}) == NowPlayingWay::kOtherWindow);                 // on the screen, whichever Profile's
+  CHECK(NowPlayingWayTo({.there = true, .hidden = true, .can_hand_over = true}) == NowPlayingWay::kHandOver);
+  CHECK(NowPlayingWayTo({.there = true, .hidden = true}) == NowPlayingWay::kShowHidden);
+  CHECK(NowPlayingWayTo({.this_window = true, .can_hand_over = true}) == NowPlayingWay::kNowhere);               // it has closed since
+  // A tab that was unloaded or put to sleep since is not the page that played: it is neither opened nor woken.
+  CHECK(NowPlayingWayTo({.there = true, .unloaded = true, .this_window = true}) == NowPlayingWay::kNowhere);
+  CHECK(NowPlayingWayTo({.there = true, .unloaded = true, .hidden = true, .can_hand_over = true}) == NowPlayingWay::kNowhere);
   // Buttons: Pause alone, with the track buttons round it once the page handles one, dim where it does not.
   using crescent::LayOutNowPlaying;
   using crescent::NowPlayingLayout;
@@ -3395,11 +3406,11 @@ void SidebarCardLooks() {
         for (double place : {0.0, kFavoritesPlace, 0.5, kNowPlayingPlace}) {
           const PrismColor sidebar = SidebarColourAt(tokens, place);
           const SidebarCardLook look = SidebarCardLookOn(tokens, place);
-          CHECK_GE(Contrast(look.surface, sidebar), more ? 2.0 : 1.62) << what << " " << dark << " " << place;
+          CHECK_GE(Contrast(look.surface, sidebar), more ? 2.0 : 1.33) << what << " " << dark << " " << place;
           CHECK_GE(Contrast(look.ink, look.surface), 4.5) << what << " " << dark << " " << place;
           CHECK_GE(Contrast(look.dim, look.surface), 4.0) << what << " " << dark << " " << place;
           // In between: never as far from the sidebar as a black or white box would be.
-          if (!more) CHECK_LE(Contrast(look.surface, sidebar), 2.6) << what << " " << dark << " " << place;
+          if (!more) CHECK_LE(Contrast(look.surface, sidebar), 2.2) << what << " " << dark << " " << place;
           // The Space's hue: the same way round the wheel, where there is a colour to speak of.
           const auto a = sidebar_card_internal::ToLab(sidebar), b = sidebar_card_internal::ToLab(look.surface);
           if (std::hypot(a.a, a.b) > 0.02) {

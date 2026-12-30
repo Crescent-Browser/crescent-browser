@@ -1,10 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Now Playing (port plan backlog item 7): one card at the foot of the sidebar,
 // above the Space bar, for the page the media keys act on while it isn't on
-// screen, from any window of the Profile. It shows the media's artwork with the
+// screen, from any window of any Profile (a private window has only its own). It shows the media's artwork with the
 // page's icon on its corner, title and artist (else the tab's title and site),
 // how far it is, and previous, Pause or Play, next, Mute, picture-in-picture
-// and Close; clicking it goes back to the tab, in its window and Space. The
+// and Close. Go to Tab, and a click on the title, bring the page to the front,
+// in its window, Space and Profile. The
 // same media, in a wider card, opens beside a Favorite that plays
 // (site_preview.cc). The rules are in now_playing_policy.h, the colours in
 // sidebar_card_look.h. Compiled with the browser view; the sidebar adds it in patch 0006
