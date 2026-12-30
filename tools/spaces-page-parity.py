@@ -7,7 +7,7 @@ frames and then the card's, and compares: every tile, title, row and button has 
 line by line, what is drawn on the backdrop is the same (the backdrop is a gradient as tall as its own column, so each picture is read
 against its own). There is no allowance for a few pixels: an icon that is missing is a few pixels. What is known to differ is named below
 (KNOWN). Among the rows: one that is due, a snoozed one and one that wakes to a folder, a folder in a folder, open and shut, a page that
-plays a sound, the red dot, pages that are not loaded drawn dimmer, a split view, a pin with an unread count.
+plays a sound, the red dot, pages that are not loaded drawn dimmer, a split view, a pin with an unread count. And there is no line above the Favorites.
 
 macOS, with cua-driver (it reads windows; nothing is clicked with the pointer) and Pillow:
   /usr/bin/python3 tools/spaces-page-parity.py /path/CrescentQA.app [--look '{"theme":"afterglow","scheme":"light"}'] [--favorites 0..60] [--front Shop|Radio] [--behind] [--out folder]
@@ -178,6 +178,15 @@ try:
     for y0, y1 in zip(lines, lines[1:]):
         part = diff.crop((0, round(y0 * scale), diff.size[0], round(y1 * scale))); n = sum(1 for v in part.getdata() if v)
         if y1 > y0: check('%s is drawn the same' % called(y0, y1), n <= 3, '' if n <= 3 else '%d pixels, x %d to %d (%s/column-difference.png)' % (n, part.getbbox()[0] / scale - 6, part.getbbox()[2] / scale - 6, out))
+    # No line across: between the window buttons' row and the Favorites (Chromium has one there, under its own buttons; hidden since 2026-12-23), or above the cards.
+    def across(im, x0, x1, y0, y1):
+        im = im.convert('RGB'); far = lambda p, q: max(abs(a - b) for a, b in zip(p, q)) > 6; xs = range(round(x0 * scale), round(x1 * scale), 4)
+        return [round(y / scale) for y in range(round(y0 * scale) + 2, round(y1 * scale) - 2)
+                if sum(far(im.getpixel((x, y)), im.getpixel((x, y - 2))) and far(im.getpixel((x, y)), im.getpixel((x, y + 2))) for x in xs) > len(xs) * .8]
+    left, over = side['0'][0] - window['x'], side['0'][1] - window['y'] + top
+    for what, found in (('between the window buttons and the Favorites', across(side_picture, left + 2, left + width - 6, 34, over)),
+                        ('above the cards', across(card_picture, 8, card['0'][0] - window['x'] + width, 0, card['0'][1] - window['y'] + top - 12))):
+        check('no line %s' % what, not found, 'at y %s' % found if found else '')
 finally:
     try: os.kill(pid, signal.SIGTERM)
     except ProcessLookupError: pass
