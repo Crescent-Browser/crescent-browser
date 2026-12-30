@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The card beside a tab's row (row_card.h) with the real pointer and keyboard, in Chromium's interactive_ui_tests (--gtest_filter=RowCardTest.*).
+// The card beside a tab's row (row_card.h) with the real pointer and keyboard, in Chromium's interactive_ui_tests (--gtest_filter=RowCardTest.*), and a pin's own
+// button at the end of its row.
 #include <string>
 #include <string_view>
 
@@ -10,6 +11,9 @@
 #include "chrome/test/base/ui_test_utils.h"
 #include "crescent/command_bar.h"
 #include "crescent/sidebar_interactive_test.h"
+#include "crescent/split_close.h"
+#include "crescent/split_row.h"
+#include "crescent/window_pins.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
@@ -159,6 +163,39 @@ IN_PROC_BROWSER_TEST_F(RowCardTest, APressAKeyAndADragSendItAway) {
   Click(ui_controls::UP);
   EXPECT_TRUE(Soon([&] { return Title(1) == u"Three"; }));
   EXPECT_EQ(window_bounds(), before_);
+}
+
+// "−" closes a pin's page and keeps the pin, under its own page's name also when the page had gone on to another; then "×" takes the pin away. For a pin in front and for one that is not.
+IN_PROC_BROWSER_TEST_F(RowCardTest, TheButtonOfAPinClosesItsPageThenRemovesThePin) {
+  const auto button = [&](tabs::TabInterface* tab) { return PinRowButtonOf(tab); };
+  for (const bool in_front : {true, false}) {
+    SCOPED_TRACE(in_front ? "in front" : "not in front");
+    model()->SetTabPinned(1, true);
+    tabs::TabInterface* const pin = model()->GetTabAtIndex(0);
+    const std::string name = in_front ? "Two" : "Three";
+    ASSERT_TRUE(Soon([&] { return Title(0) == base::UTF8ToUTF16(name) && button(pin) == PinRowButton::kUnload; }));
+    model()->ActivateTabAt(0);
+    ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), Url("Elsewhere")));
+    ASSERT_TRUE(Soon([&] { return Title(0) == u"Elsewhere"; }));
+    if (!in_front) model()->ActivateTabAt(1);
+    const int count = model()->count();
+    const auto press = [&](std::u16string_view named) {
+      Hover(0);
+      ASSERT_TRUE(Soon([&] { return FindByName(&browser_view(), named); })) << "no button: " << named;
+      Glide(BoundsOf(named).CenterPoint());
+      Click();
+    };
+    press(PinRowButtonName(PinRowButton::kUnload));
+    EXPECT_TRUE(Soon([&] { return button(model()->GetTabAtIndex(0)) == PinRowButton::kRemove; })) << "its page is still loaded";
+    EXPECT_EQ(model()->count(), count);
+    EXPECT_TRUE(model()->GetTabAtIndex(0)->IsPinned());
+    EXPECT_NE(model()->active_index(), 0);
+    EXPECT_TRUE(Soon([&] { return PinPageTitle(model()->GetTabAtIndex(0)->GetContents()) == name; })) << PinPageTitle(model()->GetTabAtIndex(0)->GetContents());
+    MoveTo(PageBounds().CenterPoint());  // ("−" that turns into "×" under the pointer waits for it to leave)
+    press(PinRowButtonName(PinRowButton::kRemove));
+    EXPECT_TRUE(Soon([&] { return model()->count() == count - 1 && !model()->GetTabAtIndex(0)->IsPinned(); }));
+    MoveTo(PageBounds().CenterPoint());
+  }
 }
 
 }  // namespace
