@@ -352,7 +352,11 @@ void ShowSidebarFolderMenu(BrowserWindowInterface* window, const std::string& fo
 // Whether the window the person is in shows the Library's Spaces page.
 bool SpacesPageInFront();
 // "New Tab" of the Space menu for a Space with a card on the Spaces page that `shown` shows: as the card's own "New Tab" row. False when it shows none (the caller goes to the Space itself).
-bool NewTabOnSpacesPage(BrowserWindowInterface* shown, const base::FilePath& profile, const std::string& space);
+// `below`: for "New Tab Below", the tab whose row the menu is on.
+bool NewTabOnSpacesPage(BrowserWindowInterface* shown, const base::FilePath& profile, const std::string& space, tabs::TabInterface* below = nullptr);
+// "New Tab Below" in the menu of `tab`'s row, in the sidebar or on the Spaces page's card (whose Space the menu is about: ScopedNewTabSpace). No page is made: the
+// command bar opens, and the page chosen there goes below that row (OpenCommandBarBelow, command_bar.h). False, and nothing done, for a window without a command bar.
+bool OpenNewTabBelow(tabs::TabInterface* tab);
 std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* browser);
 // "On your other computers": the collapsed section under Today with the open tabs of the other computers and phones (crescent/other_computers.h). It shows nothing until the window's
 // Space is known; RefreshOtherComputers looks again (the Space changed, or what the Hub said did).

@@ -1080,7 +1080,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
         entry.stopped_since = now;
       }
       entry.held = HoldsPausedCard(entry.was_playing, playing, entry.was_visited, visited, entry.held);
-      entry.dismissed = StaysDismissed(entry.was_playing, playing, rested, entry.dismissed);
+      entry.dismissed = StaysDismissed(entry.was_playing, playing, rested, entry.was_visited, visited, entry.dismissed);
       entry.was_playing = playing;
       entry.was_visited = visited;
       entry.playing = playing;

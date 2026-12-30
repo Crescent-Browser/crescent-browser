@@ -122,6 +122,38 @@ test('the downloads list covers all of the Now Playing card, never half of it', 
   assert.match(list, /if \(observed == card_ && starting == card_\) \{[^}]*Place\(\);/, 'also when it comes or goes under an open list');
 });
 
+test('a closed Now Playing card is let go of by a visit to the tab', () => {
+  assert.match(crescent('now_playing.cc'), /entry\.dismissed = StaysDismissed\(entry\.was_playing, playing, rested, entry\.was_visited, visited, entry\.dismissed\);\s*entry\.was_playing = playing;\s*entry\.was_visited = visited;/);
+});
+
+test('Split View on the row card opens a new pane from any row, and a pin is copied, never split', () => {
+  const card = crescent('row_card.cc');
+  assert.match(card, /facts\.split_view = RowSplitOf\(tab\);/);
+  assert.match(card, /case RowCardButton::kSplit:\s*OpenSplitPaneFromRow\(tab\);/);
+  const bar = crescent('command_bar.cc');
+  const open = body(bar, 'void OpenSplitPaneFromRow(tabs::TabInterface* tab) {');
+  assert.ok(open.indexOf('if (!tab->IsPinned()) {') < open.indexOf('back.copies.push_back('), 'only a pin is copied');
+  assert.match(open, /!IsInWindow\(browser, copy\) \|\| copy->IsPinned\(\)\) return;/);
+  const discard = body(bar, 'void CommandBar::DiscardBlankPane() {');
+  assert.match(discard, /for \(const auto& copy : targets_\.copies\)[\s\S]*TabCloseTypes::CLOSE_NONE/, 'Escape takes the copies away with the pane');
+});
+
+test('an open tab chosen for a new pane moves in, and a pin gives a copy', () => {
+  const bar = crescent('command_bar.cc');
+  assert.match(bar, /if \(mode_ == Mode::kSplitPane\) ChooseForPane\(row\.tab\);\s*else SwitchToTab\(row\.tab\);/);
+  assert.match(body(bar, 'void CommandBar::ChooseForPane('), /UpdateTabInSplit\(pane->GetHandle\(\), tab->GetHandle\(\), TabStripModel::SplitUpdateType::kReplace\)/);
+});
+
+test('"New Tab Below" opens the command bar, and makes no page before one is chosen', () => {
+  const patch = read('chromium/patches/0004-pinned-stash-lifecycle.patch');
+  const at = patch.indexOf('+      crescent::OpenNewTabBelow(context_tab_ptr)) {');
+  assert.ok(at > 0 && at < patch.indexOf('+  if (ShouldActivateWindowForContextMenuCommand(command_id) &&'), 'before the window of the row comes forward');
+  assert.match(patch, /^\+      SetLabel\(GetItemCount\(\) - 1, u"New Tab Below"\);$/m);
+  const bar = crescent('command_bar.cc');
+  assert.ok(!/AddTabAt|Navigate\(/.test(body(bar, 'void OpenBelowWhenActive(')));
+  assert.match(body(bar, 'void CommandBar::Navigate('), /if \(below && !target\) \{[\s\S]*SplitPages\(below\.get\(\)\)\.back\(\)\) \+ 1;[\s\S]*ADD_FORCE_INDEX/);
+});
+
 test('the build and the smoke know the new files', () => {
   const frame = added('chrome/browser/ui/views/frame/BUILD.gn');
   for (const file of ['sidebar_card.cc', 'row_card.cc']) assert.ok(frame.includes(`"//crescent/${file}"`), file);

@@ -119,6 +119,16 @@ int main() {
   CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kNewTab, true, true) == CommandBarOpenPlace::kNewForegroundTab);
   CHECK(CommandBarOpenPlaceFor(CommandBarDestination::kSplitView, true, true) == CommandBarOpenPlace::kSplitView);
 
+  // An open tab chosen in the bar of a new split pane.
+  using crescent::PaneTabChoice, crescent::PaneTabChoiceFor;
+  CHECK(PaneTabChoiceFor(/*pinned=*/false, /*split=*/false, /*in_window=*/true, /*last_in_group=*/false) == PaneTabChoice::kMoveIn);
+  CHECK(PaneTabChoiceFor(false, false, true, /*last_in_group=*/true) == PaneTabChoice::kOpenCopy);
+  CHECK(PaneTabChoiceFor(/*pinned=*/true, false, true, false) == PaneTabChoice::kOpenCopy);
+  CHECK(PaneTabChoiceFor(true, false, /*in_window=*/false, false) == PaneTabChoice::kOpenCopy);  // the copy of a pin that is open in another window
+  CHECK(PaneTabChoiceFor(false, false, false, false) == PaneTabChoice::kSwitch);
+  for (bool pinned : {false, true})
+    for (bool last : {false, true}) CHECK(PaneTabChoiceFor(pinned, /*split=*/true, true, last) == PaneTabChoice::kSwitch);
+
   std::cout << "COMMAND_BAR_RANKING_PASS\n";
 
   // Catalog commands also match by the initials of their name.

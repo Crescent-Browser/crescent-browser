@@ -32,9 +32,32 @@ struct RowCardMoment {
   bool dragging = false;
   bool menu_open = false;
   bool renaming = false;  // this row's name is being typed
+  bool bar_open = false;  // the command bar is: the pointer still rests on the row whose menu opened it ("New Tab Below")
 };
 inline bool RowCardMayOpen(const RowCardMoment& now) {
-  return now.pointer_on_row && now.window_in_front && !now.dragging && !now.menu_open && !now.renaming;
+  return now.pointer_on_row && now.window_in_front && !now.dragging && !now.menu_open && !now.renaming && !now.bar_open;
+}
+
+// Split View: a new page beside the row's own, with the command bar in it (OpenSplitPaneFromRow, command_bar.h). A tab of Today is split where it is. A pin
+// or a Favorite is not: the pages of a split view are all pins or none, a new page never is one, and a pin does not leave the pins. A copy of its page is
+// opened in Today and split.
+enum class RowSplit {
+  kYes,
+  kFull,       // its split view has as many pages as one can have
+  kNoAddress,  // a pin with no page to open a copy of
+};
+inline RowSplit RowSplitFor(bool pinned, bool has_address, int pages, int max_pages) {
+  if (pages >= max_pages) return RowSplit::kFull;
+  return pinned && !has_address ? RowSplit::kNoAddress : RowSplit::kYes;
+}
+// Why the button is dim, said in its tip.
+inline constexpr const char16_t* RowSplitProblem(RowSplit split) {
+  switch (split) {
+    case RowSplit::kYes: return u"";
+    case RowSplit::kFull: return u"Split is full";
+    case RowSplit::kNoAddress: return u"This pin has no page to open beside another";
+  }
+  return u"";
 }
 
 enum class RowCardButton { kPin, kFavorite, kSplit, kCopyLink };
@@ -43,13 +66,10 @@ inline constexpr std::array<RowCardButton, 4> kRowCardButtons = {RowCardButton::
 
 struct RowCardFacts {
   bool pinned = false;
-  bool split = false;          // a page of a split view
-  bool asleep = false;         // a snoozed pin
-  bool has_link = false;       // its address can be copied
-  bool in_front = false;       // the window's active tab
-  bool can_split_new = false;  // in front: the window can take another page beside it
-  bool front_pinned = false;   // the active tab is a pin
-  bool can_join_front = false; // not in front: the active tab's row has room for it
+  bool split = false;     // a page of a split view
+  bool asleep = false;    // a snoozed pin
+  bool has_link = false;  // its address can be copied
+  RowSplit split_view = RowSplit::kYes;
 };
 
 // Every card has the four buttons in the same places; one that cannot act is dim.
@@ -60,10 +80,7 @@ inline bool RowCardButtonActs(RowCardButton button, const RowCardFacts& facts) {
     case RowCardButton::kFavorite:
       return !facts.split && !facts.asleep;
     case RowCardButton::kSplit:
-      if (facts.split || facts.asleep) return false;
-      if (facts.in_front) return facts.can_split_new;
-      // Beside the page in front, and only like with like: a pin does not leave the pins, and no page becomes one, by this button.
-      return facts.can_join_front && facts.pinned == facts.front_pinned;
+      return facts.split_view == RowSplit::kYes;
     case RowCardButton::kCopyLink:
       return facts.has_link;
   }

@@ -27,7 +27,7 @@ namespace crescent {
 // treats media under five seconds as transient too.
 inline constexpr int kNowPlayingSustainedSeconds = 5;
 // A closed card returns when its tab starts playing after at least this much
-// quiet, not after a gap between tracks.
+// quiet, not after a gap between tracks. (A visit to the tab brings it back too.)
 inline constexpr int kNowPlayingRestSeconds = 10;
 // Between two tracks a page may have no media at all for a moment: its card waits this long for the next one before it gives its place up.
 inline constexpr int kNowPlayingGapSeconds = 2;
@@ -47,7 +47,7 @@ struct NowPlayingCandidate {
   // Paused while you weren't looking at it, so the card stays to resume it.
   // Paused in front of you, or visited while paused: no card.
   bool held = false;
-  // Closed from the card; it comes back when the tab plays again.
+  // Closed from the card; it comes back after a visit to the tab, or when the tab plays again (StaysDismissed).
   bool dismissed = false;
   // What it played could be paused until a moment ago, and it may only be between tracks (kNowPlayingGapSeconds): silent, or
   // playing the next one, which cannot be paused before its length is known.
@@ -116,9 +116,14 @@ inline bool HoldsPausedCard(bool was_playing, bool playing, bool was_visited, bo
   return held;
 }
 
-// A closed card returns once the tab starts playing again after a rest
-// (`rested`: quiet for kNowPlayingRestSeconds), not after a short gap.
-inline bool StaysDismissed(bool was_playing, bool playing, bool rested, bool dismissed) {
+// Whether a closed card stays closed after a change. It returns
+// - once the tab starts playing again after a rest (`rested`: quiet for
+//   kNowPlayingRestSeconds), not after a short gap;
+// - once you go to the tab (`visited`, as above): the card is not there then,
+//   but it is when you leave the tab and it still plays. Only going there
+//   counts, not being there already when the card is closed from another window.
+inline bool StaysDismissed(bool was_playing, bool playing, bool rested, bool was_visited, bool visited, bool dismissed) {
+  if (visited && !was_visited) return false;
   return dismissed && !(playing && !was_playing && rested);
 }
 
