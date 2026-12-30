@@ -3339,8 +3339,8 @@ index 7a28550f0e..6dfa5daf1f 100644
    DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
  
 +  // Crescent: a name being typed in a sidebar row is saved before any command acts (Close Tab, a split, Clear Today,
-+  // Quit ...): the command may close the tab or capture the window's state.
-+  crescent::CommitRowRenameForCommand(id);
++  // Quit ...): the command may close the tab or capture the window's state. (Escape, a command while a page loads, cancels it and does no more.)
++  if (crescent::CommitRowRenameForCommand(id)) return true;
 +  // Crescent window commands have no upstream ActionId. Run them here after
 +  // the same eligibility and selected-tab checks.
 +  if (crescent::IsCrescentWindowCommand(id)) {

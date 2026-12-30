@@ -123,8 +123,11 @@ test('Copy URL runs on every page: no fallback key and no committed-equals-visib
 
 test('review fixes: a typed name is saved before a command, a window close or a split', () => {
   assert.match(rename, /void CommitRowRename\(\) \{\n\s*if \(Session\* session = CurrentSession\(\)\.get\(\)\) session->Finish\(\/\*save=\*\/true/);
+  // Escape is the browser's command to stop a page that loads: it cancelled only when none did (until 2026-12-30), and saved what it should drop.
+  assert.match(rename, /case IDC_CLOSE_FIND_OR_STOP:\n\s*return session->Escaped\(\);/);
+  assert.match(rename, /bool Escaped\(\) \{[\s\S]{0,260}Finish\(\/\*save=\*\/false/);
   for (const edit of ['IDC_CUT', 'IDC_COPY', 'IDC_PASTE']) assert.match(rename, new RegExp('case ' + edit + ':'), edit + ' runs in the field itself');
-  assert.match(patch4, /DCHECK\(IsCommandEnabled\(id\)\)[^\n]*\n[^\n]*\n\+  \/\/ Crescent: a name being typed[\s\S]{0,260}crescent::CommitRowRenameForCommand\(id\);\n\+  \/\/ Crescent window commands/, 'before Split Right, Close Tab, Clear Today, Quit');
+  assert.match(patch4, /DCHECK\(IsCommandEnabled\(id\)\)[^\n]*\n[^\n]*\n\+  \/\/ Crescent: a name being typed[\s\S]{0,340}if \(crescent::CommitRowRenameForCommand\(id\)\) return true;\n\+  \/\/ Crescent window commands/, 'before Split Right, Close Tab, Clear Today, Quit');
   assert.match(tabs6, /void BrowserView::Close\(\) \{\n\+  \/\/ Crescent:[^\n]*\n\+  crescent::CommitRowRename\(\);/, 'quitting and commands close through Close()');
   assert.match(patch4, /application_lifetime_desktop\.cc[\s\S]*void CloseAllBrowsers\(\) \{\n\+  \/\/ Crescent: quitting[^\n]*\n\+  \/\/[^\n]*\n\+  crescent::CommitRowRename\(\);/, 'quitting');
   assert.match(tabs6, /OnWindowCloseRequested\(\) \{\n\+  \/\/ Crescent: a name being typed[^\n]*\n\+  crescent::CommitRowRename\(\);/);

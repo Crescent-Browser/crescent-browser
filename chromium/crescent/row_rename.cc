@@ -483,6 +483,15 @@ class Session : public views::TextfieldController, public views::ViewObserver, p
     if (window_ && focus_page) GiveKeyboardToPage(window_.get());
   }
 
+  // Escape, come as the browser's command for it. False when there is no field for it to be of.
+  bool Escaped() {
+    RenameField* field = Field();
+    if (!field || !field->GetWidget()) return false;
+    EndKey::Get().Remember(ui::VKEY_ESCAPE, field->GetWidget());
+    Finish(/*save=*/false, /*focus_page=*/true);
+    return true;
+  }
+
   // views::TextfieldController:
   void ContentsChanged(views::Textfield* sender, const std::u16string& contents) override {
     // A name is at most kMaxRowName units, as the dialog has it.
@@ -789,14 +798,19 @@ void CommitRowRename() {
   if (Session* session = CurrentSession().get()) session->Finish(/*save=*/true, /*focus_page=*/false);
 }
 
-void CommitRowRenameForCommand(int command) {
+bool CommitRowRenameForCommand(int command) {
+  Session* session = CurrentSession().get();
+  if (!session) return false;
   switch (command) {
     case IDC_CUT:
     case IDC_COPY:
     case IDC_PASTE:
-      return;
+      return false;
+    case IDC_CLOSE_FIND_OR_STOP:
+      return session->Escaped();
   }
-  if (Session* session = CurrentSession().get()) session->Finish(/*save=*/true, /*focus_page=*/true);
+  session->Finish(/*save=*/true, /*focus_page=*/true);
+  return false;
 }
 
 bool EndedRename(int key_code, bool pressed, bool repeat) {

@@ -86,7 +86,9 @@ void BeginFolderNaming(Profile* profile, const std::string& folder, views::Widge
 // starts to close (before the session or the restore record is written). CommitRowRenameForCommand leaves the editing commands alone (Cut, Copy and Paste
 // run in the field itself). Escape pressed before still cancels.
 void CommitRowRename();
-void CommitRowRenameForCommand(int command);
+// Escape is a command too while a page loads or Find is open (IDC_CLOSE_FIND_OR_STOP), and comes here before the field: then the rename is cancelled, and
+// true says that the key was for that (the page goes on loading).
+bool CommitRowRenameForCommand(int command);
 
 // Whether this key of a page (its code, pressed or let go, a repeat of one held down) belongs to the press that ended a rename: the page got the keyboard
 // while the key was still down, and is not told of it (a Return held a little long would send a form). BrowserView::PreHandleKeyboardEvent asks.
