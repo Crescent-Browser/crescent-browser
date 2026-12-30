@@ -70,7 +70,10 @@
 #include "crescent/space_pager_policy.h"
 #include "crescent/space_picture_policy.h"
 #include "crescent/space_row_order_policy.h"
+#include "crescent/sidebar_card_look.h"
+#include "crescent/playing_notes.h"
 #include "crescent/proposal_memo.h"
+#include "crescent/row_card_policy.h"
 #include "crescent/sidebar_refresh_policy.h"
 #include "crescent/spaces_page_policy.h"
 #include "crescent/spaces_board_policy.h"
@@ -189,6 +192,17 @@ void HoverIntent() {
   // Coming back inside resets the timer.
   veer.Inside(exit);
   CHECK(!veer.Outside(gfx::PointF(40, 30), card, t0 + Milliseconds(400)));
+
+  // Beside a Favorite a slow pointer is waited for while it comes nearer, and no longer once it rests or turns away.
+  crescent::HoverLeaveTracker slow(crescent::FavoriteHoverTiming());
+  slow.Inside(exit);
+  for (int i = 0; i < 10; ++i) CHECK(!slow.Outside(gfx::PointF(42 + 2 * i, 62 + 3 * i), card, t0 + Milliseconds(300 * i)));
+  CHECK(!slow.Outside(gfx::PointF(60, 89), card, t0 + Milliseconds(3000)));
+  CHECK(slow.Outside(gfx::PointF(60, 89), card, t0 + Milliseconds(3050)));
+  slow.Inside(exit);
+  CHECK(!slow.Outside(gfx::PointF(50, 70), card, t0));
+  CHECK(!slow.Outside(gfx::PointF(40, 30), card, t0 + Milliseconds(100)));
+  CHECK(slow.Outside(gfx::PointF(40, 30), card, t0 + Milliseconds(250)));
 
   // A folder's preview waits a full second, warm or not, and never opens under a menu or a drag.
   const crescent::HoverIntentTiming folder = crescent::FolderPreviewHoverTiming();
@@ -3173,30 +3187,112 @@ void SplitLayout() {
 
 void NowPlaying() {
   using crescent::NowPlayingCandidate;
-  using crescent::PickNowPlaying;
+  using crescent::NowPlayingOwner;
+  using crescent::RankNowPlaying;
+  using Pages = std::vector<NowPlayingCandidate>;
   // Nothing playing, or only the tab on screen: no card.
-  CHECK(!PickNowPlaying({}));
-  CHECK(!PickNowPlaying({{.id = 1, .playing = true, .controllable = true, .on_screen = true, .started = 5}}));
-  // The newest media playing off screen wins over an older one.
-  CHECK(PickNowPlaying({{.id = 1, .playing = true, .controllable = true, .started = 1},
-                        {.id = 2, .playing = true, .controllable = true, .started = 2}}) == 2);
-  // Playing beats a held paused card, even an older start.
-  CHECK(PickNowPlaying({{.id = 1, .controllable = true, .held = true, .started = 9},
-                        {.id = 2, .playing = true, .controllable = true, .started = 3}}) == 2);
+  CHECK(!NowPlayingOwner({}));
+  CHECK(!NowPlayingOwner({{.id = 1, .playing = true, .controllable = true, .on_screen = true, .started = 5}}));
+  // Of several pages that play, one has the card: the one started last.
+  CHECK(NowPlayingOwner({{.id = 1, .playing = true, .controllable = true, .started = 1},
+                         {.id = 2, .playing = true, .controllable = true, .started = 2}}) == 2);
+  // With no card yet, playing beats held paused, even an older start.
+  CHECK(NowPlayingOwner({{.id = 1, .controllable = true, .held = true, .started = 9},
+                         {.id = 2, .playing = true, .controllable = true, .started = 3}}) == 2);
   // A short sound that can't be paused (a chat ping) doesn't take the card;
   // one that lasts does, but media that can be paused still wins.
-  CHECK(!PickNowPlaying({{.id = 4, .playing = true, .started = 8}}));
-  CHECK(PickNowPlaying({{.id = 4, .playing = true, .sustained = true, .started = 8}}) == 4);
-  CHECK(PickNowPlaying({{.id = 1, .playing = true, .controllable = true, .started = 1},
-                        {.id = 4, .playing = true, .sustained = true, .started = 8}}) == 1);
+  CHECK(!NowPlayingOwner({{.id = 4, .playing = true, .started = 8}}));
+  CHECK(NowPlayingOwner({{.id = 4, .playing = true, .sustained = true, .started = 8}}) == 4);
+  CHECK(NowPlayingOwner({{.id = 1, .playing = true, .controllable = true, .started = 1},
+                         {.id = 4, .playing = true, .sustained = true, .started = 8}}) == 1);
   // A held paused card shows only when it can be resumed and isn't dismissed.
-  CHECK(PickNowPlaying({{.id = 3, .controllable = true, .held = true}}) == 3);
-  CHECK(!PickNowPlaying({{.id = 3, .controllable = false, .held = true}}));
-  CHECK(!PickNowPlaying({{.id = 3, .controllable = true, .held = false}}));
-  CHECK(!PickNowPlaying({{.id = 3, .playing = true, .controllable = true, .dismissed = true}}));
+  CHECK(NowPlayingOwner({{.id = 3, .controllable = true, .held = true}}) == 3);
+  CHECK(!NowPlayingOwner({{.id = 3, .controllable = false, .held = true}}));
+  CHECK(!NowPlayingOwner({{.id = 3, .controllable = true, .held = false}}));
+  CHECK(!NowPlayingOwner({{.id = 3, .playing = true, .controllable = true, .dismissed = true}}));
   // Same start: the lower id, so the choice is stable.
-  CHECK(PickNowPlaying({{.id = 7, .playing = true, .controllable = true, .started = 4},
-                        {.id = 6, .playing = true, .controllable = true, .started = 4}}) == 6);
+  CHECK(NowPlayingOwner({{.id = 7, .playing = true, .controllable = true, .started = 4},
+                         {.id = 6, .playing = true, .controllable = true, .started = 4}}) == 6);
+  CHECK(RankNowPlaying({{.id = 1, .playing = true, .controllable = true, .started = 2},
+                        {.id = 2, .playing = true, .controllable = true, .started = 5},
+                        {.id = 3, .controllable = true, .held = true, .started = 9},
+                        {.id = 4, .playing = true, .sustained = true, .started = 7},
+                        {.id = 5, .playing = true, .controllable = true, .on_screen = true, .started = 8},
+                        {.id = 6, .playing = true, .controllable = true, .dismissed = true, .started = 6},
+                        {.id = 7, .playing = true, .started = 3}}) == (std::vector<int>{2, 1, 4, 3}));
+
+  // Step by step, as a window sees it: 1 plays, then 2 is started, and the keys with it.
+  Pages two = {{.id = 1, .playing = true, .controllable = true, .started = 1},
+               {.id = 2, .playing = true, .controllable = true, .keys = true, .started = 2}};
+  CHECK(NowPlayingOwner(two, 1) == 2);
+  CHECK(NowPlayingOwner(two) == 2);
+  // 2 is paused from the card: the keys still act on it, and it keeps the card though 1 plays.
+  two[1].playing = false;
+  two[1].held = true;
+  CHECK(NowPlayingOwner(two, 2) == 2);
+  // Between two tracks it has no media at all for a moment, and the keys go to 1, which was started before: the card waits. When no track follows,
+  // 1 has it. The same while the next track plays and cannot be paused yet.
+  two[1].controllable = two[1].keys = false;
+  two[0].keys = true;
+  two[1].gap = true;
+  CHECK(NowPlayingOwner(two, 2) == 2);
+  two[1].playing = true;
+  CHECK(NowPlayingOwner(two, 2) == 2);
+  // ... but not for one that is started meanwhile.
+  two[0].started = 3;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  two[0].started = 1;
+  two[1].playing = false;
+  two[1].gap = false;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  // A gap keeps a card, it does not bring one; nor for a page that is looked at or closed.
+  two[1].gap = true;
+  CHECK(NowPlayingOwner(two, 1) == 1);
+  CHECK(NowPlayingOwner(two) == 1);
+  two[1].on_screen = true;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  // The page the keys act on is closed from the card, or on screen: the other one has it.
+  two = {{.id = 1, .playing = true, .controllable = true, .started = 1},
+         {.id = 2, .playing = true, .controllable = true, .dismissed = true, .keys = true, .started = 2}};
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  two[1].dismissed = false;
+  two[1].on_screen = true;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  // ... and is left while it plays: the card goes to it.
+  two[1].on_screen = false;
+  CHECK(NowPlayingOwner(two, 1) == 2);
+  // It was paused in front of the person: no card for it, and 1, which plays, keeps the one it has.
+  two[1].playing = false;
+  CHECK(NowPlayingOwner(two, 1) == 1);
+  // The page of the card is closed (it is not there any more).
+  CHECK(NowPlayingOwner({two[0]}, 2) == 1);
+  CHECK(!NowPlayingOwner({}, 2));
+  // The next track of 1's playlist takes the keys, and the card with them.
+  two[1] = {.id = 2, .playing = true, .controllable = true, .started = 2};
+  two[0].keys = true;
+  two[0].started = 3;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  // 2 is muted from the card and the keys go to 1: the card stays, so that a second press unmutes it, until 1 is started again.
+  two[1].muted = true;
+  two[0].started = 1;
+  CHECK(NowPlayingOwner(two, 2) == 2);
+  CHECK(NowPlayingOwner(two, 1) == 1);
+  two[0].started = 4;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  // The keys act on something that has no card here (another Profile, a page on screen): the card stays where it is, however new another start.
+  two[1].muted = false;
+  two[0].keys = false;
+  CHECK(NowPlayingOwner(two, 2) == 2);
+  // A sound that cannot be paused never takes it, however new.
+  CHECK(NowPlayingOwner({{.id = 1, .controllable = true, .held = true, .keys = true, .started = 1},
+                         {.id = 2, .playing = true, .sustained = true, .started = 9}},
+                        1) == 1);
+  // Beside a Favorite: what plays, or is paused in a track, and can be paused.
+  using crescent::FavoriteShowsMedia;
+  CHECK(FavoriteShowsMedia(/*playing=*/true, /*controllable=*/true, /*has_track=*/false));
+  CHECK(FavoriteShowsMedia(false, true, true));
+  CHECK(!FavoriteShowsMedia(false, true, false));
+  CHECK(!FavoriteShowsMedia(true, false, true));
   // Paused while not visited holds (from a card, in another window, or by
   // the page); paused in front of you doesn't; a visit while paused lets go;
   // playing again releases the hold; no change keeps it.
@@ -3208,64 +3304,6 @@ void NowPlaying() {
   CHECK(!HoldsPausedCard(false, /*playing=*/true, false, false, /*held=*/true));
   CHECK(HoldsPausedCard(false, false, false, false, /*held=*/true));
   CHECK(!HoldsPausedCard(false, false, false, false, /*held=*/false));
-  // Several cards: best first, at most the limit, ineligible ones left out.
-  using crescent::RankNowPlaying;
-  const std::vector<NowPlayingCandidate> many = {
-      {.id = 1, .playing = true, .controllable = true, .started = 2},
-      {.id = 2, .playing = true, .controllable = true, .started = 5},
-      {.id = 3, .controllable = true, .held = true, .started = 9},
-      {.id = 4, .playing = true, .sustained = true, .started = 7},
-      {.id = 5, .playing = true, .controllable = true, .on_screen = true, .started = 8},
-      {.id = 6, .playing = true, .controllable = true, .dismissed = true, .started = 6},
-      {.id = 7, .playing = true, .started = 3}};
-  CHECK(RankNowPlaying(many, 3) == (std::vector<int>{2, 1, 4}));
-  CHECK(RankNowPlaying(many, 5) == (std::vector<int>{2, 1, 4, 3}));
-  CHECK(RankNowPlaying(many, 1) == (std::vector<int>{2}));
-  CHECK(RankNowPlaying({}, 3).empty());
-  // Stacked top to bottom by start, newest at the bottom.
-  using crescent::StackNowPlaying;
-  CHECK(StackNowPlaying(many, 3) == (std::vector<int>{1, 2, 4}));
-  // Step by step, as a stack sees it. Four playing, three shown; pausing
-  // and playing a shown card keep every card in place; the hidden playing
-  // tab, already known, doesn't take a place.
-  std::vector<NowPlayingCandidate> four = {
-      {.id = 1, .playing = true, .controllable = true, .started = 1},
-      {.id = 2, .playing = true, .controllable = true, .started = 2},
-      {.id = 3, .playing = true, .controllable = true, .started = 3},
-      {.id = 4, .playing = true, .controllable = true, .started = 4}};
-  std::vector<int> cards = StackNowPlaying(four, 3);
-  CHECK(cards == (std::vector<int>{2, 3, 4}));
-  const std::vector<int> known = {1, 2, 3, 4};
-  four[1].playing = false;
-  four[1].held = true;
-  cards = StackNowPlaying(four, 3, cards, known);
-  CHECK(cards == (std::vector<int>{2, 3, 4}));
-  four[1].playing = true;
-  four[1].held = false;
-  four[1].started = 5;
-  cards = StackNowPlaying(four, 3, cards, known);
-  CHECK(cards == (std::vector<int>{2, 3, 4}));
-  // New playback: a fifth tab starts while the three shown play, so it takes
-  // the place of the one that started first (3).
-  four.push_back({.id = 5, .playing = true, .controllable = true, .started = 6});
-  cards = StackNowPlaying(four, 3, cards, known);
-  CHECK(cards == (std::vector<int>{2, 5, 4}));
-  // A tab you leave while it plays takes a paused card's place, the lowest
-  // ranked (the oldest start) first, even though they paused after it began.
-  std::vector<NowPlayingCandidate> left = {
-      {.id = 1, .controllable = true, .held = true, .started = 1},
-      {.id = 2, .controllable = true, .held = true, .started = 2},
-      {.id = 3, .controllable = true, .held = true, .started = 3},
-      {.id = 4, .playing = true, .controllable = true, .started = 0}};
-  CHECK(StackNowPlaying(left, 3, {1, 2, 3}, {1, 2, 3}) == (std::vector<int>{4, 2, 3}));
-  // Known (it qualified lately, say during a gap between tracks): no.
-  CHECK(StackNowPlaying(left, 3, {1, 2, 3}, {1, 2, 3, 4}) == (std::vector<int>{1, 2, 3}));
-  // A closed card gives its place to the best of the rest, at the bottom; a
-  // shown tab that is gone or no longer qualifies leaves; duplicates count once.
-  four[4].dismissed = true;
-  CHECK(StackNowPlaying(four, 3, {2, 5, 4}, {1, 2, 3, 4, 5}) == (std::vector<int>{2, 4, 3}));
-  CHECK(StackNowPlaying(four, 3, {9, 4, 4}, {1, 2, 3, 4, 5}) == (std::vector<int>{4, 3, 2}));
-  CHECK(crescent::kMaxNowPlayingCards == 3);
   // A dismissed card stays away through a short gap and returns when the tab
   // plays again after a rest.
   CHECK(crescent::StaysDismissed(/*was_playing=*/true, /*playing=*/true, /*rested=*/false, true));
@@ -3277,40 +3315,35 @@ void NowPlaying() {
   CHECK(crescent::NowPlayingTitle(u"Song", u"Radio – Tab") == u"Song");
   CHECK(crescent::NowPlayingSubtitle(u"", u"example.com") == u"example.com");
   CHECK(crescent::NowPlayingSubtitle(u"Artist", u"example.com") == u"Artist");
-  // Buttons: one row with Pause and Mute; a second row once the page offers
-  // track or picture-in-picture buttons.
+  // Go to Tab, from the window whose card was pressed.
+  using crescent::NowPlayingWay;
+  using crescent::NowPlayingWayTo;
+  CHECK(NowPlayingWayTo({.there = true, .this_window = true, .can_hand_over = true}) == NowPlayingWay::kHere);  // another Space, a Favorite: the same
+  CHECK(NowPlayingWayTo({.there = true, .can_hand_over = true}) == NowPlayingWay::kOtherWindow);                 // on the screen, whichever Profile's
+  CHECK(NowPlayingWayTo({.there = true, .hidden = true, .can_hand_over = true}) == NowPlayingWay::kHandOver);
+  CHECK(NowPlayingWayTo({.there = true, .hidden = true}) == NowPlayingWay::kShowHidden);
+  CHECK(NowPlayingWayTo({.this_window = true, .can_hand_over = true}) == NowPlayingWay::kNowhere);               // it has closed since
+  // A tab that was unloaded or put to sleep since is not the page that played: it is neither opened nor woken.
+  CHECK(NowPlayingWayTo({.there = true, .unloaded = true, .this_window = true}) == NowPlayingWay::kNowhere);
+  CHECK(NowPlayingWayTo({.there = true, .unloaded = true, .hidden = true, .can_hand_over = true}) == NowPlayingWay::kNowhere);
+  // Buttons: Pause alone, with the track buttons round it once the page handles one, dim where it does not.
   using crescent::LayOutNowPlaying;
-  using crescent::NowPlayingAbilities;
   using crescent::NowPlayingLayout;
   using Button = crescent::NowPlayingButton;
-  CHECK(LayOutNowPlaying({}) == (NowPlayingLayout{.right = {Button::kMute}}));
-  CHECK(LayOutNowPlaying({.controllable = true}) ==
-        (NowPlayingLayout{.right = {Button::kPlayPause, Button::kMute}}));
+  CHECK(LayOutNowPlaying({}) == NowPlayingLayout{});
+  CHECK(LayOutNowPlaying({.controllable = true}) == (NowPlayingLayout{.transport = {{Button::kPlayPause, true}}}));
   CHECK(LayOutNowPlaying({.controllable = true, .previous_track = true, .next_track = true}) ==
-        (NowPlayingLayout{.two_rows = true,
-                          .left = {Button::kPreviousTrack, Button::kPlayPause, Button::kNextTrack},
-                          .right = {Button::kMute}}));
+        (NowPlayingLayout{.transport = {{Button::kPreviousTrack, true}, {Button::kPlayPause, true}, {Button::kNextTrack, true}}}));
   CHECK(LayOutNowPlaying({.controllable = true, .next_track = true}) ==
-        (NowPlayingLayout{.two_rows = true,
-                          .left = {Button::kPlayPause, Button::kNextTrack},
-                          .right = {Button::kMute}}));
-  CHECK(LayOutNowPlaying({.controllable = true, .enter_picture_in_picture = true}) ==
-        (NowPlayingLayout{.two_rows = true,
-                          .left = {Button::kPlayPause},
-                          .right = {Button::kPictureInPicture, Button::kMute}}));
+        (NowPlayingLayout{.transport = {{Button::kPreviousTrack, false}, {Button::kPlayPause, true}, {Button::kNextTrack, true}}}));
+  // Between tracks they keep their places.
+  CHECK(LayOutNowPlaying({}, /*had_tracks=*/true) ==
+        (NowPlayingLayout{.transport = {{Button::kPreviousTrack, false}, {Button::kPlayPause, false}, {Button::kNextTrack, false}}}));
   // In picture-in-picture, the button leaves it; entering alone doesn't count.
-  CHECK(LayOutNowPlaying({.controllable = true, .exit_picture_in_picture = true, .in_picture_in_picture = true}) ==
-        (NowPlayingLayout{.two_rows = true,
-                          .left = {Button::kPlayPause},
-                          .right = {Button::kPictureInPicture, Button::kMute}}));
-  CHECK(!LayOutNowPlaying({.controllable = true, .enter_picture_in_picture = true, .in_picture_in_picture = true})
-             .two_rows);
-  CHECK(!LayOutNowPlaying({.controllable = true, .exit_picture_in_picture = true}).two_rows);
-  // Asked for (a narrow card, or one that had a second row): Pause on the
-  // left of the second row, Mute on the right.
-  CHECK(LayOutNowPlaying({.controllable = true}, /*two_rows=*/true) ==
-        (NowPlayingLayout{.two_rows = true, .left = {Button::kPlayPause}, .right = {Button::kMute}}));
-  CHECK(LayOutNowPlaying({}, /*two_rows=*/true) == (NowPlayingLayout{.two_rows = true, .right = {Button::kMute}}));
+  CHECK(LayOutNowPlaying({.controllable = true, .enter_picture_in_picture = true}).picture_in_picture);
+  CHECK(LayOutNowPlaying({.controllable = true, .exit_picture_in_picture = true, .in_picture_in_picture = true}).picture_in_picture);
+  CHECK(!LayOutNowPlaying({.controllable = true, .enter_picture_in_picture = true, .in_picture_in_picture = true}).picture_in_picture);
+  CHECK(!LayOutNowPlaying({.controllable = true, .exit_picture_in_picture = true}).picture_in_picture);
 
   using crescent::kNowPlayingShownFraction;
   using crescent::NowPlayingProgressInterval;
@@ -3344,6 +3377,11 @@ void NowPlaying() {
   CHECK(NowPlayingTime(3725) == u"1:02:05");
   CHECK(NowPlayingTime(-3) == u"0:00");
   CHECK(NowPlayingTime(std::numeric_limits<double>::infinity()) == u"0:00");
+  // What is left: with what has played, the whole length, whatever the fractions.
+  CHECK(crescent::NowPlayingTimeLeft(61.4, 212.2) == u"-2:31");
+  CHECK(crescent::NowPlayingTimeLeft(0, 65) == u"-1:05");
+  CHECK(crescent::NowPlayingTimeLeft(70, 65) == u"-0:00");
+  CHECK(crescent::NowPlayingTimeLeft(-1, 3725.9) == u"-1:02:05");
   // About a pixel a step, between a quarter of a second and a second.
   CHECK(NowPlayingProgressInterval(150, 150) == 1.0);
   CHECK(NowPlayingProgressInterval(75, 150) == 0.5);
@@ -3351,6 +3389,159 @@ void NowPlaying() {
   CHECK(NowPlayingProgressInterval(3600, 150) == 1.0);
   CHECK(NowPlayingProgressInterval(60, 0) == 1.0);
   std::cout << "NOW_PLAYING_PASS\n";
+}
+
+// The sidebar's cards are the Space's own colour, moved in lightness until they stand out, on every theme, light or dark, and their text reads
+// (crescent/sidebar_card_look.h).
+void SidebarCardLooks() {
+  using namespace crescent;
+  using themecolor::Contrast;
+  int looks = 0;
+  const auto check = [&looks](const ThemeSettings& settings, const std::string& what) {
+    for (bool dark : {false, true}) {
+      ThemeSettings chosen = settings;
+      chosen.chosen_scheme = dark ? ThemeScheme::kDark : ThemeScheme::kLight;
+      for (bool more : {false, true}) {
+        const ThemeTokens tokens = AdjustThemeForAccessibility(ResolveTheme(chosen, dark), false, more);
+        for (double place : {0.0, kFavoritesPlace, 0.5, kNowPlayingPlace}) {
+          const PrismColor sidebar = SidebarColourAt(tokens, place);
+          const SidebarCardLook look = SidebarCardLookOn(tokens, place);
+          CHECK_GE(Contrast(look.surface, sidebar), more ? 2.0 : 1.33) << what << " " << dark << " " << place;
+          CHECK_GE(Contrast(look.ink, look.surface), 4.5) << what << " " << dark << " " << place;
+          CHECK_GE(Contrast(look.dim, look.surface), 4.0) << what << " " << dark << " " << place;
+          // In between: never as far from the sidebar as a black or white box would be.
+          if (!more) CHECK_LE(Contrast(look.surface, sidebar), 2.2) << what << " " << dark << " " << place;
+          // The Space's hue: the same way round the wheel, where there is a colour to speak of.
+          const auto a = sidebar_card_internal::ToLab(sidebar), b = sidebar_card_internal::ToLab(look.surface);
+          if (std::hypot(a.a, a.b) > 0.02) {
+            const double same = (a.a * b.a + a.b * b.b) / (std::hypot(a.a, a.b) * std::hypot(b.a, b.b));
+            CHECK_GT(same, 0.97) << what << " " << dark << " " << place;
+          }
+          ++looks;
+        }
+      }
+    }
+  };
+  for (Theme theme : kAllThemes) {
+    std::vector<std::string> presets{""};
+    for (const auto& preset : ThemePresets(theme)) presets.push_back(preset.id);
+    for (const auto& preset : presets) {
+      ThemeSettings settings;
+      settings.theme = theme;
+      settings.preset = preset;
+      check(settings, std::string(ThemeId(theme)) + " " + preset);
+    }
+  }
+  // Colours the person picked: saturated, grey, near black and near white, and two at once.
+  for (PrismColor picked : {0xFFFF0000u, 0xFF00C853u, 0xFF2962FFu, 0xFFFFEB3Bu, 0xFF808080u, 0xFF050507u, 0xFFFDFDFDu}) {
+    ThemeSettings settings;
+    settings.theme = Theme::kAfterglow;
+    settings.custom1 = picked;
+    check(settings, "picked");
+    settings.custom2 = 0xFF6200EAu;
+    settings.custom3 = 0xFFFF6D00u;
+    check(settings, "picked three");
+  }
+  CHECK_GT(looks, 400);
+  // A light Space's card is deeper than the sidebar, a dark one's lighter.
+  ThemeSettings rose;
+  rose.theme = Theme::kAfterglow;
+  rose.preset = "rose";
+  rose.chosen_scheme = ThemeScheme::kLight;
+  ThemeTokens tokens = ResolveTheme(rose, false);
+  CHECK_LT(themecolor::Luminance(SidebarCardLookOn(tokens, 1).surface), themecolor::Luminance(SidebarColourAt(tokens, 1)));
+  rose.chosen_scheme = ThemeScheme::kDark;
+  tokens = ResolveTheme(rose, true);
+  CHECK_GT(themecolor::Luminance(SidebarCardLookOn(tokens, 1).surface), themecolor::Luminance(SidebarColourAt(tokens, 1)));
+  // Three colours: the middle one is met half way down.
+  tokens.sidebar_middle = 0xFF123456u;
+  CHECK_EQ(SidebarColourAt(tokens, 0.5), 0xFF123456u);
+  CHECK_EQ(SidebarColourAt(tokens, 0), tokens.sidebar_top);
+  CHECK_EQ(SidebarColourAt(tokens, 1), tokens.sidebar_bottom);
+  std::cout << "SIDEBAR_CARD_LOOK_PASS\n";
+}
+
+// The notes over the icon of a Favorite that plays (crescent/playing_notes.h).
+void PlayingNoteRules() {
+  using namespace crescent;
+  CHECK(ShowsPlayingNotes(true, false, true));
+  CHECK(!ShowsPlayingNotes(true, false, false));  // it stopped, or is muted
+  CHECK(!ShowsPlayingNotes(true, true, true));    // the collapsed sidebar
+  CHECK(!ShowsPlayingNotes(false, false, true));  // no Favorite
+  // Reduced motion: one note, the same at every moment.
+  const auto still = PlayingNotesAt(0, true), later = PlayingNotesAt(7.3, true);
+  CHECK(still[0].alpha == 1 && still[1].alpha == 0);
+  CHECK(still[0].x == later[0].x && still[0].y == later[0].y);
+  // Both rise, fade in and out, stay in their room, and are never both gone once the second has begun.
+  float last = 100;
+  for (int i = 0; i <= 200; ++i) {
+    const double seconds = kPlayingNotesPeriod * i / 200;
+    const auto notes = PlayingNotesAt(seconds + kPlayingNotesPeriod, false);
+    for (const PlayingNote& note : notes) {
+      CHECK(note.alpha >= 0 && note.alpha <= 1);
+      CHECK(note.x - 2.3f * note.scale >= 0 && note.x + 4.6f * note.scale <= kPlayingNotesWidth) << note.x;
+      CHECK(note.y - 8 * note.scale >= 0 && note.y + 1.7f * note.scale <= kPlayingNotesHeight) << note.y;
+    }
+    CHECK_GT(notes[0].alpha + notes[1].alpha, 0.5f);
+    if (i > 0 && i < 200) {
+      CHECK_LE(notes[0].y, last);
+      last = notes[0].y;
+    }
+  }
+  CHECK_EQ(PlayingNotesAt(0.1, false)[1].alpha, 0);  // the second waits for its turn
+  std::cout << "PLAYING_NOTES_PASS\n";
+}
+
+// The card beside a tab's row (crescent/row_card_policy.h).
+void RowCard() {
+  using namespace crescent;
+  using base::Milliseconds;
+  const base::TimeTicks t0 = base::TimeTicks() + base::Seconds(100);
+  const HoverIntentTiming timing = RowCardTiming(false);
+  CHECK_EQ(HoverShowDelay(false, std::nullopt, t0, timing), base::Seconds(1));
+  CHECK_EQ(HoverShowDelay(true, std::nullopt, t0, timing), Milliseconds(120));       // from one row to the next
+  CHECK_EQ(HoverShowDelay(false, t0 - Milliseconds(300), t0, timing), Milliseconds(120));
+  CHECK_EQ(HoverShowDelay(false, t0 - Milliseconds(500), t0, timing), base::Seconds(1));
+  CHECK_EQ(HoverShowDelay(false, std::nullopt, t0, RowCardTiming(true)), Milliseconds(500));  // icons alone
+  // From the row into the card, which stands to the right of it: not closed on the way. Elsewhere: soon.
+  const gfx::RectF card(230, 100, 232, 96);
+  HoverLeaveTracker leave(timing);
+  leave.Inside(gfx::PointF(150, 115));
+  CHECK(!leave.Outside(gfx::PointF(226, 135), card, t0));
+  CHECK(!leave.Outside(gfx::PointF(228, 140), card, t0 + Milliseconds(300)));  // slow, but nearer
+  CHECK(!leave.Outside(gfx::PointF(228, 140), card, t0 + Milliseconds(600)));
+  CHECK(leave.Outside(gfx::PointF(228, 140), card, t0 + Milliseconds(650)));   // it stopped short of it
+  leave.Inside(gfx::PointF(150, 115));
+  CHECK(!leave.Outside(gfx::PointF(150, 240), card, t0));
+  CHECK(leave.Outside(gfx::PointF(150, 240), card, t0 + Milliseconds(160)));
+  // Opens only for a pointer that rests on the row of a window in front, with nothing else going on.
+  const RowCardMoment quiet{.pointer_on_row = true, .window_in_front = true};
+  CHECK(RowCardMayOpen(quiet));
+  CHECK(!RowCardMayOpen({.window_in_front = true}));
+  CHECK(!RowCardMayOpen({.pointer_on_row = true}));
+  for (bool RowCardMoment::* busy : {&RowCardMoment::dragging, &RowCardMoment::menu_open, &RowCardMoment::renaming}) {
+    RowCardMoment now = quiet;
+    now.*busy = true;
+    CHECK(!RowCardMayOpen(now));
+  }
+  // Which buttons act.
+  const auto acts = [](const RowCardFacts& facts) {
+    std::string out;
+    for (RowCardButton button : kRowCardButtons) out += RowCardButtonActs(button, facts) ? '1' : '0';
+    return out;
+  };
+  CHECK_EQ(acts({.has_link = true, .can_join_front = true}), "1111");                                   // a Today tab beside a Today tab
+  CHECK_EQ(acts({.has_link = true, .in_front = true, .can_split_new = true}), "1111");                  // the page in front
+  CHECK_EQ(acts({.has_link = true, .in_front = true}), "1101");
+  CHECK_EQ(acts({.pinned = true, .has_link = true, .can_join_front = true}), "1101");                   // a pin beside a Today tab: it stays a pin
+  CHECK_EQ(acts({.pinned = true, .has_link = true, .front_pinned = true, .can_join_front = true}), "1111");
+  CHECK_EQ(acts({.has_link = true, .front_pinned = true, .can_join_front = true}), "1101");
+  CHECK_EQ(acts({.split = true, .has_link = true, .can_join_front = true}), "1001");
+  CHECK_EQ(acts({.pinned = true, .asleep = true, .has_link = true, .can_join_front = true}), "0001");
+  CHECK_EQ(acts({}), "1100");
+  CHECK(std::u16string(RowCardButtonName(RowCardButton::kPin, true)) == u"Unpin");
+  CHECK(std::u16string(RowCardButtonName(RowCardButton::kPin, false)) == u"Pin");
+  std::cout << "ROW_CARD_PASS\n";
 }
 
 void StartPage() {
@@ -7235,6 +7426,10 @@ void SidebarDownloadsList() {
   // An empty list still has its fade.
   CHECK_EQ(SidebarListBounds(sidebar, 850, 0).height(), kSidebarListFade);
   CHECK(SidebarListBounds(gfx::Size(0, 0), 0, 50).IsEmpty());
+  // Over the Now Playing card, 111 tall: a short list covers it all, below its fade; a tall one is as tall as it is.
+  CHECK_EQ(SidebarListOverCard(60, 850, 739), 111 + kSidebarListFade);
+  CHECK_EQ(SidebarListOverCard(300, 850, 739), 300);
+  CHECK_EQ(SidebarListOverCard(60, 850, 900), 60);
   CHECK(SidebarListFits(240, false));
   CHECK(!SidebarListFits(240, true));
   CHECK(!SidebarListFits(kSidebarListMinWidth - 1, false));
@@ -7697,6 +7892,9 @@ int main() {
   SplitLayout();
   SplitHandle();
   NowPlaying();
+  SidebarCardLooks();
+  PlayingNoteRules();
+  RowCard();
   StartPage();
   SubtleScroll();
   AccessibilityTheme();

@@ -209,6 +209,12 @@ inline gfx::Rect SidebarListBounds(const gfx::Size& sidebar, int footer_top, int
   return gfx::Rect(0, bottom - height, std::max(0, sidebar.width()), height);
 }
 
+// How tall the list is at least while the Now Playing card stands on the footer under it, from `card_top` on: all of the card is covered, fade and all,
+// or half of it would look out from behind a short list.
+inline int SidebarListOverCard(int wanted, int footer_top, int card_top) {
+  return std::max(wanted, std::max(0, footer_top - card_top) + kSidebarListFade);
+}
+
 // ------------------------------------------------------------ the fly-in --
 
 inline constexpr base::TimeDelta kDownloadFlightDuration = base::Milliseconds(650);

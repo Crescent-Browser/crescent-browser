@@ -12,6 +12,7 @@
 #include "crescent/download_choices.h"
 #include "crescent/download_choices_chromium.h"
 #include "crescent/download_indicator_policy.h"
+#include "crescent/now_playing.h"
 #include "crescent/page_bar.h"
 #include "crescent/page_bar_policy.h"
 #include "crescent/download_names.h"
@@ -1865,7 +1866,8 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
   void AddedToWidget() override {
     views::View::AddedToWidget();
     if (dismissed_) return;
-    for (views::View* watched : {parent(), footer_area_.get(), footer_.get(), button_.get()}) {
+    card_ = parent() ? parent()->GetViewByID(kNowPlayingDockViewId) : nullptr;
+    for (views::View* watched : {parent(), footer_area_.get(), footer_.get(), button_.get(), card_.get()}) {
       if (watched && !watched_.IsObservingSource(watched)) watched_.AddObservation(watched);
     }
     if (views::Widget* widget = GetWidget()) {
@@ -1947,7 +1949,11 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
     if (observed == button_) return;
     Place();
   }
-  void OnViewVisibilityChanged(views::View*, views::View*, bool visible) override {
+  void OnViewVisibilityChanged(views::View* observed, views::View* starting, bool visible) override {
+    if (observed == card_ && starting == card_) {  // Something began to play, or ended.
+      Place();
+      return;
+    }
     if (!visible) LeaveSoon();
   }
   void OnViewIsDeleting(views::View* observed) override {
@@ -1955,6 +1961,7 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
     if (observed == footer_) footer_ = nullptr;
     if (observed == footer_area_) footer_area_ = nullptr;
     if (observed == button_) button_ = nullptr;
+    if (observed == card_) card_ = nullptr;
     if (observed != parent()) LeaveSoon();
   }
 
@@ -1985,7 +1992,9 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
     const int footer_top = views::View::ConvertPointToTarget(footer_, sidebar, gfx::Point()).y();
     // While something is looked for the list stays as tall as it was, and the
     // search field under the pointer where it is.
-    const int wanted = std::max(GetHeightForWidth(sidebar->width()), list_->Narrowed() ? height() : 0);
+    int wanted = std::max(GetHeightForWidth(sidebar->width()), list_->Narrowed() ? height() : 0);
+    if (card_ && card_->GetVisible())
+      wanted = SidebarListOverCard(wanted, footer_top, views::View::ConvertPointToTarget(card_, sidebar, gfx::Point()).y());
     const gfx::Rect place = SidebarListBounds(sidebar->size(), footer_top, wanted);
     if (place != bounds()) SetBoundsRect(place);
     // The backdrop is lined up with the sidebar's, which may have resized.
@@ -2055,6 +2064,7 @@ class SidebarDownloadsPanel : public views::View, public views::ViewTargeterDele
   raw_ptr<views::View> footer_;
   raw_ptr<views::View> footer_area_;  // The footer's parent: it moves with it.
   raw_ptr<views::View> button_;
+  raw_ptr<views::View> card_ = nullptr;  // The Now Playing card's place, on the footer.
   base::RepeatingClosure left_;
   base::RepeatingClosure schedule_close_;
   raw_ptr<DownloadsView> list_ = nullptr;

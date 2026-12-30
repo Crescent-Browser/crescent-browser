@@ -149,6 +149,7 @@
 #include "crescent/clear_today.h"
 #include "crescent/command_bar.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "crescent/row_card.h"
 #include "crescent/shortcut_tooltip.h"
 #include "ui/views/animation/ink_drop.h"
 #include "ui/views/controls/highlight_path_generator.h"
@@ -1051,7 +1052,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     description_ = tab->IsActivated() ? u"Active pinned tab" : unloaded_row ? u"Unloaded pinned tab" : u"Pinned tab";
     GetViewAccessibility().SetDescription(description_);
     GetViewAccessibility().SetName(u"Open pin: " + label);
-    SetTooltipText(label);
+    // (its whole title is on the card beside the row: crescent/row_card.h)
     set_context_menu_controller(this);
     if (!in_split_row) { TRACE_EVENT0("views", "Crescent.PinRow.Create.Button"); CreateRowButton(); }
     icon_url_ = tab->GetContents()->GetVisibleURL();
@@ -1080,7 +1081,6 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     if (label != base_label_) {
       base_label_ = label;
       if (!rename_prefix_) SetText(label);  // (a field is on the row: it keeps the start of the title only)
-      SetTooltipText(label);
       name_changed = true;
     }
     // The icon is looked for again only when the page's address or its own icon changed.
@@ -1195,6 +1195,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
               const PinRowButton kind = PinRowButtonOf(target.get());
               if (kind == PinRowButton::kNone) return std::nullopt;
               ShortcutTip tip{.name = PinRowButtonName(kind)};
+              tip.before_show = base::BindRepeating(&CloseRowCard);  // it would cover the bubble
               if (PinRowButtonNamesCloseKey(kind, target->IsActivated()))
                 tip.shortcut = CurrentShortcut(target->GetBrowserWindowInterface(), IDC_CLOSE_TAB);
               return tip;
@@ -1368,13 +1369,23 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kRowRadius, flags);
     }
   }
+  // The card beside the row (crescent/row_card.h); a split view's page has it beside the whole row.
+  views::View* CardRow() { return in_split_row_ && parent() ? parent() : this; }
   void OnMouseEntered(const ui::MouseEvent& event) override {
     views::LabelButton::OnMouseEntered(event);
     if (indicator_) indicator_->Update();
+    SidebarHoverCards().PointerMoved(event.IsSynthesized());
+    RowCardHover(CardRow(), tab_.get(), /*entered=*/true, event.IsSynthesized());
+  }
+  void OnMouseMoved(const ui::MouseEvent& event) override {
+    views::LabelButton::OnMouseMoved(event);
+    SidebarHoverCards().PointerMoved(event.IsSynthesized());
+    RowCardMoved(CardRow(), tab_.get(), event.IsSynthesized());
   }
   void OnMouseExited(const ui::MouseEvent& event) override {
     views::LabelButton::OnMouseExited(event);
     if (indicator_) indicator_->Update();
+    RowCardHover(CardRow(), tab_.get(), /*entered=*/false, event.IsSynthesized());
   }
   void OnFocus() override {
     views::LabelButton::OnFocus();
@@ -3411,6 +3422,41 @@ std::optional<gfx::Rect> FolderRowBoundsInScreen(BrowserWindowInterface* browser
   FolderPinButton* row = panel ? panel->RowOf(tab->GetHandle().raw_value()) : nullptr;
   if (!row || !row->IsDrawn() || row->height() <= 0) return std::nullopt;
   return row->GetBoundsInScreen();
+}
+namespace {
+// The row that shows for `tab` below `view`: a pin's in a folder, or a row of the strip; a split view's row has a view for each page.
+views::View* ShownRowOf(views::View* view, const tabs::TabInterface* tab) {
+  if (!view->GetVisible()) return nullptr;
+  if (auto* pin = views::AsViewClass<FolderPinButton>(view)) return pin->tab() == tab && pin->height() > 0 ? pin : nullptr;
+  if (auto* row = views::AsViewClass<TabView>(view)) return row->GetTabInterface() == tab && row->height() > 0 ? row : nullptr;
+  for (views::View* child : view->children()) {
+    if (views::View* found = ShownRowOf(child, tab)) return found;
+  }
+  return nullptr;
+}
+void RevealTabRowSoon(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> tab, int tries) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> tab, int tries) {
+        // (another page has come to the front since: its row is the one to see)
+        if (!window || !tab || window->GetTabStripModel()->GetActiveTab() != tab.get()) return;
+        auto* view = BrowserView::GetBrowserViewForBrowser(window.get());
+        views::View* sidebar = view ? view->crescent_sidebar() : nullptr;
+        if (!sidebar) return;
+        views::View* row = ShownRowOf(sidebar, tab.get());
+        views::ScrollView* list = row ? SidebarListScrollOf(row) : nullptr;
+        if (list && list->contents()) {
+          gfx::Rect wanted = views::View::ConvertRectToTarget(row, list->contents(), row->GetLocalBounds());
+          wanted.Outset(gfx::Outsets::TLBR(0, 0, 16, 0));  // (clear of the fade at the foot of the list)
+          list->contents()->ScrollRectToVisible(wanted);
+        } else if (tries > 0) {
+          RevealTabRowSoon(std::move(window), std::move(tab), tries - 1);
+        }
+      }, std::move(window), std::move(tab), tries),
+      base::Milliseconds(60));
+}
+}  // namespace
+void RevealTabRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+  if (browser && tab) RevealTabRowSoon(browser->GetWeakPtr(), tab->GetWeakPtr(), /*tries=*/8);
 }
 void RefreshFolderRow(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
   // Only a pin has a row here; a Today tab's title ticking is none of the folders' business.
@@ -6157,6 +6203,7 @@ std::unique_ptr<HoverCardDragScope> HoldHoverCardsForDrag(views::View* in_window
   // The card that shows, or waits to open (the same call cancels the timer): the scope keeps the next ones from being asked for.
   if (TabHoverCardController* controller = sidebar ? sidebar->GetHoverCardController() : nullptr)
     controller->UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
+  CloseRowCard();
   return scope;
 }
 

@@ -1,5 +1,32 @@
 # Implementation status — 2026-11-13
 
+## One Now Playing card, the media beside a Favorite that plays, a card beside a row (2026-12-30, branch `desktop/now-playing-hover`)
+
+Owner request, with Dia as the model. Rules in `now_playing_policy.h`, `row_card_policy.h`, `playing_notes.h` and `sidebar_card_look.h`; wiring guarded by `tests/playing_and_row_cards.test.mjs`.
+
+- **One card at the foot of the sidebar** (`NowPlayingDock`, in place of the stack of up to three of part 3 below): for the page the media keys act on, which is the one macOS's Now Playing shows. It is asked, not guessed: `KeysWatch` follows the browser's active media controller. That is the last page that asked for sound, so the next track of a playlist takes keys and card along. When the page ends, is closed or is looked at, the next one follows (`NowPlayingOwner`).
+- **Where card and keys differ, on purpose:** for up to 2 s between two tracks (`kNowPlayingGapSeconds`; the keys go to another page and come back); while the card's page is muted (the keys leave a muted page, and a second press must find it to unmute); and when the page the keys act on is on screen, was closed from the card, or was paused by the person in the page itself: it has no card, and a page that plays elsewhere has it.
+- **Any Profile's page** (`NowPlayingTracker`, one for all of them): the window is handed to another Profile and the page left behind plays on, with its card. A private window shows only its own pages, and no other window shows them.
+- **Go to Tab** (owner), at the left end of the card's lower row; a click on the title does the same. The page's Space and tab are chosen in its window, and the window comes: nothing more in this one, brought forward when it is on the screen or minimized, and by the hand-over a Space of another Profile takes when it is hidden (`NowPlayingWayTo`). A Favorite keeps the Space its window shows. The sidebar's list then scrolls to the row (`RevealTabRow`): Chromium does so only for the rows of its own strip, not for a pin in a folder. A tab that has been unloaded or put to sleep since is not the page that played, and is left alone. Nothing is loaded, stopped or started.
+- **What it shows:** the artwork with the page's icon on its corner (the icon alone without artwork), title, artist or site, the bar with the time played and the time left (while it is dragged, the times where the knob is; the page is sought when it is let go), Go to Tab, previous / Pause or Play / next (dim where the page does not take them; absent on a page that never had them), picture in picture, Mute, Close. A click on it goes to the tab. Nothing that the old card could do is gone.
+- **The cards are the Space's own colour** (`SidebarCardLookOn`; owner, after a black version): the sidebar's colour where the card stands, its lightness alone moved until the card stands out from the sidebar by 1.35:1 (the owner's choice; 1.65:1 was the other), deeper on a light Space and lighter on a dark one. The hue stays. The text is the sidebar's own where it reads at 4.5:1, else white or near-black. Checked on every shipped theme and on picked colours, light and dark. Increase Contrast: 2.1:1 and a line round it.
+- **The downloads list** opens over the card, as it does over the rows, and is tall enough to cover all of it (`SidebarListOverCard`), not half.
+- **Beside a Favorite** whose page plays, or is paused in a track, the hover shows the same media in a wide card where the site preview would be (`NowPlayingBeside`, opened by `site_preview.cc` with the previews' own delays). It has no Mute, picture in picture or Close: the room is the title's. A Favorite that plays nothing keeps its preview, or Chromium's card.
+- **Notes rise from the Favorite's icon** while its page can be heard (`PlayingNotes` in `favorite_tile.cc`), in the icon's own colour; the icon stays, where the speaker took its place before. 12 frames a second on a layer of its own, one look a second while its window cannot be seen, and one still note with reduced motion. A muted Favorite and the collapsed sidebar keep the speaker.
+- **The card beside a row** (`row_card.cc`): after a second on a pin, a pin in a folder, a tab in Today or a split view's row (half a second in the collapsed sidebar; 120 ms from one row to the next), the title over up to three lines and, under it, Pin / Unpin, Add to Favorites, Split View and Copy Link. A button that cannot act is dim. Split View joins the page in front, a pin only with a pin and a Today tab only with a Today tab, so no button takes a pin out of the pins; on the page in front it opens the command bar for the page beside it.
+- **When it goes:** the pointer has left the row and the card (after 150 ms; on its way to the card it is waited for as long as it comes nearer, 350 ms from its last step, and rows crossed on that way do not take the card over; `HoverLeaveTracker`, `follow`, which the cards beside a Favorite use too), a press, a key, a scroll, a drag, a menu. A pressed row opens none until the pointer has left it. It never takes the keyboard.
+- **One card, not two:** on these rows the pointer no longer opens Chromium's hover card, whose page picture and memory line are gone from there with it. Chromium's card stays for a Favorite with no preview, for the keyboard's focus and for tabs on top. Rows of folders had only a system tooltip, which is gone too.
+- **Not on the Spaces page's cards:** their rows are painted and used again for other pages as the list scrolls, and often belong to another Profile's window; a card there is work of its own.
+- **Tried in a built copy with the real pointer** (local pages with a quiet tone and Media Session data, throwaway data; light and dark):
+  - One card for two playing pages: it stays with a paused page and through the next track, and goes to the other page when its own is closed or ends. Seeking by a click and by a drag from both cards (the page's `currentTime` follows on release), also while paused; picture in picture in and out again; the media card's Pause, Play and Next; a drag of the Favorite puts its card away.
+  - The media keys: with two and three pages, macOS's Now Playing (read from the system) names the card's page, and the Play/Pause command acts on it, also after a pause from the card, the other page's next track, an end and a close. The command was sent to macOS as the key sends it; the key itself was not pressed.
+  - The notes moving, and still with reduced motion; a Favorite that plays on after Command-W.
+  - The row card on Today, a pin, a pin in a folder, a closed pin that was on another page and a split view's row, into the card and out, from row to row, with Escape, a scroll, a click, the row's menu, a drag, a double-click rename and "−"; its four buttons.
+  - Go to Tab, by the button, with the sound going on each time: a page of the same Space, of another Space, of another Profile and of another window, a Favorite, a pin in a shut folder far down the list (the folder stays shut, the row comes into view), a page of a split view, a video in picture in picture (it stays in it). By the title: the same Space and another Profile.
+  - The downloads list over the card: it covers all of it, also while the page is paused and played again; the card is there again when it closes. The pointer on Go to Tab opens no list, and a download that runs does not move the card.
+  - The three cards on eight Spaces: pale pink, saturated, mid grey, near-white, dark, saturated dark, near-black, and one with its Profile's theme.
+- **Not tried:** real music and video sites, the card in the collapsed sidebar, in the sidebar shown from the window's edge and with the sidebar on the right, Increase Contrast, Go to Tab for a minimized window and for a page unloaded or put to sleep a moment before (only the rule is checked), a screen with twice the pixels, Windows.
+
 ## The extensions' icons in the page bar, and a downloads list by day behind a ring (2026-12-30, branch `desktop/toolbar-extensions-downloads`)
 
 Both as in Dia (owner request).
@@ -166,7 +193,6 @@ After a kill, a crash or a power cut, every Profile started with its pins and on
 - **Windows.** Hiding the other Profiles' windows after a crash now applies only to Profiles the start itself opened (`WasOpenedAtStart`): the window of one opened later is one the person has just asked for.
 - **The Archive** does not list a session that comes back by itself (`ChromeTabRestoreServiceClient::HasLastSession`).
 - **Tests:** `crash_recovery_smoke` (when it asks), `sidebar_policy_smoke` (which windows are hidden), and live `tools/chromium-today-after-crash-qa.mjs` (four Profiles, five Spaces, kills at random moments, and a quit as the measure) and `tools/chromium-crash-starts-qa.mjs` (the other ways a start can go).
-
 
 ## A selected pin in a folder reads as any other row; a damaged folder entry stops nothing (2026-12-26, branch `desktop/small-fixes`)
 
@@ -1116,7 +1142,6 @@ A MacBook Pro (Hub Mac) and the Mac mini (joined Mac) ran build `265976bf`. Pass
 
 **Not covered by a test that fails without the fix, and why:** the Hub Mac's *Bring them back here* (the pure rule `mass_removal::AfterSend` is checked, but no harness drives a Hub Mac's loop in a real browser, so that both send paths call it is verified by reading only); the Settings card choice and the Hub Mac's notice row (pure rule checked; the layout was not looked at); the cause of the Hub's Space not arriving on the real Macs was **not reproduced** on the old build (the new real-browser case passes on the new build; the old build has no way to press Add with a window), so whether the Profile-order fault alone explains it is not shown. **Not run:** signing, two real Macs, the Hub Mac's loop in a real browser.
 
-
 ## Mac to Mac sync, Phase B: deleted Spaces and Profiles, mass removals, Add rows, the long poll (2026-12-06)
 
 A Space another device deletes goes from a Mac too (through Delete Space: its pages are in the Archive, nothing is purged), unless the Mac renamed or moved it, it holds something the Hub was never told of, or it is the Profile's last Space. A Profile deleted on a joined Mac affects that Mac only; one the Hub deletes stays on the joined Mac, with a notice, and no longer syncs. A Hub Profile this Mac has no Profile for is an **Add** row in Settings > Account (and the Hub's other Profiles, at most 8, are made once at the first join). More than 25 nodes that are also more than a quarter of a Profile are **held** for the person on both Macs and in both directions (what the Hub brings in, and what this Mac would send), with two answers each. A Profile with a library of its own is saved to a file before it is merged. **Stop syncing this Mac**, devices named with their platform, and a long poll with network-change and wake-from-sleep wake sources are in. Design and what each rule does: [docs/design/mac-to-mac-sync.md](design/mac-to-mac-sync.md) section 12.
@@ -1136,7 +1161,6 @@ A Mac that joins a Hub now brings the Hub's Spaces, folders, pins, Favorites and
 **What was run, on one computer:** the core's tests (`npm run test:sync`, 12 tests: the two-desktop oracle, the link tests, the replica tests among them); the 28 Chromium smoke suites; the Welcome page's QA; the real browser as a joined Mac against a headless Hub (a starter Profile with and without a Space, and a Profile with a library of its own); the Hub Mac QA (`hub.mac` written). Every new group of checks was broken on purpose and seen to fail: 15 of 15 in the core and 15 of 15 in the Chromium rules; of four breaks in the browser's loop, three were caught and one (the record not being updated after an apply) was not, so the oracle, not the real-browser test, covers that.
 
 **What was not run:** two real Macs (the network, sleep and wake, the real Keychain, a large first pull), the Hub Mac's browser in the loop of a real-browser test, the choice's **Keep them on this Mac only** answer (the new Profile and its hand-off window), a Private window in a real browser. **Not built:** Delete Space on either Mac, Profile deletion and the Add rows, other Hub Profiles at first join, the mass-removal hold, Today tabs, the export before a merge, the Hub Mac naming Macs in its device list, long poll and wake sources. Section 11 of the design says exactly where each is.
-
 
 ## Little Crescent opens a page in Today (2026-12-04)
 
@@ -2840,7 +2864,7 @@ Now Playing, part 4 (port plan backlog item 7, 2026-11-22): seeking, muted pages
   stops allowing it keeps its bar as progress only), and covered-window checks on Windows and
   Linux.
 
-Now Playing, part 3 (port plan backlog item 7, 2026-11-19): several cards, from every window.
+Now Playing, part 3 (port plan backlog item 7, 2026-11-19): several cards, from every window. (Since 2026-12-30 there is one card: see the top of this file.)
 - Up to three cards (`kMaxNowPlayingCards`), from any window of the Profile, so a page playing
   in one window can be paused, skipped or closed from another. Closing a card, or pausing from
   one, counts in every window.
@@ -4381,7 +4405,6 @@ shutdown. The final preview is installed at `~/Applications/Crescent QA/` with
 the same QA bundle identity, avoiding per-build notification identities.
 See [the QA ledger](../research/design/sidebar-create-parity/qa.json).
 
-
 Arc-style header checkpoint (2026-11-13): every normal expanded vertical sidebar
 uses one compact toggle/back/forward/reload row beside the traffic lights, then a
 wide address field above Favorites. The Chromium tab-group/search/collapse
@@ -4583,7 +4606,6 @@ Mode, the recent-tabs switcher overlay, reveal current tab and Join Meeting
 remain unimplemented. Design system v0.2 "Prism" (`design/`) was then awaiting
 owner approval; it was approved and applied on 2026-11-13 (see above).
 
-
 Import implementation checkpoint: [the import plan](../import-plan.html) now
 records the native preview and its remaining requirements. The preview is
 hidden by default and requires `--enable-features=CrescentBrowserImportPreview`.
@@ -4651,7 +4673,6 @@ Nine focused settings markers, quote/shortcut/PWA checks, 13 manifest tests,
 three download tests and the complete browser build pass. The latest editable
 catalog has 42 commands. See interaction cases (not distributed)
 and quote cases (not distributed).
-
 
 The observed Arc More menu contains Extension Shortcuts. Crescent now exposes
 that route in its native Shortcuts panel. Five headless checks cover the empty

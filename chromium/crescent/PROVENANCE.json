@@ -1464,6 +1464,9 @@
     "plan_end_text_smoke.cc": {
       "provenance": "crescent"
     },
+    "playing_notes.h": {
+      "provenance": "crescent"
+    },
     "prefs_on_disk.cc": {
       "provenance": "crescent"
     },
@@ -1611,6 +1614,15 @@
     "row_block.h": {
       "provenance": "crescent"
     },
+    "row_card.cc": {
+      "provenance": "crescent"
+    },
+    "row_card.h": {
+      "provenance": "crescent"
+    },
+    "row_card_policy.h": {
+      "provenance": "crescent"
+    },
     "row_glide.cc": {
       "provenance": "crescent"
     },
@@ -1740,6 +1752,15 @@
       "provenance": "crescent"
     },
     "sidebar_bench.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_card.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_card.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_card_look.h": {
       "provenance": "crescent"
     },
     "sidebar_commands.h": {
