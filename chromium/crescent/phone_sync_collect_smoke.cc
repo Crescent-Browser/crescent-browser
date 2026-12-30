@@ -1675,67 +1675,8 @@ void DeletedCover() {
   Check(DeletedToCover({kProfile}, windowless).empty() && windowless.covered.empty(), "a Profile listed with no window (not covered) is listed all the same: the list does not cover it and trash its pages");
 }
 
-// A Space moved to another Profile keeps its Hub ids (docs/plans/profile-delete-and-snooze-integration.md, step 2).
-void MovedSpaces() {
-  const std::string from = "11111111-1111-4111-8111-111111111111", to = "22222222-2222-4222-8222-222222222222";
-  NodeIds ids;
-  MovedSpace moved;
-  moved.from_profile = from;
-  moved.to_profile = to;
-  moved.space_from = kHome;
-  moved.space_to = kHome;  // ids are kept unless taken there
-  moved.folders = {{"f1", "f1-here"}};
-  moved.pins = {"pin-1", "pin-2"};
-  Check(KeepMovedSpace(moved, &ids), "something is bound");
-  Check(ids.HubId(to, kHome) == from + "_" + kHome && ids.HubId(to, "f1-here") == from + "_f1" && ids.HubId(to, "pin-1") == from + "_pin-1" && ids.HubId(to, "pin-2") == from + "_pin-2",
-        "the receiving Profile's Space, folder and pins are the Hub's ids of the Profile they came from");
-  Check(ids.HubId(from, kHome) == from + "_" + kHome, "and the old Profile's own ids are what they were");
-  Check(ids.RawId(to, from + "_" + kHome) == std::optional<std::string>(kHome) && ids.RawId(to, from + "_f1") == std::optional<std::string>("f1-here"), "the Hub's ids are read back as the receiving Profile's");
-  // Published under those ids, and under the receiving Profile.
-  CollectedProfile receiving;
-  receiving.id = to;
-  receiving.name = "Work";
-  receiving.spaces = {{kHome, "Home", ""}};
-  receiving.folders = {{"f1-here", "Reading", kHome, "", std::nullopt, std::nullopt}};
-  CollectedPin pin;
-  pin.identity = "pin-1";
-  pin.url = "https://example.com/a";
-  pin.title = "A";
-  pin.space = kHome;
-  pin.folder = "f1-here";
-  receiving.pins = {pin};
-  PublishSnapshot s;
-  AppendProfile(receiving, &s, &ids);
-  const PublishNode* space = Find(s, from + "_" + kHome);
-  Check(space && space->parent == to && Find(s, from + "_f1") && Find(s, from + "_f1")->parent == from + "_" + kHome && Find(s, from + "_pin-1") && Find(s, from + "_pin-1")->parent == from + "_f1",
-        "the receiving Profile's snapshot lists the Space, its folder and its pin under the ids the Hub has: a move, not a Space closed and another made");
-  // A phone-made node moves with its Hub id, and only one node has it.
-  NodeIds phone;
-  phone.Adopt(from, "PHONE-SPACE-1", [](const std::string&) { return false; });
-  const std::string raw = *phone.RawId(from, "PHONE-SPACE-1");
-  MovedSpace phones;
-  phones.from_profile = from;
-  phones.to_profile = to;
-  phones.space_from = raw;
-  phones.space_to = raw;
-  Check(KeepMovedSpace(phones, &phone) && phone.HubId(to, raw) == "PHONE-SPACE-1" && !phone.RawId(from, "PHONE-SPACE-1"), "a phone's own id goes with the Space, and the old Profile no longer has it");
-  // What is left alone.
-  NodeIds none;
-  MovedSpace made_up;
-  made_up.from_profile = from;
-  made_up.to_profile = to;
-  made_up.space_from = "home-" + from;
-  made_up.space_to = kHome;
-  Check(!KeepMovedSpace(made_up, &none) && none.empty(), "the made-up Home of a Profile with no Space cannot keep its id");
-  MovedSpace same;
-  same.from_profile = from;
-  same.to_profile = from;
-  same.space_from = same.space_to = kHome;
-  Check(!KeepMovedSpace(same, &none) && !KeepMovedSpace(MovedSpace(), &none), "a move into the same Profile, or one with no Profiles, binds nothing");
-  // Serialised and read again.
-  const std::optional<NodeIds> again = NodeIds::Read(ids.Serialize());
-  Check(again && again->HubId(to, kHome) == from + "_" + kHome, "the bindings are kept between runs");
-  // The id a Preferences file holds.
+// The id a Profile's Preferences file holds.
+void TheIdInAPreferencesFile() {
   Check(ParseProfileSyncId("{\"crescent\":{\"profile_id\":\"abc\"}}") == std::optional<std::string>("abc") && ParseProfileSyncId("{}") == std::optional<std::string>("") && !ParseProfileSyncId("nope"),
         "the Profile's id in its Preferences: the id, none for a file that has none, not readable for text that is not one");
 }
@@ -2019,79 +1960,25 @@ void IdsAreKeptTwice() {
   Check(ChooseIdsText(std::nullopt, std::nullopt) == std::nullopt, "and an unreadable one stays unreadable");
 }
 
-// Finding 16: ids.json is read and written through its two copies only, in a move of a Space while phone sync is off, and removals.json goes with the Hub when it moves.
+// Finding 16: ids.json is read and written through its two copies only, and removals.json goes with the Hub when it moves.
 void TheTwoCopiesAndTheCarriedFile() {
   base::ScopedTempDir dir;
   Check(dir.CreateUniqueTempDir(), "a folder to work in");
   const base::FilePath file = dir.GetPath().AppendASCII("ids.json");
-  const std::string from = "11111111-1111-4111-8111-111111111111", to = "22222222-2222-4222-8222-222222222222";
-  NodeIds unrelated;
-  unrelated.Keep(kProfile, "pin-x", "phone-made-x");
-  Check(WriteIdsFile(file, unrelated.Serialize()) && base::PathExists(file.AddExtensionASCII("backup")), "both copies are written");
-  MovedSpace moved;
-  moved.from_profile = from;
-  moved.to_profile = to;
-  moved.space_from = kHome;
-  moved.space_to = kHome;
-  moved.pins = {"pin-1"};
-  const std::vector<MovedSpace> moves = {moved};
-  // The first copy is gone, the second holds what the Hub knows: the move starts from that, and does not overwrite unrelated mappings with an empty start.
-  Check(base::DeleteFile(file), "the first copy is lost");
-  Check(KeepMovedSpacesInFile(file, moves), "a move with phone sync off is put into the ids");
-  const std::optional<std::string> text = ReadIdsFile(file);
-  const std::optional<NodeIds> after = text ? NodeIds::Read(*text) : std::nullopt;
-  Check(after && after->HubId(kProfile, "pin-x") == "phone-made-x" && after->HubId(to, "pin-1") == from + "_pin-1", "what the second copy held is kept, and the move is in");
-  Check(base::PathExists(file) && base::PathExists(file.AddExtensionASCII("backup")) && IdsFileHolds(file, moves), "both copies are there again and hold the move");
-  // The first copy is damaged afterwards: the read-back still finds the move (in the second), and a later write puts both right.
-  Check(base::WriteFile(file, "{not ids"), "the first copy is damaged");
-  Check(IdsFileHolds(file, moves), "the second copy answers");
-  Check(KeepMovedSpacesInFile(file, moves) && ChooseIdsText(ReadSyncFile(file), ReadSyncFile(file.AddExtensionASCII("backup"))) == ReadSyncFile(file), "writing the same move again makes the first copy whole");
-  // Neither copy can be read: left as it is, the entry stays.
+  NodeIds ids;
+  ids.Keep(kProfile, "pin-x", "phone-made-x");
+  Check(WriteIdsFile(file, ids.Serialize()) && base::PathExists(file.AddExtensionASCII("backup")), "both copies are written");
+  const auto read_back = [&] {
+    const std::optional<std::string> text = ReadIdsFile(file);
+    const std::optional<NodeIds> read = text ? NodeIds::Read(*text) : std::nullopt;
+    return read && read->HubId(kProfile, "pin-x") == "phone-made-x";
+  };
+  Check(base::DeleteFile(file) && read_back(), "the first copy is lost: the second answers");
+  Check(base::WriteFile(file, "{not ids") && read_back(), "the first copy is damaged: the second answers");
   const base::FilePath none = dir.GetPath().AppendASCII("none").AppendASCII("ids.json");
-  {
-    // Ids that are gone while the record has things are lost: nothing is written, or the file would pass for all the ids there are.
-    const base::FilePath folder = none.DirName().AppendASCII("kept"), ids = folder.AppendASCII("ids.json"), record = folder.AppendASCII("published.json");
-    const std::string had = R"({"v":1,"nodes":[{"id":"11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222","t":"space","p":"11111111-1111-4111-8111-111111111111","o":"a1"}]})";
-    Check(IdsAreLost(nullptr, true, had, false), "the record has things");
-    Check(base::CreateDirectory(folder) && base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && !base::PathExists(ids), "ids that are gone are lost: a move is not written into a new file");
-    MovedSpace asked = moves.front();
-    asked.hubs.clear();
-    ResolveMovedHubsIn(ids, record, &asked);
-    Check(asked.hubs.empty(), "a move that begins while they are lost keeps none that were guessed");
-    Check(base::WriteFile(ids, "{not ids") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && ReadSyncFile(ids) == std::optional<std::string>("{not ids"), "nor over one that cannot be read");
-    Check(base::WriteFile(record, "{not a record") && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost, "a record that cannot be read may have things");
-    Check(base::DeleteFile(record) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kUnreadable, "with no record there is nothing to make them again from");
-    Check(base::DeleteFile(ids) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept && IdsFileHolds(ids, moves), "a computer that never sent anything keeps the move");
-    Check(base::WriteFile(record, had) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kKept, "and so does one whose ids are there");
-    {
-      crescent::sync::Published newer = crescent::sync::Published::Parse(had);
-      newer.ids_number = 1000;
-      const std::optional<std::string> before = ReadSyncFile(ids);
-      Check(base::WriteFile(record, newer.Serialize()) && KeepMovedSpacesIn(ids, record, moves) == KeptMoves::kLost && ReadSyncFile(ids) == before, "ids older than the record are lost ones: a move is not written into them");
-      Check(base::WriteFile(record, had), "the record they belong to");
-    }
-    ResolveMovedHubsIn(ids, record, &asked);
-    Check(!asked.hubs.empty(), "ids that are there are the move's");
-    const base::FilePath hub_ids = folder.AppendASCII("hub").AppendASCII("ids.json");
-    const auto given_up = std::make_shared<MoveClaim>(), free = std::make_shared<MoveClaim>();
-    given_up->GiveUp();
-    Check(!WriteMovedSpaces(hub_ids, NodeIds().Serialize(), moves, {nullptr}).saved && !base::PathExists(hub_ids), "a Hub's folder that has gone is not made again for a move");
-    Check(base::CreateDirectory(hub_ids.DirName()), "the Hub's folder");
-    const WrittenMoves none_written = WriteMovedSpaces(hub_ids, NodeIds().Serialize(), moves, {given_up});
-    Check(!none_written.saved && none_written.begun == std::vector<bool>{false} && !base::PathExists(hub_ids), "nothing of a move that was given up is written");
-    const WrittenMoves both = WriteMovedSpaces(hub_ids, NodeIds().Serialize(), {moves.front(), moves.front()}, {given_up, free});
-    Check(both.saved && both.begun == std::vector<bool>({false, true}) && free->begun() && IdsFileHolds(hub_ids, moves), "one that was not is claimed and written in one go");
-    MoveClaim writes, waited;
-    Check(PairingOfAMove("Client a", true, "Client b", true, {"Client a", "Client b"}) == "Client a" && PairingOfAMove("Client a", false, "Client b", true, {"Client b"}) == "", "a move's ids are its own pairing's, whichever is in use since");
-    Check(PairingOfAMove("", false, "Client b", true, {"Client a"}) == "Client b" && !PairingOfAMove("", false, std::nullopt, true, {"Client a"}), "one that begins now goes by the pairing in use, never by another account's");
-    Check(PairingOfAMove("", false, std::nullopt, false, {"Client a"}) == "Client a" && !PairingOfAMove("", false, std::nullopt, false, {"Client a", "Client b"}) && PairingOfAMove("", false, std::nullopt, false, {}) == "", "with nobody signed in, the only one there is");
-    asked.pairing = "Client a";
-    asked.pairing_hub = "hub-1";
-    const std::optional<MovedSpace> read = MovedSpaceFromJson(MovedSpaceToJson(asked));
-    Check(read && read->pairing == "Client a" && read->pairing_hub == "hub-1" && read->hubs == asked.hubs && ReversedMove(*read).pairing == "Client a" && ReversedMove(*read).pairing_hub == "hub-1", "the journal keeps whose ids they are");
-    Check(writes.Begin() && !writes.GiveUp() && !writes.Begin() && waited.GiveUp() && !waited.Begin(), "a move's ids are written, or given up, never both");
-  }
-  Check(base::CreateDirectory(none.DirName()) && base::WriteFile(none, "{not ids") && base::WriteFile(none.AddExtensionASCII("backup"), "{nor this") && !KeepMovedSpacesInFile(none, moves), "ids that cannot be read are left as they are");
+  Check(base::CreateDirectory(none.DirName()) && base::WriteFile(none, "{not ids") && base::WriteFile(none.AddExtensionASCII("backup"), "{nor this"), "neither copy can be read");
+  const std::optional<std::string> unreadable = ReadIdsFile(none);
+  Check(!unreadable || !NodeIds::Read(*unreadable), "and they are not taken for no ids at all");
   // removals.json goes with the Hub: none is nothing to carry, one is carried whole.
   const base::FilePath old_hub = dir.GetPath().AppendASCII("old"), new_hub = dir.GetPath().AppendASCII("new");
   Check(base::CreateDirectory(old_hub) && CarrySyncFile(old_hub, new_hub, "removals.json") && !base::PathExists(new_hub.AppendASCII("removals.json")), "no removals.json: nothing is carried");
@@ -2448,7 +2335,7 @@ int main(int argc, char** argv) {
   ReadsOfAProfileThatLoads();
   AnUrgedGate();
   TabsDoNotHoldBackTheLibrary();
-  MovedSpaces();
+  TheIdInAPreferencesFile();
   DeletedCover();
   TwoProfiles();
   TheSameIdsInTwoProfiles();

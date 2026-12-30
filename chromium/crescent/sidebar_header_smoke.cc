@@ -439,6 +439,27 @@ void CheckTilesShareTheWidth() {
     }
   }
   // A grid that grows a row under the drag (4 Favorites and a fifth coming) keeps its cells: the second row's first cell is slot 4, whatever the gap.
+  {
+    // A drag by the line: the Favorite keeps its place in the grid until slots open in it, and is brought like any other tab.
+    using crescent::StartFavoritesLineDrag;
+    FavoritesDrag out = StartFavoritesLineDrag(5, 1, 1, 4);
+    CHECK(out.entered && out.brings == 1 && out.others == 4 && out.dropped == 5);
+    CHECK_EQ(out.GridHeight(), crescent::FavoriteGridHeight(5, 4));
+    CHECK(out.FollowGap(2, 10, full));
+    CHECK_EQ(out.gap, 0);
+    CHECK(out.FollowGap(5, 60, full));  // the second row: no further than the end of the tiles that stay
+    CHECK_EQ(out.gap, 4);
+    CHECK(out.MoveTo(10, 400, full));
+    CHECK(!out.entered && out.gap == -1);
+    CHECK_EQ(out.GridHeight(), crescent::FavoriteGridHeight(5, 4));  // out of it the grid is as tall as it was: no row moves
+    FavoritesDrag only = StartFavoritesLineDrag(1, 1, 1, 4);
+    only.MoveTo(10, 400, full);
+    CHECK_EQ(only.GridHeight(), crescent::FavoriteGridHeight(1, 4));
+    FavoritesDrag two = StartFavoritesLineDrag(3, 2, 2, 4);
+    CHECK(two.brings == 2 && two.others == 1 && two.dropped == 3);
+    // Tabs that are no Favorites: the same area as a drag that moves them.
+    CHECK_EQ(StartFavoritesLineDrag(0, 1, 0, 4).Height(), StartFavoritesDrag(0, 1, 0, 4).Height());
+  }
   FavoritesDrag grows = StartFavoritesDrag(4, 1, 0, 4);
   grows.MoveTo(100, 20, 240);
   grows.FollowGap(5, 20, full);

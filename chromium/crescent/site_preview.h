@@ -11,7 +11,8 @@ namespace crescent {
 
 // The pointer entered (`entered`) or left a Favorites tile showing `tab`.
 // After a short hover a supported app's preview opens below the tile; it
-// closes once the pointer has left both the tile and the preview.
+// closes once the pointer has left both the tile and the preview. A Favorite whose
+// page plays (or is paused in a track) shows its media card there instead (now_playing.h).
 // `synthesized`: the event came from the view moving under a still pointer
 // (Widget::SynthesizeMouseMoveEvent), not from the pointer; it never opens one.
 void SitePreviewHover(views::View* tile, const tabs::TabInterface* tab, bool entered, bool synthesized);

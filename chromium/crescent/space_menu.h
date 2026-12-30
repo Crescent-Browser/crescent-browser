@@ -3,7 +3,7 @@
 // right-click on it), from a right-click on a Space icon in the footer and from the
 // "⋯" in the footer of a Space's card on the Spaces page:
 //
-//   Change Space Icon…  Rename Space…  Edit Theme Color…  Set Profile ▸
+//   New Tab  ─  Change Space Icon…  Rename Space…  Edit Theme Color…  Set Profile ▸
 //   ─  New Folder  Live Folders ▸  ─  Share Space…  Export "Space" into Folder ▸
 //   ─  Manage Spaces…  ─  Delete Space
 //
@@ -72,22 +72,16 @@ void RefreshSpaceTitle(BrowserWindowInterface* browser);
 // created yet) to another Profile, then hands the window over to it. Exposed
 // for the Library.
 // `done` (when given) runs once with whether the Space moved: false when it could not (the receiving Profile cannot take Spaces, or the window could not be handed over). While a move is under
-// way phone sync sends nothing (it is in two Profiles' registries for a moment), and the Space keeps its Hub ids.
+// way sync sends nothing (it is in two Profiles' registries for a moment). The Space is another one there, under new ids, and the old one is deleted: on the other computers too (docs/plans/all-profiles-sync.md, section 13).
 // `may_go_on` (when given) is asked at the start and at each time the Space is read from the old Profile, before anything of it is closed: false stops the move (the delete dialog's: a page was opened in
 // the Profile after the person confirmed, and a move would close it unseen).
-// Text somebody typed into a page and has not sent stays behind: without `agreed` the person is asked first, and `done` does not run when they say no. Text typed after that stops the move.
+// Text somebody typed into a page and has not sent stays behind: without `agreed` the person is asked first, and `done` does not run when they say no. So are they when the Space would leave the other computers, because the other Profile does not sync. Text typed after that stops the move.
 using MoveSpaceDone = base::OnceCallback<void(bool moved, const std::u16string& why)>;  // `why`: what to tell the person when it was not moved, empty when nothing more is known
 void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id,
                         const base::FilePath& target, MoveSpaceDone done = {}, base::RepeatingCallback<bool()> may_go_on = {}, std::optional<TypedPages> agreed = std::nullopt);
 // Makes a Profile called `name` and moves the Space there: asks first, so that none is made for a move that is refused or called off.
 void MoveSpaceToNewProfile(BrowserWindowInterface* window, const std::string& space_id, const std::u16string& name);
 TypedPages TypedPagesOfSpace(Profile* profile, const std::string& space_id);
-
-// Tests only: a move stops at each of these points and goes on when `go_on` is run. Never run (and never destroyed, which takes the move back), it leaves on disk what a browser that stopped there
-// leaves. kSessionWritten: the receiving Profile has all of it, the entry has no mark. kMarkedFinal: the mark is on disk, the old Profile is as it was.
-enum class MoveHold { kSessionWritten, kMarkedFinal };
-void ExportSpaceForTesting(BrowserWindowInterface* window, const std::string& space_id, const std::string& target_id);  // the menu's Export into
-void HoldSpaceMovesForTesting(base::RepeatingCallback<void(MoveHold at, base::OnceClosure go_on)> hold);
 
 // At the start of the browser: a move that was interrupted (the browser quit or crashed after the receiving Profile had the Space and before the old one lost it) is taken back, so that no
 // Space is left in two Profiles' registries.
@@ -104,8 +98,6 @@ size_t UnopenedImportedInSpace(Profile* profile, const std::string& space_id);
 std::set<std::string> OpenPageIdentitiesHeldBy(Profile* profile, bool normal_windows_only);
 // When the Space cannot be moved (see above), or is not in the Profile any more: says why in a note over the window and returns true. For the flows that make a Profile for the move: they ask first, so that none is made for a refusal.
 bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& space_id);
-// When the Space is being moved to another Profile, or its move waits for the next start: a folder made in it now could go with the copy that is left behind. Says so in a note and returns true.
-bool NoteIfSpaceTakesNoFolder(BrowserWindowInterface* window, const std::string& space_id);
 
 // Removes a Space now (no confirmation): its tabs close, its folders go.
 // Not for a Profile's last Space. Its pages are kept in the Archive under

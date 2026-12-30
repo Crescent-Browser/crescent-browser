@@ -232,6 +232,9 @@ CommandBarPalette& Palette() {
 constexpr char16_t kPlaceholder[] = u"Search or Enter URL…";
 constexpr char16_t kSwitchHint[] = u"Switch to Tab";
 constexpr char16_t kOpenHint[] = u"Open";
+// In the bar of a new split pane (PaneTabChoiceFor).
+constexpr char16_t kMoveInHint[] = u"Move to Split View";
+constexpr char16_t kCopyHint[] = u"Open a Copy";
 
 enum class Mode {
   kNewTab,         // Cmd+T: Enter opens a new foreground tab.
@@ -986,6 +989,14 @@ class CommandBar : public AutocompleteController::Observer,
     base::WeakPtr<tabs::TabInterface> target;      // Navigated on Enter.
     base::WeakPtr<tabs::TabInterface> blank_pane;  // Discarded if untouched.
     base::WeakPtr<tabs::TabInterface> origin;      // Re-activated on discard.
+    // The copies of a pin's pages made to be split (OpenSplitPaneFromRow): discarded with the pane.
+    std::vector<base::WeakPtr<tabs::TabInterface>> copies;
+    // The first page's share of the split view of two that the pane made one of three: given back on discard (a pair's share is kept nowhere else).
+    std::optional<double> pair_ratio;
+    // "New Tab Below": a new tab goes right below this one's row.
+    base::WeakPtr<tabs::TabInterface> below;
+    // ... and is of this Space, which the window need not show before a page is chosen (a card of the Spaces page); "": the one it shows.
+    std::string space;
   };
 
   // `typed` is text typed or pasted before the bar opened (on the Start
@@ -1077,6 +1088,9 @@ class CommandBar : public AutocompleteController::Observer,
   // store: this Profile only, never in Incognito, cleared with history).
   void Learn(const AutocompleteMatch& match);
   void SwitchToTab(base::WeakPtr<tabs::TabInterface> tab);
+  // An open tab chosen in the bar of a new split pane.
+  PaneTabChoice PaneChoiceOf(tabs::TabInterface* tab) const;
+  void ChooseForPane(base::WeakPtr<tabs::TabInterface> tab);
   void RunAction(int command, bool left);
   void DiscardBlankPane();
   void OnWidgetClosed(views::Widget::ClosedReason reason);
@@ -1172,7 +1186,12 @@ class CommandBarHost {
   base::WeakPtrFactory<CommandBarHost> weak_{this};
 };
 
-void OpenSplitPane(BrowserWindowInterface* browser, bool left);
+// What a dismissed bar goes back to, when that is not the page the pane was opened beside.
+struct PaneReturn {
+  base::WeakPtr<tabs::TabInterface> origin;
+  std::vector<base::WeakPtr<tabs::TabInterface>> copies;
+};
+void OpenSplitPane(BrowserWindowInterface* browser, bool left, PaneReturn back = {});
 
 CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
                        Mode mode, Targets targets, std::u16string typed, bool pasted)
@@ -1564,6 +1583,10 @@ Row CommandBar::TabRow(tabs::TabInterface* tab, bool zero_state) const {
       row.title = JoinSplitTitles(row.split_titles);
       row.hint = kSwitchToSplitHint;
     }
+  }
+  if (mode_ == Mode::kSplitPane) {
+    const PaneTabChoice choice = PaneChoiceOf(tab);
+    if (choice != PaneTabChoice::kSwitch) row.hint = choice == PaneTabChoice::kMoveIn ? kMoveInHint : kCopyHint;
   }
   return row;
 }
@@ -2491,7 +2514,8 @@ void CommandBar::RunRow(int index) {
       return;
     case RowKind::kTab:
     case RowKind::kPin:
-      SwitchToTab(row.tab);
+      if (mode_ == Mode::kSplitPane) ChooseForPane(row.tab);
+      else SwitchToTab(row.tab);
       return;
     case RowKind::kAction:
       if (row.command == kUserCommandAction) {
@@ -2597,8 +2621,17 @@ void CommandBar::Navigate(const AutocompleteMatch& chosen, CommandBarDestination
   base::WeakPtr<tabs::TabInterface> target;
   if (CommandBarOpenPlaceFor(destination, NavigatesTarget(), IsInWindow(browser, targets_.target.get())) == CommandBarOpenPlace::kTargetTab)
     target = targets_.target;
+  // "New Tab Below" on a card of the Spaces page: its Space is shown now, for the page that comes to the front. (A page for the background goes there unseen.)
+  const ScopedNewTabSpace in_space(browser, targets_.space.empty() ? nullptr : targets_.below.get());
+  if (!targets_.space.empty() && destination != CommandBarDestination::kBackgroundTab && CanUseSpaces(browser) && ActiveSpace(browser) != targets_.space) {
+    Close(/*committed=*/true);
+    SwitchSpace(browser, targets_.space);
+    if (!window) return;
+  }
   // Cmd+T over a Space's empty state: the page opens there, as Arc has no blank tab to leave behind.
-  if (!target && mode_ == Mode::kNewTab && destination == CommandBarDestination::kDefault)
+  // (Not from "New Tab Below", which says where the page goes.)
+  const base::WeakPtr<tabs::TabInterface> below = IsInWindow(browser, targets_.below.get()) && !targets_.below->IsPinned() ? targets_.below : nullptr;
+  if (!target && !below && mode_ == Mode::kNewTab && destination == CommandBarDestination::kDefault)
     if (auto* active = browser->GetTabStripModel()->GetActiveTab(); IsSpaceFiller(active))
       target = active->GetWeakPtr();
   const bool typed_url = match.type == AutocompleteMatch::Type::kUrlWhatYouTyped;
@@ -2611,6 +2644,13 @@ void CommandBar::Navigate(const AutocompleteMatch& chosen, CommandBarDestination
                            : WindowOpenDisposition::kNewForegroundTab;
   params.tabstrip_add_types = AddTabTypes::ADD_ACTIVE;
   if (target) params.source_contents = target->GetContents();
+  if (below && !target) {
+    // After its whole row, in its group.
+    auto* model = browser->GetTabStripModel();
+    params.tabstrip_index = model->GetIndexOfTab(SplitPages(below.get()).back()) + 1;
+    params.tabstrip_add_types |= AddTabTypes::ADD_FORCE_INDEX;
+    params.group = below->GetGroup();
+  }
   // A Space's empty state is no page to go Back to: the page takes its place in history.
   if (target && IsSpaceFiller(target.get())) {
     auto* entry = target->GetContents()->GetController().GetLastCommittedEntry();
@@ -2675,6 +2715,58 @@ void CommandBar::SwitchToTab(base::WeakPtr<tabs::TabInterface> tab) {
       }
     }
   }
+}
+
+PaneTabChoice CommandBar::PaneChoiceOf(tabs::TabInterface* tab) const {
+  const bool in_window = IsInWindow(browser_.get(), tab);
+  const auto group = tab->GetGroup();
+  int in_group = 0;
+  if (in_window && group)
+    for (auto* other : *browser_->GetTabStripModel()) in_group += other->GetGroup() == group ? 1 : 0;
+  return PaneTabChoiceFor(tab->IsPinned(), tab->IsSplit(), in_window, /*last_in_group=*/in_group == 1);
+}
+
+void CommandBar::ChooseForPane(base::WeakPtr<tabs::TabInterface> tab) {
+  auto window = browser_;
+  const base::WeakPtr<tabs::TabInterface> pane = targets_.target;
+  if (!window || !tab || !tab->GetBrowserWindowInterface() || !IsInWindow(window.get(), pane.get()) || !pane->IsSplit()) {
+    SwitchToTab(tab);
+    return;
+  }
+  switch (PaneChoiceOf(tab.get())) {
+    case PaneTabChoice::kSwitch:
+      SwitchToTab(tab);
+      return;
+    case PaneTabChoice::kOpenCopy: {
+      AutocompleteMatch match;
+      match.destination_url = PageURL(tab.get());
+      if (!match.destination_url.is_valid()) return;  // (a pin with no page: the bar stays)
+      match.type = AutocompleteMatch::Type::kNavsuggest;
+      match.transition = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+      Navigate(match, CommandBarDestination::kDefault, /*learn=*/false);
+      return;
+    }
+    case PaneTabChoice::kMoveIn:
+      break;
+  }
+  Close(/*committed=*/true);
+  if (!window || !tab || !pane || !IsInWindow(window.get(), tab.get()) || !IsInWindow(window.get(), pane.get()) || !pane->IsSplit()) return;
+  auto* model = window->GetTabStripModel();
+  // (UpdateTabInSplit CHECKs that a page of the split view is in front)
+  if (model->GetActiveTab() != pane.get()) {
+    model->ActivateTabAt(model->GetIndexOfTab(pane.get()));
+    if (!window || !tab || !pane || !IsInWindow(window.get(), tab.get()) || !IsInWindow(window.get(), pane.get()) || !pane->IsSplit()) return;
+  }
+  // The widths belong to the pages (split_widths.h): kept for the tab in the blank pane's place.
+  auto pages = SplitPages(pane.get());
+  const std::vector<double> widths = SavedSplitWidths(window.get(), pages);
+  std::ranges::replace(pages, pane.get(), tab.get());
+  if (!widths.empty()) SaveSplitWidths(window.get(), pages, widths);
+  // The tab takes the blank pane's place, its Space and its group, and the pane closes.
+  model->UpdateTabInSplit(pane->GetHandle(), tab->GetHandle(), TabStripModel::SplitUpdateType::kReplace);
+  if (!window || !tab || !IsInWindow(window.get(), tab.get())) return;
+  tab->GetContents()->Focus();
+  RefreshSpaces(window.get());
 }
 
 void CommandBar::RunAction(int command, bool left) {
@@ -2800,8 +2892,23 @@ void CommandBar::DiscardBlankPane() {
   if (!IsInWindow(window.get(), pane) || !IsUntouchedBlankPane(pane)) return;
   auto* model = window->GetTabStripModel();
   if (model->closing_all()) return;
+  // A pin whose page was copied comes forward first, so that none of the pages that go does.
+  const base::WeakPtr<tabs::TabInterface> blank = targets_.blank_pane;
+  if (!targets_.copies.empty() && targets_.origin) ActivateInItsSpace(window, targets_.origin);
   // CLOSE_NONE: an untouched blank pane is not Archive/recently-closed history.
-  model->CloseWebContentsAt(model->GetIndexOfTab(pane), TabCloseTypes::CLOSE_NONE);
+  if (window && IsInWindow(window.get(), blank.get())) model->CloseWebContentsAt(model->GetIndexOfTab(blank.get()), TabCloseTypes::CLOSE_NONE);
+  for (const auto& copy : targets_.copies)
+    if (window && IsInWindow(window.get(), copy.get())) model->CloseWebContentsAt(model->GetIndexOfTab(copy.get()), TabCloseTypes::CLOSE_NONE);
+  // (The two pages left are made a split view again in a task of its own, posted by the close: KeepSplitAfterClose.)
+  if (targets_.pair_ratio) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> page, double ratio) {
+                         if (window && IsInWindow(window.get(), page.get()) && SplitPages(page.get()).size() == 2)
+                           window->GetTabStripModel()->UpdateSplitRatio(*page->GetSplit(), ratio);
+                       },
+                       window, targets_.origin, *targets_.pair_ratio));
+  }
   if (window && targets_.origin) ActivateInItsSpace(window, targets_.origin);
 }
 
@@ -2887,7 +2994,7 @@ class BlankPaneMark : public content::WebContentsUserData<BlankPaneMark>,
 };
 WEB_CONTENTS_USER_DATA_KEY_IMPL(BlankPaneMark);
 
-void OpenSplitPane(BrowserWindowInterface* browser, bool left) {
+void OpenSplitPane(BrowserWindowInterface* browser, bool left, PaneReturn back) {
   auto* host = HostFor(browser, true);
   auto* model = browser->GetTabStripModel();
   auto* active = model->GetActiveTab();
@@ -2927,13 +3034,12 @@ void OpenSplitPane(BrowserWindowInterface* browser, bool left) {
   if (!pane_ref || !origin) return;
   if (left) model->ReverseTabsInSplit(split_id);
   model->ActivateTabAt(model->GetIndexOfTab(pane_ref.get()));
-  host->Open(Mode::kSplitPane,
-             {.target = pane_ref, .blank_pane = pane_ref, .origin = origin});
+  host->Open(Mode::kSplitPane, {.target = pane_ref, .blank_pane = pane_ref, .origin = back.origin ? back.origin : origin, .copies = std::move(back.copies)});
 }
 
 // A third or fourth page, beside `tab`: the split is made again with it, as
 // adding a tab to a split does (AddTabToActiveSplit).
-void OpenPaneInSplit(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool before) {
+void OpenPaneInSplit(BrowserWindowInterface* browser, tabs::TabInterface* tab, bool before, PaneReturn back = {}) {
   auto* host = HostFor(browser, true);
   if (!host) return;
   auto origin = tab->GetWeakPtr();
@@ -2946,6 +3052,7 @@ void OpenPaneInSplit(BrowserWindowInterface* browser, tabs::TabInterface* tab, b
   split_tabs::SplitTabVisualData visual = *model->GetSplitData(split)->visual_data();
   std::vector<double> widths = SavedSplitWidths(browser, members);
   if (widths.empty() && members.size() == 2) widths = {visual.split_ratio(), 1.0 - visual.split_ratio()};
+  const std::optional<double> pair_ratio = members.size() == 2 ? std::optional<double>(visual.split_ratio()) : std::nullopt;
   const auto position = std::ranges::find(members, tab) - members.begin();
   const int at = static_cast<int>(position) + (before ? 0 : 1);
   const auto group = model->GetTabGroupForTab(model->GetIndexOfTab(tab));
@@ -2965,7 +3072,7 @@ void OpenPaneInSplit(BrowserWindowInterface* browser, tabs::TabInterface* tab, b
   model->AddToNewSplit(indices, visual, split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
   if (!pane_ref || !origin) return;
   model->ActivateTabAt(model->GetIndexOfTab(pane_ref.get()));
-  host->Open(Mode::kSplitPane, {.target = pane_ref, .blank_pane = pane_ref, .origin = origin});
+  host->Open(Mode::kSplitPane, {.target = pane_ref, .blank_pane = pane_ref, .origin = back.origin ? back.origin : origin, .copies = std::move(back.copies), .pair_ratio = pair_ratio});
 }
 
 // Shift+Enter: the page opens beside the active tab in Split View. Returns
@@ -3102,6 +3209,18 @@ void RunCommandBarWhenActive(base::WeakPtr<BrowserWindowInterface> window, int c
   if (CanRunCommandBarCommand(window.get(), command)) OpenCommandBarForCommand(window.get(), command);
 }
 
+// "New Tab Below": as Cmd+T (which is what it is for a pin), once the window is active.
+void OpenBelowWhenActive(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<tabs::TabInterface> below, std::string space, int attempt) {
+  if (!window || !IsNormalWindow(window.get())) return;
+  if (!window->GetWindow()->IsActive() && attempt < 10) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&OpenBelowWhenActive, window, below, space, attempt + 1),
+                                                                       base::Milliseconds(50));
+    return;
+  }
+  if (!CanRunCommandBarCommand(window.get(), kCommandBarCommand)) return;
+  if (auto* host = HostFor(window.get(), true)) host->Open(Mode::kNewTab, {.below = below, .space = std::move(space)});
+}
+
 }  // namespace
 
 bool IsCommandBarCommand(int command) {
@@ -3160,6 +3279,60 @@ void OpenSplitPaneBeside(BrowserWindowInterface* browser, tabs::TabInterface* ta
   model->ActivateTabAt(index);
   if (tab->IsSplit()) OpenPaneInSplit(browser, tab, before);
   else OpenSplitPane(browser, before);
+}
+
+RowSplit RowSplitOf(tabs::TabInterface* tab) {
+  const auto pages = SplitPages(tab);
+  return RowSplitFor(tab->IsPinned(), std::ranges::any_of(pages, [](auto* page) { return PageURL(page).is_valid(); }), static_cast<int>(pages.size()),
+                     kMaxSplitPanes);
+}
+
+void OpenSplitPaneFromRow(tabs::TabInterface* tab) {
+  auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  if (!IsNormalWindow(browser) || !IsInWindow(browser, tab) || RowSplitOf(tab) != RowSplit::kYes) return;
+  auto window = browser->GetWeakPtr();
+  auto page = tab->GetWeakPtr();
+  auto* model = browser->GetTabStripModel();
+  auto* active = model->GetActiveTab();
+  if (!tab->IsPinned()) {
+    // Dismissed, the bar leaves the row's page in front (of a split view that is in front already, the page that was).
+    if (!active || !tab->IsSplit() || active->GetSplit() != tab->GetSplit()) ActivateInItsSpace(window, page);
+    if (!window || !page || !IsInWindow(window.get(), page.get())) return;
+    const PaneReturn back{.origin = model->GetActiveTab()->GetWeakPtr()};
+    if (page->IsSplit()) OpenPaneInSplit(browser, SplitPages(page.get()).back(), /*before=*/false, back);
+    else OpenSplitPane(browser, /*left=*/false, back);
+    return;
+  }
+  // A pin or a Favorite keeps its place and its page: copies are split, where a new tab goes. Dismissed, the bar takes them away and leaves the pin in front
+  // (a snoozed one sleeps on, behind the page that was in front).
+  PaneReturn back{.origin = !IsTabAsleep(tab) ? page : active ? active->GetWeakPtr() : nullptr};
+  std::vector<GURL> addresses;
+  for (auto* member : SplitPages(tab))
+    if (GURL url = PageURL(member); url.is_valid()) addresses.push_back(std::move(url));
+  for (const GURL& url : addresses) {
+    NavigateParams params(browser, url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+    params.disposition = back.copies.empty() ? WindowOpenDisposition::kNewForegroundTab : WindowOpenDisposition::kNewBackgroundTab;
+    ::Navigate(&params);
+    if (!window) return;
+    auto* copy = params.navigated_or_inserted_contents ? tabs::TabInterface::MaybeGetFromContents(params.navigated_or_inserted_contents) : nullptr;
+    // (an address that opens elsewhere, or is not opened)
+    if (!IsInWindow(browser, copy) || copy->IsPinned()) return;
+    back.copies.push_back(copy->GetWeakPtr());
+  }
+  std::vector<int> indices;
+  for (const auto& copy : back.copies)
+    if (IsInWindow(browser, copy.get())) indices.push_back(model->GetIndexOfTab(copy.get()));
+  if (indices.empty()) return;
+  if (indices.size() > 1)
+    model->AddToNewSplit(indices, split_tabs::SplitTabVisualData(split_tabs::SplitTabLayout::kSideBySide), split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
+  auto* last = back.copies.back().get();
+  if (!window || !IsInWindow(browser, last)) return;
+  if (last->IsSplit()) OpenPaneInSplit(browser, last, /*before=*/false, std::move(back));
+  else OpenSplitPane(browser, /*left=*/false, std::move(back));
+}
+
+void OpenCommandBarBelow(BrowserWindowInterface* browser, tabs::TabInterface* below, const std::string& space) {
+  if (IsNormalWindow(browser)) OpenBelowWhenActive(browser->GetWeakPtr(), below ? below->GetWeakPtr() : nullptr, space, 0);
 }
 
 bool CanRunCommandBarCommand(BrowserWindowInterface* browser, int command) {

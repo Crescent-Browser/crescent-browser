@@ -1,15 +1,13 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Deleting a Profile through the host's path (docs/plans/profile-delete-and-snooze-integration.md, "Deleting a Profile"): the browser is a model built from the host's own pieces (the
-// collector's types and AppendProfile, which lists a Profile with no window as its Spaces and not covered; NodeIds and KeepMovedSpace for a moved Space; the host's list of deleted Profiles
+// collector's types and AppendProfile, which lists a Profile with no window as its Spaces and not covered; NodeIds; the host's list of deleted Profiles
 // and what a start does with it; DeletedToCover), and what runs between it and the Hub is the real publisher (PublishNow, ForgetDeletedProfile, UnmarkDeletedProfile) against the core's Hub
-// (DesktopHub on in-memory stores). Three things of the core's fifth re-check and two of its sixth touch the host and are checked here:
-//   1. a snapshot of a moved Space that is stale (the receiving Profile's registry read before the move shows, or the Profile not listed) is recovered by the next send: the Space comes back
-//      with its pins and folder (the host holds sends while a Space moves, so this is a second line of defence);
-//   2. a deletion called off with no window open: unmark, one send, and the Profile comes out of the Trash with everything that went in with it (pins included);
-//   3. a Profile deleted before any send reached the Hub, then called off and sent, is created on the Hub;
-//   4. (sixth re-check) an apply round with no window open is not made: a Profile that is owed one stays owed, a round that reads it ends the debt, and an action planned into a Profile the
+// (DesktopHub on in-memory stores). Two things of the core's fifth re-check and two of its sixth touch the host and are checked here:
+//   1. a deletion called off with no window open: unmark, one send, and the Profile comes out of the Trash with everything that went in with it (pins included);
+//   2. a Profile deleted before any send reached the Hub, then called off and sent, is created on the Hub;
+//   3. (sixth re-check) an apply round with no window open is not made: a Profile that is owed one stays owed, a round that reads it ends the debt, and an action planned into a Profile the
 //      round did not read is refused (PhoneSync::OnApplyRead's ApplyRoundMayRun and RunApplyActions, the same functions, between the real planner and a model browser);
-//   5. (sixth re-check) a deletion called off is reported as owing its round again: delete -> unmark -> send -> the round runs and clears it.
+//   4. (sixth re-check) a deletion called off is reported as owing its round again: delete -> unmark -> send -> the round runs and clears it.
 // Synthetic values; no browser, no network.
 #include <stdio.h>
 
@@ -277,53 +275,6 @@ void Setup(Host* h, bool b_has_window) {
 
 std::string Hid(const std::string& profile, const std::string& raw, const Host& h) { return h.ids.HubId(profile, raw); }
 
-// 1. A Space moved to a Profile with no window, and a snapshot that does not show the move yet.
-void AStaleSnapshotOfAMovedSpace() {
-  for (const bool recovered : {true, false}) {
-    g_scenario = recovered ? "a stale snapshot of a moved Space: the receiving Profile is listed without it" : "a stale snapshot of a moved Space: the receiving Profile is not listed at all";
-    Host h;
-    Setup(&h, /*b_has_window=*/false);
-    h.Send("the first send");
-    const std::string space = Hid(kA, kSpaceA, h), pin1 = Hid(kA, "pin-a1", h), pin3 = Hid(kA, "pin-a3", h), fold = Hid(kA, "fold-a", h);
-    Check(h.hub.Live(space) && h.hub.Live(pin1) && h.hub.Live(pin3) && h.hub.Live(fold), "the Space, its folder and its pins are on the Hub");
-
-    // "Move its Spaces": the receiving Profile's registry gets the Space with its ids kept, and the old Profile loses it.
-    MovedSpace moved;
-    moved.from_profile = kA;
-    moved.to_profile = kB;
-    moved.space_from = moved.space_to = kSpaceA;
-    moved.folders = {{"fold-a", "fold-a"}};
-    moved.pins = {"pin-a1", "pin-a2", "pin-a3"};
-    Check(KeepMovedSpace(moved, &h.ids), "the Space's ids are kept");
-    ModelProfile* a = h.Find(kA);
-    ModelProfile* b = h.Find(kB);
-    const CollectedProfile receiving_before = b->data;
-    b->data.spaces.push_back({kSpaceA, "Reading", ""});
-    a->data.spaces.clear();
-    a->data.folders.clear();
-    a->data.pins.clear();
-    a->data.spaces = {{"aaaaaaaa-0000-4000-8000-0000000000ff", "Home", ""}};  // a Profile keeps one Space: an empty Home takes its place
-    // Step 0 reads the receiving Profile's registry before the move shows in it (or, broken once, does not list the Profile at all).
-    ModelProfile stale_b = *b;
-    b->data = receiving_before;
-    if (!recovered) b->exists = false;
-    const PublishResult stale = h.Send("the stale send");
-    // A Space that is only missing (nothing noted it as deleted, and its pins are still live) is lost, not removed: it stays on the Hub (the old rule trashed it "as a Space closed"). The deletion that IS the person's is 8b below.
-    Check(h.hub.Live(space) && h.hub.Live(pin1) && h.hub.Live(pin3) && h.hub.Live(fold), "the stale snapshot trashes nothing: a Space that is only missing is lost, not deleted");
-    // The next send lists it under its new Profile.
-    *b = stale_b;
-    b->exists = true;
-    h.Send("the next send");
-    Check(h.hub.Live(space) && h.hub.ParentOf(space) == kB, "the next send brings the Space back, under the Profile it moved to: " + h.hub.ParentOf(space));
-    Check(h.hub.Live(pin1) && h.hub.Live(Hid(kA, "pin-a2", h)) && h.hub.Live(fold) && h.hub.Live(pin3), "and with it its pins, its folder and the pin in the folder: all of what was dropped in the same send");
-    // The old Profile is deleted now; what moved stays.
-    h.Delete(kA);
-    h.Send("after the delete");
-    Check(h.hub.Live(space) && h.hub.Live(pin1) && h.hub.Live(pin3) && !h.hub.Live(kA), "the old Profile is in the Trash and the moved Space, with its pins, is not");
-    (void)stale;
-  }
-}
-
 // 2. A deletion called off with no window open: everything that went into the Trash comes out.
 void ACalledOffDeleteWithNoWindow() {
   g_scenario = "a deletion called off, the Profile has no window";
@@ -370,47 +321,6 @@ void AProfileNeverSent() {
   b->window = true;
   h.Send("a window opens");
   Check(h.hub.Live(Hid(kB, "pin-b1", h)), "its pin follows when a window opens");
-}
-
-// 4. ForgetDeletedProfile is given what the browser has outside the Profile, named by the Hub's ids: a pin that moved with its Space and was not sent yet keeps its text in the record when the ids are read; named by
-// ids of the browser's own (the ids not read, as while phone sync is off) it looks like a pin closed in the deleted Profile and loses its text there, which the next apply round only has to bring
-// back. The host reads the ids from their file for that call, so that it does not.
-void ForgetNamesMovedPagesByTheHubsIds() {
-  for (const bool ids_read : {true, false}) {
-    g_scenario = ids_read ? "a moved Space, the ids are read" : "a moved Space, the ids are not read (the rule broken once)";
-    Host h;
-    Setup(&h, /*b_has_window=*/true);
-    h.Send("the first send");
-    MovedSpace moved;
-    moved.from_profile = kA;
-    moved.to_profile = kB;
-    moved.space_from = moved.space_to = kSpaceA;
-    moved.folders = {{"fold-a", "fold-a"}};
-    moved.pins = {"pin-a1", "pin-a2", "pin-a3"};
-    KeepMovedSpace(moved, &h.ids);
-    ModelProfile* a = h.Find(kA);
-    ModelProfile* b = h.Find(kB);
-    b->data.spaces.push_back({kSpaceA, "Reading", ""});
-    b->data.folders = {{"fold-a", "Saved", kSpaceA, "", std::nullopt, std::nullopt}};
-    for (const CollectedPin& pin : a->data.pins) b->data.pins.push_back(pin);
-    a->data.spaces = {{"aaaaaaaa-0000-4000-8000-0000000000ff", "Home", ""}};
-    a->data.folders.clear();
-    a->data.pins.clear();
-    // The move has not been sent yet (the record still has the pins as the old Profile's): what Forget is told the browser has is what keeps their text.
-    const std::string hub_pin = Hid(kA, "pin-a1", h);
-    h.deleted.push_back({kA, "Default"});
-    a->exists = false;
-    NodeIds empty;
-    PublishSnapshot remaining;
-    for (const ModelProfile& p : h.profiles) {
-      if (p.exists) AppendProfile(p.data, &remaining, ids_read ? &h.ids : &empty, p.window);
-    }
-    const crescent::sync::ForgetResult forgot = crescent::sync::ForgetDeletedProfile(h.record, kA, remaining);
-    const crescent::sync::Published after = crescent::sync::Published::Parse(forgot.record);
-    const bool kept = after.entries.count(hub_pin) && !after.entries.at(hub_pin).content.empty();
-    Check(forgot.error.empty(), "the delete is forgotten");
-    Check(kept == ids_read, ids_read ? "the moved pin keeps its text in the record" : "(without the ids the moved pin loses its text in the record: the test sees it)");
-  }
 }
 
 // 4. An apply round with no window open (the sixth re-check): the browser read none of its Profiles, so no round is made and nothing owed is let go of.
@@ -569,100 +479,6 @@ void AOnePurgedPin() {
   }
 }
 
-// 8. The Hub ids of a moved Space go with it only when the move is final (the review's fourth finding). A move that is taken back must leave the old Profile's ids as they were: a pin a phone
-// made has the phone's id, bound in the ids; moving the binding to the receiving Profile first and taking the move back left the pin in the old Profile under an id of the browser's own,
-// a second node on the Hub, and the phone's original in the Trash. The binding that goes with a move is in the journal, so a start that finds the move done completes it.
-void AMoveTakenBackKeepsTheHubIds() {
-  for (const bool moved_early : {false, true}) {
-    g_scenario = moved_early ? "a move taken back, the Hub ids moved before it was final (the old order)" : "a move taken back, the Hub ids move only when it is final";
-    Host h;
-    Setup(&h, /*b_has_window=*/true);
-    h.Send("the first send");
-    const std::string phone_pin = "CCCCCCCC-0000-4000-8000-000000000002";
-    h.PhonePin(phone_pin, Hid(kA, kSpaceA, h));
-    const Host::Round round = h.Apply();
-    Check(round.ran && round.made == 1, "the browser makes the phone's pin");
-    h.Send("after the round");
-    Check(h.hub.Live(phone_pin), "the phone's pin is live under the phone's id");
-    const std::string raw = *h.ids.RawId(kA, phone_pin);
-    MovedSpace moved;
-    moved.from_profile = kA;
-    moved.to_profile = kB;
-    moved.space_from = moved.space_to = kSpaceA;
-    moved.folders = {{"fold-a", "fold-a"}};
-    moved.pins = {"pin-a1", "pin-a2", "pin-a3", raw};
-    if (moved_early) KeepMovedSpace(moved, &h.ids);
-    // The move is taken back: the receiving Profile's copy is gone, the old Profile is as it was.
-    Check((h.ids.HubId(kA, raw) == phone_pin) == !moved_early, moved_early ? "(the old order lost the old Profile's binding of the phone's pin: the test sees it)" : "the old Profile still publishes the phone's pin under the phone's id");
-    const PublishResult after = h.Send("after the move was taken back");
-    if (!moved_early) {
-      Check(after.ops == 0 && h.hub.Live(phone_pin) && h.hub.Live(Hid(kA, kSpaceA, h)) && h.hub.Live(Hid(kA, "pin-a1", h)), "nothing is sent and the Space and its pins stay as they were");
-    } else {
-      Check(h.hub.Live(phone_pin), "(the old order sent the pin again under another id; it can no longer trash the phone's, which is only missing: the first check above is what sees the old order)");
-    }
-  }
-}
-
-// 9. The binding goes in the journal as text, and a start that finds the move done (the old Profile has lost the Space, the receiving one has it, the entry is not cleared) moves it.
-void ABindingInTheJournal() {
-  g_scenario = "the binding in the journal";
-  Host h;
-  Setup(&h, /*b_has_window=*/true);
-  h.Send("the first send");
-  MovedSpace moved;
-  moved.from_profile = kA;
-  moved.to_profile = kB;
-  moved.space_from = kSpaceA;
-  moved.space_to = "aaaaaaaa-0000-4000-8000-0000000000a2";
-  moved.folders = {{"fold-a", "fold-b"}};
-  moved.pins = {"pin-a1", "pin-a2", "pin-a3"};
-  const std::string text = MovedSpaceToJson(moved);
-  const std::optional<MovedSpace> read = MovedSpaceFromJson(text);
-  Check(read && read->from_profile == kA && read->to_profile == kB && read->space_from == kSpaceA && read->space_to == moved.space_to && read->folders == moved.folders && read->pins == moved.pins && read->hubs.empty(), "the binding round-trips as text");
-  MovedSpace with_hubs = moved;
-  ResolveMovedHubs(&with_hubs, h.ids);
-  const std::optional<MovedSpace> read_hubs = MovedSpaceFromJson(MovedSpaceToJson(with_hubs));
-  Check(read_hubs && read_hubs->hubs == with_hubs.hubs && read_hubs->hubs.size() == 5, "and with the Hub ids resolved when the move began");
-  Check(!MovedSpaceFromJson("{\"from\":\"a\",\"to\":\"b\",\"space_from\":\"s\",\"space_to\":\"s\",\"folders\":[],\"pins\":[],\"hubs\":[1]}").has_value(), "Hub ids that are not text are not a binding");
-  Check(!MovedSpaceFromJson("").has_value() && !MovedSpaceFromJson("{}").has_value() && !MovedSpaceFromJson("[]").has_value() && !MovedSpaceFromJson("{\"from\":1}").has_value(), "text that is not a binding is not one");
-  NodeIds from_text;
-  Check(read && KeepMovedSpace(*read, &from_text), "a start that finds the move done moves the ids from the journal's text");
-  Check(from_text.HubId(kB, "aaaaaaaa-0000-4000-8000-0000000000a2") == Hid(kA, kSpaceA, h) && from_text.HubId(kB, "fold-b") == Hid(kA, "fold-a", h) && from_text.HubId(kB, "pin-a1") == Hid(kA, "pin-a1", h),
-        "the Space, its folder and its pin are under the Hub ids they had");
-  Check(RepairOf(false, true) == MoveRepair::kComplete && RepairOf(true, true) == MoveRepair::kRollBack, "a move that was done is completed, one that was not is taken back (and then moves nothing)");
-  Check(RepairOf(true, true, true) == MoveRepair::kFinish, "a move marked final is finished even with the old Profile still holding the Space (and then moves the ids)");
-}
-
-// 9b. The ids moved and could not be saved: the old Profile has lost nothing yet, the ids are given back and the move is taken back (crescent/space_menu.cc). Everything, a phone's pin too, is
-// published under the ids it had.
-void AMoveWhoseHubIdsAreGivenBack() {
-  g_scenario = "a move whose Hub ids are given back";
-  Host h;
-  Setup(&h, /*b_has_window=*/true);
-  h.Send("the first send");
-  const std::string phone_pin = "CCCCCCCC-0000-4000-8000-000000000003";
-  h.PhonePin(phone_pin, Hid(kA, kSpaceA, h));
-  const Host::Round round = h.Apply();
-  Check(round.ran && round.made == 1, "the browser makes the phone's pin");
-  h.Send("after the round");
-  const std::string raw = *h.ids.RawId(kA, phone_pin);
-  MovedSpace moved;
-  moved.from_profile = kA;
-  moved.to_profile = kB;
-  moved.space_from = kSpaceA;
-  moved.space_to = "aaaaaaaa-0000-4000-8000-0000000000a2";
-  moved.folders = {{"fold-a", "fold-b"}};
-  moved.pins = {"pin-a1", "pin-a2", "pin-a3", raw};
-  ResolveMovedHubs(&moved, h.ids);
-  const std::string space_hub = Hid(kA, kSpaceA, h), folder_hub = Hid(kA, "fold-a", h), pin_hub = Hid(kA, "pin-a1", h);
-  Check(KeepMovedSpace(moved, &h.ids) && h.ids.HubId(kB, raw) == phone_pin, "the ids go to the receiving Profile");
-  const MovedSpace back = ReversedMove(moved);
-  Check(KeepMovedSpace(back, &h.ids) && MovedSpaceHolds(back, h.ids), "and come back");
-  Check(h.ids.HubId(kA, kSpaceA) == space_hub && h.ids.HubId(kA, "fold-a") == folder_hub && h.ids.HubId(kA, "pin-a1") == pin_hub && h.ids.HubId(kA, raw) == phone_pin, "the old Profile has the ids it had");
-  const PublishResult after = h.Send("after the ids were given back");
-  Check(after.ops == 0 && h.hub.Live(phone_pin) && h.hub.Live(space_hub) && h.hub.Live(pin_hub), "nothing is sent and the Space and its pins stay as they were");
-}
-
 // 10. A deletion nobody told the host of (the review's sixth and seventh findings). Chromium records a deletion in Local State and finishes it at the next start, a crash can come between that and
 // the host's own list, and a deletion can be Chromium's own (a policy that forbids the signed-in account) and never pass through Crescent's dialog. The text of the Profile (its pages' addresses
 // and titles) must not stay in the record: the host takes the Profile from Chromium's list and the folders it has read, and forgets it.
@@ -706,57 +522,6 @@ void WhichProfileADeletionIs() {
   Check(VerifiedProfileId("", kB, "") == kB && VerifiedProfileId("", "", kB) == kB && VerifiedProfileId("", kB, kB) == kB, "else the id in its Preferences file or its id file");
   Check(VerifiedProfileId(kA, kB, "").empty() && VerifiedProfileId("", kA, kB).empty() && VerifiedProfileId(kA, "", kB).empty(), "two sources that say different ids name nothing for certain");
   Check(VerifiedProfileId("", "", "").empty() && VerifiedProfileId("not-an-id", "also-not", "").empty(), "none valid: a Profile phone sync never read, of which nothing was sent");
-}
-
-// 11. A move's Hub ids replayed after a crash (the review's second round, finding 2). The reviewer applied the same journal twice and the destination's id changed from the phone's to the old Space's
-// raw id: the first transfer takes the old Profile's binding away, so the second looked it up again and found a fallback. And the journal was cleared without the ids file being checked.
-void AMoveReplayedAfterACrash() {
-  g_scenario = "a move's Hub ids replayed";
-  const std::string raw = "cccccccc-0000-4000-8000-0000000000aa";
-  NodeIds ids;
-  ids.Keep(kA, raw, "PHONE-SPACE-ID");  // a Space a phone made in Personal: bound to the phone's id
-  const std::string hub = ids.HubId(kA, raw);
-  Check(hub == "PHONE-SPACE-ID", "the Space has the phone's id");
-  MovedSpace moved;
-  moved.from_profile = kA;
-  moved.to_profile = kB;
-  moved.space_from = moved.space_to = raw;
-  // applied twice (the reviewer's replay)
-  NodeIds twice = ids;
-  Check(KeepMovedSpace(moved, &twice) && twice.HubId(kB, raw) == hub, "the first transfer gives the destination the phone's id");
-  const std::string fallback = twice.HubId(kA, raw);
-  Check(fallback != hub, "(the old Profile's binding went with it: what it has now is a fallback)");
-  KeepMovedSpace(moved, &twice);
-  Check(twice.HubId(kB, raw) == hub, "applied again, the destination still has the phone's id, never the fallback");
-  Check(!KeepMovedSpace(moved, &twice), "and nothing is bound the second time");
-  // A crash at every point of the final steps: the ids file written, read back, then the entry cleared. A start that finds the entry applies it again.
-  struct Disk {
-    std::string ids_text;
-    bool journal = true;
-  };
-  const auto start_repair = [&](Disk disk) {
-    if (disk.journal) {
-      NodeIds repaired = NodeIds::Parse(disk.ids_text);
-      KeepMovedSpace(moved, &repaired);
-      disk.ids_text = repaired.Serialize();
-      disk.journal = false;
-    }
-    return disk;
-  };
-  NodeIds applied = ids;
-  KeepMovedSpace(moved, &applied);
-  const Disk before_write{ids.Serialize(), true}, written{applied.Serialize(), true}, cleared{applied.Serialize(), false};
-  for (const Disk& crash : {before_write, written, cleared}) {
-    const Disk after = start_repair(crash);
-    const NodeIds final_ids = NodeIds::Parse(after.ids_text);
-    Check(final_ids.HubId(kB, raw) == hub && !after.journal, "a crash at any point of the transfer: the start leaves the destination with the phone's id and no entry");
-    Check(NodeIds::Parse(start_repair({after.ids_text, true}).ids_text).HubId(kB, raw) == hub, "and a start that repeats it changes nothing");
-  }
-  // The entry is cleared only when the ids file, read back, holds the move.
-  Check(!MovedSpaceHolds(moved, NodeIds::Parse(before_write.ids_text)) && MovedSpaceHolds(moved, NodeIds::Parse(written.ids_text)), "the file before the write does not hold the move; the file after it does");
-  // The order before this (the entry cleared without the ids file read back, and the write lost): the binding is gone for good.
-  const Disk old_order = start_repair({before_write.ids_text, /*journal=*/false});
-  Check(NodeIds::Parse(old_order.ids_text).HubId(kB, raw) != hub, "(the entry cleared before the ids landed leaves the destination without the phone's id: the test sees it)");
 }
 
 // 12. What is published and what is read (the review's second round, findings 5 and 7). A temporary Profile is never published, and a send that could only cover a Profile that is gone read nothing.
@@ -811,93 +576,6 @@ void AProfileTheRecordKnowsWhoseFolderIsGone() {
         "the delete starts only when its list entry was saved and nothing arrived since");
 }
 
-
-// 14. A Space moved A, then B, then A again (the third review's fifth finding). The Hub id a desktop-made Space has is the one the browser would make, so coming back to the Profile it was
-// made in the binding of the Profile it left had to be let go, and the old code reported a successful read-back while the Hub id still resolved in B and failed in A: a phone's snooze on a
-// returned pin found no copy. The journal now carries the Hub ids resolved once, when the move began, so the transfer is an assignment and a replay changes nothing.
-void AMoveThereAndBack() {
-  g_scenario = "a Space moved A, B, A";
-  Host h;
-  Setup(&h, /*b_has_window=*/true);
-  h.Send("the first send");
-  const std::string space_hub = Hid(kA, kSpaceA, h), pin_hub = Hid(kA, "pin-a1", h), folder_hub = Hid(kA, "fold-a", h);
-  const auto make = [](const std::string& from, const std::string& to) {
-    MovedSpace moved;
-    moved.from_profile = from;
-    moved.to_profile = to;
-    moved.space_from = moved.space_to = kSpaceA;
-    moved.folders = {{"fold-a", "fold-a"}};
-    moved.pins = {"pin-a1", "pin-a2", "pin-a3"};
-    return moved;
-  };
-  // The model browser moves the Space, its folder and its pins from one Profile to the other (B's own Space and pin stay; a Profile with no Space is listed with the Home made up for it).
-  const auto move_model = [&h](const std::string& from, const std::string& to) {
-    ModelProfile* source = h.Find(from);
-    ModelProfile* target = h.Find(to);
-    for (const CollectedSpace& space : source->data.spaces) {
-      if (space.id == kSpaceA) target->data.spaces.push_back(space);
-    }
-    for (const CollectedFolder& folder : source->data.folders) {
-      if (folder.space == kSpaceA) target->data.folders.push_back(folder);
-    }
-    for (const CollectedPin& pin : source->data.pins) {
-      if (pin.space == kSpaceA) target->data.pins.push_back(pin);
-    }
-    std::erase_if(source->data.spaces, [](const CollectedSpace& space) { return space.id == kSpaceA; });
-    std::erase_if(source->data.folders, [](const CollectedFolder& folder) { return folder.space == kSpaceA; });
-    std::erase_if(source->data.pins, [](const CollectedPin& pin) { return pin.space == kSpaceA; });
-  };
-
-  // A to B.
-  MovedSpace ab = make(kA, kB);
-  ResolveMovedHubs(&ab, h.ids);
-  Check(ab.hubs.size() == 5 && ab.hubs.at(kSpaceA) == space_hub && ab.hubs.at("pin-a1") == pin_hub && ab.hubs.at("fold-a") == folder_hub, "the Hub ids the Space, its folder and its pins have in A are resolved when the move begins");
-  Check(KeepMovedSpace(ab, &h.ids), "the transfer to B binds the Hub ids");
-  Check(h.ids.RawId(kB, space_hub) == std::optional<std::string>(kSpaceA) && !h.ids.RawId(kA, space_hub), "the Space's Hub id now names the node in B and none in A");
-  {
-    // The forward transfer applied again after it was done (a crash between the ids file and the entry's clearing): nothing changes, and the ids are not kept again.
-    const uint64_t revision_after = h.ids.revision();
-    const std::string text_after = h.ids.Serialize();
-    Check(!KeepMovedSpace(ab, &h.ids) && h.ids.revision() == revision_after && h.ids.Serialize() == text_after, "the transfer to B applied again after it was done changes nothing, and the ids are not kept again");
-  }
-  move_model(kA, kB);
-  h.Send("the move to B");
-  Check(h.hub.Live(space_hub) && h.hub.ParentOf(space_hub) == kB && h.hub.Live(pin_hub), "on the Hub it is the same Space, under B");
-  // B to A.
-  MovedSpace ba = make(kB, kA);
-  ResolveMovedHubs(&ba, h.ids);
-  Check(ba.hubs.at(kSpaceA) == space_hub && ba.hubs.at("pin-a1") == pin_hub && ba.hubs.at("fold-a") == folder_hub, "coming back it has the Hub ids it had in B: the same ones");
-  Check(KeepMovedSpace(ba, &h.ids), "the transfer back reports that it changed the ids");
-  Check(h.ids.RawId(kA, space_hub) == std::optional<std::string>(kSpaceA), "the Space's Hub id resolves in A again");
-  Check(!h.ids.RawId(kB, space_hub) && !h.ids.RawId(kB, pin_hub) && !h.ids.IsBound(kB, kSpaceA), "and in B no longer: the binding B had is let go");
-  Check(h.ids.HubId(kA, kSpaceA) == space_hub && h.ids.HubId(kA, "pin-a1") == pin_hub && h.ids.HubId(kA, "fold-a") == folder_hub && h.ids.size() == 0, "the ids are as they were before the first move: nothing is left bound");
-  Check(MovedSpaceHolds(ba, h.ids), "the ids file, read back, holds the move");
-  // A replay of the return (a crash after the ids landed and before the entry was cleared), also as the journal's text: nothing changes, the Hub id is not made over.
-  const std::string before = h.ids.Serialize();
-  const uint64_t revision = h.ids.revision();
-  const std::optional<MovedSpace> from_text = MovedSpaceFromJson(MovedSpaceToJson(ba));
-  Check(from_text && from_text->hubs == ba.hubs, "the Hub ids go through the journal's text");
-  Check(from_text && !KeepMovedSpace(*from_text, &h.ids) && h.ids.Serialize() == before && h.ids.revision() == revision && h.ids.RawId(kA, space_hub) == std::optional<std::string>(kSpaceA), "applied again after it was done, the return changes nothing");
-  // The Space is back in A's registry, not B's.
-  move_model(kB, kA);
-  h.Send("the move back to A");
-  Check(h.hub.Live(space_hub) && h.hub.ParentOf(space_hub) == kA && h.hub.Live(pin_hub) && h.hub.Live(folder_hub), "on the Hub it is the same Space, under A again, with its pins");
-  // A phone snoozes a pin of the returned Space: the browser finds its copy.
-  const std::string content = "{\"url\":\"https://example.com/pin-a1\",\"title\":\"pin-a1\",\"snooze\":1900000000000}";
-  h.hub.hub->CallText("command", "{\"command\":{\"actor\":{\"type\":\"user\",\"name\":\"phone\"},\"ops\":[{\"op\":\"node.setContent\",\"id\":\"" + pin_hub + "\",\"content\":" + content + "}]}}");
-  const crescent::sync::ApplyPlan plan = crescent::sync::PlanApply(h.Looked(), crescent::sync::Published::Parse(h.record), h.hub.Nodes());
-  const crescent::sync::ApplyAction* snooze = nullptr;
-  for (const crescent::sync::ApplyAction& action : plan.actions) {
-    if (action.kind == crescent::sync::ApplyAction::Kind::kSetContent && action.id == pin_hub) snooze = &action;
-  }
-  Check(snooze && snooze->profile == kA && snooze->snooze_changed, "the phone's snooze is an action on the pin in A");
-  Check(snooze && h.ids.RawId(snooze->profile, snooze->id) == std::optional<std::string>("pin-a1"), "and the browser finds the pin's copy by the Hub id (the code before the fix found none)");
-  // What the first version did: the same walk, the old transfer (no resolved ids): the Hub id still names the node in B, and none in A.
-  NodeIds broken;
-  broken.Keep(kB, kSpaceA, space_hub);  // (the transfer to B)
-  broken.Keep(kA, kSpaceA, broken.HubId(kB, kSpaceA));
-  Check(broken.RawId(kA, space_hub) == std::optional<std::string>(kSpaceA) && !broken.RawId(kB, space_hub), "(the transfer without a resolved id also releases B's binding now, with the fix in Keep)");
-}
 
 // 15. A Profile an older build already dropped is left alone (the third review's first finding; the owner's decision "Profiles deleted before shipping: leave them"). The record of the build
 // before this one has such a Profile dropped (and in the Hub's Trash) with no mark; the scan for Profiles whose folder is gone must not pick it, or it is marked and purged.
@@ -1114,23 +792,16 @@ int main() {
   AProfilesLastSpaceDeletedWithNoWindowLeft();
   AProfilesLastSpaceDeletedWhileItsWindowIsOpen();
   AKeptApartFolderOfTheSameName();
-  AStaleSnapshotOfAMovedSpace();
   ACalledOffDeleteWithNoWindow();
   AProfileNeverSent();
-  ForgetNamesMovedPagesByTheHubsIds();
   AnApplyRoundWithNoWindow();
   ACalledOffDeleteOwesItsRound();
   AFavoriteAlone();
   AOnePurgedPin();
-  AMoveTakenBackKeepsTheHubIds();
-  ABindingInTheJournal();
-  AMoveWhoseHubIdsAreGivenBack();
   ADeletionNobodyToldTheHostOf();
   WhichProfileADeletionIs();
-  AMoveReplayedAfterACrash();
   WhatIsPublishedAndRead();
   AProfileTheRecordKnowsWhoseFolderIsGone();
-  AMoveThereAndBack();
   AProfileAnOlderBuildDropped();
   ADeletionBeforeThisBuildShipped();
   printf("%d checks, %d failures\n", g_checks, g_failures);

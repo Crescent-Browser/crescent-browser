@@ -43,8 +43,9 @@ void SelectSpaceFromIcon(BrowserWindowInterface* from, const base::FilePath& pro
                          const std::string& space_id);
 void CancelSpaceIconSlide(BrowserWindowInterface* window);
 
-// The same handoff to a known window (for example, a Library Space card).
-void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target);
+// The same handoff to a known window (for example, a Library Space card). `settled`: as in HandOffToProfileSettled. `apply` runs with the target once it has the place and the size of `from`,
+// before `from` goes.
+void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target, base::OnceClosure settled = {}, base::OnceCallback<void(BrowserWindowInterface*)> apply = {});
 // Shows a window a Profile switch hid when no window can hand over to it (the
 // one in front is private, say), and records it as shown, so the next launch
 // doesn't hide it again.

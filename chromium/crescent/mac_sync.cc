@@ -13,7 +13,6 @@
 #include "base/barrier_closure.h"
 #include "base/command_line.h"
 #include "base/files/file.h"
-#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
@@ -23,7 +22,6 @@
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/power_monitor/power_monitor.h"
-#include "base/process/process.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/path_service.h"
@@ -497,38 +495,11 @@ void ReadMembers(const std::string& status_text, MacSync::ReadResult* read) {
   if (const auto status = ParseDict(status_text); AnswerOk(status)) read->vault = StringOf(*status, "vault");
 }
 
-MacSync::ReadResult ReadTask(bool pull, SyncReplicaService* service, base::FilePath dir) {
-  MacSync::ReadResult read;
-  read.ran = true;
-  read.dir = dir;
-  if (pull) {
-    const auto answer = ParseDict(service->Pull(6));
-    read.pull_answered = AnswerOk(answer);  // (the Hub answered, whether or not this pull reached its head)
-    read.pulled = read.pull_answered && answer->FindBool("complete").value_or(false);
-    if (answer) read.pull_error = StringOf(*answer, "error");
-    read.revoked = read.pull_error == "DEVICE_REVOKED";
-    if (!read.pulled) {
-      // A pull that ends short (a journal entry that cannot be read, a Hub that stops answering) may still have applied a revocation before the entry it stopped at, and the replica's status says
-      // who the active members of its verified chain are whether or not the pull was complete: read it, so that the sidebar stops showing a revoked computer's tabs (OnRead applies it).
-      if (other_computers::MembersReadAfterPull(read.revoked)) ReadMembers(service->CallText("status", "{}"), &read);
-      return read;
-    }
-  }
-  read.tree = service->CallText("tree", "{}");
-  const std::string status_text = service->CallText("status", "{}");
-  {
-    std::string self;
-    read.other_members = sync::OtherWritersOfStatus(status_text, &self);
-    read.other_tabs = sync::OtherTabsOfAnswer(read.tree, self);
-  }
-  read.record = phone_sync::ReadSyncFile(dir.AppendASCII(kPublishedFile));
-  read.ids = phone_sync::ReadIdsFile(dir.AppendASCII(kIdsFile));
-  if (const auto mac = ParseDict(service->HubMac()); AnswerOk(mac) && mac->FindBool("present").value_or(false)) {
-    read.hub_mac = true;
-    read.hub_profile = StringOf(*mac, "profile");
-    read.hub_name = StringOf(*mac, "name");
-  }
-  if (const auto links = ParseDict(service->Links()); AnswerOk(links)) {
+// Which Profiles are linked, wait to be, or are kept apart: what this computer keeps itself, the Hub is not asked. False when the links could not be read.
+bool ReadLists(SyncReplicaService* service, const base::FilePath& dir, MacSync::ReadResult* out) {
+  MacSync::ReadResult& read = *out;
+  const auto links = ParseDict(service->Links());
+  if (AnswerOk(links)) {
     if (const base::ListValue* list = links->FindList("links")) {
       for (const base::Value& value : *list) {
         const base::DictValue* one = value.GetIfDict();
@@ -563,15 +534,6 @@ MacSync::ReadResult ReadTask(bool pull, SyncReplicaService* service, base::FileP
       }
     }
   }
-  if (const auto text = phone_sync::ReadSyncFile(dir.AppendASCII(kNoticesFile)); text && !text->empty()) {
-    if (const auto parsed = ParseDict(*text)) {
-      if (const base::ListValue* list = parsed->FindList("notices")) {
-        for (const base::Value& value : *list) {
-          if (const base::DictValue* one = value.GetIfDict()) read.notices.push_back({StringOf(*one, "id"), StringOf(*one, "text")});
-        }
-      }
-    }
-  }
   if (const auto text = phone_sync::ReadSyncFile(dir.AppendASCII(kRelinkFile)); text && !text->empty()) {
     if (const auto parsed = ParseDict(*text)) {
       if (const base::ListValue* list = parsed->FindList("links")) {
@@ -584,6 +546,50 @@ MacSync::ReadResult ReadTask(bool pull, SyncReplicaService* service, base::FileP
             entry.last_read_ms = static_cast<int64_t>(one->FindDouble("last_read").value_or(0));
             read.relink.push_back(std::move(entry));
           }
+        }
+      }
+    }
+  }
+  return AnswerOk(links);
+}
+
+MacSync::ReadResult ReadTask(bool pull, SyncReplicaService* service, base::FilePath dir) {
+  MacSync::ReadResult read;
+  read.ran = true;
+  read.dir = dir;
+  if (pull) {
+    const auto answer = ParseDict(service->Pull(6));
+    read.pull_answered = AnswerOk(answer);  // (the Hub answered, whether or not this pull reached its head)
+    read.pulled = read.pull_answered && answer->FindBool("complete").value_or(false);
+    if (answer) read.pull_error = StringOf(*answer, "error");
+    read.revoked = read.pull_error == "DEVICE_REVOKED";
+    if (!read.pulled) {
+      // A pull that ends short (a journal entry that cannot be read, a Hub that stops answering) may still have applied a revocation before the entry it stopped at, and the replica's status says
+      // who the active members of its verified chain are whether or not the pull was complete: read it, so that the sidebar stops showing a revoked computer's tabs (OnRead applies it).
+      if (other_computers::MembersReadAfterPull(read.revoked)) ReadMembers(service->CallText("status", "{}"), &read);
+      return read;
+    }
+  }
+  read.tree = service->CallText("tree", "{}");
+  const std::string status_text = service->CallText("status", "{}");
+  {
+    std::string self;
+    read.other_members = sync::OtherWritersOfStatus(status_text, &self);
+    read.other_tabs = sync::OtherTabsOfAnswer(read.tree, self);
+  }
+  read.record = phone_sync::ReadSyncFile(dir.AppendASCII(kPublishedFile));
+  read.ids = phone_sync::ReadIdsFile(dir.AppendASCII(kIdsFile));
+  if (const auto mac = ParseDict(service->HubMac()); AnswerOk(mac) && mac->FindBool("present").value_or(false)) {
+    read.hub_mac = true;
+    read.hub_profile = StringOf(*mac, "profile");
+    read.hub_name = StringOf(*mac, "name");
+  }
+  ReadLists(service, dir, &read);
+  if (const auto text = phone_sync::ReadSyncFile(dir.AppendASCII(kNoticesFile)); text && !text->empty()) {
+    if (const auto parsed = ParseDict(*text)) {
+      if (const base::ListValue* list = parsed->FindList("notices")) {
+        for (const base::Value& value : *list) {
+          if (const base::DictValue* one = value.GetIfDict()) read.notices.push_back({StringOf(*one, "id"), StringOf(*one, "text")});
         }
       }
     }
@@ -880,6 +886,17 @@ void MacSync::TakeOtherMembers(uint64_t asked_under, ReadResult& read) {
   }
 }
 
+void WhenSyncIsKnown(base::OnceClosure then) {
+  static bool looked = false;
+  // No pairing of any account on disk (none set aside, signed out or waiting to join again either) and no Hub of its own. Known only when the disk has been looked at; until then the deletion markers are written, and
+  // what was written is cleared when it turns out there is no Hub to read it (removal_prefs.h).
+  if (!std::exchange(looked, true)) {
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&DesktopSyncJoin::AnySyncOnDisk),
+                                                 base::BindOnce([](bool any) { any ? NoteSyncInUse() : NoteThisComputerDoesNotSync(); }));
+  }
+  crescent::WhenSyncIsKnown(std::move(then));
+}
+
 void MacSync::Start() {
   if (started_) return;
   started_ = true;
@@ -888,12 +905,7 @@ void MacSync::Start() {
   sweep_due_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch() + kSweepAfterStartMs;
   share_subscription_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&MacSync::OnShareChanged, base::Unretained(this)));
   phone_sync::ShareStore::Get()->EnsureLoaded();
-  // Whether this computer syncs at all: no pairing of any account on disk (none set aside or signed out either) and no Hub of its own. Known only when the disk has been looked at; until then the deletion markers
-  // are written, and what was written is cleared when it turns out there is no Hub to read it (removal_prefs.h).
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
-      base::BindOnce([] { return DesktopSyncJoin::BlocksHosting() || DesktopSyncJoin::HasHostDataOnDisk(); }),
-      base::BindOnce([](bool any_sync_on_disk) { if (!any_sync_on_disk) NoteThisComputerDoesNotSync(); }));
+  WhenSyncIsKnown(base::DoNothing());
   phone_sync::PhoneSync::Get()->SetSpaceMovesEnded(base::BindRepeating([](base::WeakPtr<MacSync> self) {
     if (self) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&MacSync::Tick, self));  // (the move is over: look again at once)
   }, weak_.GetWeakPtr()));
@@ -1360,6 +1372,78 @@ Profile* MacSync::ProfileOfFolder(const std::string& folder) const {
   return manager ? manager->GetProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder))) : nullptr;
 }
 
+std::optional<bool> MacSync::InLibrary(const std::string& folder) const {
+  if (cloud::CloudAccount::FoldersNeverSynced(/*host=*/false).contains(folder)) return false;
+  const auto& join = DesktopSyncJoin::Get()->view();
+  if (join.vault.empty()) return std::nullopt;  // (signed out, or not opened yet)
+  const auto names = [&](const auto& pairs) { return std::ranges::any_of(pairs, [&](const auto& pair) { return pair.first == folder; }); };
+  if (names(links_) || names(pull_pending_links_) || names(relink_pairs_)) return true;
+  if (!lists_known_ && !stored_lists_) return std::nullopt;
+  if (!lists_known_ && stored_lists_->first.contains(folder)) return true;
+  if (!join.hosted) return false;
+  // Crescent Cloud: every Profile that this computer does not keep to itself is put in by itself (LibraryWorkNow).
+  const LibraryMemory memory = ReadLibraryMemory();
+  if (!memory.known) return std::nullopt;
+  return !memory.local_only.contains(folder) && !kept_folders_.contains(folder) && !pull_.kept_apart.contains(folder) && (lists_known_ || !stored_lists_->second.contains(folder));
+}
+
+std::u16string Library::Name() const {
+  if (!hub && MacSync::Get()->SignedOut()) return std::u16string();
+  return !hub && DesktopSyncJoin::Get()->view().hosted ? u"Crescent Cloud" : u"your Hub";
+}
+
+bool MacSync::HubAnswers() const {
+  using Phase = View::Phase;
+  return lists_known_ && (view_.phase == Phase::kUpToDate || view_.phase == Phase::kSyncing || view_.phase == Phase::kLinking || view_.phase == Phase::kNeedsWindow);
+}
+
+void MacSync::WhenListsAreKnown(base::OnceClosure then) {
+  if (lists_known_ || stored_lists_ || DesktopSyncJoin::Get()->view().vault.empty()) {
+    std::move(then).Run();
+    return;
+  }
+  auto [read, failed] = base::SplitOnceCallback(std::move(then));
+  const bool asked = DesktopSyncJoin::Get()->PostToReplica<std::optional<StoredLists>>(
+      base::BindOnce([](SyncReplicaService* service, base::FilePath dir) -> std::optional<StoredLists> {
+        ReadResult read;
+        if (!ReadLists(service, dir, &read)) return std::nullopt;
+        StoredLists lists;
+        for (const auto& [folder, remote] : read.links) lists.first.insert(folder);
+        for (const auto& [folder, remote] : read.pending) lists.first.insert(folder);
+        for (const RelinkEntry& entry : read.relink) lists.first.insert(entry.pair.folder);
+        lists.second.insert(read.kept.begin(), read.kept.end());
+        return lists;
+      }),
+      base::BindOnce([](base::WeakPtr<MacSync> self, uint64_t pairing, base::OnceClosure then, std::optional<StoredLists> lists) {
+        if (self && self->pairing_generation_ == pairing) self->stored_lists_ = std::move(lists);
+        std::move(then).Run();
+      }, weak_.GetWeakPtr(), pairing_generation_, std::move(read)));
+  if (!asked) std::move(failed).Run();
+}
+
+std::optional<bool> Library::Has(const std::string& folder) const {
+  if (!syncs) return false;
+  return hub ? phone_sync::PhoneSync::Get()->InLibrary(folder) : MacSync::Get()->InLibrary(folder);
+}
+
+void WhenLibraryIsKnown(base::OnceCallback<void(Library)> then) {
+  WhenSyncIsKnown(base::BindOnce([](base::OnceCallback<void(Library)> then) {
+    if (!MarkersAreWanted()) {
+      std::move(then).Run(Library());
+      return;
+    }
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
+                                                 base::BindOnce([] { return std::make_pair(DesktopSyncJoin::BlocksHosting(), DesktopSyncJoin::HasHostDataOnDisk()); }),
+                                                 base::BindOnce([](base::OnceCallback<void(Library)> then, std::pair<bool, bool> joined_or_host) {
+                                                   const auto [joined, host] = joined_or_host;
+                                                   auto known = base::BindOnce(std::move(then), Library{.syncs = joined || host, .hub = host && !joined});
+                                                   if (joined) MacSync::Get()->WhenListsAreKnown(std::move(known));
+                                                   else if (host) phone_sync::PhoneSync::Get()->WhenFoldersLoaded(std::move(known));
+                                                   else std::move(known).Run();  // (a pairing that was set aside, and no other)
+                                                 }, std::move(then)));
+  }, std::move(then)));
+}
+
 std::set<std::string> MacSync::LinkedFolders() const {
   std::set<std::string> folders;
   for (const auto& [folder, remote] : links_) folders.insert(folder);
@@ -1757,132 +1841,6 @@ void MacSync::EndRound(uint64_t id, bool failed) {
   if (!failed) RescueAfterRound();
   if (!failed && hosted_pull_pending_) QueueHostedTick();  // (something changed while the round ran)
   Notify();
-  RunBetweenRounds();
-}
-
-// ---------------------------------------------------------------- Spaces moved to another Profile --
-
-void MacSync::BetweenRounds(base::OnceClosure then, int tries) {
-  // At the start whose folder it is, is not known yet. A pairing nobody is signed in to is never opened: that is waited for only then, and for less than the move waits (kMoveIdsWait).
-  if (!DesktopSyncJoin::Get()->launched() && tries < 16 && base::Time::Now() - base::Process::Current().CreationTime() < base::Seconds(30)) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&MacSync::BetweenRounds, weak_.GetWeakPtr(), std::move(then), tries + 1), base::Milliseconds(500));
-    return;
-  }
-  between_rounds_.push_back(std::move(then));
-  RunBetweenRounds();
-}
-
-void MacSync::RunBetweenRounds() {
-  if (round_) return;
-  for (base::OnceClosure& then : std::exchange(between_rounds_, {})) std::move(then).Run();  // (each only posts a task)
-}
-
-namespace {
-// The pairing in use on this computer, as its folder's name: the open one, else (it opens only once the account service has answered) the one saved for the account that is signed in. nullopt: none is known, or
-// several Profiles are signed in, and none of theirs is synced (SignedInProfile).
-std::optional<std::string> PairingInUse() {
-  auto* join = DesktopSyncJoin::Get();
-  if (join->launched()) return join->ClientDirectory().BaseName().MaybeAsASCII();
-  auto* manager = g_browser_process->profile_manager();
-  const std::vector<base::FilePath> paths = cloud::CloudAccount::SignedInPaths();
-  Profile* profile = manager && paths.size() == 1 ? manager->GetProfileByPath(paths[0]) : nullptr;
-  auto* account = profile ? cloud::CloudAccount::ForProfile(profile) : nullptr;
-  if (!account) return std::nullopt;
-  const cloud::SlotRef saved = cloud::AccountSlot(g_browser_process->local_state(), account->AccountId(), {}, {});
-  return cloud::IsMine(saved.kind) ? std::make_optional(saved.slot.folder) : std::nullopt;
-}
-
-// What is known on the UI sequence of whose ids a move is about.
-struct PairingKnown {
-  base::FilePath user_data;
-  std::optional<std::string> in_use = PairingInUse();
-  bool signed_in = !cloud::CloudAccount::SignedInPaths().empty();
-};
-// phone_sync::PairingOfAMove with what is on disk. Blocks.
-std::optional<std::string> PairingOf(const std::string& recorded, const PairingKnown& known) {
-  std::vector<std::string> with_ids;
-  if (recorded.empty() && !known.in_use && !known.signed_in) {
-    base::FileEnumerator folders(known.user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
-    for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
-      const std::string name = folder.BaseName().MaybeAsASCII();
-      if (cloud::IsClientFolderName(name) && (base::PathExists(folder.AppendASCII(kIdsFile)) || base::PathExists(folder.AppendASCII(kPublishedFile)))) with_ids.push_back(name);
-    }
-  }
-  // (a name that is no pairing folder's is not one this wrote: nothing outside those folders is looked at)
-  const bool there = cloud::IsClientFolderName(recorded) && base::DirectoryExists(known.user_data.AppendASCII(recorded));
-  return phone_sync::PairingOfAMove(recorded, there, known.in_use, known.signed_in, with_ids);
-}
-// The Hub the pairing in `dir` is with (DesktopSyncJoin writes it there), "" for one without an account. Blocks.
-std::string HubOfPairing(const base::FilePath& dir) {
-  std::string hub;
-  return base::ReadFileToStringWithMaxSize(dir.AppendASCII("account"), &hub, 64) ? hub : std::string();
-}
-struct KeptIn {
-  phone_sync::KeptMoves kept = phone_sync::KeptMoves::kLost;
-  bool given_up = false;
-  bool other_hub = false;  // the pairing is with another Hub than when the move began
-  std::string pairing;
-};
-}  // namespace
-
-void MacSync::ResolveMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(phone_sync::MovedSpace)> then) {
-  BetweenRounds(base::BindOnce(
-      [](phone_sync::MovedSpace moved, base::OnceCallback<void(phone_sync::MovedSpace)> then) {
-        const base::FilePath open = DesktopSyncJoin::Get()->ClientDirectory();
-        DesktopSyncJoin::Get()->RunBeside<phone_sync::MovedSpace>(
-            open, base::BindOnce([](PairingKnown known, phone_sync::MovedSpace moved, SyncReplicaService*) {
-              const std::optional<std::string> pairing = PairingOf(std::string(), known);
-              if (!pairing || pairing->empty()) return moved;
-              const base::FilePath dir = known.user_data.AppendASCII(*pairing);
-              moved.pairing = *pairing;  // (also when its ids cannot be read now: the transfer looks at them there)
-              moved.pairing_hub = HubOfPairing(dir);
-              phone_sync::ResolveMovedHubsIn(dir.AppendASCII(kIdsFile), dir.AppendASCII(kPublishedFile), &moved);
-              return moved;
-            }, PairingKnown{.user_data = open.DirName()}, std::move(moved)), std::move(then));
-      }, std::move(moved), std::move(then)));
-}
-
-void MacSync::NoteMovedSpace(phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, std::shared_ptr<phone_sync::MoveClaim> claim) {
-  BetweenRounds(base::BindOnce(
-      [](base::WeakPtr<MacSync> self, phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, std::shared_ptr<phone_sync::MoveClaim> claim) {
-        const base::FilePath open = DesktopSyncJoin::Get()->ClientDirectory();
-        DesktopSyncJoin::Get()->RunBeside<KeptIn>(
-            open, base::BindOnce([](PairingKnown known, phone_sync::MovedSpace moved, std::shared_ptr<phone_sync::MoveClaim> claim, SyncReplicaService*) {
-              KeptIn out;
-              if (claim && !claim->Begin()) {  // (given up while this waited: its entry stays)
-                out.given_up = true;
-                return out;
-              }
-              const std::optional<std::string> pairing = PairingOf(moved.pairing, known);
-              if (!pairing) {
-                // Nothing says whose ids they are: the move goes on without them. At worst the Hub's copy comes back in the old Profile once somebody signs in, and nothing is lost.
-                out.kept = phone_sync::KeptMoves::kUnreadable;
-              } else if (pairing->empty()) {
-                out.kept = phone_sync::KeptMoves::kKept;  // (nothing of this computer was ever sent: there are no ids to keep)
-              } else {
-                const base::FilePath dir = known.user_data.AppendASCII(*pairing);
-                out.pairing = *pairing;
-                // The same folder, paired with another Hub since: the ids looked up then may be the other Hub's. What the ids say now is asked instead, as for a move that began without them.
-                out.other_hub = !moved.pairing.empty() && moved.pairing_hub != HubOfPairing(dir);
-                if (out.other_hub) moved.hubs.clear();
-                out.kept = phone_sync::KeepMovedSpacesIn(dir.AppendASCII(kIdsFile), dir.AppendASCII(kPublishedFile), {moved});
-              }
-              return out;
-            }, PairingKnown{.user_data = open.DirName()}, moved, std::move(claim)),
-            base::BindOnce([](base::WeakPtr<MacSync> self, phone_sync::MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done, KeptIn out) {
-              const bool in_use = !out.pairing.empty() && PairingInUse() == out.pairing;
-              if (self && out.kept == phone_sync::KeptMoves::kKept && in_use && !out.other_hub) phone_sync::KeepMovedSpace(moved, &self->ids_cache_);  // (what looks at the browser before the next round)
-              if (!done) return;
-              if (out.given_up) return std::move(done).Run(IdsTransfer::kNoAnswer);
-              switch (out.kept) {
-                case phone_sync::KeptMoves::kKept: return std::move(done).Run(IdsTransfer::kSaved);
-                case phone_sync::KeptMoves::kNotKept: return std::move(done).Run(IdsTransfer::kNotSaved);
-                // The next round makes them again, and the next start finishes the move. A pairing nobody is signed in to has no rounds: waiting for one could hold the Space for good, so it goes on without them.
-                case phone_sync::KeptMoves::kLost: return std::move(done).Run(in_use ? IdsTransfer::kNoAnswer : IdsTransfer::kUnreadable);
-                case phone_sync::KeptMoves::kUnreadable: return std::move(done).Run(IdsTransfer::kUnreadable);
-              }
-            }, self, moved, std::move(done)));
-      }, weak_.GetWeakPtr(), std::move(moved), std::move(done), std::move(claim)));
 }
 
 // ---------------------------------------------------------------- the pull is in --
@@ -2286,7 +2244,7 @@ MacSync::LibraryWork MacSync::LibraryWorkNow() {
   std::vector<std::string> folders;
   std::set<std::string> managed;  // an organization's: never put in the person's library by itself
   for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
-    if (entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(entry->GetPath())) continue;
+    if (entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(entry->GetPath()) || IsProfileBeingDeleted(entry->GetPath())) continue;
     folders.push_back(entry->GetPath().BaseName().AsUTF8Unsafe());
     // (One that was just made may be about to get its window: it is looked at a little later.)
     if (library_seen_.insert(folders.back()).second && !library_rests_.contains(folders.back())) library_rests_[folders.back()] = {0, now + 5000};
@@ -2629,6 +2587,7 @@ void MacSync::PairingRetired() {
   pull_folder_id_.clear();
   live_hub_profiles_.clear();
   lists_known_ = false;
+  stored_lists_.reset();
   relink_pairs_.clear();
   pull_marker_reading_ = false;
   pull_loading_.clear();
@@ -2687,7 +2646,6 @@ bool MacSync::IsLinkedProfile(Profile* profile) const {
 // ---------------------------------------------------------------- linking --
 
 void MacSync::DoLinkStep(uint64_t id) {
-  if (EndForSpaceMove(id)) return;  // (a link gives the Profile another id, and the move has written down the one it has)
   Round& r = *round_;
   const std::set<std::string> linked = LinkedFolders();
   Profile* profile = nullptr;
@@ -3320,7 +3278,6 @@ bool MacSync::EndedForAMove(uint64_t id) {
 }
 
 void MacSync::ApplyStep(uint64_t id) {
-  if (EndForSpaceMove(id)) return;
   Round& r = *round_;
   if (EndedForAMove(id)) return;
   const std::set<std::string> folders = SourceFolders();
@@ -3687,16 +3644,7 @@ void MacSync::CommitProfilesVerified(uint64_t round, std::vector<Profile*> profi
 
 // ---------------------------------------------------------------- sending the browser's state --
 
-// A Space began to move while this round read or wrote: it is in two Profiles for a moment, so nothing is applied or sent now. The round after the move does it.
-bool MacSync::EndForSpaceMove(uint64_t id) {
-  if (!phone_sync::PhoneSync::Get()->SpaceMoveUnderWay()) return false;
-  requested_ = true;
-  EndRound(id, false);
-  return true;
-}
-
 void MacSync::SendStep(uint64_t id) {
-  if (EndForSpaceMove(id)) return;
   Round& r = *round_;
   if (r.ids.lost()) {  // (a round that never looked at what the lost ids were: the next one does)
     requested_ = true;
@@ -3765,6 +3713,14 @@ void MacSync::SendStep(uint64_t id) {
   sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &folders, nullptr, /*windowless=*/true);
   phone_sync::ReadAsWithNoWindow(&snapshot, r.apply_covered);
   snapshot.library.insert(pending_remotes_.begin(), pending_remotes_.end());  // (a Profile that is being linked now: what was moved into it is told in a moment)
+  // Nor is a Profile that comes into the library by itself later (Crescent Cloud: one that was just made) taken for one that never does. While its id cannot be told it may be any that a thing was moved to.
+  for (const ProfileAttributesEntry* entry : g_browser_process->profile_manager()->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    const std::string folder = entry->GetPath().BaseName().AsUTF8Unsafe();
+    if (folders.contains(folder) || entry->IsOmitted() || entry->IsEphemeral() || IsProfileBeingDeleted(entry->GetPath()) || !InLibrary(folder).value_or(true)) continue;
+    Profile* loaded = ProfileOfFolder(folder);
+    if (const std::string profile = loaded ? phone_sync::ProfileSyncIdOf(loaded->GetPrefs()) : std::string(); !profile.empty()) snapshot.library.insert(profile);
+    else for (const auto& [thing, removal] : snapshot.removals) if (!removal.to_profile.empty()) snapshot.library.insert(removal.to_profile);
+  }
   phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot);
   const sync::Published sent_record = sync::Published::Parse(r.record);
   sync::MatchProfileText(&snapshot, r.hub, remotes, &sent_record);

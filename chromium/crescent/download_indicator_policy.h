@@ -2,10 +2,12 @@
 // The download indicator, as in Arc: a file drops into the sidebar's bottom
 // left button (the tab strip's with tabs on top), which counts the downloads
 // running; with the sidebar hidden the file drops into the window's bottom
-// corner on the sidebar's side, where the count shows while downloads run. The
-// hover list shows the latest downloads, inside the sidebar for the sidebar's
-// button. Pure rules, tested by sidebar_policy_smoke (DOWNLOAD_INDICATOR_PASS,
-// SIDEBAR_DOWNLOADS_LIST_PASS); the views are
+// corner on the sidebar's side, where the count shows while downloads run.
+// While a download runs, and after it until the list was looked at, the button
+// is a download arrow in a ring that fills. The hover list shows the downloads,
+// newest first, by day, inside the sidebar for the sidebar's button. Pure
+// rules, tested by sidebar_policy_smoke (DOWNLOAD_INDICATOR_PASS,
+// DOWNLOAD_RING_PASS, SIDEBAR_DOWNLOADS_LIST_PASS); the views are
 // crescent/download_indicator.cc and crescent/library_views.cc.
 #pragma once
 
@@ -54,9 +56,10 @@ inline std::u16string DownloadBadgeText(int count) {
   return base::NumberToString16(count);
 }
 
-// The button's accessible name: its own, how many downloads run, and how many
-// wait for a choice (crescent/download_choices.h).
-inline std::u16string DownloadButtonName(std::u16string_view name, int count, int waiting = 0) {
+// The button's accessible name: its own, how many downloads run, how many wait
+// for a choice (crescent/download_choices.h), and whether one finished since the
+// list was looked at.
+inline std::u16string DownloadButtonName(std::u16string_view name, int count, int waiting = 0, bool finished = false) {
   std::u16string spoken(name);
   if (count > 0)
     spoken += u", " + base::NumberToString16(count) + (count == 1 ? u" download" : u" downloads") + u" in progress";
@@ -64,22 +67,68 @@ inline std::u16string DownloadButtonName(std::u16string_view name, int count, in
     spoken += u", " + base::NumberToString16(waiting) +
               (waiting == 1 ? u" download needs your choice" : u" downloads need your choice");
   }
+  if (finished && count <= 0 && waiting <= 0) spoken += u", download finished";
   return spoken;
 }
 
+// ------------------------------------------------------------- the ring --
+
+// A download under way, as the ring needs it.
+struct DownloadUnderWay {
+  int64_t started = 0;  // Microseconds: a later one is higher in the list.
+  bool paused = false;
+  int64_t received = 0;
+  int64_t total = 0;  // 0: the server didn't say.
+};
+
+// What the ring around a download button shows: the progress of the first
+// download in the list that runs (the newest), of a paused one when none runs,
+// and a full ring once one has finished, until the list was looked at.
+struct DownloadRing {
+  enum class State { kNone, kRunning, kPaused, kFinished };
+  State state = State::kNone;
+  // How much of the ring is filled, 0 to 1. nullopt: nobody knows, it turns.
+  std::optional<double> filled;
+  bool shown() const { return state != State::kNone; }
+  friend bool operator==(const DownloadRing&, const DownloadRing&) = default;
+};
+inline std::optional<double> DownloadFilled(const DownloadUnderWay& download) {
+  if (download.total <= 0) return std::nullopt;
+  return std::clamp(static_cast<double>(download.received) / static_cast<double>(download.total), 0.0, 1.0);
+}
+inline DownloadRing DownloadRingOf(const std::vector<DownloadUnderWay>& under_way, bool finished_unseen) {
+  const DownloadUnderWay* first = nullptr;
+  for (const DownloadUnderWay& download : under_way) {
+    if (!first || (first->paused && !download.paused) ||
+        (first->paused == download.paused && download.started > first->started))
+      first = &download;
+  }
+  if (first) {
+    const std::optional<double> filled = DownloadFilled(*first);
+    // A paused one of unknown length has nothing to turn for.
+    if (first->paused) return {DownloadRing::State::kPaused, filled.value_or(0.0)};
+    return {DownloadRing::State::kRunning, filled};
+  }
+  if (finished_unseen) return {DownloadRing::State::kFinished, 1.0};
+  return {};
+}
+// The ring says that one download runs: the count joins it from the second on.
+inline bool ShowsDownloadCount(int count, bool ring) { return count > (ring ? 1 : 0); }
+// The ring moves to a new amount in this time (downloads report about twice a
+// second), so that it fills instead of jumping.
+inline constexpr base::TimeDelta kDownloadRingStep = base::Milliseconds(450);
+
 // ------------------------------------------------------------- the list --
 
-// How many downloads the hover list shows, unless more than that are under way.
-inline constexpr size_t kRecentDownloads = 5;
+// How many downloads the hover list holds, unless more than that are under way;
+// a search or a filter looks through all of them. All Downloads has the rest.
+inline constexpr size_t kRecentDownloads = 60;
 
 // The rows of the hover list. `under_way` says, for every listed download
 // newest first, whether it is unfinished (running, paused or held): each of
 // those shows, then the newest of the others until there are `limit` rows.
-// The result indexes `under_way`, newest first; `newest_last` turns it round
-// for a list that opens above its button, so the newest stays nearest it.
-inline std::vector<size_t> RecentDownloadRows(const std::vector<bool>& under_way,
-                                              bool newest_last,
-                                              size_t limit = kRecentDownloads) {
+// The result indexes `under_way`, newest first.
+inline std::vector<size_t> RecentDownloadRows(const std::vector<bool>& under_way, size_t limit = kRecentDownloads) {
   const size_t running = static_cast<size_t>(std::count(under_way.begin(), under_way.end(), true));
   size_t others = limit > running ? limit - running : 0;
   std::vector<size_t> rows;
@@ -90,17 +139,36 @@ inline std::vector<size_t> RecentDownloadRows(const std::vector<bool>& under_way
     }
     rows.push_back(i);
   }
-  if (newest_last) std::reverse(rows.begin(), rows.end());
   return rows;
 }
 
-// A list that opens above its button shows its newest row when it opens, and
-// goes back to it when a newer download joins; otherwise it stays where the
-// person scrolled it. `shown` are the rows it listed last, `newest` the id of
-// the newest download now.
-inline bool ScrollsToNewest(const std::vector<std::string>& shown, const std::string& newest) {
-  return shown.empty() || std::ranges::find(shown, newest) == shown.end();
+// The list's groups.
+inline std::u16string_view DownloadGroupName(bool today) { return today ? u"Today" : u"Earlier"; }
+
+// The second line of a finished download: when it started, and the site it came
+// from (`site`, empty when nobody knows). `date` is the day, for the ones of
+// another day.
+inline std::u16string DownloadWhereFrom(std::optional<base::TimeDelta> age, bool today, std::u16string_view date,
+                                        std::u16string_view site) {
+  std::u16string when;
+  if (!age) {
+    when = u"Earlier";
+  } else if (!today && *age >= base::TimeDelta()) {
+    when = date;
+  } else if (*age < base::Minutes(1)) {
+    when = u"Just now";  // A clock set back, too.
+  } else if (*age < base::Hours(1)) {
+    when = base::NumberToString16(age->InMinutes()) + u" min ago";
+  } else {
+    when = base::NumberToString16(age->InHours()) + u" hr ago";
+  }
+  return site.empty() ? when : when + u" · " + std::u16string(site);
 }
+
+// The list opens this long after the pointer comes onto its button, and closes
+// this long after it left both.
+inline constexpr base::TimeDelta kDownloadListOpens = base::Milliseconds(350);
+inline constexpr base::TimeDelta kDownloadListCloses = base::Milliseconds(450);
 
 // When a download started, as the list says it. nullopt: not known.
 inline std::u16string DownloadAgeText(std::optional<base::TimeDelta> age) {
@@ -124,7 +192,7 @@ inline std::u16string DownloadAgeText(std::optional<base::TimeDelta> age) {
 // for the list (collapsed).
 inline constexpr int kSidebarListFade = 28;        // The fade at its top.
 inline constexpr int kSidebarListMinWidth = 160;   // Narrower: the bubble.
-inline constexpr int kSidebarListMaxPercent = 60;  // Of the sidebar's height.
+inline constexpr int kSidebarListMaxPercent = 70;  // Of the sidebar's height.
 
 // Whether the list opens in the sidebar, and stays there.
 inline bool SidebarListFits(int sidebar_width, bool collapsed) {
@@ -139,6 +207,12 @@ inline gfx::Rect SidebarListBounds(const gfx::Size& sidebar, int footer_top, int
   const int most = std::min(bottom, std::max(0, sidebar.height()) * kSidebarListMaxPercent / 100);
   const int height = std::clamp(wanted, std::min(kSidebarListFade, most), most);
   return gfx::Rect(0, bottom - height, std::max(0, sidebar.width()), height);
+}
+
+// How tall the list is at least while the Now Playing card stands on the footer under it, from `card_top` on: all of the card is covered, fade and all,
+// or half of it would look out from behind a short list.
+inline int SidebarListOverCard(int wanted, int footer_top, int card_top) {
+  return std::max(wanted, std::max(0, footer_top - card_top) + kSidebarListFade);
 }
 
 // ------------------------------------------------------------ the fly-in --
@@ -263,6 +337,26 @@ inline DownloadBadgeColors DownloadBadge(const ThemeTokens& tokens, bool increas
   // A mid accent that neither ink reads on moves away from the ink until one does.
   colors.fill = themecolor::EnsureContrast(colors.fill, colors.text, 4.5,
                                            colors.text == 0xFFFFFFFFu ? 0xFF000000u : 0xFFFFFFFFu);
+  return colors;
+}
+
+struct DownloadRingColors {
+  PrismColor track = 0, fill = 0;
+};
+
+// The ring on `behind`: the theme's accent, moved away from `behind` until it
+// reads on it (3:1, or 4.5:1 with Increase Contrast), over a track in the
+// button's own ink.
+inline DownloadRingColors DownloadRingLook(const ThemeTokens& tokens, PrismColor behind, PrismColor ink,
+                                           bool increase_contrast) {
+  behind |= 0xFF000000u;
+  const PrismColor away = themecolor::Contrast(0xFFFFFFFFu, behind) >= themecolor::Contrast(0xFF000000u, behind)
+                              ? 0xFFFFFFFFu : 0xFF000000u;
+  const double minimum = increase_contrast ? 4.5 : 3.0;
+  DownloadRingColors colors;
+  colors.fill = themecolor::EnsureContrast(tokens.accent | 0xFF000000u, behind, minimum, away);
+  if (themecolor::Contrast(colors.fill, behind) < minimum) colors.fill = away;
+  colors.track = (ink & 0x00FFFFFFu) | (increase_contrast ? 0x66000000u : 0x33000000u);
   return colors;
 }
 

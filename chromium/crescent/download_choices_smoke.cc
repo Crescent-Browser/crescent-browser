@@ -17,6 +17,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/test/bind.h"
 #include "base/test/launcher/unit_test_launcher.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/task/single_thread_task_runner.h"
@@ -1325,6 +1326,62 @@ TEST_F(DownloadChoicesTest, CountingWaitsForADownloadManager) {
   DownloadManagerMade(off_the_record);
   task_environment_.RunUntilIdle();
   EXPECT_TRUE(count.attached());
+}
+
+// The ring follows a download as it runs, pauses and finishes; a finished one
+// is news in every window until somebody looks at a list, and only when it was
+// seen running: not one from the history, nor one that was cancelled.
+TEST_F(DownloadChoicesTest, TheRingFollowsTheDownloads) {
+  using State = DownloadRing::State;
+  Item* running = Keep(Make({.age = base::Minutes(2), .id = 1}));
+  Item* newer = Keep(Make({.age = base::Minutes(1), .id = 2}));
+  Item* history = Keep(Make({.state = DownloadItem::COMPLETE, .age = base::Days(3), .id = 3}));
+  ON_CALL(*newer, GetReceivedBytes()).WillByDefault(Return(10));
+  auto manager = std::make_unique<NiceMock<content::MockDownloadManager>>();
+  Hold(*manager, &profile_, {running, newer, history});
+  profile_.SetDownloadManagerForTesting(std::move(manager));
+  int changes = 0;
+  DownloadCount count(&profile_, base::BindLambdaForTesting([&] { ++changes; }));
+  DownloadCount another_window(&profile_, base::DoNothing());
+  EXPECT_FALSE(count.ring().shown());
+  DownloadManagerMade(&profile_);
+  task_environment_.RunUntilIdle();
+  EXPECT_EQ(count.count(), 2);
+  EXPECT_EQ(count.ring(), (DownloadRing{State::kRunning, 0.1}));  // The newest: first in the list.
+  EXPECT_GT(changes, 0);
+  // Its progress alone is a change.
+  changes = 0;
+  ON_CALL(*newer, GetReceivedBytes()).WillByDefault(Return(60));
+  newer->NotifyObserversDownloadUpdated();
+  EXPECT_EQ(count.ring(), (DownloadRing{State::kRunning, 0.6}));
+  EXPECT_EQ(changes, 1);
+  newer->NotifyObserversDownloadUpdated();
+  EXPECT_EQ(changes, 1);
+  // Paused, it gives way to the one that runs.
+  ON_CALL(*newer, IsPaused()).WillByDefault(Return(true));
+  newer->NotifyObserversDownloadUpdated();
+  EXPECT_EQ(count.ring(), (DownloadRing{State::kRunning, 0.5}));
+  // Cancelled: no news. The paused one is left.
+  ON_CALL(*running, GetState()).WillByDefault(Return(DownloadItem::CANCELLED));
+  running->NotifyObserversDownloadUpdated();
+  EXPECT_EQ(count.ring(), (DownloadRing{State::kPaused, 0.6}));
+  // Finished: a full ring, in the other window as well.
+  ON_CALL(*newer, GetState()).WillByDefault(Return(DownloadItem::COMPLETE));
+  newer->NotifyObserversDownloadUpdated();
+  EXPECT_EQ(count.count(), 0);
+  EXPECT_EQ(count.ring().state, State::kFinished);
+  EXPECT_EQ(another_window.ring().state, State::kFinished);
+  // One from the history that is only touched is none.
+  history->NotifyObserversDownloadUpdated();
+  {
+    DownloadCount later(&profile_, base::DoNothing());  // A window opened meanwhile.
+    EXPECT_EQ(later.ring().state, State::kFinished);
+  }
+  MarkDownloadsSeen(&profile_);
+  EXPECT_FALSE(count.ring().shown());
+  EXPECT_FALSE(another_window.ring().shown());
+  history->NotifyObserversDownloadUpdated();
+  EXPECT_FALSE(count.ring().shown());
 }
 
 }  // namespace

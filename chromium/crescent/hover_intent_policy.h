@@ -11,6 +11,7 @@
 // synthesized enter events (ui::Event::IsSynthesized()).
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 #include "base/time/time.h"
@@ -25,7 +26,16 @@ struct HoverIntentTiming {
   base::TimeDelta warm_window = base::Seconds(1);
   base::TimeDelta aim = base::Milliseconds(350);
   base::TimeDelta leave = base::Milliseconds(150);
+  // A pointer that keeps coming nearer to the card is waited for, however slow it is: `aim` counts from its last step nearer.
+  bool follow = false;
 };
+
+// A Favorite's preview or media card.
+inline HoverIntentTiming FavoriteHoverTiming() {
+  HoverIntentTiming timing;
+  timing.follow = true;
+  return timing;
+}
 
 // A folder's preview waits for the pointer to rest on its row for a full second (owner 2026-12-15), also when a
 // preview is open or one just closed: moving down the folder list does not open each folder in turn.
@@ -86,11 +96,19 @@ class HoverLeaveTracker {
   void Inside(gfx::PointF point) {
     last_inside_ = point;
     deadline_.reset();
+    nearest_.reset();
   }
 
   // The pointer is outside both. Returns true once the preview should close.
   bool Outside(gfx::PointF point, const gfx::RectF& card, base::TimeTicks now) {
     const bool aiming = last_inside_ && InAimTriangle(*last_inside_, point, card);
+    if (timing_.follow && aiming) {
+      const float distance = DistanceTo(point, card);
+      if (!nearest_ || distance < *nearest_) {
+        nearest_ = distance;
+        deadline_ = now + timing_.aim;
+      }
+    }
     if (!deadline_) {
       deadline_ = now + (aiming ? timing_.aim : timing_.leave);
     } else if (!aiming) {
@@ -100,8 +118,15 @@ class HoverLeaveTracker {
   }
 
  private:
+  static float DistanceTo(gfx::PointF point, const gfx::RectF& card) {
+    const float x = std::max({card.x() - point.x(), 0.f, point.x() - card.right()});
+    const float y = std::max({card.y() - point.y(), 0.f, point.y() - card.bottom()});
+    return std::hypot(x, y);
+  }
+
   HoverIntentTiming timing_;
   std::optional<gfx::PointF> last_inside_;
+  std::optional<float> nearest_;  // how near to the card the pointer has come since
   std::optional<base::TimeTicks> deadline_;
 };
 

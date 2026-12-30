@@ -66,7 +66,6 @@
 #include "crescent/space_menu.h"
 #include "crescent/window_pins_policy.h"
 #include "crescent/workspace_commands.h"
-#include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
 #include "ui/base/base_window.h"
 #include "url/gurl.h"
@@ -197,8 +196,10 @@ Collected CollectPins(BrowserWindowInterface* source) {
     SpaceTabSpec spec;
     spec.identity = TabArchiveIdentity(contents);
     // A pin being closed on purpose, its page still asking whether to leave, is not one of the Profile's pins any more (ForgetPinWhenClosed).
-    if (!url.is_valid() || spec.identity.empty() || IsPinClosing(contents) || IsLeftoverOfAMovedSpace(contents)) continue;
+    if (!url.is_valid() || spec.identity.empty() || IsPinClosing(contents)) continue;
     spec.url = url.spec();
+    // A pin that has navigated away shows another page's title; its copy has
+    // the one of its own page.
     spec.title = PinPageTitle(contents);
     spec.folder = TabFolder(contents);
     spec.name = PinName(contents);
@@ -373,8 +374,7 @@ void SaveKeptPins(Profile* profile) {
     if (noted != prefs->GetList(kRemovedPinsPref)) prefs->SetList(kRemovedPinsPref, std::move(noted));
   }
   if (list != saved) prefs->SetList(kKeptPinsPref, std::move(list));
-  // A removal is written now, not with the next lazy write: a crash in between would bring the pin back.
-  if (removed) prefs->CommitPendingWrite();
+  if (removed) CommitRemoval(prefs);
 }
 
 std::vector<base::WeakPtr<Profile>>& KeptSavesDue() {
@@ -508,6 +508,11 @@ void RefreshSnapshot(Profile* profile) {
   if (it != Snapshots().end()) {
     for (const PinCopy& copy : it->second.unique)
       if (!fresh.specs.contains(copy.identity)) return;
+    // A pin on another page whose own title its tab does not know (CollectPins): the one that is known stays.
+    for (auto& [identity, spec] : fresh.specs) {
+      const auto known = it->second.specs.find(identity);
+      if (spec.title.empty() && known != it->second.specs.end() && known->second.url == spec.url) spec.title = known->second.title;
+    }
     it->second = std::move(fresh);
   } else {
     Snapshots()[profile->GetPath()] = std::move(fresh);
@@ -526,7 +531,7 @@ void SnapshotUpsert(Profile* profile, const PinFacts& facts, const std::string& 
     spec.title = title;
     snapshot.unique.push_back({facts.identity, facts.space, std::string()});
   } else if (spec.url != facts.saved_url) {
-    spec.title = title;  // (the title of the page the pin had before is not this one's)
+    spec.title = title;  // (the old address's title is not the new one's)
   }
   spec.url = facts.saved_url;
   spec.folder = facts.folder;
@@ -1150,6 +1155,8 @@ void FlushNotes() {
   std::set<BrowserWindowInterface*> changed;
   // The pins each window's fill names, from the moment they are queued: a later note of this pass that drops one is seen by the fill (AddBatch).
   std::map<BrowserWindowInterface*, std::shared_ptr<FillRefs>> fill_refs;
+  // The order of the pins in the window a new one was made in: the others get it at the same place among theirs.
+  std::map<BrowserWindowInterface*, std::vector<std::string>> made_in;
   std::map<Profile*, std::set<std::string>> touched;
   bool waiting = false;
   for (PinNote& note : notes) {
@@ -1169,7 +1176,6 @@ void FlushNotes() {
     if (note.kind == PinChangeKind::kLoad) continue;  // nothing changed but the rows
     const bool made_pin = note.kind == PinChangeKind::kPin || note.kind == PinChangeKind::kPinnedHere;
     if (made_pin && facts.pinned && !source) continue;  // gone before it was seen
-    if (source && IsLeftoverOfAMovedSpace(source)) continue;  // (about to be closed: it says nothing of the pin, which the Profile may keep elsewhere)
 
     std::vector<BrowserWindowInterface*> windows;
     std::vector<WindowHolds> holds;
@@ -1191,10 +1197,6 @@ void FlushNotes() {
           continue;
         }
         if (TabArchiveIdentity(contents) != facts.identity) {
-          ++others;
-          continue;
-        }
-        if (IsLeftoverOfAMovedSpace(contents)) {  // (no copy of the pin: a live one goes on without it)
           ++others;
           continue;
         }
@@ -1264,8 +1266,7 @@ void FlushNotes() {
           SpaceTabSpec spec;
           spec.identity = truth.identity;
           spec.url = truth.saved_url;
-          if (source && SavedURL(source) == url)
-            spec.title = PinPageTitle(source);
+          if (source && SavedURL(source) == url) spec.title = PinPageTitle(source);
           spec.folder = truth.folder;
           spec.name = base::UTF8ToUTF16(truth.name);
           spec.emoji = base::UTF8ToUTF16(truth.emoji);
@@ -1274,6 +1275,12 @@ void FlushNotes() {
           spec.snooze_until_ms = truth.snooze_until_ms;
           spec.added_ms = truth.added_ms;
           adds[window].emplace_back(truth.space, std::move(spec));
+          if (source_window < windows.size()) {
+            std::vector<std::string>& order = made_in[window];
+            order.clear();
+            TabStripModel* from = windows[source_window]->GetTabStripModel();
+            for (int i = 0; i < from->IndexOfFirstNonPinnedTab(); ++i) order.push_back(TabArchiveIdentity(from->GetTabAtIndex(i)->GetContents()));
+          }
           std::shared_ptr<FillRefs>& refs = fill_refs[window];
           if (!refs) refs = std::make_shared<FillRefs>(profile->GetPath());
           refs->Name(truth.identity);
@@ -1336,6 +1343,7 @@ void FlushNotes() {
     plan->refs = fill_refs[window];
     // A pin that came back to the window it was torn out of goes where it was (not at the end), by what the window had before the detach.
     if (const auto session = TearOffFor(window, /*claim=*/false)) plan->order = session->capture.order;
+    else plan->order = made_in[window];
     std::vector<std::string> order;
     std::map<std::string, std::vector<SpaceTabSpec>> by_space;
     for (auto& [space, spec] : list) {
@@ -1648,20 +1656,13 @@ std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile) {
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
       if (!IsNormalProfileWindow(window, profile)) return true;
       TabStripModel* model = window->GetTabStripModel();
-      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
-        content::WebContents* contents = model->GetTabAtIndex(i)->GetContents();
-        if (!IsLeftoverOfAMovedSpace(contents)) held.insert(TabArchiveIdentity(contents));  // (no window reads the pin from one)
-      }
+      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) held.insert(TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()));
       return true;
     });
     pins = WithCarriedPins(std::move(pins), carried, held);
   }
   if (pins.empty() && !Snapshots().contains(profile->GetPath())) return std::nullopt;
   return pins;
-}
-
-std::vector<RetainedPin> SavedProfilePins(Profile* profile) {
-  return WithCarriedPins(SnapshotPins(profile), CarriedPins(profile), {});
 }
 
 std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profile, const std::string& split) {
@@ -1716,6 +1717,10 @@ std::string PinPageTitle(content::WebContents* contents) {
     const std::u16string title = EntryTitle(contents);
     if (!title.empty() && !IsErrorPageTitle(title, url)) return base::UTF16ToUTF8(title);
   }
+  // One that has gone on to another page remembers what its own is called, also over a restart.
+  if (contents->GetLastCommittedURL() != url) {
+    if (const std::u16string own = OwnTitle(contents); !own.empty()) return base::UTF16ToUTF8(own);
+  }
   return KeptTitle(Profile::FromBrowserContext(contents->GetBrowserContext()), TabArchiveIdentity(contents), url);
 }
 
@@ -1749,9 +1754,9 @@ void RetainPin(Profile* profile, const RetainedPin& pin) {
   ScheduleKeptSave(profile);
 }
 
-void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_view to, const std::set<std::string>& moved_identities) {
+void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_view to) {
   for (RetainedPin& pin : CarriedPins(profile)) {
-    if (!RehomeKeptPin(pin.identity, pin.space, from, moved_identities)) continue;
+    if (pin.space != from) continue;
     pin.space = std::string(to);
     pin.folder.clear();
   }
@@ -1759,7 +1764,7 @@ void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_vie
   const auto it = Snapshots().find(profile->GetPath());
   if (it == Snapshots().end()) return;
   for (PinCopy& copy : it->second.unique) {
-    if (!RehomeKeptPin(copy.identity, copy.space, from, moved_identities)) continue;
+    if (copy.space != from) continue;
     copy.space = std::string(to);
     if (const auto spec = it->second.specs.find(copy.identity); spec != it->second.specs.end()) spec->second.folder.clear();
   }
@@ -1828,23 +1833,6 @@ class PinClosing : public content::WebContentsObserver, public content::WebConte
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PinClosing);
 
 }  // namespace
-
-bool IsLeftoverOfAMovedSpace(content::WebContents* contents) {
-  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-  if (!profile || profile->IsOffTheRecord()) return false;
-  PrefService* prefs = profile->GetPrefs();
-  const base::ListValue& dead = prefs->GetList(kDeadSpacesPref);
-  if (dead.empty()) return false;
-  const std::string space = TabSpace(contents);
-  if (space.empty() || std::ranges::none_of(dead, [&](const base::Value& id) { return id.is_string() && id.GetString() == space; })) return false;
-  if (const base::ListValue* spaces = prefs->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
-    for (const base::Value& living : *spaces) {
-      const std::string* id = living.is_dict() ? living.GetDict().FindString("id") : nullptr;
-      if (id && *id == space) return false;
-    }
-  }
-  return !DeadTabStays(prefs->GetDict(kDeadSpaceCopiesPref), space, TabArchiveIdentity(contents), IsFavorite(contents));
-}
 
 ScopedPinReason::ScopedPinReason(removals::Why why) : previous_(g_pin_reason) { g_pin_reason = why; }
 ScopedPinReason::~ScopedPinReason() { g_pin_reason = previous_; }

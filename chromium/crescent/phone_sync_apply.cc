@@ -545,6 +545,7 @@ class Executor {
     spec.identity = raw;
     spec.url = url.spec();
     spec.title = a.title;
+    if (a.named) spec.name = base::UTF8ToUTF16(a.title);
     spec.folder = to->folder;
     spec.pinned = true;
     spec.favorite = to->favorite;
@@ -642,15 +643,8 @@ class Executor {
     }
     if (a.title_changed) {
       // What the phone calls it is the pin's name, unless that is the page's own title (then the pin keeps following its page). A name is at most 256 characters.
-      std::u16string name = base::UTF8ToUTF16(a.title);
-      if (name == copies.front()->GetContents()->GetTitle()) {
-        name.clear();
-      }
-      if (name.size() > 256) {
-        size_t cut = 256;
-        if (cut > 0 && (name[cut - 1] & 0xFC00) == 0xD800) --cut;  // not in the middle of a character
-        name.resize(cut);
-      }
+      // The page's own title is that of its saved address: a pin that has gone on to another page, loaded or closed since, shows that one's.
+      const std::u16string name = NameFromTitle(base::UTF8ToUTF16(a.title), OwnTitle(copies.front()->GetContents()));
       // Every copy at once, so that each window shows it now (the pin sync would bring the others in step only a moment later). A copy that is a page of a split view takes it too:
       // refused, the name the browser still had would be sent back over the phone's.
       for (tabs::TabInterface* copy : copies) {

@@ -40,8 +40,8 @@ test('the place is the segment of the whole row under the pointer, mirrored in a
 });
 
 test('JoinRow takes the anchor page, moves the page by JoinMoveIndex, inserts the width at the place and checks where the page ended', () => {
-  assert.match(commands, /bool JoinRow\(tabs::TabInterface\* dragged, tabs::TabInterface\* target, tabs::TabInterface\* before = nullptr\);/);
-  assert.match(join, /bool JoinRow\(tabs::TabInterface\* dragged, tabs::TabInterface\* target, tabs::TabInterface\* before\) \{/);
+  assert.match(commands, /bool JoinRow\(tabs::TabInterface\* dragged, tabs::TabInterface\* target, tabs::TabInterface\* before = nullptr, const std::string& space = std::string\(\), bool bring_front = true\);/);
+  assert.match(join, /bool JoinRow\(tabs::TabInterface\* dragged, tabs::TabInterface\* target, tabs::TabInterface\* before, const std::string& in_space, bool bring_front\) \{/);
   assert.match(join, /const base::WeakPtr<tabs::TabInterface> anchor = before \? before->GetWeakPtr\(\) : nullptr;/);
   assert.match(join, /std::ranges::find\(pages, anchor\.get\(\)\)/, 'an anchor that left the row puts the page last');
   assert.match(join, /model->MoveWebContentsAt\(from, JoinMoveIndex\(from, anchor_index, last\), \/\*select_after_move=\*\/false\);/);
@@ -69,7 +69,7 @@ test('both drag paths and Chromium\'s live drag compute the place the same way, 
   assert.match(folders, /TRACE_EVENT0\("views", "Crescent\.JoinSlot"\);\n\s+return JoinSlotAt\(row, /);
   assert.match(folders, /target\.join_mark\.place = JoinPlaceAt\(context, row, point\.x\(\)\);/);
   assert.match(folders, /mark\.place = JoinPlaceAt\(context, zones\[\*chosen\]\.row, point_in_screen\.x\(\)\);/);
-  assert.match(folders, /return JoinDragTarget\(browser, region, dragged, rows\[i\]\.first, rows\[i\]\.whole, area, answer, point\);/, 'Today\'s row, from the unclipped row');
+  assert.match(folders, /return JoinDragTarget\(browser, region, dragged, rows\[\*drop\.join\]\.first, rows\[\*drop\.join\]\.whole, area, join_of\(\*drop\.join\), point\);/, 'Today\'s row, from the unclipped row');
   assert.match(folders, /\.row = whole\}\);/, 'Chromium\'s live drag keeps the whole row on the zone');
   assert.doesNotMatch(folders, /NameRowDropZone/, 'names are cached on the indicator, not read on every move');
 });

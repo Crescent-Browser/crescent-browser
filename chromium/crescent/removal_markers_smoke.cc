@@ -150,7 +150,7 @@ void Check_() {
   Check(UndeclaredDrops(before, after, {}, true).empty(), "one that went with a named reason is not");
   Check(UndeclaredDrops(after, before, {}, false).empty(), "an id that came is no drop");
   Check(WritesMarker(Why::kPersonDeleted), "the person's deletion writes a marker");
-  for (const Why why : {Why::kApplied, Why::kSameIdElsewhere, Why::kMoveTakenBack, Why::kLinking, Why::kImported, Why::kDraft, Why::kRepaired})
+  for (const Why why : {Why::kApplied, Why::kMoveTakenBack, Why::kLinking, Why::kImported, Why::kDraft, Why::kRepaired})
     Check(!WritesMarker(why) && std::string(WhyName(why)) != "", std::string("no marker for ") + WhyName(why));
 }
 
