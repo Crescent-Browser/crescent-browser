@@ -885,7 +885,7 @@ void SidebarRowView::OnPaint(gfx::Canvas* canvas) {
       canvas->DrawStringRectWithFlags(due, *small, list_->colors().on_due, pill, gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_SUBPIXEL_RENDERING);
       text_end = Highlight().right() - 2 - w - 4;
     }
-    // Shut, it says what the pins in it do, as their own rows do: the speaker where theirs is, the dot on its icon.
+    // Shut, it shows what the pins in it do that have no row in view: the speaker where a pin's is, the dot on its icon.
     const PageMarks marks = list_->FolderMarksAt(index_);
     if (marks.alert >= 0) {
       if (!data.due_count) text_end -= kFolderRowAlertEnd + (FolderRowOverhangs(true, data.depth) ? kFolderRowOverhang : 0);
@@ -1439,15 +1439,22 @@ void SidebarRowList::SetOpenFolders(const std::set<std::string>& open) {
 }
 
 PageMarks SidebarRowList::FolderMarksAt(size_t index) const {
-  PageMarks all;
   const SpaceOutlineRow& folder = rows_[index];
-  if (folder.kind != SpaceOutlineRow::Kind::kFolder || IsOpen(folder.id)) return all;
+  if (folder.kind != SpaceOutlineRow::Kind::kFolder || IsOpen(folder.id)) return PageMarks();
   constexpr int kSpeaker = static_cast<int>(tabs::TabAlert::kAudioPlaying);
+  std::vector<RowInFolder> inside;
   for (size_t i = index + 1; i < rows_.size() && rows_[i].depth > folder.depth; ++i) {
-    all = MarksTogether(all, {rows_[i].attention, rows_[i].alert}, kSpeaker);
-    for (const SpaceRowPane& pane : rows_[i].panes) all = MarksTogether(all, {pane.attention, pane.alert}, kSpeaker);
+    const SpaceOutlineRow& row = rows_[i];
+    const bool in_view = shown_at_[i] >= 0;
+    if (row.kind == SpaceOutlineRow::Kind::kFolder) {
+      inside.push_back({.depth = row.depth, .folder = true, .speaks = in_view && !IsOpen(row.id)});
+      continue;
+    }
+    PageMarks marks{row.attention, row.alert};
+    for (const SpaceRowPane& pane : row.panes) marks = MarksTogether(marks, {pane.attention, pane.alert}, kSpeaker);
+    inside.push_back({.depth = row.depth, .speaks = in_view, .marks = marks});
   }
-  return all;
+  return MarksOutOfView(inside, kSpeaker);
 }
 
 void SidebarRowList::RepaintFolders() {

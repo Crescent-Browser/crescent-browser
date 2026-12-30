@@ -44,8 +44,6 @@ void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept);
 std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab);
 // Whether the page is on screen, plays, holds input or may ask before it is left: what is unloaded with nobody asking for it (a pin put to sleep) leaves such a page alone.
 bool TabInUse(tabs::TabInterface* tab);
-// Whether "Unload N Tabs" takes the tab: not one with typed text, which only its own menu unloads.
-bool UnloadsWithOthers(tabs::TabInterface* tab);
 
 // Whether the browser may unload this page on its own (short of memory, or idle for hours: DiscardEligibilityPolicy, patch 0008). Chromium's own checks miss a visible
 // split view, a page that asks before leaving and a page with a Peek over it. True for a page that is no tab, which Chromium's checks answer for.

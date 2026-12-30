@@ -7073,7 +7073,7 @@ index 001dffea4e..3905455698 100644
 +  if (several) {
 +    AddCheckItem(kBulkKeepLoadedCommand, crescent::BulkLabel(u"Keep ", selection.size(), u" Tabs Loaded"));
 +    size_t unloadable = 0;
-+    for (auto* tab : selection) unloadable += crescent::UnloadsWithOthers(tab);
++    for (auto* tab : selection) unloadable += !crescent::TabUnloadBlock(tab);
 +    AddItem(kBulkUnloadCommand, crescent::BulkUnloadLabel(unloadable));
 +    // Archive: the selection's Today tabs close into the Archive (crescent/bulk_tabs.h).
 +    std::vector<crescent::BulkTabFacts> archive_facts;
@@ -7164,7 +7164,7 @@ index 001dffea4e..3905455698 100644
 +std::vector<crescent::BulkTabFacts> CrescentResidency(const std::vector<tabs::TabInterface*>& tabs) {
 +  std::vector<crescent::BulkTabFacts> facts;
 +  for (auto* tab : tabs)
-+    facts.push_back({.kept = crescent::IsTabKeptLoaded(tab), .unloadable = crescent::UnloadsWithOthers(tab)});
++    facts.push_back({.kept = crescent::IsTabKeptLoaded(tab), .unloadable = !crescent::TabUnloadBlock(tab)});
 +  return facts;
 +}
 +}  // namespace
@@ -7296,7 +7296,7 @@ index 001dffea4e..3905455698 100644
 +      for (auto* tab : tabs) crescent::SetTabKeptLoaded(tab, keep);
 +    } else {
 +      for (auto* tab : tabs)
-+        if (crescent::UnloadsWithOthers(tab)) crescent::UnloadTab(tab);
++        if (!crescent::TabUnloadBlock(tab)) crescent::UnloadTab(tab);
 +    }
 +    return;
 +  }

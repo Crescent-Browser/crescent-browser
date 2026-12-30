@@ -7,7 +7,9 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace crescent {
 
@@ -72,10 +74,28 @@ struct PageMarks {
   int alert = -1;
   constexpr bool operator==(const PageMarks&) const = default;
 };
-// Of several pages, for the row of a shut folder that holds them: the dot when any has it, and what `first` is (the speaker) before any other alert.
+// Of several pages, for one row that speaks for them: the dot when any has it, and what `first` is (the speaker) before any other alert.
 inline constexpr PageMarks MarksTogether(PageMarks all, const PageMarks& one, int first) {
   all.attention |= one.attention;
   if (one.alert >= 0 && (all.alert < 0 || one.alert == first)) all.alert = one.alert;
+  return all;
+}
+// What is in a shut folder, in outline order and at any depth: a pin's row, or a folder's with what it holds deeper after it.
+struct RowInFolder {
+  size_t depth = 0;
+  bool folder = false;
+  bool speaks = false;  // It is in view and shows its marks: a pin's row, or a shut folder's for what is in it.
+  PageMarks marks;      // A pin's.
+};
+// What the folder's own row shows: of the pins in it that no other row in view shows, so that one alert is never drawn twice.
+inline PageMarks MarksOutOfView(const std::vector<RowInFolder>& inside, int first) {
+  PageMarks all;
+  for (size_t i = 0; i < inside.size(); ++i) {
+    const RowInFolder& row = inside[i];
+    if (!row.folder && !row.speaks) all = MarksTogether(all, row.marks, first);
+    if (row.folder && row.speaks)
+      while (i + 1 < inside.size() && inside[i + 1].depth > row.depth) ++i;
+  }
   return all;
 }
 

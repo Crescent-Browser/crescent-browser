@@ -267,7 +267,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   const std::vector<SpaceOutlineRow>& rows() const { return rows_; }
   const std::vector<std::string>& keys() const { return keys_; }
   bool IsOpen(const std::string& folder) const { return open_.contains(folder); }
-  // What the row of the folder at `index` shows of the pins in it, at any depth: nothing while it is open (their rows say it).
+  // What the row of the folder at `index` shows while it is shut: of the pins in it that no other row in view shows (MarksOutOfView).
   PageMarks FolderMarksAt(size_t index) const;
   const SpaceOutlineRow* FindFolder(const std::string& id) const;
   // Whether a rule sorts the folder `list`, or one that it is in.
@@ -337,7 +337,7 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   void IndexHandles();
   void UpdateAX();
   void UpdateAXRow(size_t index);
-  // What a pin says changed: the shut folders it is in say it too.
+  // What a pin says changed: a shut folder that hides its row shows it.
   void RepaintFolders();
   void FillAXRow(SidebarRowAX& node, size_t index, size_t position);
 

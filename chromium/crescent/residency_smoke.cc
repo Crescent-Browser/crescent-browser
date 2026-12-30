@@ -21,7 +21,7 @@ void Residency() {
   CHECK(!crescent::ManualUnloadBlock(kept));
   CHECK(crescent::AutomaticUnloadBlock(kept) == UnloadBlock::kKeptLoaded);
 
-  // By hand a pin or a Favorite is unloaded also on screen, with its music on, with typed text, or when its page asks first; a camera and a video in its own window still hold it.
+  // By hand a pin or a Favorite is unloaded also on screen, with its music on, or when its page asks first; typed text, a camera and a video in its own window still hold it.
   ResidencyFacts pin;
   pin.pin = true;
   CHECK(!crescent::AutomaticUnloadBlock(pin));
@@ -29,10 +29,13 @@ void Residency() {
   CHECK(!crescent::ManualUnloadBlock(pin));
   CHECK(crescent::AutomaticUnloadBlock(pin) == UnloadBlock::kVisible);
   CHECK(crescent::ProtectedRegardless(pin) == UnloadBlock::kVisible);
-  pin.edited = pin.typed_text = true;
+  pin.edited = true;
+  CHECK(crescent::ManualUnloadBlock(pin) == UnloadBlock::kEdited);
+  pin.edited = false;
+  pin.typed_text = true;  // (in a form the page got back after a start, or in its Peek)
+  CHECK(crescent::ManualUnloadBlock(pin) == UnloadBlock::kEdited);
+  pin.typed_text = false;
   CHECK(!crescent::ManualUnloadBlock(pin));
-  pin.visible = pin.playing_media = pin.beforeunload = false;
-  CHECK(crescent::AutomaticUnloadBlock(pin) == UnloadBlock::kEdited);
   pin.capturing = true;
   CHECK(crescent::ManualUnloadBlock(pin) == UnloadBlock::kCapturing);
   pin.loaded = false;

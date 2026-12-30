@@ -99,6 +99,17 @@ void MarksOfAFolder() {
   Check(MarksTogether({}, {.alert = 0}, kSpeaker).alert == 0 && MarksTogether({.alert = 0}, {}, kSpeaker).alert == 0, "an alert stays");
   Check(MarksTogether({.alert = 0}, {.alert = kSpeaker}, kSpeaker).alert == kSpeaker && MarksTogether({.alert = kSpeaker}, {.alert = 0}, kSpeaker).alert == kSpeaker, "the speaker first, whichever comes first");
   Check(MarksTogether({.alert = 5}, {.alert = 9}, kSpeaker).alert == 5, "else the first");
+  // Only what no other row in view shows.
+  using crescent::MarksOutOfView;
+  constexpr PageMarks kUnread{.attention = true}, kSounds{.alert = kSpeaker};
+  Check(MarksOutOfView({}, kSpeaker) == PageMarks{}, "an empty folder");
+  Check(MarksOutOfView({{.depth = 1, .speaks = true, .marks = kUnread}}, kSpeaker) == PageMarks{}, "a pin kept in view shows it itself");
+  Check(MarksOutOfView({{.depth = 1, .marks = kUnread}, {.depth = 1, .speaks = true, .marks = kSounds}}, kSpeaker) == kUnread, "the one out of view, and not the other");
+  // A folder in it, out of view, or in view and open (then it shows nothing itself): what it hides is this folder's to show.
+  Check(MarksOutOfView({{.depth = 1, .folder = true}, {.depth = 2, .marks = kUnread}}, kSpeaker) == kUnread, "at any depth");
+  // A shut one in view shows what it hides, at any depth, and what comes after it is looked at again.
+  const std::vector<crescent::RowInFolder> nested = {{.depth = 1, .folder = true, .speaks = true}, {.depth = 2, .marks = kUnread}, {.depth = 2, .folder = true}, {.depth = 3, .marks = kUnread}, {.depth = 1, .marks = kSounds}};
+  Check(MarksOutOfView(nested, kSpeaker) == kSounds, "a shut folder in view speaks for its own");
 }
 // END attention-dot-smoke
 

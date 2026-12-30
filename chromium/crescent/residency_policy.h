@@ -23,7 +23,7 @@ struct ResidencyFacts {
   bool owns_peek = false;          // A Peek is open over it, which goes when the page does.
   bool pin = false;                // A pin or a Favorite with a saved address, on its own (not a page of a split view).
   bool may_notify = false;         // A pinned page whose site the person allowed to send notifications.
-  bool typed_text = false;         // Text a person typed that may be nowhere else (MayHaveTypedText). Read only when a pin closes or its menu opens.
+  bool typed_text = false;         // Text a person typed that may be nowhere else (MayHaveTypedText). Read only for a pin, when it closes or its menu opens.
 };
 
 // Why a tab can't be unloaded. The order is the order they are reported in.
@@ -56,11 +56,14 @@ inline std::optional<UnloadBlock> ProtectedRegardless(const ResidencyFacts& f) {
 
 // The user chose Unload on this tab: Keep Loaded gives way, the protections
 // above do not. A pin or a Favorite goes also on screen (the window leaves it
-// first), with sound, with typed text, and when its page asks before leaving (it
-// is asked then): the Close Tab key only leaves such a page, so its menu is the
-// way to stop it.
+// first), with sound, and when its page asks before leaving (it is asked then):
+// the Close Tab key only leaves such a page, so its menu is the way to stop it.
+// Typed text holds it: this item would throw it away without a word.
 inline std::optional<UnloadBlock> ManualUnloadBlock(ResidencyFacts f) {
-  if (f.pin) f.visible = f.playing_media = f.beforeunload = f.edited = false;
+  if (f.pin) {
+    f.visible = f.playing_media = f.beforeunload = false;
+    f.edited |= f.typed_text;
+  }
   return ProtectedRegardless(f);
 }
 

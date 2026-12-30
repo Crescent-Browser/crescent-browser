@@ -360,6 +360,8 @@ async function questions(b, site) {
 const input = async (b, text) => { const {width, height} = await b.state(); const web = await b.inPage(await b.shown().then(s => s.replace(/\/$/, '')), '[innerWidth,innerHeight].join()'); const [w, h] = web.split(',').map(Number);
   await b.play(click([width - w - 6 + 60, height - h - 6 + 140])); if (text) await b.play(typed(text)); };
 const line = 'Stays Loaded: ';
+// With typed text the menu says why the page stays, and that "Unload Tab" would lose it.
+const typedSays = items => items.includes(line + 'Has Text You Typed (off)') && items.includes("Can't Unload: Unsaved Input (off)") && !items.some(t => t.startsWith('Unload Tab'));
 const gone = async (b, name, site) => { await b.menu(name, 'Unload Tab'); return await b.inPage(site, 'born') === undefined; };
 
 // The Close Tab key on a Favorite, a pin and a pin in a folder: what plays, may notify or is kept loaded is left; the rest unloads. Then "Unload Tab" of each.
@@ -413,7 +415,7 @@ async function asking() {
     const name = capital(site); await b.click('Today'); await b.click(name); const born = await ready(b, site); await input(b, 'hello'); await b.inPage(site, 'guard()'); const q = await questions(b, site);
     const typedText = await b.inPage(site, `document.querySelector('input').value`); await b.close();
     await left(b, site, born, `${what} that would ask: Cmd+W leaves it loaded, with no question`, true, q.heard.length === 0 && typedText === 'hello' || {heard: q.heard, typedText}); if (site === 'mail') await b.shot('asking-left');
-    const items = await b.menu(name, undefined, site === 'mail' ? 'asking-menu' : undefined); check(`${what}: its menu says so`, items.includes(line + 'Has Text You Typed (off)') && items.includes('Unload Tab') || items);
+    const items = await b.menu(name, undefined, site === 'mail' ? 'asking-menu' : undefined); check(`${what}: its menu says so`, typedSays(items) || items);
     await b.click(name); check(`${what}: opened again, what was typed is there`, await b.inPage(site, `document.querySelector('input').value`) === 'hello' && await b.inPage(site, 'born') === born);
     await b.close(); check(`${what}: Cmd+W again: the same`, q.heard.length === 0 && await b.inPage(site, 'born') === born && await b.shown() !== site + '/'); q.close();
   }
@@ -450,7 +452,7 @@ async function typing() {
   for (const [site, what] of [['song', 'a Favorite'], ['tube', 'a pin'], ['deep', 'a pin in a folder']]) {
     const name = capital(site); await b.click('Today'); await b.click(name); const born = await ready(b, site); await input(b, 'hello'); const there = await text(site); await b.close();
     await left(b, site, born, `${what} with typed text and no question of its own: Cmd+W leaves it loaded`, true, there === 'hello' || there);
-    const items = await b.menu(name, undefined, site === 'song' ? 'typing-menu' : undefined); check(`${what}: its menu says so, and can unload it`, items.includes(line + 'Has Text You Typed (off)') && items.includes('Unload Tab') || items);
+    const items = await b.menu(name, undefined, site === 'song' ? 'typing-menu' : undefined); check(`${what}: its menu says so, and does not unload it`, typedSays(items) || items);
     await b.click(name); check(`${what}: opened again, the text is there`, await text(site) === 'hello' && await b.inPage(site, 'born') === born || await text(site)); await b.close();
   }
   const minus = async name => { const {x, w, spot: [, y]} = await b.row(name); await b.play([...move([x + w - 14, y]), ...click([x + w - 14, y])], 1300); };
@@ -460,28 +462,36 @@ async function typing() {
   await b.click('Tube'); await b.goOn('tube', 'other'); await b.close(); await sleep(600); check('gone on to another document: unloaded', await b.inPage('tube', 'born') === undefined);
   await b.click('Deep'); await b.front(); await b.play(key('r', CMD), 1500); await ready(b, 'deep'); const again = await text('deep'); await b.close(); await sleep(600); console.log(`      loaded again: its text is "${again}", and Cmd+W ${await b.inPage('deep', 'born') === undefined ? 'unloads it' : 'leaves it loaded'}`);
   check('loaded again: unloaded, or left with the text it got back', await b.inPage('deep', 'born') === undefined ? again === '' : again === 'hello');
-  await b.menu('Song', 'Unload Tab'); check('Unload Tab in its menu unloads it', await b.inPage('song', 'born') === undefined);
-  await b.click('News'); await ready(b, 'news'); await input(b, 'hello'); const close = (await b.menu('News')).find(t => /^Close( Tab)?$/.test(t)); await b.menu('News', close); check('Close in its menu unloads it', await b.inPage('news', 'born') === undefined);
+  await b.click('News'); await ready(b, 'news'); await input(b, 'hello'); const close = (await b.menu('News')).find(t => /^Close( Tab)?$/.test(t)); await b.menu('News', close); check('Close in its menu unloads it, as before', await b.inPage('news', 'born') === undefined);
   // The browser short of memory: it stays too. And an idle page clicked, nothing typed: it goes with Cmd+W.
   await b.click('Mail'); await ready(b, 'mail'); await input(b); await b.close(); await sleep(500); check('a page only clicked in: unloaded', await b.inPage('mail', 'born') === undefined);
   await b.end();
 }
 
-// A shut folder shows what the pins in it do; opened, their rows say it. In the sidebar and on the cards of the Spaces page.
+// A shut folder shows what the pins in it do that have no row in view, and nothing for one it keeps in view: no alert is drawn twice. In the sidebar and on the cards of the Spaces page.
 async function folders() {
   const b = await new Browser().start({addresses: ['http://today.test/']}); const fold = async (name, open) => { const t = (await b.things()).find(t => t.name.startsWith(`${open ? 'Expand' : 'Collapse'} folder: ${name}`)); if (!t) throw new Error('no folder ' + name); await b.play([...click([t.x + 60, t.y + t.h / 2]), ...move([700, 600])], 900); };
-  const about = async name => (await b.things()).find(t => t.name.includes(`folder: ${name}`))?.name.match(/, (a tab in it wants|audio|playing).*/i)?.[0] ?? '';
-  await b.click('Inner'); await ready(b, 'inner'); await input(b); await b.inPage('inner', 'message(5000)'); await b.close(); await fold('Music'); await b.shot('folders-shut-before'); check('a shut folder with nothing to say says nothing', !await about('Music'), await about('Music'));
-  await until('the message', () => b.inPage('inner', `said.includes('notification')`), 9000); await sleep(900); await b.shot('folders-shut-arrived'); check('a message in the shut folder: it says so', /wants attention, .*(audio|playing)/i.test(await about('Music')) || await about('Music'));
-  await sleep(5500); await b.shot('folders-shut-after'); check('the sound is over: the dot stays', /attention$/.test(await about('Music')) || await about('Music'));
-  await fold('Music', true); await b.shot('folders-open'); check('opened: the folder says nothing, its rows do', !await about('Music') || await about('Music'));
-  await b.inPage('inner', `document.title='Inner'`); await sleep(500);
-  // Two folders deep.
-  await b.click('Deeper'); await ready(b, 'deeper'); await b.inPage('deeper', 'play()'); await sleep(1500); await b.close(); await b.inPage('deeper', `document.title='(2) Deeper'`); await fold('Live'); await b.shot('folders-inner-shut'); check('the inner folder shut: it says it, the open one round it does not', /attention/.test(await about('Live')) && !await about('Music') || [await about('Live'), await about('Music')]);
-  await fold('Music'); await b.shot('folders-both-shut'); check('both shut: the outer one says it', /wants attention, .*(audio|playing)/i.test(await about('Music')) || await about('Music'));
-  await b.inPage('deeper', `sound.close();document.title='Deeper'`); await sleep(3500); await b.shot('folders-quiet'); check('read, and quiet: nothing any more', !await about('Music') || await about('Music'));
-  await b.inPage('deeper', `document.title='(2) Deeper';play()`); await sleep(1500); const cards = await spacesPage(b); await sleep(800); await b.shot('folders-card'); check('the card of the Spaces page says it too', cards.some(t => /Expand folder: Music.*wants attention/.test(t.name)) || cards.filter(t => /folder/.test(t.name)).map(t => t.name));
-  await b.inPage('deeper', `document.title='Deeper'`); await sleep(1200); await b.shot('folders-card-read'); check('… and follows it', !(await b.things()).some(t => /folder: Music.*wants attention/.test(t.name)));
+  const says = things => Object.fromEntries(['Music', 'Live'].map(name => [name, things.find(t => t.name.includes(`folder: ${name}`))?.name.match(/a tab in it wants attention|audio|playing/gi)?.join() ?? '']));
+  const said = async (what, music, live) => { const now = says(await b.things()); check(what, music === !!now.Music && (live === undefined || live === !!now.Live) || now); };
+  const wants = 'a tab in it wants attention';
+  // (the arrow at the foot of the Library's column)
+  const leaveCards = async () => { const back = (await b.things()).filter(t => t.role === 'AXButton' && t.x < 112 && t.w < 112).sort((a, c) => c.y - a.y)[0]; await b.play(click([back.x + back.w / 2, back.y + back.h / 2]), 900); await b.row('Tube'); };
+  // A chat left loaded: the shut folder keeps its row in view, which shows it all.
+  await b.click('Inner'); await ready(b, 'inner'); await input(b); await b.inPage('inner', 'message(5000)'); await b.close(); await fold('Music'); await b.shot('folders-kept-before');
+  await until('the message', () => b.inPage('inner', `said.includes('notification')`), 9000); await sleep(900); await b.shot('folders-kept-arrived'); await said('a message in a pin the shut folder keeps in view: its row shows it, the folder nothing', false);
+  check('… its row is there', (await b.names()).includes('(1) Inner') || await b.names()); await sleep(3000); await fold('Music', true);
+  // One that is not loaded, with something unread: hidden by the inner folder, then by both.
+  await b.click('Deep'); await ready(b, 'deep'); await b.inPage('deep', `document.title='(2) Deep'`); await sleep(600); await b.close(); await sleep(500); check('a pin with something unread is unloaded, and says so still', await b.inPage('deep', 'born') === undefined && (await b.names()).includes('(2) Deep') || await b.names());
+  await b.shot('folders-open'); await said('both folders open: neither says anything', false, false);
+  await fold('Live'); await b.shot('folders-inner-shut'); await said('the inner folder shut, and its pin hidden: it says so, the open one round it does not', false, true); check('… with the words for it', says(await b.things()).Live === wants || says(await b.things()));
+  await fold('Music'); await b.shot('folders-both-shut'); check('both shut, the inner one hidden too: the outer one says it', says(await b.things()).Music === wants && !(await b.things()).some(t => /folder: Live/.test(t.name)) || says(await b.things()));
+  let cards = await spacesPage(b); await sleep(800); await b.shot('folders-card'); check('the card of the Spaces page: the same', says(cards).Music === wants || says(cards)); await leaveCards();
+  // A pin beside it in the inner folder that sounds is kept in view, and so is that folder: each alert once.
+  await fold('Music', true); await fold('Live', true); await b.click('Deeper'); await ready(b, 'deeper'); await b.inPage('deeper', 'play()'); await sleep(1500); await b.close(); await fold('Live'); await fold('Music'); await b.shot('folders-both-in-view');
+  { const now = says(await b.things()); check('the inner folder in view under the outer one: it alone says what it hides, and nothing of the pin that sounds in view', now.Live === wants && now.Music === '' || now); }
+  cards = await spacesPage(b); await sleep(800); await b.shot('folders-card-in-view'); check('… on the card too', says(cards).Live === wants && says(cards).Music === '' || says(cards)); await leaveCards();
+  // Read: nothing any more.
+  await fold('Music', true); await fold('Live', true); await b.click('(2) Deep'); await ready(b, 'deep'); await sleep(500); await b.close(); await fold('Live'); await fold('Music'); await b.shot('folders-read'); await said('read: neither says anything', false, false);
   await b.end();
 }
 

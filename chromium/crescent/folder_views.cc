@@ -964,7 +964,7 @@ class PinRows {
   }
   const std::map<int32_t, raw_ptr<FolderPinButton>>& rows() const { return rows_; }
   base::WeakPtr<PinRows> GetWeakPtr() { return weak_.GetWeakPtr(); }
-  // A page in a folder began or stopped to sound, or to want attention: the shut folders it is in say it too.
+  // A page in a folder began or stopped to sound, or to want attention: a shut folder that hides its row shows it.
   void set_marks_changed(base::RepeatingClosure changed) { marks_changed_ = std::move(changed); }
   void MarksChanged() { if (marks_changed_) marks_changed_.Run(); }
  private:
@@ -1849,7 +1849,7 @@ class FolderPreviewTitle : public views::LabelButton, public views::ContextMenuC
   // Whether the folder is collapsed (its kept tabs may still show).
   bool collapsed() const { return collapsed_; }
   void set_collapsed(bool collapsed) { collapsed_ = collapsed; }
-  // What the pins in the folder do, at any depth, while it is shut: the dot on its icon and the speaker, which ends `sound_end` before the row's end.
+  // While it is shut, what the pins in it do that have no row in view: the dot on its icon and the speaker, which ends `sound_end` before the row's end.
   void set_sound_end(int sound_end) { sound_end_ = sound_end; }
   void SetMarks(const PageMarks& marks) {
     if (marks == marks_) return;
@@ -2536,7 +2536,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
         base::BindOnce(&CrescentFolderPanel::Rebuild, weak_.GetWeakPtr()));
   }
-  // A shut folder says what the pins in it do (Rebuild asks them).
+  // A shut folder shows what the pins it hides do (Rebuild asks them).
   void MarksChanged() {
     if (std::ranges::any_of(Titles(), [](const auto* title) { return title->collapsed(); })) Schedule();
   }
@@ -2741,7 +2741,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       }
     RefreshRows();
     for (auto* title : Titles())
-      if (title->collapsed()) title->SetMarks(FolderMarks(children, pins, title->folder_id()));
+      if (title->collapsed()) title->SetMarks(FolderMarks(children, pins, kept_tabs, title->folder_id()));
     changed |= UpdateSnoozed(browser);
     changed |= UpdateImportedPages(browser);
     if (!hovered_folder.empty() && !hovered_title.view())
@@ -2859,20 +2859,49 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     }
     return key;
   }
-  // What the pins in the folder, and in every folder inside it, show on their rows; one that is due says so with its words alone ("n due").
-  PageMarks FolderMarks(const SidebarFolderChildren& children, const FolderPins& pins, const std::string& id) const {
-    PageMarks all;
-    std::vector<std::string> stack{id};
-    for (size_t guard = 0; !stack.empty() && guard <= kMaxSidebarFolders; ++guard) {
-      const std::string at = stack.back();
-      stack.pop_back();
-      if (const auto it = pins.find(at); it != pins.end())
-        for (auto* tab : it->second)
-          if (!IsTabDue(tab)) all = MarksTogether(all, PageMarksOf(tab), static_cast<int>(tabs::TabAlert::kAudioPlaying));
-      if (const auto it = children.find(at); it != children.end())
-        for (const auto* child : it->second) stack.push_back(*child->FindString("id"));
+  // The tabs with a row in view in `folder`, which is shut: what the outermost shut folder round it keeps (AppendFolder's filter).
+  const std::set<int32_t>* InViewUnder(const std::string& folder, const KeptTabs& kept_tabs) const {
+    const auto& data = window_->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref);
+    std::string at = folder, outermost = folder;
+    for (size_t depth = 0; !at.empty() && depth <= kMaxSidebarFolderDepth; ++depth) {
+      const auto* record = FindSidebarFolder(data, at);
+      if (!record) break;
+      if (IsSidebarFolderCollapsed(*record)) outermost = at;
+      const auto* parent = record->FindString("parent_id");
+      at = parent ? *parent : std::string();
     }
-    return all;
+    const auto kept = kept_tabs.find(outermost);
+    return kept == kept_tabs.end() ? nullptr : &kept->second;
+  }
+  // What the row of the shut folder `id` shows: of the pins in it that no other row in view shows (MarksOutOfView). One that is due is said with its words alone ("n due").
+  PageMarks FolderMarks(const SidebarFolderChildren& children, const FolderPins& pins, const KeptTabs& kept_tabs, const std::string& id) const {
+    const std::set<int32_t>* shown = InViewUnder(id, kept_tabs);
+    std::vector<RowInFolder> inside;
+    // Adds what is in `folder`; answers whether any of it is in view.
+    auto add = [&](auto& self, const std::string& folder, size_t depth) -> bool {
+      bool any = false;
+      if (depth > kMaxSidebarFolderDepth + 1) return any;
+      if (const auto it = pins.find(folder); it != pins.end())
+        for (auto* tab : it->second) {
+          // (a split view is one row: in view with any of its pages)
+          const bool in_view = shown && std::ranges::any_of(it->second, [&](auto* page) {
+            return (page == tab || (tab->GetSplit() && page->GetSplit() == tab->GetSplit())) && shown->contains(page->GetHandle().raw_value());
+          });
+          any |= in_view;
+          inside.push_back({.depth = depth, .speaks = in_view, .marks = IsTabDue(tab) ? PageMarks() : PageMarksOf(tab)});
+        }
+      if (const auto it = children.find(folder); it != children.end())
+        for (const auto* child : it->second) {
+          const size_t at = inside.size();
+          inside.push_back({.depth = depth, .folder = true});
+          const bool in_view = self(self, *child->FindString("id"), depth + 1);
+          inside[at].speaks = in_view && IsSidebarFolderCollapsed(*child);
+          any |= in_view;
+        }
+      return any;
+    };
+    add(add, id, 1);
+    return MarksOutOfView(inside, static_cast<int>(tabs::TabAlert::kAudioPlaying));
   }
   // Tabs that are due in the folder and every folder inside it.
   size_t DueInFolder(const SidebarFolderChildren& children, const FolderPins& pins, const std::string& id) const {
@@ -3221,7 +3250,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       layout->SetFlexForView(title, 1);
       // (where the speaker of a pin's row is; with "n due" at the end, right before that)
       title->set_sound_end(due ? 0 : kFolderRowAlertEnd + (FolderRowOverhangs(/*folder=*/true, depth) ? kFolderRowOverhang : 0));
-      if (collapsed) title->SetMarks(FolderMarks(children, pins, id));
+      if (collapsed) title->SetMarks(FolderMarks(children, pins, kept_tabs, id));
       if (due > 0) {
         // Shown whether the folder is open or shut, so a folder that was closed still says.
         auto* pill = header->AddChildView(std::make_unique<views::Label>(base::NumberToString16(due) + u" due"));

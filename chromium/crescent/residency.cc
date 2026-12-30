@@ -159,13 +159,20 @@ void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept) {
   if (page && freezing) freezing->UpdateFrozenStateForPage(page.get());
 }
 
+namespace {
+// The facts for a pin that closes or is to be unloaded: with whether it holds typed text, which nothing else asks for (it takes reading the page's saved forms).
+ResidencyFacts ClosingFacts(tabs::TabInterface* tab) {
+  ResidencyFacts facts = TabResidencyFacts(tab);
+  facts.typed_text = facts.loaded && tab->IsPinned() && MayHaveTypedText(tab);
+  return facts;
+}
+}  // namespace
+
 std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab) {
-  return ManualUnloadBlock(TabResidencyFacts(tab));
+  return ManualUnloadBlock(ClosingFacts(tab));
 }
 
 bool TabInUse(tabs::TabInterface* tab) { return ProtectedRegardless(TabResidencyFacts(tab)).has_value(); }
-
-bool UnloadsWithOthers(tabs::TabInterface* tab) { return !TabUnloadBlock(tab) && !TabResidencyFacts(tab).edited; }
 
 bool MayUnloadOnItsOwn(content::WebContents* contents) {
   tabs::TabInterface* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
@@ -208,13 +215,6 @@ class PinClosing : public content::WebContentsObserver, public content::WebConte
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PinClosing);
-
-// The facts for a pin that closes: with whether it holds typed text, which nothing else asks for (it takes reading the page's saved forms).
-ResidencyFacts ClosingFacts(tabs::TabInterface* tab) {
-  ResidencyFacts facts = TabResidencyFacts(tab);
-  facts.typed_text = facts.loaded && MayHaveTypedText(tab);
-  return facts;
-}
 
 PinClosing* ClosingOf(content::WebContents* contents) { return contents ? PinClosing::FromWebContents(contents) : nullptr; }
 PinClosing& BeginClosing(content::WebContents* contents) {
