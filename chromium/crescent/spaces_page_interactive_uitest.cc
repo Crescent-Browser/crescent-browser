@@ -894,6 +894,48 @@ IN_PROC_BROWSER_TEST_F(SpacesPageTest, ATodayTabIsDraggedToEveryPlace) {
   }
 }
 
+// The middle of a row joins it, on its card and from another one (sidebar_row_drop.h: TodayDropAt); its edges, above, place the page before or after it.
+IN_PROC_BROWSER_TEST_F(SpacesPageTest, ADropOnTheMiddleOfARowMakesASplitView) {
+  MakeSpaces();
+  OpenPage();
+  const auto split_with = [&](std::string_view one, std::string_view other) {
+    std::vector<std::optional<split_tabs::SplitTabId>> splits;
+    for (tabs::TabInterface* tab : *model())
+      if (TitleOf(tab) == one || TitleOf(tab) == other) splits.push_back(tab->GetSplit());
+    return splits.size() == 2 && splits[0] && splits[0] == splits[1];
+  };
+  Drag(On("Home", "Day2"), On("Home", "Day1"));
+  EXPECT_TRUE(Soon([&] { return split_with("Day1", "Day2"); })) << Describe("Home");
+  Picture("card-split");
+  EXPECT_TRUE(PageOpen());
+  ExpectWindowStayed();
+  Drag(On("Work", "Day3"), On("Home", "Start"));
+  EXPECT_TRUE(Soon([&] { return split_with("Start", "Day3"); })) << Describe("Home") << " / " << Describe("Work");
+  EXPECT_TRUE(split_with("Day1", "Day2"));
+  EXPECT_TRUE(PageOpen());
+  ExpectWindowStayed();
+  for (const auto& [page, count] : Pages()) EXPECT_EQ(count, 1) << page;
+}
+
+// A click on a row or a tile opens its page beside the Spaces page, which stays as it is; the window shows the Space of the card.
+IN_PROC_BROWSER_TEST_F(SpacesPageTest, AClickOpensThePageAndTheSpacesPageStays) {
+  MakeSpaces();
+  OpenPage();
+  before_ = window_bounds();
+  Click(On("Work", "Day3"));
+  EXPECT_TRUE(Soon([&] { return InFront() == "Day3" && ActiveSpace(browser()) == work_; })) << InFront();
+  EXPECT_TRUE(PageOpen());
+  Click(OnTile("Home", "Fav1"));
+  EXPECT_TRUE(Soon([&] { return InFront() == "Fav1"; })) << InFront();
+  EXPECT_TRUE(PageOpen());
+  Click(On("Home", "Day1"));
+  EXPECT_TRUE(Soon([&] { return InFront() == "Day1" && ActiveSpace(browser()) == home_; })) << InFront();
+  EXPECT_TRUE(PageOpen());
+  ExpectWindowStayed();
+  EXPECT_EQ(Describe("Home"), kHome);
+  EXPECT_EQ(Describe("Work"), kWork);
+}
+
 IN_PROC_BROWSER_TEST_F(SpacesPageTest, APinInAFolderAndAFolderAreDragged) {
   MakeSpaces();
   OpenPage();
