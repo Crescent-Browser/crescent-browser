@@ -42,7 +42,7 @@ async function until(look, why, ms = 60000, step = 200) {
 // The first start of a data folder, on nothing: the browser marks it as a test run's. Without the mark no sync switch of a test is honoured. `switches`: a QA switch of sync among them.
 export async function markDataFolder(binary, data, switches) {
   await mkdir(data, {recursive: true});
-  const child = spawn(binary, oneFeatureList(['--user-data-dir=' + data, '--use-mock-keychain', '--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+  const child = spawn(binary, oneFeatureList(['--user-data-dir=' + data, '--use-mock-keychain', '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--disable-background-networking', '--crescent-safe-browsing-proxy=off', '--crescent-config-dir=' + data + '-mark-config', ...WINDOWS_OFFLINE, ...switches, 'about:blank']), {stdio: 'ignore'});
   try {
     await until(() => access(inRun(data, 'mark')).then(() => true), `the browser marked ${data}`);
@@ -81,7 +81,7 @@ export class WindowsHub {
     // The Hub's computer shares no open tabs: it says nothing of being able to archive one, and acts on no request. Only the computer under test does.
     await mkdir(join(this.data, 'Crescent Share'), {recursive: true});
     await writeFile(join(this.data, 'Crescent Share', 'share.json'), JSON.stringify({open_tabs: false, name: 'Hub Mini'}));
-    this.child = spawn(this.binary, oneFeatureList(['--user-data-dir=' + this.data, '--use-mock-keychain', '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--crescent-safe-browsing-proxy=off',
+    this.child = spawn(this.binary, oneFeatureList(['--user-data-dir=' + this.data, '--use-mock-keychain', '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--crescent-safe-browsing-proxy=off',
       '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--crescent-config-dir=' + this.config, ...WINDOWS_OFFLINE, ...switches, 'about:blank']), {stdio: 'ignore'});
     await this.edit({op: 'turn-on'});
     await this.edit({op: 'confirm-kit'});
