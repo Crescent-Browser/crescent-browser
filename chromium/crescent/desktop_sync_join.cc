@@ -151,7 +151,7 @@ bool DesktopSyncJoin::HasHostDataOnDisk() {
 }
 
 bool DesktopSyncJoin::AnySyncOnDisk() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (HasHostDataOnDisk() || BlocksHosting()) return true;
   base::FileEnumerator folders(UserDataDirectory(), /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
   for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
