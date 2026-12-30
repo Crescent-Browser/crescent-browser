@@ -2189,8 +2189,7 @@ struct SleepingPins {
 
 std::u16string SleepingTitle(tabs::TabInterface* tab) {
   content::WebContents* contents = tab->GetContents();
-  std::u16string title = PinName(contents);
-  if (title.empty()) title = contents->GetTitle();
+  std::u16string title = ShownTitle(contents);
   if (title.empty()) title = base::UTF8ToUTF16(SavedURL(contents).host());
   if (title.empty()) title = u"Saved tab";
   const std::u16string emoji = PinEmoji(contents);

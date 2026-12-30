@@ -29,7 +29,9 @@ namespace crescent {
 
 enum class SplitClose {
   // A pinned split view: its pages unload and it stays pinned
-  // (crescent/split_row.h SplitPageUnloads). The page in front leaves it.
+  // (crescent/split_row.h SplitPageUnloads). The page in front leaves it. The
+  // one the window shows goes by the rule of the Close Tab key, page by page
+  // (StaysWhenClosed, crescent/residency_policy.h), unless a menu asked.
   kUnload,
   // The split view goes to the Archive as one entry, a pinned one out of the
   // pins first (a private window closes it).
@@ -38,8 +40,9 @@ enum class SplitClose {
 
 // Closes `page`'s split view as one, a moment later. Pages that ask before they
 // are left ("Leave site?") are asked first, one at a time: if one is kept, every
-// page stays and nothing changes. While a split view is closing, further
-// requests for it do nothing.
+// page stays and nothing changes. (By the Close Tab key they are asked in
+// silence, and one that would ask stays loaded while the others unload.) While a
+// split view is closing, further requests for it do nothing.
 void CloseSplitView(tabs::TabInterface* page, SplitClose how);
 
 // A page's own close button. True when it closed a whole split view: a Today one
@@ -113,7 +116,8 @@ PinRowButton PinRowButtonOf(tabs::TabInterface* tab, bool fresh = false);
 // "×": removes the unloaded pin from the sidebar to the Archive, as a Space's delete archives its pins. False
 // when the pin's button is not "×" (the pin is loaded, or another window has its page open): nothing happens.
 bool RemovePinFromRow(tabs::TabInterface* tab);
-// The press (`event`: the click or key), a moment after it, and only the first click of a run: "−" closes the page as the Close Tab key does and the pin stays; "×" is
+// The press (`event`: the click or key), a moment after it, and only the first click of a run: "−" closes the page as the Close Tab key does and the pin stays (of a pin that is not
+// in front it unloads the page whatever it does, which the key would leave loaded: HowPinCloses); "×" is
 // RemovePinFromRow. False when the tab has no button.
 // `shown`: the button the row drew, when the row records it (the native tab row does); otherwise it is worked out again.
 bool PressPinRowButton(tabs::TabInterface* tab, const ui::Event& event,

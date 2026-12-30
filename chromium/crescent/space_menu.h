@@ -3,7 +3,7 @@
 // right-click on it), from a right-click on a Space icon in the footer and from the
 // "⋯" in the footer of a Space's card on the Spaces page:
 //
-//   Change Space Icon…  Rename Space…  Edit Theme Color…  Set Profile ▸
+//   New Tab  ─  Change Space Icon…  Rename Space…  Edit Theme Color…  Set Profile ▸
 //   ─  New Folder  Live Folders ▸  ─  Share Space…  Export "Space" into Folder ▸
 //   ─  Manage Spaces…  ─  Delete Space
 //
@@ -72,10 +72,10 @@ void RefreshSpaceTitle(BrowserWindowInterface* browser);
 // created yet) to another Profile, then hands the window over to it. Exposed
 // for the Library.
 // `done` (when given) runs once with whether the Space moved: false when it could not (the receiving Profile cannot take Spaces, or the window could not be handed over). While a move is under
-// way phone sync sends nothing (it is in two Profiles' registries for a moment), and the Space keeps its Hub ids.
+// way sync sends nothing (it is in two Profiles' registries for a moment). The Space is another one there, under new ids, and the old one is deleted: on the other computers too (docs/plans/all-profiles-sync.md, section 13).
 // `may_go_on` (when given) is asked at the start and at each time the Space is read from the old Profile, before anything of it is closed: false stops the move (the delete dialog's: a page was opened in
 // the Profile after the person confirmed, and a move would close it unseen).
-// Text somebody typed into a page and has not sent stays behind: without `agreed` the person is asked first, and `done` does not run when they say no. Text typed after that stops the move.
+// Text somebody typed into a page and has not sent stays behind: without `agreed` the person is asked first, and `done` does not run when they say no. So are they when the Space would leave the other computers, because the other Profile does not sync. Text typed after that stops the move.
 using MoveSpaceDone = base::OnceCallback<void(bool moved, const std::u16string& why)>;  // `why`: what to tell the person when it was not moved, empty when nothing more is known
 void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id,
                         const base::FilePath& target, MoveSpaceDone done = {}, base::RepeatingCallback<bool()> may_go_on = {}, std::optional<TypedPages> agreed = std::nullopt);

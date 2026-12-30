@@ -27,7 +27,9 @@ test('a folder row has no preview and no options button', () => {
 });
 
 test('the folder row keeps its accessible name, its expanded or collapsed state and its click', () => {
-  assert.match(row, /SetName\(\(collapsed \? u"Expand folder: " : u"Collapse folder: "\) \+ name \+ due_words\)/);
+  assert.match(row, /title->SetSpokenName\(\(collapsed \? u"Expand folder: " : u"Collapse folder: "\) \+ name \+ due_words\)/);
+  // (what a screen reader hears: that name, and what the marks of a shut folder show)
+  assert.match(folders, /void SetSpokenName\(std::u16string name\) \{\s*spoken_name_ = std::move\(name\);\s*GetViewAccessibility\(\)\.SetName\(spoken_name_ \+ FolderMarksWords\(marks_\)\);/);
   assert.match(row, /SetIsCollapsed\(\);[\s\S]{0,60}SetIsExpanded\(\);/);
   assert.match(row, /group->GetViewAccessibility\(\)\.SetName\(u"Folder: " \+ name\)/);
 });

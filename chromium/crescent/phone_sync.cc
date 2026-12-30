@@ -953,7 +953,6 @@ void PhoneSync::OnNodeIdsRead(std::optional<std::string> text, std::string recor
   node_ids_.set_lost(lost);
   node_ids_loaded_ = true;
   ids_file_missing_ = text && text->empty();
-  ApplyMovedSpaces();  // Spaces moved while these were not read keep their Hub ids
   ApplyRound();  // what a phone sent before the browser last quit, and was not brought in yet
 }
 
@@ -2294,73 +2293,6 @@ void PhoneSync::ExpireMoveHolds() {
   }
 }
 
-// ---------------------------------------------------------------- Spaces moved --
-
-void PhoneSync::NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(bool)> done) {
-  pending_moves_.push_back({std::move(moved), std::move(done)});
-  ApplyMovedSpaces();
-}
-
-void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(MovedSpace)> then) {
-  if (node_ids_loaded_) {
-    ResolveMovedHubs(&moved, node_ids_);
-    std::move(then).Run(std::move(moved));
-    return;
-  }
-  runner_->PostTaskAndReplyWithResult(
-      FROM_HERE,
-      base::BindOnce(
-          [](base::FilePath file, MovedSpace moved) {
-            const std::optional<std::string> text = ReadIdsFile(file);  // (both copies)
-            if (const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt) ResolveMovedHubs(&moved, *ids);
-            return moved;
-          },
-          Directory().AppendASCII(kIdsFile), std::move(moved)),
-      std::move(then));
-}
-
-namespace {
-void RunAll(std::vector<base::OnceCallback<void(bool)>> dones, bool ok) {
-  for (base::OnceCallback<void(bool)>& done : dones) {
-    if (done) std::move(done).Run(ok);
-  }
-}
-}  // namespace
-
-void PhoneSync::ApplyMovedSpaces() {
-  if (pending_moves_.empty()) {
-    return;
-  }
-  if (node_ids_loaded_) {
-    std::vector<MovedSpace> moves;
-    std::vector<base::OnceCallback<void(bool)>> dones;
-    for (PendingMove& pending : pending_moves_) {
-      KeepMovedSpace(pending.moved, &node_ids_);
-      moves.push_back(std::move(pending.moved));
-      dones.push_back(std::move(pending.done));
-    }
-    pending_moves_.clear();
-    SaveNodeIds();  // posted to the sequence; the check below is posted after it, so it reads what was written
-    runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&IdsFileHolds, Directory().AppendASCII(kIdsFile), moves), base::BindOnce(&RunAll, std::move(dones)));
-    return;
-  }
-  if (view_.kind == View::Kind::kOff || view_.kind == View::Kind::kError) {
-    // Phone sync is off: the ids are in their file, which is read when it starts. Written there, on the sequence, so that they are bound whenever it does, and read back.
-    std::vector<MovedSpace> moves;
-    std::vector<base::OnceCallback<void(bool)>> dones;
-    for (PendingMove& pending : pending_moves_) {
-      moves.push_back(std::move(pending.moved));
-      dones.push_back(std::move(pending.done));
-    }
-    pending_moves_.clear();
-    runner_->PostTaskAndReplyWithResult(
-        FROM_HERE,
-        base::BindOnce(&KeepMovedSpacesInFile, Directory().AppendASCII(kIdsFile), moves),
-        base::BindOnce(&RunAll, std::move(dones)));
-  }
-  // Else the ids are being read (phone sync is starting): OnNodeIdsRead binds them.
-}
-
 // ---------------------------------------------------------------- the host's list of deleted Profiles --
 
 void PhoneSync::WithDeletedList(base::OnceClosure then) {
@@ -2557,6 +2489,11 @@ std::string PhoneSync::VerifiedIdOf(const base::FilePath& path) const {
   if (base::ReadFileToStringWithMaxSize(path.AppendASCII("Preferences"), &text, 16 * 1024 * 1024)) from_prefs = ParseProfileSyncId(text).value_or(std::string());
   if (base::ReadFileToStringWithMaxSize(path.AppendASCII(kProfileIdFile), &text, 4096)) from_file = ParseProfileId(text).value_or(std::string());
   return VerifiedProfileId(loaded ? loaded->GetPrefs()->GetString(kProfileSyncIdPref) : std::string(), from_prefs, from_file);
+}
+
+std::optional<bool> PhoneSync::InLibrary(const std::string& folder) const {
+  if (!profile_folders_loaded_ || held_unreadable_ || link_unreadable_) return std::nullopt;
+  return !IsHeldFolder(folder) || crescent::hub_link::HeldByState(hub_link_state_).contains(folder);  // (one whose link is being made comes into it)
 }
 
 // Whether this host keeps the folder out of the shared library, or cannot say yet (the lists are not read, or cannot be read): then nothing of the Hub is its to delete. One question, asked by the press, the

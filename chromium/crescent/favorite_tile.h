@@ -4,6 +4,7 @@
 // attention dot, and the "Drag to add Favorites" card that stands where a grid would be. Sizes and places are sidebar_header_policy.h's and attention_dot.h's.
 #pragma once
 
+#include <memory>
 #include <optional>
 
 #include "base/functional/callback.h"
@@ -18,6 +19,7 @@
 namespace gfx {
 class Canvas;
 class ImageSkia;
+class Size;
 }
 namespace views {
 class Label;
@@ -38,6 +40,11 @@ void PaintFavoriteTile(gfx::Canvas* canvas, const gfx::RectF& bounds, const Favo
 void PaintFavoriteSlot(gfx::Canvas* canvas, gfx::RectF bounds, SkColor ink);
 // What a dragged row turns into over the grid: a tile with the favicon alone.
 void PaintFavoriteDragTile(gfx::Canvas* canvas, gfx::RectF bounds, SkColor fill, SkColor ink, const gfx::ImageSkia& icon);
+// The notes that rise from the icon of a Favorite whose page plays (playing_notes.h): a small view over the icon's corner, for a tile to keep as a
+// child its layout ignores. It draws itself anew only while it shows notes and its window can be seen; with reduced motion one note stands still.
+std::unique_ptr<views::View> CreatePlayingNotes();
+// `playing`: the notes show. They take the main colour of `icon`, as far as it can be seen on the tile (`fill`), else `ink`. `tile`: the size of the tile.
+void UpdatePlayingNotes(views::View* notes, bool playing, const gfx::ImageSkia& icon, SkColor fill, SkColor ink, const gfx::Size& tile);
 void PaintAttentionDot(gfx::Canvas* canvas, const AttentionDot& dot, SkColor red, SkColor ring);
 
 // Arc's empty Favorites area: a dashed card with a star, "Drag to add Favorites" and a line of help. With `close`, a close button (the sidebar's; the

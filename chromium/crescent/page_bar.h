@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "build/build_config.h"
 #include "ui/gfx/geometry/rect.h"
@@ -70,8 +71,13 @@ views::View* PageBarAnchor(BrowserWindowInterface* browser, content::WebContents
 // As PageBarAnchor for the active page, at that action's own icon in its bar
 // while the bar shows one (the password key, translate and the like).
 views::View* PageBarActionAnchor(BrowserWindowInterface* browser, std::optional<int> action_id);
-// An extension action with no popup shows its menu at the active bar. False
-// without bars.
+// Where an extension's popup and dialogs point: its own icon in the active bar
+// while that shows, else as PageBarAnchor.
+views::View* PageBarExtensionAnchor(BrowserWindowInterface* browser, const std::string& extension_id);
+// The extension's popup opened or closed: its icon stays pressed meanwhile.
+void PageBarExtensionPopup(BrowserWindowInterface* browser, const std::string& extension_id, bool open, bool by_user);
+// An extension action with no popup shows its menu at its icon, or without one at
+// the active bar. False without bars.
 bool ShowExtensionMenuAtPageBar(BrowserWindowInterface* browser, ToolbarActionViewModel* action);
 // F6 and Focus Toolbar: the active page's bar takes the keyboard. False without bars.
 bool FocusPageBar(BrowserView* browser_view);

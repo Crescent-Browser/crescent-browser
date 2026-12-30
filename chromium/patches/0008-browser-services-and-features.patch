@@ -458,6 +458,26 @@ index 448883bbdb..417cb8ca82 100644
    void AddGlicExtension();
  
    void AddContextualTasksExtension();
+diff --git a/chrome/browser/extensions/extension_context_menu_model.cc b/chrome/browser/extensions/extension_context_menu_model.cc
+index f8fe6693ba..46fcd02c72 100644
+--- a/chrome/browser/extensions/extension_context_menu_model.cc
++++ b/chrome/browser/extensions/extension_context_menu_model.cc
+@@ -1018,7 +1018,14 @@ void ExtensionContextMenuModel::InitMenu(const Extension* extension,
+     int visibility_string_id =
+         GetVisibilityStringId(profile_, extension, is_pinned_);
+     CHECK_NE(-1, visibility_string_id, base::NotFatalUntil::M161);
+-    AddItemWithStringId(TOGGLE_VISIBILITY, visibility_string_id);
++    // Crescent: "Pin" is what is done to a tab. The icons are the page bar's
++    // (crescent/page_bar_extensions.h), and are shown or hidden.
++    if (IsExtensionForcePinned(*extension, profile_)) {
++      AddItemWithStringId(TOGGLE_VISIBILITY, visibility_string_id);
++    } else {
++      AddItem(TOGGLE_VISIBILITY,
++              is_pinned_ ? u"Hide from Toolbar" : u"Show in Toolbar");
++    }
+     if (IsExtensionForcePinned(*extension, profile_)) {
+       size_t toggle_visibility_index =
+           GetIndexOfCommandId(TOGGLE_VISIBILITY).value();
 diff --git a/chrome/browser/glic/public/glic_enabling.cc b/chrome/browser/glic/public/glic_enabling.cc
 index 6437f00c09..a44bec7e52 100644
 --- a/chrome/browser/glic/public/glic_enabling.cc
@@ -601,14 +621,15 @@ index 8b6838e549..f20d65dcb5 100644
    NOTREACHED();
  }
 diff --git a/chrome/browser/performance_manager/policies/cannot_discard_reason.h b/chrome/browser/performance_manager/policies/cannot_discard_reason.h
-index 91527dfe8d..26f57a2c46 100644
+index 91527dfe8d..ec5394a43c 100644
 --- a/chrome/browser/performance_manager/policies/cannot_discard_reason.h
 +++ b/chrome/browser/performance_manager/policies/cannot_discard_reason.h
-@@ -41,8 +41,13 @@ enum class CannotDiscardReason {
+@@ -41,8 +41,14 @@ enum class CannotDiscardReason {
    kUserEdits = 27,
    kGlicShared = 28,
    kWebApp = 29,
-+  // Crescent: the user chose Keep Loaded for this tab.
++  // Crescent: the user chose Keep Loaded for this tab, or it is a pin or a
++  // Favorite whose site may send notifications.
 +  kKeptLoaded = 30,
 +  // Crescent: a visible split view, a page that asks before leaving, or a page
 +  // with a Peek open over it (crescent/residency.h, MayUnloadOnItsOwn).
@@ -620,7 +641,7 @@ index 91527dfe8d..26f57a2c46 100644
  // LINT.ThenChange(//tools/metrics/histograms/enums.xml:CannotDiscardReason)
  
 diff --git a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
-index 2210d1a4ee..98d7aaf98b 100644
+index 2210d1a4ee..08464b93e2 100644
 --- a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
 +++ b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
 @@ -4,6 +4,9 @@
@@ -637,12 +658,12 @@ index 2210d1a4ee..98d7aaf98b 100644
      return CanDiscardResult::kDisallowed;
    }
  
-+  // Crescent: Keep Loaded stops every discard the user did not ask for. Only
++  // Crescent: Keep Loaded, and a pin whose site may send notifications, stop every discard the user did not ask for. Only
 +  // an explicit (EXTERNAL) discard, such as the tab's own Unload command, goes
 +  // through; crescent/residency.cc checks its protections first.
 +  if (discard_reason != DiscardReason::EXTERNAL) {
 +    if (const auto contents = page_node->GetWebContents();
-+        crescent::IsKeptLoaded(contents.get())) {
++        crescent::StaysLoaded(contents.get())) {
 +      add_reason(CannotDiscardReason::kKeptLoaded);
 +      return CanDiscardResult::kDisallowed;
 +    }

@@ -172,7 +172,7 @@ index de9138e2b2..1f102e6f5b 100644
      ":extensions_menu_coordinator",
      ":extensions_menu_view",
 diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
-index f2cd1d7b8a..42563e319a 100644
+index f2cd1d7b8a..a8c1586b9c 100644
 --- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
 +++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.cc
 @@ -53,6 +53,7 @@
@@ -183,21 +183,46 @@ index f2cd1d7b8a..42563e319a 100644
  #include "extensions/browser/extension_util.h"
  #include "extensions/common/extension_features.h"
  #include "extensions/common/extension_id.h"
-@@ -583,7 +584,12 @@ void ExtensionsToolbarDesktop::AnchorAndShowWidgetImmediately(
+@@ -268,6 +269,10 @@ ExtensionsToolbarDesktop::ExtensionsToolbarDesktop(
+ }
+ 
+ ExtensionsToolbarDesktop::~ExtensionsToolbarDesktop() {
++  // Crescent: the page bars let go of what this owns
++  // (crescent/page_bar_extensions.h).
++  crescent_closing_.Notify();
++
+   // Eliminate the hover card first to avoid order-of-operation issues (e.g.
+   // avoid events during teardown).
+   action_hover_card_controller_.reset();
+@@ -463,6 +468,12 @@ void ExtensionsToolbarDesktop::ShowWidgetForExtension(
+                      base::UnsafeDangling(widget)));
+ }
+ 
++base::CallbackListSubscription
++ExtensionsToolbarDesktop::AddCrescentClosingCallback(
++    base::OnceClosure callback) {
++  return crescent_closing_.Add(std::move(callback));
++}
++
+ views::Widget*
+ ExtensionsToolbarDesktop::GetAnchoredWidgetForExtensionForTesting(
+     const std::string& extension_id) {
+@@ -583,7 +594,13 @@ void ExtensionsToolbarDesktop::AnchorAndShowWidgetImmediately(
    // * AnchorAndShowWidgetImmediately runs.
    // Revisit how to handle that, likely the Widget should Close on removal which
    // would remove the AnchoredWidget entry.
 -  views::View* const anchor_view = GetViewForId(iter->extension_id);
 +  views::View* anchor_view = GetViewForId(iter->extension_id);
 +  // Crescent: with page bars this toolbar is hidden; the dialog points at the
-+  // active page's bar (crescent/page_bar.h).
-+  if (views::View* bar = crescent::PageBarAnchor(browser_)) {
++  // extension's icon in the active page's bar (crescent/page_bar.h).
++  if (views::View* bar =
++          crescent::PageBarExtensionAnchor(browser_, iter->extension_id)) {
 +    anchor_view = bar;
 +  }
    widget->widget_delegate()->AsBubbleDialogDelegate()->SetAnchorView(
        anchor_view && anchor_view->GetVisible() ? anchor_view
                                                 : GetExtensionsButton());
-@@ -1244,6 +1250,11 @@ void ExtensionsToolbarDesktop::CollapseConfirmation() {
+@@ -1244,6 +1261,11 @@ void ExtensionsToolbarDesktop::CollapseConfirmation() {
  
  void ExtensionsToolbarDesktop::ShowContextMenuAsFallback(
      const extensions::ExtensionId& action_id) {
@@ -209,13 +234,30 @@ index f2cd1d7b8a..42563e319a 100644
    GetViewForId(action_id)->ShowContextMenuAsFallback();
  }
  
-@@ -1264,12 +1275,21 @@ views::FocusManager* ExtensionsToolbarDesktop::GetFocusManagerForAccelerator() {
+@@ -1251,11 +1273,15 @@ void ExtensionsToolbarDesktop::OnPopupShown(
+     const extensions::ExtensionId& action_id,
+     bool by_user) {
+   GetViewForId(action_id)->OnPopupShown(by_user);
++  // Crescent: the icon that shows is the page bar's.
++  crescent::PageBarExtensionPopup(browser_, action_id, /*open=*/true, by_user);
+ }
+ 
+ void ExtensionsToolbarDesktop::OnPopupClosed(
+     const extensions::ExtensionId& action_id) {
+   GetViewForId(action_id)->OnPopupClosed();
++  crescent::PageBarExtensionPopup(browser_, action_id, /*open=*/false,
++                                  /*by_user=*/false);
+ }
+ 
+ views::FocusManager* ExtensionsToolbarDesktop::GetFocusManagerForAccelerator() {
+@@ -1264,12 +1290,22 @@ views::FocusManager* ExtensionsToolbarDesktop::GetFocusManagerForAccelerator() {
  
  views::BubbleAnchor ExtensionsToolbarDesktop::GetReferenceButtonForPopup(
      const extensions::ExtensionId& action_id) {
-+  // Crescent: a popup opens at the active page's bar while this toolbar is
-+  // hidden (crescent/page_bar.h).
-+  if (views::View* bar = crescent::PageBarAnchor(browser_)) {
++  // Crescent: a popup opens at the extension's icon in the active page's bar
++  // while this toolbar is hidden (crescent/page_bar.h).
++  if (views::View* bar =
++          crescent::PageBarExtensionAnchor(browser_, action_id)) {
 +    return views::BubbleAnchor(bar);
 +  }
    ToolbarActionView* view = GetViewForId(action_id);
@@ -231,6 +273,40 @@ index f2cd1d7b8a..42563e319a 100644
    return views::BubbleAnchor(GetExtensionsButton());
  }
  
+diff --git a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h
+index b6de9f344d..9d15346516 100644
+--- a/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h
++++ b/chrome/browser/ui/views/extensions/extensions_toolbar_desktop.h
+@@ -12,6 +12,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/callback_list.h"
+ #include "base/functional/callback_forward.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+@@ -125,6 +126,11 @@ class ExtensionsToolbarDesktop : public ToolbarIconContainerView,
+     return toolbar_view_model_.get();
+   }
+ 
++  // Crescent: `callback` runs as this goes, before the view model and its
++  // actions do (crescent/page_bar_extensions.h shows them too).
++  base::CallbackListSubscription AddCrescentClosingCallback(
++      base::OnceClosure callback);
++
+   // Gets the extension menu button for the toolbar.
+   ExtensionsToolbarButton* GetExtensionsButton() const {
+     return extensions_button_;
+@@ -349,6 +355,9 @@ class ExtensionsToolbarDesktop : public ToolbarIconContainerView,
+ 
+   DisplayMode display_mode_;
+ 
++  // Crescent: see AddCrescentClosingCallback().
++  base::OnceClosureList crescent_closing_;
++
+   // Controller for showing the toolbar action hover card.
+   std::unique_ptr<ToolbarActionHoverCardController>
+       action_hover_card_controller_;
 diff --git a/chrome/browser/ui/views/find_bar_view.cc b/chrome/browser/ui/views/find_bar_view.cc
 index 4f006792e1..1f69d95a6f 100644
 --- a/chrome/browser/ui/views/find_bar_view.cc
@@ -260,7 +336,7 @@ index 4f006792e1..1f69d95a6f 100644
  
  FindBarView::~FindBarView() = default;
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 55ba2ce1fa..1ea8f85dbd 100644
+index 55ba2ce1fa..a637f6bb14 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -522,6 +522,7 @@ source_set("horizontal_tab_strip_region_view") {
@@ -286,7 +362,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/archive_elsewhere.cc", "//crescent/tab_use.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/profile_id_service.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/favorite_tile.cc", "//crescent/card_favorites.cc", "//crescent/row_glide.cc", "//crescent/row_rename.cc" ]
++  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/archive_elsewhere.cc", "//crescent/tab_use.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/sidebar_card.cc", "//crescent/row_card.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/profile_id_service.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/page_bar_extensions.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/favorite_tile.cc", "//crescent/card_favorites.cc", "//crescent/row_glide.cc", "//crescent/row_rename.cc" ]
 +  if (is_mac) {
 +    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
 +    frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
@@ -478,7 +554,7 @@ index 6917e720a4..730396d726 100644
  }
  
 diff --git a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
-index 7dde6850a6..78463525f1 100644
+index 7dde6850a6..d87bd6298b 100644
 --- a/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/base_tab_strip_region_view.cc
 @@ -2,6 +2,7 @@
@@ -1129,7 +1205,7 @@ index eaab09bd42..1a3cf7dee3 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6590,777 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6590,786 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1339,7 +1415,7 @@ index eaab09bd42..1a3cf7dee3 100644
 +}
 +
 +bool CanSelectAfterTabClose(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
-+  return IsTabInActiveSpace(browser, tab) && !IsStashed(tab->GetContents()) && !IsTabAsleep(tab);
++  return IsTabInActiveSpace(browser, tab) && !IsStashed(tab->GetContents()) && !IsLeftOpen(tab->GetContents()) && !IsTabAsleep(tab);
 +}
 +
 +void ShowBlankAfterTabClose(BrowserWindowInterface* browser) {
@@ -1865,7 +1941,7 @@ index eaab09bd42..1a3cf7dee3 100644
 +  // Consume once, after the closed window's tabs, groups and splits exist.
 +  RestoreSelectedSpace(browser, {{kSelectedSpaceKey, *id}});
 +}
-+bool SwitchSpace(BrowserWindowInterface* browser, std::string_view id) {
++bool SwitchSpace(BrowserWindowInterface* browser, std::string_view id, tabs::TabInterface* open, bool blank) {
 +  if (!CanUseSpaces(browser) || !chrome::IsCommandEnabled(browser, kRenameSpaceCommand) || !HasSpaceID(browser->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref), id)) return false;
 +  auto* state = WindowSpaces(browser);
 +  auto* model = browser->GetTabStripModel();
@@ -1886,10 +1962,19 @@ index eaab09bd42..1a3cf7dee3 100644
 +    ++position;
 +  }
 +  tabs::TabInterface* target = nullptr;
-+  if (const auto chosen = SpaceSwitchTarget(id, remembered, candidates)) target = model->GetTabAtIndex(*chosen);
++  if (open && model->GetIndexOfTab(open) != TabStripModel::kNoTab) {
++    target = open;
++  } else if (blank) {
++    for (auto* tab : *model)
++      if (!target && SpaceForTab(browser, tab) == id && IsSpaceFiller(tab)) target = tab;
++  } else if (const auto chosen = SpaceSwitchTarget(id, remembered, candidates)) {
++    target = model->GetTabAtIndex(*chosen);
++  }
 +  if (target) {
 +    LoadStashed(target->GetContents());
 +    model->ActivateTabAt(model->GetIndexOfTab(target));
++  } else if (blank) {
++    ShowBlankAfterTabClose(browser);
 +  } else {
 +    // Insertion observers assign an untagged new tab to the selected Space.
 +    chrome::NewTab(browser, NewTabTypes::kNewTabCommand);
@@ -3790,9 +3875,9 @@ index 6aab2644ff..0f7dea6ed5 100644
 +  // all of it takes clicks. In an empty Space the bottom container below the
 +  // tab list is the whole rest of the sidebar's height, and counts as window
 +  // caption: on macOS a press there starts a window drag and never reaches the
-+  // panel's buttons. The panel is tested first.
++  // panel's buttons. The panel is tested first, and so is the downloads list.
 +  for (views::View* child : children()) {
-+    if (child->GetID() == crescent::kCreateSpacePanelViewId &&
++    if ((child->GetID() == crescent::kCreateSpacePanelViewId || child->GetID() == crescent::kDownloadsPanelViewId) &&
 +        child->GetVisible() && IsHitInView(child, point)) {
 +      return false;
 +    }
@@ -5081,7 +5166,7 @@ index 01a6aacbdd..c70e2bd233 100644
    }
  
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
-index 30da598bc5..c97556cd5c 100644
+index 30da598bc5..9b320a797b 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 @@ -2,9 +2,34 @@
@@ -5224,7 +5309,7 @@ index 30da598bc5..c97556cd5c 100644
      auto* state_controller =
          collection_node_->GetController()->GetStateController();
      CHECK(state_controller);
-@@ -95,6 +187,272 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
+@@ -95,6 +187,296 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
    return static_cast<const class PinnedTabContainerView&>(*host_view());
  }
  
@@ -5250,6 +5335,21 @@ index 30da598bc5..c97556cd5c 100644
 +                 !crescent::IsSpaceViewHidden(child);
 +  }
 +  return favorites;
++}
++
++int PinnedTabContainerView::CrescentGridTiles() const {
++  int tiles = CrescentNewFavoriteTiles();
++  if (!collection_node_) return tiles;
++  // A drag by the line brings its Favorites like any other tab: their own tiles
++  // are out of the grid while its slots are open.
++  const bool taken_out = tiles > 0 && CrescentKeepsPlaces();
++  for (auto* child : collection_node_->GetDirectChildren()) {
++    const auto* tab = views::AsViewClass<TabView>(child);
++    tiles += tab && tab->IsCrescentFavorite() &&
++             !crescent::IsSpaceViewHidden(child) &&
++             !(taken_out && IsViewDragging(*child));
++  }
++  return tiles;
 +}
 +
 +crescent::FavoritesArea PinnedTabContainerView::CrescentFavoritesArea() const {
@@ -5289,8 +5389,7 @@ index 30da598bc5..c97556cd5c 100644
 +      bounds = gfx::RectF(*collapsed);
 +    } else {
 +      const crescent::FavoriteTile tile = crescent::FavoriteTileAt(
-+          i, CrescentFavoriteCount() + brings, drag->columns,
-+          CrescentFavoriteFullWidth());
++          i, CrescentGridTiles(), drag->columns, CrescentFavoriteFullWidth());
 +      bounds = gfx::RectF(GetMirroredRect(
 +          gfx::Rect(tile.x, tile.y, tile.width, tile.height)));
 +    }
@@ -5312,6 +5411,9 @@ index 30da598bc5..c97556cd5c 100644
 +  const std::vector<tabs::TabInterface*> dragged =
 +      GetDragHandler().CrescentDraggedTabs();
 +  if (dragged.empty()) return drag->brings;  // A row the sidebar drags itself.
++  // A drag by the line changes nothing until the drop: a Favorite in it takes a
++  // slot like any other tab.
++  if (GetDragHandler().CrescentDropsByLine()) return drag->brings;
 +  int tiles = 0;
 +  for (tabs::TabInterface* tab : dragged) {
 +    tiles += tab && !tab->IsSplit() && !crescent::IsFavorite(tab->GetContents());
@@ -5372,9 +5474,15 @@ index 30da598bc5..c97556cd5c 100644
 +        width() - GetLayoutConstant(
 +                      LayoutConstant::kVerticalTabStripHorizontalPadding),
 +        kTabPadding, GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth));
-+    crescent_favorites_drag_ = crescent::StartFavoritesDrag(
-+        CrescentFavoriteCount(), singles, dragged_favorites, columns,
-+        crescent::IsFavoritesHintDismissed(browser));
++    const bool by_line =
++        dragged_favorites > 0 && GetDragHandler().CrescentDropsByLine();
++    crescent_favorites_drag_ =
++        by_line ? crescent::StartFavoritesLineDrag(
++                      CrescentFavoriteCount(), singles, dragged_favorites,
++                      columns, crescent::IsFavoritesHintDismissed(browser))
++                : crescent::StartFavoritesDrag(
++                      CrescentFavoriteCount(), singles, dragged_favorites,
++                      columns, crescent::IsFavoritesHintDismissed(browser));
 +    CrescentDraggedFavorites().SetView(this);
 +    changed = true;
 +  }
@@ -5397,8 +5505,10 @@ index 30da598bc5..c97556cd5c 100644
 +    const gfx::Point& point_in_screen,
 +    const std::vector<tabs::TabInterface*>& dragged) {
 +  int brings = 0;
++  const bool by_line = GetDragHandler().CrescentDropsByLine();
 +  for (tabs::TabInterface* tab : dragged) {
-+    brings += tab && !tab->IsSplit() && !crescent::IsFavorite(tab->GetContents());
++    brings += tab && !tab->IsSplit() &&
++              (by_line || !crescent::IsFavorite(tab->GetContents()));
 +  }
 +  if (CrescentDraggedFavorites().view() != this) {
 +    CrescentEndFavoritesDrag();
@@ -5471,8 +5581,7 @@ index 30da598bc5..c97556cd5c 100644
 +  const int slot = drag->gap >= 0 ? drag->gap
 +                                  : drag->FirstNewSlot(CrescentFavoriteCount());
 +  const crescent::FavoriteTile tile = crescent::FavoriteTileAt(
-+      slot, CrescentFavoriteCount() + brings, drag->columns,
-+      CrescentFavoriteFullWidth());
++      slot, CrescentGridTiles(), drag->columns, CrescentFavoriteFullWidth());
 +  gfx::Rect bounds = GetMirroredRect(
 +      gfx::Rect(tile.x, tile.y, tile.width, tile.height));
 +  // Kept on top of the list, the grid is drawn lower than it is laid out.
@@ -5497,7 +5606,7 @@ index 30da598bc5..c97556cd5c 100644
  bool PinnedTabContainerView::IsDragging() const {
    if (!collection_node_ || !collection_node_->GetController()) {
      return false;
-@@ -124,6 +482,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
+@@ -124,6 +506,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
    return views::IsViewClass<SplitTabView>(&child_view);
  }
  
@@ -5522,7 +5631,7 @@ index 30da598bc5..c97556cd5c 100644
  bool PinnedTabContainerView::ShouldAnimateLayout() {
    if (!collection_node_) {
      return false;
-@@ -258,7 +634,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
+@@ -258,7 +658,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
  std::optional<BrowserRootView::DropIndex>
  PinnedTabContainerView::GetLinkDropIndexForExpanded(
      const gfx::Point& loc_in_container) {
@@ -5532,7 +5641,7 @@ index 30da598bc5..c97556cd5c 100644
  }
  
  void PinnedTabContainerView::ResetCollectionNode() {
-@@ -270,16 +647,361 @@ void PinnedTabContainerView::OnCollapseStateChanged(
+@@ -270,16 +671,362 @@ void PinnedTabContainerView::OnCollapseStateChanged(
      tabs::VerticalTabStripCollapseState state) {
    // Collapsed state only exists for the vertical orientation.
    CHECK_EQ(orientation_, TabStripOrientation::kVertical);
@@ -5630,7 +5739,8 @@ index 30da598bc5..c97556cd5c 100644
 +    const std::vector<const views::View*>& dragging) const {
 +  const crescent::FavoritesDrag* const drag = CrescentFavoritesDragState();
 +  const auto* tab = views::AsViewClass<TabView>(&view);
-+  if (!drag || !tab || !tab->IsCrescentFavorite()) {
++  // (a drag by the line has no tile of its own in the grid: the slot is the mark)
++  if (!drag || !tab || !tab->IsCrescentFavorite() || CrescentKeepsPlaces()) {
 +    return std::nullopt;
 +  }
 +  // Its slot, as the layout fills the grid: after the Favorites before it that
@@ -5895,7 +6005,7 @@ index 30da598bc5..c97556cd5c 100644
        const_cast<PinnedTabContainerView*>(this));
  }
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
-index 6dffe5ad70..97b5fc33bf 100644
+index 6dffe5ad70..e061a34bd2 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
 @@ -5,6 +5,11 @@
@@ -6011,7 +6121,7 @@ index 6dffe5ad70..97b5fc33bf 100644
    static constexpr int kTabPadding = 4;
  
    // DraggedTabsContainer:
-@@ -82,9 +157,52 @@ class PinnedTabContainerView
+@@ -82,9 +157,55 @@ class PinnedTabContainerView
    std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForExpanded(
        const gfx::Point& loc_in_container);
  
@@ -6025,6 +6135,9 @@ index 6dffe5ad70..97b5fc33bf 100644
 +  crescent::FavoritesArea CrescentFavoritesArea() const;
 +  // The Favorites shown in this Space.
 +  int CrescentFavoriteCount() const;
++  // Crescent: the tiles of the grid with the slots a drag has opened in it: the
++  // Favorites that stay, and one for each tab it brings.
++  int CrescentGridTiles() const;
 +  // While the area has a drag: the tiles it brings that are not in the grid yet
 +  // (each a slot the grid has opened), and the place they take (-1: none).
 +  int CrescentNewFavoriteTiles() const;
@@ -6132,7 +6245,7 @@ index 4cfd377a18..f7de2e69b1 100644
      if (!should_show_child) {
        layouts.child_layouts.emplace_back(child, false, gfx::Rect());
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
-index b026f1a766..acbbec88e0 100644
+index b026f1a766..a252051c4d 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
 @@ -4,18 +4,31 @@
@@ -6334,7 +6447,7 @@ index b026f1a766..acbbec88e0 100644
      // Allocate extra space to the tabs.
      available_width -=
          (children_on_row * child_width) +
-@@ -107,44 +190,209 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -107,44 +190,223 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
      child_width += std::floor(available_width / children_on_row);
    }
  
@@ -6389,7 +6502,7 @@ index b026f1a766..acbbec88e0 100644
 +      y += kTabPadding * 2;
 +      row_index = 0;
 +      x = 0;
-+    }
+     }
 +    if (!favorites_pass && folders) {
 +      // Favorites (including their empty drop row) precede the Space's title
 +      // row and its pinned rows.
@@ -6397,7 +6510,7 @@ index b026f1a766..acbbec88e0 100644
 +          gfx::Rect(0, y, folders_width, folders_height));
 +      y += folders_height;
 +      total_height = std::max(total_height, y);
-     }
++    }
 +    const int pass_columns = favorites_pass ? columns : children_on_row;
 +    const int pass_width = favorites_pass ? tile_width : child_width;
 +    // Crescent (Arc parity): the Favorites share the width evenly: a grid of
@@ -6415,6 +6528,11 @@ index b026f1a766..acbbec88e0 100644
 +    const int hole_at = favorites_pass && collapsed ? container.CrescentFavoriteGap() : -1;
 +    const int hole_height = GetLayoutConstant(LayoutConstant::kVerticalTabPinnedHeight);
 +    int collapsed_placed = 0;
++    // Crescent: a Favorite dragged by the line keeps its place in the grid until the drag opens slots in it: then its tile is out of the grid, and a
++    // slot stands for it.
++    const auto taken_out = [&](const views::View& child) {
++      return favorites_pass && (new_tiles > 0 || hole_at >= 0) && container.CrescentKeepsPlaces() && container.IsViewDragging(child);
++    };
 +    // Crescent: Favorites' tiles keep their own padding; the rows below them are
 +    // Settings > Appearance > Tab spacing apart.
 +    const int row_gap = favorites_pass ? kTabPadding : crescent::SidebarRowGap();
@@ -6457,7 +6575,7 @@ index b026f1a766..acbbec88e0 100644
 +      grid_tiles = new_tiles;
 +      for (auto* child : pass_children) {
 +        const auto data = container.GetVisualDataForDraggedView(*child);
-+        grid_tiles += !crescent::IsSpaceViewHidden(child) && !(data && data->should_hide);
++        grid_tiles += !crescent::IsSpaceViewHidden(child) && !(data && data->should_hide && !container.CrescentKeepsPlaces()) && !taken_out(*child);
 +      }
 +    }
 +    for (auto* child : pass_children) {
@@ -6482,8 +6600,7 @@ index b026f1a766..acbbec88e0 100644
 +          PinnedTabContainerView().GetVisualDataForDraggedView(*child);
 +      const bool should_show_child = !crescent::IsSpaceViewHidden(child) && !(drag_data && drag_data->should_hide);
 +      // Crescent: a pin dragged along with the one held is drawn nowhere, but its place stays (empty): no row moves while rows are dragged.
-+      const bool keeps_place = !should_show_child && !favorites_pass && drag_data && !crescent::IsSpaceViewHidden(child) &&
-+                               PinnedTabContainerView().CrescentKeepsPlaces();
++      const bool keeps_place = !should_show_child && drag_data && !crescent::IsSpaceViewHidden(child) && PinnedTabContainerView().CrescentKeepsPlaces();
 +      if (!should_show_child && !keeps_place) {
 +        layouts.child_layouts.emplace_back(child, false, gfx::Rect());
 +        continue;
@@ -6498,6 +6615,15 @@ index b026f1a766..acbbec88e0 100644
 -    if (row_index != 0) {
 -      bounds.set_x(bounds.x() + PinnedTabContainerView::kTabPadding);
 -    }
++      // Crescent: a Favorite that is out of the grid takes no place in it, and has no dimmed mark: it is drawn at the drag's offset alone.
++      if (drag_data && taken_out(*child)) {
++        crescent::NoteDraggedSlot(child, gfx::Rect());
++        bounds.set_origin(gfx::Point() + drag_data->offset);
++        if (stretched) bounds.set_width(crescent::FavoriteTileAt(0, std::max(1, grid_tiles), columns, full_width).width);
++        layouts.child_layouts.emplace_back(child, should_show_child, bounds);
++        continue;
++      }
++
 +      // Crescent: a collapsed grid makes room for the tile a drag brings, at its place.
 +      if (hole_at >= 0 && collapsed_placed++ == hole_at) y += hole_height + kTabPadding;
 +      // Crescent: where a dragged pin's place is (the drag lays it out at its own offset): the dimmed mark of a drag by the line follows it.
@@ -6527,6 +6653,7 @@ index b026f1a766..acbbec88e0 100644
 +            crescent::FavoriteLayoutSlot(tiles_placed++, gap_slot, new_tiles),
 +            grid_tiles, columns, full_width);
 +        bounds.set_width(tile.width);
++        if (drag_data) crescent::NoteDraggedSlot(child, gfx::Rect(tile.x, grid_top + tile.y, tile.width, bounds.height()));
 +        bounds.set_y(drag_data ? drag_data->offset.y() : grid_top + tile.y);
 +        bounds.set_x(drag_data ? drag_data->offset.x() : tile.x);
 +        total_height = std::max(total_height, grid_top + tile.y + bounds.height());
@@ -6573,7 +6700,7 @@ index b026f1a766..acbbec88e0 100644
    }
  
    // Make sure we snap to bounded width if defined. This is necessary as the
-@@ -152,7 +400,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -152,7 +414,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
    // off-by-one width calculations when the number of children on a row changes.
    // Changes in host width can be interpreted as a resize and animations may
    // otherwise snap to target.
@@ -7494,7 +7621,7 @@ index 2f87746fd1..971bfceb88 100644
    bool pinned_ = false;
    bool collapsed_ = false;
 diff --git a/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc b/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
-index eb33323..ea19048 100644
+index eb33323..9f744d7 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.cc
 @@ -4,6 +4,17 @@
@@ -7640,7 +7767,7 @@ index eb33323..ea19048 100644
  }
  
  TabDragContext* TabDragHandler::GetDragContext() {
-@@ -444,6 +556,163 @@ bool TabDragHandler::IsDraggingPinnedTabs() const {
+@@ -444,6 +556,170 @@ bool TabDragHandler::IsDraggingPinnedTabs() const {
                       [](const auto& tab_data) { return tab_data.pinned; });
  }
  
@@ -7716,6 +7843,13 @@ index eb33323..ea19048 100644
 +                          bool pinned, bool favorite, int favorite_slot) {
 +  // A dropped row does not glide (crescent/row_glide.h).
 +  const crescent::ScopedRowDrop dropping;
++  // Favorites among them (they were dragged by the line, and are where they were): all take the slot as one block, as on the Spaces page's cards.
++  if (pinned && favorite && std::ranges::any_of(tabs, [](const auto& tab) { return tab && crescent::IsFavorite(tab->GetContents()); })) {
++    std::vector<tabs::TabInterface*> together;
++    for (const auto& tab : tabs) if (tab && tab->GetBrowserWindowInterface()) together.push_back(tab.get());
++    crescent::MoveTabsToFavoritesAt(together.empty() ? nullptr : together.front()->GetBrowserWindowInterface(), together, favorite_slot);
++    return;
++  }
 +  int placed = 0;  // New Favorites put in this drop, so that they keep their order from the slot on.
 +  for (const auto& weak_tab : tabs) {
 +    tabs::TabInterface* tab = weak_tab.get();
@@ -7804,7 +7938,7 @@ index eb33323..ea19048 100644
  bool TabDragHandler::IsDraggingGroups() const {
    if (!drag_controller_) {
      return false;
-@@ -764,19 +1033,73 @@ TabDragController* TabDragHandler::GetDragController() {
+@@ -764,19 +1040,73 @@ TabDragController* TabDragHandler::GetDragController() {
  
  void TabDragHandler::OwnDragController(
      std::unique_ptr<TabDragController> controller) {
@@ -7878,7 +8012,7 @@ index eb33323..ea19048 100644
    if (base::FeatureList::IsEnabled(features::kCollapseTabGroupDuringDrag) &&
        drag_data.group_header_drag_data_.has_value()) {
      tab_groups::TabGroupId group_id = drag_data.group_header_drag_data_->group;
-@@ -810,8 +1133,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
+@@ -810,8 +1140,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
      CHECK(tab_strip_view);
      for (views::ScrollView* scroll_view :
           {tab_strip_view->pinned_tabs_scroll_view(),
@@ -7894,7 +8028,7 @@ index eb33323..ea19048 100644
        scroll_synchronizers_.push_back(
            scroll_view->EnableScrollSynchronization());
      }
-@@ -964,6 +1292,8 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
+@@ -964,6 +1299,8 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
  }
  
  void TabDragHandler::ResetDragState() {
@@ -7903,7 +8037,7 @@ index eb33323..ea19048 100644
    drag_controller_.reset();
    scroll_synchronizers_.clear();
    detached_drag_range_ = gfx::Range();
-@@ -1040,6 +1370,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1040,6 +1377,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      return false;
    }
  
@@ -7917,7 +8051,7 @@ index eb33323..ea19048 100644
    if (auto dragged_group = GetDraggingGroupHeaderId()) {
      if (tab_strip_model_->GetFocusedGroup() == dragged_group) {
        return false;
-@@ -1049,6 +1386,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1049,6 +1393,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      tab_strip_model_->MoveSelectedTabsTo(adjusted_target_index,
                                           target_group_id);
    }
@@ -7930,7 +8064,7 @@ index eb33323..ea19048 100644
  }
  
 diff --git a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h b/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
-index 6d3d6c6ded..3ed0d9e1e2 100644
+index 6d3d6c6ded..259f6f03c0 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_drag_handler.h
 @@ -9,6 +9,11 @@
@@ -7974,7 +8108,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
 +  // dragged row moves by the pointer.
 +  void CrescentSetPendingDrop(const crescent::SidebarDropTarget& drop);
 +  // Crescent: the drag shows where it lands by the sidebar's one insertion line and moves nothing until the drop (crescent::DropsByLine): tabs of
-+  // this window's shown Space in the vertical strip, none a Favorite or in a group.
++  // this window's shown Space (or Favorites, which are of every Space) in the vertical strip, none in a group.
 +  bool CrescentDropsByLine() const;
 +  // Crescent: the line for the pointer at `point_in_screen` (crescent::UpdateTabsDrop), kept as the pending drop, which it returns.
 +  crescent::SidebarDropTarget CrescentUpdateDropLine(const gfx::Point& point_in_screen);
@@ -9027,7 +9161,7 @@ diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui
 index f1cb02e..61b0399 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -4,10 +4,28 @@
+@@ -4,10 +4,30 @@
  
  #include "chrome/browser/ui/views/tabs/common/tab_view.h"
  
@@ -9035,7 +9169,9 @@ index f1cb02e..61b0399 100644
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
 +#include "crescent/attention_dot.h"
 +#include "crescent/favorite_tile.h"
++#include "crescent/playing_notes.h"
 +#include "crescent/prism_views.h"
++#include "crescent/row_card.h"
 +#include "crescent/shortcut_tooltip.h"
 +#include "crescent/sidebar_hover_cards.h"
 +#include "crescent/sidebar_keys.h"
@@ -9056,7 +9192,7 @@ index f1cb02e..61b0399 100644
  #include "base/functional/callback_helpers.h"
  #include "base/memory/raw_ref.h"
  #include "base/metrics/histogram_functions.h"
-@@ -62,6 +80,7 @@
+@@ -62,6 +82,7 @@
  #include "chrome/grit/theme_resources.h"
  #include "components/contextual_tasks/public/features.h"
  #include "components/tab_groups/tab_group_id.h"
@@ -9064,7 +9200,7 @@ index f1cb02e..61b0399 100644
  #include "components/tabs/public/tab_alert.h"
  #include "components/tabs/public/tab_collection_types.h"
  #include "components/tabs/public/tab_interface.h"
-@@ -75,16 +94,25 @@
+@@ -75,16 +96,25 @@
  #include "ui/base/models/list_selection_model.h"
  #include "ui/base/theme_provider.h"
  #include "ui/base/ui_base_features.h"
@@ -9090,7 +9226,7 @@ index f1cb02e..61b0399 100644
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/background.h"
  #include "ui/views/border.h"
-@@ -144,6 +172,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
+@@ -144,6 +174,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
    }
    return std::make_unique<TabViewHorizontalLayout>();
  }
@@ -9104,7 +9240,7 @@ index f1cb02e..61b0399 100644
  }  // namespace
  
  class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
-@@ -208,7 +243,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -208,7 +245,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -9114,7 +9250,7 @@ index f1cb02e..61b0399 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -225,7 +261,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -225,7 +263,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -9124,7 +9260,7 @@ index f1cb02e..61b0399 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -279,7 +316,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -279,7 +318,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
    bool IsPinned() const override { return tab_view_->pinned_; }
  
    bool ShouldPaintTabBackgroundColor() const override {
@@ -9138,7 +9274,7 @@ index f1cb02e..61b0399 100644
    }
  
    int GetStrokeThickness() const override {
-@@ -291,6 +333,33 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -291,6 +335,33 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
    const raw_ref<const TabStripCollectionController> controller_;
  };
  
@@ -9172,7 +9308,7 @@ index f1cb02e..61b0399 100644
  TabView::TabView(TabCollectionNode* collection_node)
      : HoverCardAnchorTarget(this),
        collection_node_(collection_node),
-@@ -358,6 +427,8 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -358,6 +429,8 @@ TabView::TabView(TabCollectionNode* collection_node)
    set_context_menu_controller(this);
  
    // Add accessibility and focus ring
@@ -9181,7 +9317,7 @@ index f1cb02e..61b0399 100644
    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(this);
    auto* focus_ring = views::FocusRing::Get(this);
-@@ -397,6 +468,24 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -397,6 +470,24 @@ TabView::TabView(TabCollectionNode* collection_node)
              &TabView::OnCollapseStateChanged, base::Unretained(this)));
    }
    close_button_observation_.Observe(close_button_);
@@ -9206,7 +9342,7 @@ index f1cb02e..61b0399 100644
  }
  
  TabView::~TabView() = default;
-@@ -542,7 +631,7 @@ bool TabView::IsHoverAnimationActive() const {
+@@ -542,7 +633,7 @@ bool TabView::IsHoverAnimationActive() const {
  
  std::optional<SkColor> TabView::GetBackgroundColor() {
    if (active_ || IsHoverAnimationActive() ||
@@ -9215,7 +9351,7 @@ index f1cb02e..61b0399 100644
      return tab_styling()->CalculateTargetColors().background_color;
    }
    return std::nullopt;
-@@ -577,9 +666,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -577,9 +668,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
        orientation_ == TabStripOrientation::kVertical
            ? views::LayoutOrientation::kVertical
            : views::LayoutOrientation::kHorizontal;
@@ -9230,7 +9366,7 @@ index f1cb02e..61b0399 100644
      switch (*direction) {
        case event_utils::ExtendSelectionDirection::kPrevious:
          collection_node_->GetController()->ExtendSelectionPrevious(
-@@ -593,7 +686,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -593,7 +688,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
      return true;
    }
  
@@ -9242,7 +9378,7 @@ index f1cb02e..61b0399 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -631,7 +727,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -631,7 +729,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
  bool TabView::OnKeyReleased(const ui::KeyEvent& event) {
    CHECK(collection_node_);
  
@@ -9251,7 +9387,7 @@ index f1cb02e..61b0399 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -644,6 +740,17 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
+@@ -644,6 +742,17 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
  
    auto* controller = collection_node_->GetController();
    shift_pressed_on_mouse_down_ = event.IsShiftDown();
@@ -9269,7 +9405,7 @@ index f1cb02e..61b0399 100644
    RecordMousePressedInTab();
    UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
  
-@@ -696,7 +803,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -696,7 +805,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
    auto* controller = collection_node_->GetController();
    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
    if (event.IsOnlyMiddleMouseButton()) {
@@ -9287,7 +9423,7 @@ index f1cb02e..61b0399 100644
        controller->CloseTab(GetTabInterface(), CloseTabSource::kFromMouse);
      }
    } else if (event.IsOnlyLeftMouseButton() &&
-@@ -712,9 +828,17 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -712,9 +830,18 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
      return;
    }
    shift_pressed_on_mouse_down_ = false;
@@ -9302,10 +9438,11 @@ index f1cb02e..61b0399 100644
 +  if (IsCrescentFavorite()) crescent::SitePreviewMoved(this, GetTabInterface(), event.IsSynthesized());
 +  // Crescent: a real move after a drag lets cards open again (crescent/sidebar_hover_cards.h).
 +  crescent::SidebarHoverCards().PointerMoved(event.IsSynthesized());
++  if (IsCrescentSidebarRow()) crescent::RowCardMoved(CrescentCardRow(), GetTabInterface(), event.IsSynthesized());
    // Hover state is handled by the parent if it is split.
    if (split_) {
      return;
-@@ -731,7 +855,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -731,7 +858,12 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
  
  void TabView::OnMouseEntered(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -9313,14 +9450,17 @@ index f1cb02e..61b0399 100644
    UpdateHoverCard(this, HoverCardUpdateType::kHover);
 +  // Crescent: Arc's hover preview for supported apps among the Favorites.
 +  if (IsCrescentFavorite()) crescent::SitePreviewHover(this, GetTabInterface(), true, event.IsSynthesized());
++  // Crescent: the card beside any other row of the sidebar (crescent/row_card.h).
++  if (IsCrescentSidebarRow()) crescent::RowCardHover(CrescentCardRow(), GetTabInterface(), true, event.IsSynthesized());
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -748,6 +875,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
+@@ -748,6 +880,18 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
  
  void TabView::OnMouseExited(const ui::MouseEvent& event) {
    CHECK(collection_node_);
 +  if (IsCrescentFavorite()) crescent::SitePreviewHover(this, GetTabInterface(), false, event.IsSynthesized());
++  if (IsCrescentSidebarRow()) crescent::RowCardHover(CrescentCardRow(), GetTabInterface(), false, event.IsSynthesized());
 +  // Crescent: the strip puts a card away only when the pointer leaves the whole strip, but the sidebar is not all tabs: folder rows, folder
 +  // pins and titles sit between them. A card still waiting to open, or shown, for this row would open or stay over a row the pointer is
 +  // not on, so it goes when the pointer leaves the row. Moving on to the next row shows that row's card at once (the controller's
@@ -9334,7 +9474,7 @@ index f1cb02e..61b0399 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -766,9 +904,18 @@ bool TabView::OnMouseDragged(const ui::MouseEvent& event) {
+@@ -766,9 +910,18 @@ bool TabView::OnMouseDragged(const ui::MouseEvent& event) {
  
    auto* controller = collection_node_->GetController();
    CHECK(controller);
@@ -9353,7 +9493,7 @@ index f1cb02e..61b0399 100644
  void TabView::OnGestureEvent(ui::GestureEvent* event) {
    CHECK(collection_node_);
    UpdateHoverCard(nullptr, HoverCardUpdateType::kEvent);
-@@ -859,13 +1006,56 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
+@@ -859,13 +1012,56 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
  void TabView::OnPaint(gfx::Canvas* canvas) {
    // Split pinned tabs have a merged background that is rendered in
    // `SplitTabView`.
@@ -9411,7 +9551,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::AddedToWidget() {
-@@ -913,6 +1103,7 @@ void TabView::OnFocus() {
+@@ -913,6 +1109,7 @@ void TabView::OnFocus() {
    }
    UpdateHoverCard(this, HoverCardUpdateType::kFocus);
    InvalidateLayout();
@@ -9419,7 +9559,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::OnBlur() {
-@@ -930,6 +1121,7 @@ void TabView::OnBlur() {
+@@ -930,6 +1127,7 @@ void TabView::OnBlur() {
      }
    }
    InvalidateLayout();
@@ -9427,7 +9567,7 @@ index f1cb02e..61b0399 100644
  }
  
  gfx::Size TabView::GetMinimumSize() const {
-@@ -938,6 +1130,11 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -938,6 +1136,11 @@ gfx::Size TabView::GetMinimumSize() const {
        return gfx::Size(tab_styling()->tab_style()->GetPinnedWidth(split_),
                         tab_styling()->tab_style()->GetStandardHeight());
      }
@@ -9439,7 +9579,7 @@ index f1cb02e..61b0399 100644
      const int min_width =
          active_ ? tab_styling()->tab_style()->GetMinimumActiveWidth(split_)
                  : tab_styling()->tab_style()->GetMinimumInactiveWidth();
-@@ -950,6 +1147,13 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -950,6 +1153,15 @@ gfx::Size TabView::GetMinimumSize() const {
  void TabView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
    if (orientation_ == TabStripOrientation::kVertical) {
      SetClipPath(GetPath());
@@ -9450,10 +9590,12 @@ index f1cb02e..61b0399 100644
 +      CrescentSyncAttention();
 +      SchedulePaint();
 +    }
++    // Crescent: the notes of a Favorite that plays stand over its icon, wherever the tile's middle is now.
++    CrescentSyncPlaying();
    }
  }
  
-@@ -963,12 +1167,14 @@ void TabView::UpdateParentLayer() {
+@@ -963,12 +1175,14 @@ void TabView::UpdateParentLayer() {
  void TabView::OnViewFocused(views::View* observed_view) {
    if (observed_view == close_button_) {
      InvalidateLayout();
@@ -9468,7 +9610,7 @@ index f1cb02e..61b0399 100644
    }
  }
  
-@@ -1066,7 +1272,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
+@@ -1066,7 +1280,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
    if (orientation_ == TabStripOrientation::kHorizontal) {
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
@@ -9479,7 +9621,7 @@ index f1cb02e..61b0399 100644
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
    return views::BubbleBorder::Arrow::LEFT_TOP;
-@@ -1173,6 +1381,17 @@ void TabView::OnTabStateChanged() {
+@@ -1173,6 +1389,17 @@ void TabView::OnTabStateChanged() {
    alert_indicator_->UpdateEnabledForMuteToggle();
    UpdateZOrder();
    InvalidateLayout();
@@ -9497,7 +9639,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::UpdateZOrder() {
-@@ -1214,6 +1433,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
+@@ -1214,6 +1441,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
      layout_manager()->OnShouldDisplayFaviconChanged();
    }
    UpdateTabData(data);
@@ -9513,7 +9655,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::SetSelection(bool selected) {
-@@ -1244,8 +1472,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+@@ -1244,8 +1480,16 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
                        !tab->IsActivated() && tab->IsBlocked());
    icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
                        tab_data_.needs_attention);
@@ -9527,10 +9669,11 @@ index f1cb02e..61b0399 100644
 +  } else {
 +    alert_indicator_->ClearAlertImmediately();
 +  }
++  CrescentSyncPlaying();
    SetHoverCardDataFrom(tab_data_);
  }
  
-@@ -1262,7 +1497,8 @@ void TabView::UpdateTitle(std::u16string title,
+@@ -1262,7 +1506,8 @@ void TabView::UpdateTitle(std::u16string title,
    } else {
      title = WindowMetadataController::FormatTitleForDisplay(title);
    }
@@ -9540,7 +9683,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::UpdateBorder() {
-@@ -1271,7 +1507,14 @@ void TabView::UpdateBorder() {
+@@ -1271,7 +1516,14 @@ void TabView::UpdateBorder() {
      return;
    }
  
@@ -9556,7 +9699,7 @@ index f1cb02e..61b0399 100644
      if (split_) {
        // Insets for border handled by the `SplitTabView`.
        SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
-@@ -1295,14 +1538,49 @@ void TabView::UpdateColors() {
+@@ -1295,14 +1547,50 @@ void TabView::UpdateColors() {
          ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
@@ -9595,6 +9738,7 @@ index f1cb02e..61b0399 100644
 +  crescent::SetPinRowButtonIcon(close_button_, crescent_pin_button,
 +                                colors.foreground_color);
    alert_indicator_->OnParentTabButtonColorChanged();
++  CrescentSyncPlaying();
  
    UpdateBorder();
  
@@ -9607,7 +9751,7 @@ index f1cb02e..61b0399 100644
  }
  
  void TabView::UpdateContrastRatioValues() {
-@@ -1314,8 +1592,138 @@ void TabView::UpdateContrastRatioValues() {
+@@ -1314,8 +1602,138 @@ void TabView::UpdateContrastRatioValues() {
    radial_highlight_opacity_ = radial_highlight_opacity;
  }
  
@@ -9746,7 +9890,7 @@ index f1cb02e..61b0399 100644
  
    if (active_) {
      base::RecordAction(base::UserMetricsAction("CloseTab_Active"));
-@@ -1430,6 +1838,79 @@ bool TabView::IsInExpandOnHover(int width) const {
+@@ -1430,6 +1848,106 @@ bool TabView::IsInExpandOnHover(int width) const {
    return collapsed_ && width > CollapsedWidth();
  }
  
@@ -9790,6 +9934,33 @@ index f1cb02e..61b0399 100644
 +  crescent_tile_dot_shown_ = tile && icon_->CrescentTileAttention();
 +}
 +
++views::View* TabView::CrescentCardRow() {
++  return split_ && parent() ? parent() : this;
++}
++
++bool TabView::CrescentShowsNotes() const {
++  return orientation_ == TabStripOrientation::kVertical &&
++         crescent::ShowsPlayingNotes(IsCrescentFavorite(), collapsed_,
++                                     tab_data_.alert_state == tabs::TabAlert::kAudioPlaying);
++}
++
++void TabView::CrescentSyncPlaying() {
++  const bool plays = CrescentShowsNotes();
++  if (!plays && !crescent_notes_) {
++    return;
++  }
++  if (!crescent_notes_) {
++    crescent_notes_ = AddChildView(crescent::CreatePlayingNotes());
++  }
++  const ui::ColorProvider* provider = GetColorProvider();
++  gfx::ImageSkia icon;
++  if (plays && provider && !tab_data_.favicon.IsEmpty() && !tab_data_.favicon.IsVectorIcon()) {
++    icon = tab_data_.favicon.Rasterize(provider);
++  }
++  crescent::UpdatePlayingNotes(crescent_notes_, plays, icon, CrescentAttentionRing(),
++                               tab_styling()->CalculateTargetColors().foreground_color, size());
++}
++
 +bool TabView::CrescentHasPinRowButton() const {
 +  const tabs::TabInterface* tab = collection_node_ ? GetTabInterface() : nullptr;
 +  return tab && crescent::PinRowButtonOf(const_cast<tabs::TabInterface*>(tab)) !=
@@ -9826,7 +9997,7 @@ index f1cb02e..61b0399 100644
  const tabs::TabInterface* TabView::GetTabInterface() const {
    if (!collection_node_) {
      return nullptr;
-@@ -1444,6 +1925,19 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+@@ -1444,6 +1962,28 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
      return;
    }
  
@@ -9841,6 +10012,15 @@ index f1cb02e..61b0399 100644
 +  if (target && hover_card_update_type == HoverCardUpdateType::kHover &&
 +      !crescent::HoverCardShownForTab(GetTabInterface(), IsCrescentFavorite())) {
 +    target = nullptr;
++  }
++  // Crescent: beside a row of the sidebar the pointer gets Crescent's own card (crescent/row_card.h), one card and not two; and that one goes when
++  // the keyboard asks for this one, or when something else wants the place (a press, the close button's bubble).
++  if (IsCrescentSidebarRow()) {
++    if (hover_card_update_type != HoverCardUpdateType::kHover) {
++      if (hover_card_update_type == HoverCardUpdateType::kFocus || hover_card_update_type == HoverCardUpdateType::kEvent) crescent::CloseRowCard();
++    } else {
++      target = nullptr;
++    }
 +  }
 +
    if (TabHoverCardController* hover_card_controller =
@@ -9858,7 +10038,7 @@ index 32e63b5..8f8090e 100644
  #include "chrome/browser/ui/tabs/tab_data.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
  #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
-@@ -107,11 +108,36 @@ class TabView : public views::View,
+@@ -107,11 +108,38 @@ class TabView : public views::View,
    float radial_highlight_opacity() { return radial_highlight_opacity_; }
    const tabs::TabData& data() const { return tab_data_; }
    bool IsActive() const { return active_; }
@@ -9874,6 +10054,8 @@ index 32e63b5..8f8090e 100644
 +  bool IsCrescentSidebarRow() const;
 +  // Crescent: a pinned tab shown as an icon tile in the Favorites grid.
 +  bool IsCrescentFavorite() const;
++  // Crescent: whether notes rise from this tile's icon, a Favorite's whose page plays (crescent/playing_notes.h).
++  bool CrescentShowsNotes() const;
 +  // Crescent: a page's part of a split view's one handle with tabs on top
 +  // (crescent/split_handle.h).
 +  bool CrescentHandlePart() const;
@@ -9895,7 +10077,7 @@ index 32e63b5..8f8090e 100644
  
    GlowHoverController* GetHoverControllerForTesting() {
      return hover_controller_.get();
-@@ -188,6 +214,38 @@ class TabView : public views::View,
+@@ -188,6 +216,38 @@ class TabView : public views::View,
    void UpdateTitle(std::u16string title, bool should_render_loading_title);
    void UpdateBorder();
    void UpdateColors();
@@ -9934,7 +10116,7 @@ index 32e63b5..8f8090e 100644
    void UpdateContrastRatioValues();
  
    void CloseButtonPressed(const ui::Event& event);
-@@ -237,10 +295,18 @@ class TabView : public views::View,
+@@ -237,10 +297,23 @@ class TabView : public views::View,
    base::CallbackListSubscription paint_as_active_subscription_;
    base::CallbackListSubscription ax_name_changed_subscription_;
    base::CallbackListSubscription tab_data_changed_subscription_;
@@ -9949,6 +10131,11 @@ index 32e63b5..8f8090e 100644
 +  void CrescentSyncAttention();
 +  SkColor CrescentAttentionRing();
 +  SkColor crescent_attention_dot_ = SK_ColorRED;
++  // Crescent: the notes of a Favorite that plays (crescent/favorite_tile.h), made with its first sound; and the view the card of this row stands
++  // beside (crescent/row_card.h): the whole row for a page of a split view.
++  void CrescentSyncPlaying();
++  views::View* CrescentCardRow();
++  raw_ptr<views::View> crescent_notes_ = nullptr;
 +  bool crescent_tile_dot_shown_ = false;
    bool hovered_ = false;
    bool split_ = false;
@@ -10124,7 +10311,15 @@ index d2b935e0c8..d9a0640ec6 100644
    }
  
    if (child_view == TabView().alert_indicator_) {
-@@ -163,12 +172,30 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
+@@ -159,16 +168,38 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
+          current_alert_state == tabs::TabAlert::kAiModeSharing)) {
+       return false;
+     }
++    // Crescent: a Favorite that plays keeps its icon, with notes rising from it (crescent/playing_notes.h).
++    if (current_alert_state == tabs::TabAlert::kAudioPlaying && TabView().CrescentShowsNotes()) {
++      return false;
++    }
+     return current_alert_state.has_value();
    }
  
    if (child_view == TabView().icon_) {
@@ -11103,10 +11298,22 @@ index 92909fced5..4cb3a475af 100644
        GetPageActionViewInterface(action_id);
    if (view) {
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.h b/chrome/browser/ui/views/toolbar/toolbar_view.h
-index 23d7f3d6fe..1192d51482 100644
+index 23d7f3d6fe..321b5813f1 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.h
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
-@@ -414,6 +414,10 @@
+@@ -189,6 +189,11 @@ class ToolbarView : public views::AccessiblePaneView,
+   ExtensionsToolbarDesktop* extensions_container_for_testing() const {
+     return extensions_container_;
+   }
++  // Crescent: the extensions the page bars show too
++  // (crescent/page_bar_extensions.h); null without extensions.
++  ExtensionsToolbarDesktop* crescent_extensions() const {
++    return extensions_container_;
++  }
+   ToolbarButton* forward_button() const { return forward_; }
+   // Returns the Views extensions (puzzle piece) button, or null if the toolbar
+   // doesn't host the Views extensions container (e.g. when
+@@ -414,6 +419,10 @@ class ToolbarView : public views::AccessiblePaneView,
    raw_ptr<BatterySaverButton> battery_saver_button_ = nullptr;
    raw_ptr<PerformanceInterventionButton> performance_intervention_button_ =
        nullptr;

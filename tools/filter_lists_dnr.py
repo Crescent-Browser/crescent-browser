@@ -46,7 +46,7 @@ import sys
 
 CONVERTER_VERSION = "1"
 FORMAT = "chromium-dnr-1"
-SEQUENCE = 1                      # the bundled manifest's sequence: raise it whenever the lists change in a release
+SEQUENCE = 2                      # the bundled manifest's sequence: raise it whenever the lists change in a release
 MIN_APP_VERSION = "1.0.0"
 
 MAX_DYNAMIC_RULES = 30_000        # the dynamic-rule limit, and the number of static rules every extension is guaranteed
