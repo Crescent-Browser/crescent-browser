@@ -1,6 +1,6 @@
 {
  "ceiling": {
-  "free": 14129,
+  "free": 14126,
   "keptForSites": 1000,
   "limit": 30000,
   "regexFree": 491,
@@ -120,9 +120,9 @@
      "hide-specific": 10316
     }
    },
-   "filtersBeforeMerge": 51338,
+   "filtersBeforeMerge": 51339,
    "regexRules": 4,
-   "rules": 3782,
+   "rules": 3783,
    "sourceLines": 79421,
    "sourceSha256": "3de6bbdd38fffc902cd8a2cf06cc95fab41adfee3109ebc1b12fe607fc19ef66",
    "stats": {
@@ -152,7 +152,7 @@
    "title": "EasyList"
   },
   "cookie-banners": {
-   "filtersBeforeMerge": 2116,
+   "filtersBeforeMerge": 2117,
    "hiding": {
     "exceptionDomains": 1111,
     "genericAlways": 174,
@@ -173,7 +173,7 @@
     }
    },
    "regexRules": 1,
-   "rules": 1795,
+   "rules": 1796,
    "sourceLines": 26242,
    "sourceSha256": "db65cfd6dde7cb9d13b0e9eb2d4630bdc720feb5d96cc40a5ff124eabd089119",
    "stats": {
@@ -203,9 +203,9 @@
      "hide-generic": 2
     }
    },
-   "filtersBeforeMerge": 56809,
+   "filtersBeforeMerge": 56810,
    "regexRules": 4,
-   "rules": 9294,
+   "rules": 9295,
    "sourceLines": 57670,
    "sourceSha256": "c2c73939a7cef670223ffc9f15ea7e7519c8ad94ec4403f983c2d0022d90cf2b",
    "stats": {
@@ -236,5 +236,5 @@
   }
  },
  "regexRules": 9,
- "totalRules": 14871
+ "totalRules": 14874
 }
