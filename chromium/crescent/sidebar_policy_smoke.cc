@@ -3168,19 +3168,27 @@ void NowPlaying() {
                         {.id = 6, .playing = true, .controllable = true, .dismissed = true, .started = 6},
                         {.id = 7, .playing = true, .started = 3}}) == (std::vector<int>{2, 1, 4, 3}));
 
-  // Step by step, as a window sees it: 1 plays, then 2 is started and takes the card.
-  Pages two = {{.id = 1, .playing = true, .controllable = true, .started = 1}, {.id = 2, .playing = true, .controllable = true, .started = 2}};
+  // Step by step, as a window sees it: 1 plays, then 2 is started, and the keys with it.
+  Pages two = {{.id = 1, .playing = true, .controllable = true, .started = 1},
+               {.id = 2, .playing = true, .controllable = true, .keys = true, .started = 2}};
   CHECK(NowPlayingOwner(two, 1) == 2);
-  // 2 is paused from the card: it keeps it, though 1 still plays, so a second click plays it again.
+  CHECK(NowPlayingOwner(two) == 2);
+  // 2 is paused from the card: the keys still act on it, and it keeps the card though 1 plays.
   two[1].playing = false;
   two[1].held = true;
   CHECK(NowPlayingOwner(two, 2) == 2);
-  // Between two tracks it has no media at all for a moment, and keeps the card; when no track follows, 1 takes over.
-  two[1].controllable = false;
+  // Between two tracks it has no media at all for a moment, and the keys go to 1, which was started before: the card waits. When no track follows,
+  // 1 has it. The same while the next track plays and cannot be paused yet.
+  two[1].controllable = two[1].keys = false;
+  two[0].keys = true;
   two[1].gap = true;
   CHECK(NowPlayingOwner(two, 2) == 2);
   two[1].playing = true;
   CHECK(NowPlayingOwner(two, 2) == 2);
+  // ... but not for one that is started meanwhile.
+  two[0].started = 3;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  two[0].started = 1;
   two[1].playing = false;
   two[1].gap = false;
   CHECK(NowPlayingOwner(two, 2) == 1);
@@ -3190,31 +3198,42 @@ void NowPlaying() {
   CHECK(NowPlayingOwner(two) == 1);
   two[1].on_screen = true;
   CHECK(NowPlayingOwner(two, 2) == 1);
-  two[1] = {.id = 2, .playing = true, .controllable = true, .dismissed = true, .started = 2};
+  // The page the keys act on is closed from the card, or on screen: the other one has it.
+  two = {{.id = 1, .playing = true, .controllable = true, .started = 1},
+         {.id = 2, .playing = true, .controllable = true, .dismissed = true, .keys = true, .started = 2}};
   CHECK(NowPlayingOwner(two, 2) == 1);
+  two[1].dismissed = false;
+  two[1].on_screen = true;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  // ... and is left while it plays: the card goes to it.
+  two[1].on_screen = false;
+  CHECK(NowPlayingOwner(two, 1) == 2);
+  // It was paused in front of the person: no card for it, and 1, which plays, keeps the one it has.
+  two[1].playing = false;
+  CHECK(NowPlayingOwner(two, 1) == 1);
   // The page of the card is closed (it is not there any more).
   CHECK(NowPlayingOwner({two[0]}, 2) == 1);
   CHECK(!NowPlayingOwner({}, 2));
-  // 2 is started again: the newest once more. Muted, it takes the card from nobody, but keeps the one it has.
-  two[1] = {.id = 2, .playing = true, .controllable = true, .started = 3};
-  CHECK(NowPlayingOwner(two, 1) == 2);
+  // The next track of 1's playlist takes the keys, and the card with them.
+  two[1] = {.id = 2, .playing = true, .controllable = true, .started = 2};
+  two[0].keys = true;
+  two[0].started = 3;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  // 2 is muted from the card and the keys go to 1: the card stays, so that a second press unmutes it, until 1 is started again.
   two[1].muted = true;
-  CHECK(NowPlayingOwner(two, 1) == 1);
+  two[0].started = 1;
   CHECK(NowPlayingOwner(two, 2) == 2);
-  // A page left while it plays: the newest takes the card, one that was started before the card's page does not.
-  Pages left = {{.id = 1, .playing = true, .controllable = true, .started = 5}, {.id = 2, .playing = true, .controllable = true, .started = 4}};
-  CHECK(NowPlayingOwner(left, 1) == 1);
-  left[1].started = 6;
-  CHECK(NowPlayingOwner(left, 1) == 2);
+  CHECK(NowPlayingOwner(two, 1) == 1);
+  two[0].started = 4;
+  CHECK(NowPlayingOwner(two, 2) == 1);
+  // The keys act on something that has no card here (another Profile, a page on screen): the card stays where it is, however new another start.
+  two[1].muted = false;
+  two[0].keys = false;
+  CHECK(NowPlayingOwner(two, 2) == 2);
   // A sound that cannot be paused never takes it, however new.
-  CHECK(NowPlayingOwner({{.id = 1, .controllable = true, .held = true, .started = 1}, {.id = 2, .playing = true, .sustained = true, .started = 9}},
+  CHECK(NowPlayingOwner({{.id = 1, .controllable = true, .held = true, .keys = true, .started = 1},
+                         {.id = 2, .playing = true, .sustained = true, .started = 9}},
                         1) == 1);
-  // The next track of a playlist is no new start; one after a rest, in front of the person or by a card's button is.
-  using crescent::StartsAnew;
-  CHECK(!StartsAnew(/*rested=*/false, /*visited=*/false, /*asked=*/false));
-  CHECK(StartsAnew(true, false, false));
-  CHECK(StartsAnew(false, true, false));
-  CHECK(StartsAnew(false, false, true));
   // Beside a Favorite: what plays, or is paused in a track, and can be paused.
   using crescent::FavoriteShowsMedia;
   CHECK(FavoriteShowsMedia(/*playing=*/true, /*controllable=*/true, /*has_track=*/false));

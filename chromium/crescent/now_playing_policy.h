@@ -53,7 +53,10 @@ struct NowPlayingCandidate {
   // playing the next one, which cannot be paused before its length is known.
   bool gap = false;
   bool muted = false;
-  // When playing it was last started (StartsAnew); higher is newer.
+  // The Play/Pause key, and macOS's Now Playing, act on it: the browser's active media session is its. (Chromium's rule: the last page that asked
+  // for sound with media that can be paused, playing or paused, and not a muted one.)
+  bool keys = false;
+  // When it last started playing; higher is newer.
   int64_t started = 0;
 };
 
@@ -78,32 +81,24 @@ inline std::vector<int> RankNowPlaying(const std::vector<NowPlayingCandidate>& c
   return ids;
 }
 
-// Whose card the sidebar shows, given whose it shows now: one page at most, the one the media keys act on. That is the page whose media was started
-// last; it keeps the card while it is paused from a card or by itself, and for a moment between two tracks, so that nothing under the pointer changes
-// by itself. Another page takes the place when it is started, or left while it plays, after this one (a muted page, and a sound that cannot be
-// paused, take it from nobody). When the page ends, is closed or is looked at, the best of the rest follows (RankNowPlaying).
+// Whose card the sidebar shows, given whose it shows now: one page at most, the one the media keys act on.
+// It stays with its page although the keys have gone to one that was not started since:
+// - between two tracks, when the page has no media for a moment and the keys go elsewhere and come back;
+// - while the page is muted: the keys leave a muted page, and a second press of Mute has to find the same page.
+// The page the keys act on has no card when it is on screen, was closed from the card, or was paused by the person in the page itself (they know
+// it, and a page that sounds elsewhere would have no control at all). The card then stays where it is, or goes to the best of the rest
+// (RankNowPlaying).
 inline std::optional<int> NowPlayingOwner(const std::vector<NowPlayingCandidate>& candidates, std::optional<int> shown = std::nullopt) {
   const std::vector<int> ranked = RankNowPlaying(candidates);
   auto find = [&candidates](int id) { return std::ranges::find(candidates, id, &NowPlayingCandidate::id); };
   const auto now = shown ? find(*shown) : candidates.end();
-  const bool stays = now != candidates.end() &&
-                     (std::ranges::contains(ranked, now->id) || (now->gap && !now->on_screen && !now->dismissed));
-  if (!stays) return ranked.empty() ? std::nullopt : std::optional<int>(ranked.front());
-  int owner = now->id;
-  int64_t started = now->started;
-  for (int id : ranked) {
-    const auto other = find(id);
-    if (other->playing && other->controllable && !other->muted && other->started > started) {
-      owner = id;
-      started = other->started;
-    }
-  }
-  return owner;
+  const bool gap = now != candidates.end() && now->gap && !now->on_screen && !now->dismissed;
+  const bool stays = now != candidates.end() && (gap || std::ranges::contains(ranked, now->id));
+  const auto keys = std::ranges::find_if(ranked, [&find](int id) { return find(id)->keys; });
+  if (keys != ranked.end() && !(stays && (gap || now->muted) && find(*keys)->started < now->started)) return *keys;
+  if (stays) return now->id;
+  return ranked.empty() ? std::nullopt : std::optional<int>(ranked.front());
 }
-
-// Whether media that plays again counts as started by the person (or anew), which makes its page the newest: after a rest, in front of them, or by a
-// button of a card (`asked`). The next track of a page that plays on is not, or two pages with playlists would take the card from each other.
-inline bool StartsAnew(bool rested, bool visited, bool asked) { return rested || visited || asked; }
 
 // Whether a Favorite's hover shows the media card (in place of its site preview): it plays something that can be paused, or is paused in it.
 inline bool FavoriteShowsMedia(bool playing, bool controllable, bool has_track) { return controllable && (playing || has_track); }

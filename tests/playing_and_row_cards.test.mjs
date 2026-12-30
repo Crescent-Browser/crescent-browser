@@ -32,6 +32,8 @@ test('the sidebar has one Now Playing card, for the owner the policy names', () 
   const source = crescent('now_playing.cc');
   assert.match(source, /owner_ = NowPlayingOwner\(candidates, owner_\);/);
   assert.equal([...source.matchAll(/std::make_unique<NowPlayingCard>\(tracker_, \/\*beside=\*\/false\)/g)].length, 1, 'one card in the dock');
+  assert.match(source, /manager_->CreateActiveMediaController\(/, 'the card follows the page the media keys act on');
+  assert.match(source, /entry\.keys = entry\.watch && keys_\.On\(entry\.contents\.get\(\)\);/);
   assert.ok(!/kMaxNowPlayingCards|StackNowPlaying/.test(source + crescent('now_playing_policy.h')), 'no stack of cards is left');
 });
 

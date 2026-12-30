@@ -27,6 +27,7 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "base/timer/timer.h"
+#include "base/unguessable_token.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
@@ -48,6 +49,7 @@
 #include "components/vector_icons/vector_icons.h"
 #include "ui/views/controls/slider.h"
 #include "content/public/browser/media_session.h"
+#include "content/public/browser/media_session_service.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -55,10 +57,12 @@
 #include "crescent/now_playing_policy.h"
 #include "crescent/workspace_commands.h"
 #include "mojo/public/cpp/bindings/receiver.h"
+#include "mojo/public/cpp/bindings/remote.h"
 #include "services/media_session/public/cpp/media_image.h"
 #include "services/media_session/public/cpp/media_image_manager.h"
 #include "services/media_session/public/cpp/media_metadata.h"
 #include "services/media_session/public/cpp/media_position.h"
+#include "services/media_session/public/mojom/media_controller.mojom.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkImageInfo.h"
@@ -571,6 +575,43 @@ class NowPlayingSeekBar : public views::Slider,
 BEGIN_METADATA(NowPlayingSeekBar)
 END_METADATA
 
+// Which page the media keys act on: the media session the browser's active media controller is bound to, which is the one it tells macOS's Now
+// Playing of and sends the keys to (content's ActiveMediaSessionController follows the same). Any Profile's.
+class KeysWatch : public media_session::mojom::MediaControllerObserver {
+ public:
+  explicit KeysWatch(base::RepeatingClosure changed) : changed_(std::move(changed)) {
+    content::GetMediaSessionService().BindMediaControllerManager(manager_.BindNewPipeAndPassReceiver());
+    manager_->CreateActiveMediaController(controller_.BindNewPipeAndPassReceiver());
+    controller_->AddObserver(receiver_.BindNewPipeAndPassRemote());
+  }
+  KeysWatch(const KeysWatch&) = delete;
+  KeysWatch& operator=(const KeysWatch&) = delete;
+  ~KeysWatch() override = default;
+
+  // Asked only of a page that has a media session.
+  bool On(content::WebContents* contents) const {
+    return session_ && content::MediaSession::GetRequestIdFromWebContents(contents) == *session_;
+  }
+
+  // media_session::mojom::MediaControllerObserver:
+  void MediaSessionChanged(const std::optional<base::UnguessableToken>& session) override {
+    if (session_ == session) return;
+    session_ = session;
+    changed_.Run();
+  }
+  void MediaSessionInfoChanged(media_session::mojom::MediaSessionInfoPtr) override {}
+  void MediaSessionMetadataChanged(const std::optional<media_session::MediaMetadata>&) override {}
+  void MediaSessionActionsChanged(const std::vector<MediaSessionAction>&) override {}
+  void MediaSessionPositionChanged(const std::optional<media_session::MediaPosition>&) override {}
+
+ private:
+  base::RepeatingClosure changed_;
+  std::optional<base::UnguessableToken> session_;
+  mojo::Remote<media_session::mojom::MediaControllerManager> manager_;
+  mojo::Remote<media_session::mojom::MediaController> controller_;
+  mojo::Receiver<media_session::mojom::MediaControllerObserver> receiver_{this};
+};
+
 // Calls back when a tab's page is shown, covered or hidden.
 class VisibilityWatch : public content::WebContentsObserver {
  public:
@@ -611,8 +652,8 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
     bool gap = false;
     bool was_controllable = false;
     base::TimeTicks lost_since;
-    // A card's button asked it to play.
-    bool asked = false;
+    // The media keys act on it (KeysWatch).
+    bool keys = false;
     // Carried from update to update.
     bool was_playing = false;
     // In front of you: the front tab (or a page of the front split) of the
@@ -714,7 +755,6 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
     if (entry->was_playing) {
       session->Suspend(media_session::mojom::MediaSession::SuspendType::kUI);
     } else {
-      entry->asked = true;
       session->Resume(media_session::mojom::MediaSession::SuspendType::kUI);
     }
   }
@@ -978,8 +1018,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
       if (playing && !entry.was_playing) {
         rested = entry.stopped_since.is_null() ||
                  now - entry.stopped_since >= base::Seconds(kNowPlayingRestSeconds);
-        if (StartsAnew(rested, visited, entry.asked)) entry.started = ++clock_;
-        entry.asked = false;
+        entry.started = ++clock_;
         entry.playing_since = now;
       } else if (!playing && entry.was_playing) {
         entry.stopped_since = now;
@@ -991,6 +1030,7 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
       entry.playing = playing;
       entry.seen = seen;
       entry.controllable = controllable;
+      entry.keys = entry.watch && keys_.On(entry.contents.get());
       entry.sustained = playing && now - entry.playing_since >= sustain;
       // Between two tracks a page has no media for a moment, or media that plays and cannot be paused until its length is known.
       if (entry.was_controllable && !controllable) entry.lost_since = now;
@@ -1032,6 +1072,8 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
   media_session::MediaImageManager art_picker_{kArtMinimumPx, kArtDesiredPx};
   int64_t clock_ = 0;
   base::OneShotTimer recheck_;
+  // (the callback comes in a later turn, never while this is made or goes away)
+  KeysWatch keys_{base::BindRepeating(&NowPlayingTracker::ScheduleUpdate, base::Unretained(this))};
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_observation_{this};
   base::WeakPtrFactory<NowPlayingTracker> weak_factory_{this};
@@ -1446,6 +1488,7 @@ class NowPlayingDock : public views::View, public NowPlayingTracker::Observer {
                             .dismissed = entry.dismissed,
                             .gap = entry.gap,
                             .muted = entry.contents->IsAudioMuted(),
+                            .keys = entry.keys,
                             .started = entry.started});
     }
     owner_ = NowPlayingOwner(candidates, owner_);
