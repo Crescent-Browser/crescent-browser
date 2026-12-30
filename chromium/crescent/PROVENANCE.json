@@ -1668,6 +1668,9 @@
     "row_card.h": {
       "provenance": "crescent"
     },
+    "row_card_interactive_uitest.cc": {
+      "provenance": "crescent"
+    },
     "row_card_policy.h": {
       "provenance": "crescent"
     },

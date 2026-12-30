@@ -162,7 +162,7 @@ async function start(side) {
   if (side.other) return side.other.start();
   const log = createWriteStream(at(side.name + '-output.txt'), {flags: 'a'});
   const child = spawn(binary, [
-    ...(process.env.CRESCENT_QA_HEADLESS ? ['--headless=new'] : []), '--user-data-dir=' + side.data, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
+    ...(process.env.CRESCENT_QA_HEADLESS ? ['--headless=new', '--disable-gpu'] : []), '--user-data-dir=' + side.data, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
     '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider',  // (looking for cast devices opens a listener, which the firewall asks about)
     '--crescent-safe-browsing-proxy=off', '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--enable-logging=stderr', ...side.switches, 'about:blank',
