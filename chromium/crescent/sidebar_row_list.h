@@ -111,7 +111,6 @@ class PageIconFinder {
   void Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, const ThemeTokens& tokens, std::optional<SkColor> glyph = std::nullopt) const;
 
  private:
-  void ForgetRenamePrefix();
   void OnImage(const std::string& key, const favicon_base::FaviconImageResult& result);
   const base::RepeatingClosure found_;
   std::optional<gfx::ImageSkia> image_;
@@ -189,6 +188,7 @@ class SidebarRowView : public views::View, public views::ContextMenuController, 
   void ShowContextMenuForViewImpl(views::View* source, const gfx::Point& point, ui::mojom::MenuSourceType source_type) override;
 
  private:
+  void ForgetRenamePrefix();
   SkColor TitleInk() const;
   bool Bound() const;
   void LoadIcons();
