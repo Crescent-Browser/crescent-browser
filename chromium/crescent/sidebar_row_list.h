@@ -111,6 +111,7 @@ class PageIconFinder {
   void Paint(gfx::Canvas* canvas, const gfx::Rect& at, bool on_dark, const ThemeTokens& tokens, std::optional<SkColor> glyph = std::nullopt) const;
 
  private:
+  void ForgetRenamePrefix();
   void OnImage(const std::string& key, const favicon_base::FaviconImageResult& result);
   const base::RepeatingClosure found_;
   std::optional<gfx::ImageSkia> image_;
@@ -306,6 +307,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   // What a row calls.
   const SidebarRowListHooks& hooks() const { return hooks_; }
   void RowFocused(SidebarRowView* row);
+  // The field that renames a row is about to come into it, or has gone.
+  void RenameFieldChanged(bool shown);
   int RowHeight() const { return row_height_; }
   int RowGap() const { return row_gap_; }
 
@@ -334,6 +337,8 @@ class SidebarRowList : public views::View, public views::ViewObserver {
   // The accessibility tree: one virtual child for every row that shows, in the rows' order, with a child for a pin's button. The row views are not in it (they come and go
   // and their order among the children is not the rows'), except while one has the keyboard.
   void SyncAX();
+  // While a row is renamed the list's own children are in the tree instead: virtual children hide every real one, and with them the field somebody types in.
+  bool RowRenaming() const;
   void IndexHandles();
   void UpdateAX();
   void UpdateAXRow(size_t index);
