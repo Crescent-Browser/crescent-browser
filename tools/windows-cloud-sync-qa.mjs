@@ -347,7 +347,7 @@ const switches = pc => [
   '--no-proxy-server', '--crescent-safe-browsing-proxy=off', '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
   '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr', '--crescent-import-source-root=' + at('no-other-browsers'),
   '--crescent-accounts-origin=' + accountsFront.origin, '--crescent-sync-origin-qa=' + syncFront.origin,
-  '--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits',
+  '--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', '--crescent-join-prompt-qa=allow',  // (this PC is asked about the next device that joins)
 ];
 const environment = pc => ({...process.env, CRESCENT_CONFIG_DIR: at(pc.name + '-config')});
 
