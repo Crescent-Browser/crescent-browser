@@ -1167,9 +1167,9 @@ IN_PROC_BROWSER_TEST_F(SpacesPageTest, ARightClickOpensTheMenuOfWhatIsUnderThePo
 IN_PROC_BROWSER_TEST_F(SpacesPageTest, ClosingAPinFromItsMenuKeepsThePin) {
   MakeSpaces();
   OpenPage();
-  // Its page is loaded first: a click on the row shows it.
+  // Its page is loaded first: a click on the row shows it, and the Spaces page stays open (#216).
   Click(On("Home", "Pin1"));
-  ASSERT_TRUE(Soon([&] { return !PageOpen() && InFront() == "Pin1"; })) << InFront();
+  ASSERT_TRUE(Soon([&] { return InFront() == "Pin1"; }) && PageOpen()) << InFront();
   ASSERT_TRUE(content::WaitForLoadStop(model()->GetActiveWebContents()));
   ASSERT_TRUE(TabResidencyFacts(model()->GetActiveTab()).loaded);
   for (int i = 0; i < model()->count(); ++i)
@@ -1232,11 +1232,11 @@ IN_PROC_BROWSER_TEST_F(SpacesPageTest, TheKeyboardOnATile) {
   EXPECT_EQ(MenuItems(), menu);
   CloseMenu();
   Press(ui::VKEY_RETURN);
-  EXPECT_TRUE(Soon([&] { return !PageOpen() && InFront() == "Fav1"; })) << "Return: " << InFront();
+  EXPECT_TRUE(Soon([&] { return InFront() == "Fav1"; }) && PageOpen()) << "Return: " << InFront();
   OpenPage();
   TabToTile("Home");
   Press(ui::VKEY_SPACE);
-  EXPECT_TRUE(Soon([&] { return !PageOpen() && InFront() == "Fav2"; })) << "Space: " << InFront();
+  EXPECT_TRUE(Soon([&] { return InFront() == "Fav2"; }) && PageOpen()) << "Space: " << InFront();
 }
 
 // Tab reaches a card's rows on Windows as it does on a Mac with full keyboard access; Up and Down go along them.
@@ -1258,7 +1258,7 @@ IN_PROC_BROWSER_TEST_F(SpacesPageTest, TheKeyboardOnARow) {
   Pause(base::Milliseconds(300));
   EXPECT_TRUE(FocusedName().find("Nest1") != std::string::npos) << FocusedName();
   Press(ui::VKEY_RETURN);
-  EXPECT_TRUE(Soon([&] { return !PageOpen() && InFront() == "Nest1"; })) << "Return: " << InFront();
+  EXPECT_TRUE(Soon([&] { return InFront() == "Nest1"; }) && PageOpen()) << "Return: " << InFront();
 }
 
 IN_PROC_BROWSER_TEST_F(SpacesPageTest, AClickOnAFolderShutsAndOpensItHereAndInTheSidebar) {

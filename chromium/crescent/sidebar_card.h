@@ -38,5 +38,7 @@ void NameSidebarCardButton(views::ImageButton* button, const std::u16string& nam
 
 // A bubble with nothing of its own (no title, buttons or margins), the card's surface and corners, that never takes the keyboard from the page.
 void SetUpSidebarCardBubble(views::BubbleDialogDelegate* bubble, const SidebarCardLook& look);
+// Shows it, with the window in use as it was. Its buttons take presses: Windows would throw away one on a window that is not to become active.
+void ShowSidebarCard(views::Widget* card);
 
 }  // namespace crescent
