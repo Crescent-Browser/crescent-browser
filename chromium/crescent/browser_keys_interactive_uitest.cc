@@ -1246,7 +1246,14 @@ class RowRenameTest : public BrowserKeysTest {
   // `times` clicks at `at`, one right after another.
   void Click(gfx::Point at, int times = 1) {
     MoveTo(at);
-    for (int i = 0; i < times; ++i) Button(ui_controls::DOWN | ui_controls::UP);
+    if (times == 1) {
+      Button(ui_controls::DOWN | ui_controls::UP);
+    } else {
+      // All at once: Button waits until the browser has handled the click, and on a busy computer the next one is then too late to go on it.
+      std::vector<INPUT> clicks(times * 2, INPUT{.type = INPUT_MOUSE});
+      for (size_t i = 0; i < clicks.size(); ++i) clicks[i].mi.dwFlags = i % 2 ? MOUSEEVENTF_LEFTUP : MOUSEEVENTF_LEFTDOWN;
+      ::SendInput(static_cast<UINT>(clicks.size()), clicks.data(), sizeof(INPUT));
+    }
     Pause(base::Milliseconds(100));
   }
   // So that the next click does not go on the ones before it.
