@@ -32,7 +32,7 @@ static_assert(kBoostWorldId > content::ISOLATED_WORLD_ID_GLOBAL, "the main world
 static_assert(kBoostWorldId <= content::ISOLATED_WORLD_ID_MAX, "ExecuteJavaScriptInIsolatedWorld CHECKs the id against ISOLATED_WORLD_ID_MAX");
 static_assert(kBoostWorldId < ISOLATED_WORLD_ID_EXTENSIONS, "ids from here up belong to extensions");
 static_assert(kBoostWorldId != ISOLATED_WORLD_ID_TRANSLATE && kBoostWorldId != ISOLATED_WORLD_ID_INDIGO && kBoostWorldId != ISOLATED_WORLD_ID_CHROME_INTERNAL &&
-                  kBoostWorldId != ISOLATED_WORLD_ID_AUTOFILL_CUSTOM_FORM_CONTROLS && kBoostWorldId != ISOLATED_WORLD_ID_ACTOR,
+                  kBoostWorldId != ISOLATED_WORLD_ID_ACTOR,
               "another feature has this world");
 #if BUILDFLAG(IS_MAC)
 static_assert(kBoostWorldId != ISOLATED_WORLD_ID_APPLESCRIPT, "AppleScript has this world");

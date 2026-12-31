@@ -153,6 +153,20 @@ Chromium's extension updater and of the toolbar's buttons, the start and stop of
 lines. All of it does nothing while no pack is pinned. The code is in `chromium/crescent/blocking_pack*`; see `docs/plans/blocking-pack.md`. As with `0012`, the exporter
 does not produce this file.
 
+## Launch switches (0014)
+
+`0014-launch-switch-guards.patch` (2026-12-29) is written by hand and touches no file another patch edits. A browser that somebody starts
+with switches of their own must not open a person's data to them, so three rules hold in every build, not only in one with Google's
+branding, and none of them is a `base::Feature`, which `--disable-features` could switch off:
+
+- **Remote debugging** (`--remote-debugging-port`, `--remote-debugging-pipe`) needs a data folder other than the default one.
+- **`--load-extension` and `--disable-extensions-except`** load nothing into the default data folder.
+- **Another data folder has its own key**, so a copy of the default folder does not open there. `crescent/keychain_retry.cc` makes its key
+  providers by the same rule.
+
+`--extensions-on-chrome-urls` is off too, as in Google Chrome. Tests give their own `--user-data-dir`, where all of it works. After a build:
+`node tools/chromium-launch-guards-smoke.mjs` with a packaged copy (its header says how). The exporter does not produce this file.
+
 ## Windows (0020 and 0021)
 
 `0020-windows.patch` holds the Windows edits to upstream files, and `0021-windows-brand-assets.patch` the Windows icons

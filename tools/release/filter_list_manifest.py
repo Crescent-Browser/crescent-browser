@@ -324,6 +324,8 @@ def load_keys(data, *, allow_test_keys=False):
         raise ValueError(f'The app-update keys {updates} cannot be read ({error}), so a list key cannot be told from '
                          'an app-update key.')
     for key_id, entry in keys.items():
+        if entry['status'] == 'required':
+            raise ValueError(f'Pinned list key {key_id!r} is marked required: the device only knows active and retired list keys.')
         if not allow_test_keys and (key_id.startswith(TEST_KEY_PREFIX) or entry['publicKey'] in published):
             raise ValueError(f'Pinned list key {key_id!r} is a test key; it is never pinned.')
         if entry['publicKey'] in app_keys:

@@ -124,7 +124,7 @@ class DownloadChoices : public views::View {
  private:
   const DownloadFacts shown_;  // What the buttons answer.
   DownloadChoiceGuard guard_;
-  std::vector<raw_ptr<views::Button, VectorExperimental>> buttons_;
+  std::vector<raw_ptr<views::Button>> buttons_;
 };
 BEGIN_METADATA(DownloadChoices)
 END_METADATA

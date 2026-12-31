@@ -440,7 +440,7 @@ std::string UrlKey(const std::string& url) {
 // asks.
 class BookmarkTitles {
  public:
-  explicit BookmarkTitles(std::initializer_list<const base::DictValue*> files) : files_(files) {}
+  explicit BookmarkTitles(std::initializer_list<const base::DictValue*> files) : files_(files.begin(), files.end()) {}
   const std::string* Find(const std::string& url) {
     if(!titles_) Collect();
     const auto it=titles_->find(UrlKey(url));
@@ -463,12 +463,12 @@ class BookmarkTitles {
       for(const auto [key,value]:node)
         if(key!="children" && key!="meta_info" && key!="trash" && value.is_dict()) walk(value.GetDict(),depth+1);
     };
-    for(const auto* bookmarks:files_) {
+    for(const base::DictValue* bookmarks:files_) {
       const auto* roots=bookmarks ? bookmarks->FindDict("roots") : nullptr;
       if(roots) for(const auto [key,root]:*roots) if(root.is_dict() && key!="trash") walk(root.GetDict(),0);
     }
   }
-  std::vector<const base::DictValue*> files_;
+  std::vector<raw_ptr<const base::DictValue>> files_;
   std::optional<std::map<std::string,std::string>> titles_;
 };
 void ChromiumSession(const base::DictValue& session,Parser& p,BookmarkTitles& bookmark_titles) {

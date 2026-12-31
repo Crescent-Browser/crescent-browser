@@ -61,7 +61,7 @@ def build_vectors(ed):
     """The conformance vectors (deterministic)."""
     k1, p1 = test_key(ed, 1)
     k2, p2 = test_key(ed, 2)
-    k3, _ = test_key(ed, 3)
+    k3, p3 = test_key(ed, 3)
     keys = {'schemaVersion': 1, 'keys': [{'keyId': 'conformance-test-1', 'publicKey': p1, 'status': 'active'},
                                          {'keyId': 'conformance-test-2', 'publicKey': p2, 'status': 'retired'}]}
     context = {'now': NOW, 'installedBuild': 41, 'allowDowngrade': False,
@@ -100,6 +100,19 @@ def build_vectors(ed):
         'only a retired key signed it')
     add('unpinned-only', text(signed(good, ('conformance-test-3', k3))), 'untrusted-key',
         'only a key the client does not pin signed it')
+    # A browser that pins a required key: these cases bring their own key list.
+    guarded = copy.deepcopy(keys)
+    guarded['keys'].append({'keyId': 'conformance-test-3', 'publicKey': p3, 'status': 'required'})
+    add('required-and-active', text(signed(good, ('conformance-test-1', k1), ('conformance-test-3', k3))), 'accept',
+        'the required key signed too')['keys'] = guarded
+    add('required-missing', text(signed(good, ('conformance-test-1', k1))), 'untrusted-key',
+        'an active key signed it, but not the required one: what a taken-over build could make')['keys'] = guarded
+    add('required-missing-beside-retired', text(signed(good, ('conformance-test-1', k1), ('conformance-test-2', k2))), 'untrusted-key',
+        'a retired signature does not stand in for the required one')['keys'] = guarded
+    add('required-alone', text(signed(good, ('conformance-test-3', k3))), 'accept',
+        'a required key is an active one: it may sign alone')['keys'] = guarded
+    add('required-forged', text(signed(good, ('conformance-test-1', k1), ('conformance-test-3', k1))), 'bad-signature',
+        'another key signed under the required key\'s id')['keys'] = guarded
     tampered = signed(good, ('conformance-test-1', k1))
     tampered['manifest'] = {**good, 'build': 43}
     add('tampered', text(tampered), 'bad-signature', 'the build was changed after signing')
@@ -178,7 +191,7 @@ def build_vectors(ed):
 def verify_case(case, keys, ed):
     c = case['context']
     try:
-        result = um.verify(case['envelope'].encode(), um.load_keys(keys), now=c['now'],
+        result = um.verify(case['envelope'].encode(), um.load_keys(case.get('keys', keys)), now=c['now'],
                            installed_build=c['installedBuild'], allow_downgrade=c['allowDowngrade'], file=c['file'],
                            expect=c['expect'], ed25519=ed)
         return 'accept', result['keyId']
@@ -297,6 +310,28 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.reason(only_a), 'retired-key')
         with self.assertRaisesRegex(ValueError, 'retired'):
             self.envelope()  # a retired key may not sign anew
+
+    def test_a_required_key_must_sign_too(self):
+        only_a = self.envelope()
+        self.keys['b']['status'] = 'required'
+        self.assertEqual(self.reason(only_a), 'untrusted-key')
+        both = um.dumps(um.sign_envelope(json.loads(only_a), 'b', self.k2, self.keys, self.ed))
+        self.assertEqual(self.reason(both), 'accept')
+        # The build signs first and checks its own work; a release from before the key was pinned stays readable.
+        um.verify(only_a, self.keys, now=NOW, staging=True, ed25519=self.ed)
+        um.verify(only_a, self.keys, now=NOW, installed_build=41, ed25519=self.ed, allow_retired=True)
+        self.assertEqual(um.missing_signers(self.keys, {'a'}), ['b'])
+        self.assertEqual(um.missing_signers(self.keys, {'a', 'b'}), [])
+
+    def test_a_required_key_may_be_retired_and_not_come_back(self):
+        def listed(status):
+            return um.load_keys({'schemaVersion': 1, 'keys': [
+                {'keyId': 'a', 'publicKey': test_key(self.ed, 1)[1], 'status': 'active'},
+                {'keyId': 'b', 'publicKey': test_key(self.ed, 2)[1], 'status': status}]})
+        for before, after in (('active', 'required'), ('required', 'active'), ('required', 'retired')):
+            um.check_key_change(listed(before), listed(after))
+        with self.assertRaisesRegex(ValueError, 'stays retired'):
+            um.check_key_change(listed('retired'), listed('required'))
 
     def test_signing_needs_the_pinned_key(self):
         with self.assertRaisesRegex(ValueError, 'not the pinned key'):

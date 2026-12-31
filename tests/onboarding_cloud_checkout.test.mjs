@@ -141,8 +141,9 @@ test('an account with a Personal Hub is told so and never sent to pay', () => {
   assert.match(js, /\n    moving: 'Your library is moving/);
 });
 
-test('a second Mac on Crescent Cloud is told it is let in by itself, with nothing to approve', () => {
-  assert.match(js, /It lets this Mac in by itself, and your library comes over\. There is nothing to approve\./);
+test('a second Mac on Crescent Cloud is told to choose Allow on the other computer, with the number both show', () => {
+  assert.match(js, /Check that the window there shows \$\{result\.hostedNumber\}, then choose/);
+  assert.ok(!/lets this Mac in by itself|nothing to approve/.test(js));
   assert.ok(!/'Approve this Mac|and approve this Mac|hostedRequestCode/.test(js));
   // No kit ever reaches the page.
   assert.ok(!/recoveryKit\b\s*[:=]\s*result\.|result\.kit\b/.test(js));

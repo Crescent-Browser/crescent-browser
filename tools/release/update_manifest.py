@@ -62,6 +62,10 @@ MAX_ENVELOPE = 64 * 1024
 MAX_SIGNATURES = 4
 # A key list keeps every key that ever signed a release: retired keys stay pinned (marked retired) so that the history of releases
 # stays readable and a rotation never makes an older manifest unverifiable. Only the keys that may still sign are few.
+# A key that may sign is "active", or "required": then a browser that pins it trusts no update without its signature, whoever
+# else signed. That is for a key kept away from where releases are built (docs/signing.md), so that taking over the build is not
+# enough to update anybody.
+SIGNING_STATUSES = ('active', 'required')
 MAX_ACTIVE_KEYS = 2
 MAX_RETIRED_KEYS = 32
 MAX_KEYS = MAX_ACTIVE_KEYS + MAX_RETIRED_KEYS
@@ -371,7 +375,7 @@ def b64decode_exact(text, length, what):
 
 
 def load_keys(data):
-    """Pinned keys: {keyId: {'publicKey': raw, 'status': 'active'|'retired'}}."""
+    """Pinned keys: {keyId: {'publicKey': raw, 'status': 'active'|'required'|'retired'}}."""
     if isinstance(data, (str, Path)):
         data = Path(data).read_bytes()
     if isinstance(data, bytes):
@@ -387,14 +391,14 @@ def load_keys(data):
             raise ValueError('Each key is exactly {keyId, publicKey, status}')
         if not isinstance(entry['keyId'], str) or not KEY_ID.fullmatch(entry['keyId']) or entry['keyId'] in pinned:
             raise ValueError(f'Bad or repeated keyId {entry["keyId"]!r}')
-        if entry['status'] not in ('active', 'retired'):
-            raise ValueError('A key status is active or retired')
+        if entry['status'] not in (*SIGNING_STATUSES, 'retired'):
+            raise ValueError('A key status is active, required or retired')
         raw = b64decode_exact(entry['publicKey'], 32, 'publicKey')
         if raw in seen:
             raise ValueError('The same public key is pinned twice')
         seen.add(raw)
         pinned[entry['keyId']] = {'publicKey': raw, 'status': entry['status']}
-    active = sum(k['status'] == 'active' for k in pinned.values())
+    active = sum(k['status'] in SIGNING_STATUSES for k in pinned.values())
     if not 1 <= active <= MAX_ACTIVE_KEYS:
         raise ValueError(f'The key list needs 1 to {MAX_ACTIVE_KEYS} active keys (it has {active}): the current key and the next one')
     if len(pinned) - active > MAX_RETIRED_KEYS:
@@ -407,7 +411,7 @@ def check_key_change(previous, current):
     """The change from one version of a key list to the next (both load_keys' answer). A key list only grows: a key is never
     removed (a retired key stays so that every release signed while it was active stays readable), never given other key
     material under its id, and a retired key is retired for good, so it is never marked active again (a compromised or rotated-out
-    key would sign for every Mac again). Adding keys and active -> retired are the only changes. Returns `current`."""
+    key would sign for every Mac again). Adding keys, retiring them, and active <-> required are the only changes. Returns `current`."""
     for key_id, old in previous.items():
         new = current.get(key_id)
         if new is None:
@@ -549,20 +553,23 @@ def check_envelope(envelope, check=None):
     return envelope
 
 
-def verify_signatures(envelope, message, keys, ed25519, allow_retired=False):
+def verify_signatures(envelope, message, keys, ed25519, allow_retired=False, staging=False):
     """The id of the active pinned key that signed `message`, the manifest's canonical bytes; Rejected (bad-signature,
     retired-key, untrusted-key) when there is none. `envelope` has passed check_envelope. With `allow_retired` a pinned key
     marked retired counts as trusted too: that is how a manifest that was published while its key was active is still read
     after the key's retirement (a release's build number is a floor for as long as its manifest is out there). A key that is
-    not pinned at all never counts. New manifests are never read this way."""
-    trusted, retired = None, None
+    not pinned at all never counts. New manifests are never read this way.
+    A required key must be among the signers, or the answer is untrusted-key; not for a manifest read with `allow_retired` (it
+    may be older than the key), nor in `staging` (the build signs first, the owner adds the required signature to the draft)."""
+    trusted, retired, signers = None, None, set()
     for entry in envelope['signatures']:
         key = keys.get(entry['keyId'])
         if key is None:
             continue  # a key this client does not pin (e.g. a newer one); it neither helps nor hurts
         if not ed25519.verify(key['publicKey'], message, base64.b64decode(entry['signature'])):
             raise Rejected('bad-signature', f'signature by {entry["keyId"]} does not verify')
-        if key['status'] == 'active' or allow_retired:
+        signers.add(entry['keyId'])
+        if key['status'] in SIGNING_STATUSES or allow_retired:
             trusted = trusted or entry['keyId']
         else:
             retired = retired or entry['keyId']
@@ -570,7 +577,15 @@ def verify_signatures(envelope, message, keys, ed25519, allow_retired=False):
         if retired:
             raise Rejected('retired-key', f'only signed by retired key {retired}')
         raise Rejected('untrusted-key', 'no signature by a pinned key')
+    missing = missing_signers(keys, signers)
+    if missing and not allow_retired and not staging:
+        raise Rejected('untrusted-key', f'not signed by the required key {missing[0]}')
     return trusted
+
+
+def missing_signers(keys, signers):
+    """The required keys that are not among `signers` (key ids), in the key list's order."""
+    return [key_id for key_id, key in keys.items() if key['status'] == 'required' and key_id not in signers]
 
 
 def verify(data, keys, *, now=None, installed_build=None, staging=False, allow_downgrade=False, file=None,
@@ -594,7 +609,7 @@ def verify(data, keys, *, now=None, installed_build=None, staging=False, allow_d
         raise Rejected('malformed', str(error))
     check_envelope(envelope)
     manifest = envelope['manifest']
-    trusted = verify_signatures(envelope, canonicalize(manifest), keys, ed25519 or backend(), allow_retired)
+    trusted = verify_signatures(envelope, canonicalize(manifest), keys, ed25519 or backend(), allow_retired, staging)
     for field, value in (expect or {}).items():
         if manifest.get(field) != value:
             raise Rejected('wrong-target', f'{field} is {manifest.get(field)!r}, expected {value!r}')
@@ -655,12 +670,12 @@ def make_manifest(*, version, build, channel, platform, arch, url, size, sha256,
 
 
 def signing_key(private_pem, key_id, keys, ed25519):
-    """Refuse to sign with a key that is not pinned as active under `key_id`."""
+    """Refuse to sign with a key that is not pinned under `key_id`, or is retired."""
     public = ed25519.public_key(private_pem)
     pinned = keys.get(key_id)
     if pinned is None or pinned['publicKey'] != public:
         raise ValueError(f'The private key is not the pinned key {key_id!r}.')
-    if pinned['status'] != 'active':
+    if pinned['status'] not in SIGNING_STATUSES:
         raise ValueError(f'Key {key_id!r} is retired; it may not sign new manifests.')
 
 

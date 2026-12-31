@@ -1,6 +1,6 @@
 {
   "about": "Android's accelerator table, Chromium's rows and Crescent's, in order (BSD-style license, Chromium's LICENSE). Written by tools/chromium_default_keys.py --android.",
-  "revision": "96c4a2734b92dc38701c139d3e5a720c44528e91",
+  "revision": "c939902b6dafdbe4085a31c5703569f2efd56588",
   "tables": ["kDevToolsAcceleratorMap", "kAcceleratorMap", "kAndroidAcceleratorMap", "kNonChromeOSAcceleratorMap", "kAltTabSelectAcceleratorMap"],
   "rows": [
     ["VKEY_F7", "ui::EF_NONE", "IDC_CARET_BROWSING_TOGGLE"],
@@ -48,6 +48,7 @@
     ["VKEY_8", "ui::EF_PLATFORM_ACCELERATOR", "IDC_SELECT_TAB_7"],
     ["VKEY_NUMPAD8", "ui::EF_PLATFORM_ACCELERATOR", "IDC_SELECT_TAB_7"],
     ["VKEY_B", "ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR", "IDC_SHOW_BOOKMARK_BAR"],
+    ["VKEY_L", "ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR", "IDC_TOGGLE_VERTICAL_TABS_COLLAPSE"],
     ["VKEY_OEM_MINUS", "ui::EF_PLATFORM_ACCELERATOR", "IDC_ZOOM_MINUS"],
     ["VKEY_SUBTRACT", "ui::EF_PLATFORM_ACCELERATOR", "IDC_ZOOM_MINUS"],
     ["VKEY_0", "ui::EF_PLATFORM_ACCELERATOR", "IDC_ZOOM_NORMAL"],

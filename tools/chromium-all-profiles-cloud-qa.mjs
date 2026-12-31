@@ -140,7 +140,7 @@ async function start(folder, addresses = ['about:blank']) {
   await rm(files.trace, {force: true});
   // Windows: a web link on the command line opens in a Quick Window (Settings > Links), whose page is no tab of the Profile. It is opened as a tab once the window is there.
   const links = windows ? addresses.filter(url => /^https?:/.test(url)) : [];
-  browser = launchTestBrowser(binary, profileDir, null, folder, [`--crescent-accounts-origin=${accountsOrigin}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--headless=new', ...hostFlags,
+  browser = launchTestBrowser(binary, profileDir, null, folder, [`--crescent-accounts-origin=${accountsOrigin}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-join-prompt-qa=allow', '--headless=new', ...hostFlags,
     '--no-proxy-server', '--crescent-allow-welcome-tab', `--crescent-config-dir=${join(dir, 'config')}`, `--disable-features=SystemNotifications,${windows ? 'MediaRouter,DialMediaRouteProvider' : 'MacAppCodeSignClone'}`, `--crescent-import-source-root=${join(dir, 'sources')}`], links.length ? ['about:blank'] : addresses);
   if (links.length) await until(() => withBrowser(async cdp => {
     const page = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === 'about:blank');

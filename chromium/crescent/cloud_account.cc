@@ -38,6 +38,9 @@
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "crescent/phone_sync.h"
+#if BUILDFLAG(IS_MAC)
+#include "crescent/join_prompt.h"
+#endif
 #include "components/os_crypt/async/common/encryptor.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
@@ -159,9 +162,7 @@ GURL ConfiguredOrigin() {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 std::string Base64Url(base::span<const uint8_t> bytes) {
-  std::string encoded;
-  base::Base64UrlEncode(bytes, base::Base64UrlEncodePolicy::OMIT_PADDING, &encoded);
-  return encoded;
+  return base::Base64UrlEncode(bytes, base::Base64UrlEncodePolicy::OMIT_PADDING);
 }
 #endif
 
@@ -514,6 +515,9 @@ CloudAccount::CloudAccount(Profile* profile)
 }
 
 CloudAccount::~CloudAccount() {
+#if BUILDFLAG(IS_MAC)
+  ForgetJoinQuestions();
+#endif
   LiveAccounts().erase(this);
   if (!browser_shutdown::HasShutdownStarted()) RefreshSyncHolds();  // (this Profile closed: the one that stays may be the one that syncs now)
   EndOwnLinkCode();
@@ -1140,6 +1144,7 @@ void CloudAccount::SignOut() {
   }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   WithdrawHostedEnrollment();
+  ForgetJoinQuestions();
 #endif
   profile_->GetPrefs()->ClearPref(kHubDeniedPref);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
@@ -1276,6 +1281,7 @@ void CloudAccount::Forget() {
   hosted_elsewhere_.clear();
   hosted_enrollment_.clear();
   hosted_refusal_.clear();
+  ForgetJoinQuestions();
   // Not while another Profile of this computer is still signed in to the same account: that Profile still uses the pairing.
   if (session_ && !AnotherProfileUsesThisAccount()) {
     HostedFollow::Get()->Forget(session_->account_id);
@@ -1403,6 +1409,7 @@ void CloudAccount::ForgetHostedChoice() {
   hosted_problem_.clear();
   hosted_enrollment_.clear();
   hosted_refusal_.clear();
+  ForgetJoinQuestions();
   confirmed_setup_relationship_.clear();
 #endif
   Notify();
@@ -1414,6 +1421,7 @@ void CloudAccount::FollowedLibrary() {
   hosted_problem_.clear();
   hosted_enrollment_.clear();
   hosted_refusal_.clear();
+  ForgetJoinQuestions();
 #endif
   setup_request_.clear();
   confirmed_setup_relationship_.clear();
@@ -2238,6 +2246,11 @@ void CloudAccount::OnHostedBound(base::DictValue identity, bool first_binding, S
     return;
   }
   if (hosted_enrollment_.empty()) {
+    // Turned away by the person: this Mac does not ask again by itself (AskToJoinAgain).
+    if (hosted_refusal_ == kJoinTurnedAway) {
+      FailHosted(hosted_refusal_, std::move(done));
+      return;
+    }
     StartHostedEnrollment(std::move(identity), std::move(done));
   } else {
     PollHostedEnrollment(std::move(done));
@@ -2315,6 +2328,7 @@ void CloudAccount::StartHostedEnrollment(base::DictValue identity, SetupReply do
     }
     request.Set(field, *value);
   }
+  hosted_join_number_ = HostedJoinNumber(*request.FindString("publicKey"));
   SendHostedAccount("POST", kHostedEnrollPath, base::WriteJson(request),
       base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done, int status, std::string body) {
         if (!self) return;
@@ -2370,11 +2384,11 @@ void CloudAccount::PollHostedEnrollment(SetupReply done) {
               }, self, std::move(done)));
           return;
         }
-        // A computer of the vault answered, and could not let this Mac in: the plan is full. The next look asks again, so that making room is enough.
+        // A computer of the vault answered, and did not let this Mac in. The plan is full: the next look asks again, so that making room is enough. The person said no: it waits for them.
         if (status == 200 && state && *state == "refused") {
           const auto* why = reply->FindString("error");
           self->hosted_enrollment_.clear();
-          self->hosted_refusal_ = why && *why == kNoRoomAnswer ? "DEVICE_LIMIT" : "enrollment_closed";
+          self->hosted_refusal_ = std::string(HostedRefusalProblem(why ? std::string_view(*why) : std::string_view()));
           self->FailHosted(self->hosted_refusal_, std::move(done));
           return;
         }
@@ -2383,13 +2397,19 @@ void CloudAccount::PollHostedEnrollment(SetupReply done) {
       }, weak_.GetWeakPtr(), std::move(done)));
 }
 
-// A computer of the vault: the account's devices that ask to join are let in, one after another. Nobody is asked (owner decision 2026-12-19): the accounts service lists only devices signed in to
-// this account, and the sync service refuses one more than the plan covers. An accounts service from before this answers only the Mac that made the vault, and the others simply find nothing.
+// A computer of the vault: the person is asked about each device of the account that asks to join, one at a time (AskAboutDevice), and it is let in when they allow it. Being signed in to the
+// account is not enough: a sign-in can be somebody else's, and letting a device in hands it the library's key. The sync service refuses one more device than the plan covers.
 void CloudAccount::LetDevicesIn(base::OnceClosure done) {
   SendHostedAccount("GET", kHostedEnrollPath, std::nullopt,
       base::BindOnce([](base::WeakPtr<CloudAccount> self, base::OnceClosure done, int status, std::string body) {
         if (!self) return;
-        self->LetNextDeviceIn(ParseHostedJoinRequests(status, body), 0, std::move(done));
+        auto waiting = ParseHostedJoinRequests(status, body);
+        // The device on screen no longer waits: it was answered on another computer, it gave up, or its ten minutes are over.
+        if (status == 200 && !self->hosted_asking_.empty() && std::ranges::none_of(waiting, [&](const auto& request) { return request.id == self->hosted_asking_; })) {
+          self->hosted_asking_.clear();
+          phone_sync::CloseJoinPrompt();
+        }
+        self->LetNextDeviceIn(std::move(waiting), 0, std::move(done));
       }, weak_.GetWeakPtr(), std::move(done)));
 }
 
@@ -2410,6 +2430,15 @@ void CloudAccount::LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int t
   }
   HostedJoinRequest request = std::move(waiting.front());
   waiting.erase(waiting.begin());
+  if (hosted_refused_.contains(request.id)) {
+    TurnDeviceAway(std::move(request.id), std::move(waiting), std::move(done));
+    return;
+  }
+  if (!hosted_allowed_.contains(request.id)) {
+    AskAboutDevice(request, waiting.size() + 1);
+    LetNextDeviceIn(std::move(waiting), 0, std::move(done));
+    return;
+  }
   // Looked at once more just before it is let in: a device that stopped waiting since the list was read would use a place of the plan for nothing.
   const std::string path = std::string(kHostedEnrollPath) + "/" + request.id;
   SendHostedAccount("GET", path, std::nullopt,
@@ -2437,6 +2466,54 @@ void CloudAccount::LetDeviceIn(HostedJoinRequest request, std::vector<HostedJoin
               self->LetNextDeviceIn(std::move(waiting), 0, std::move(done));
             }, self, let_in, std::move(waiting), std::move(done)));
       }, weak_.GetWeakPtr(), request.id, std::move(waiting), std::move(done)));
+}
+
+// The person did not allow it: the service tells the device, and no other computer asks about it any more. A service that does not know this answer refuses it, and the request then ends by itself.
+void CloudAccount::TurnDeviceAway(std::string id, std::vector<HostedJoinRequest> waiting, base::OnceClosure done) {
+  SendHostedAccount("PUT", std::string(kHostedEnrollPath) + "/" + id, HostedTurnedAwayAnswer(),
+      base::BindOnce([](base::WeakPtr<CloudAccount> self, std::vector<HostedJoinRequest> waiting, base::OnceClosure done, int, std::string) {
+        if (self) self->LetNextDeviceIn(std::move(waiting), 0, std::move(done));
+      }, weak_.GetWeakPtr(), std::move(waiting), std::move(done)));
+}
+
+void CloudAccount::AskAboutDevice(const HostedJoinRequest& request, size_t waiting) {
+  const std::string* const device = request.device.FindString("device");
+  const std::string* const key = request.device.FindString("publicKey");
+  if (!hosted_asking_.empty() || !device || !key || !session_) return;  // (one question at a time: the next look asks about the next device)
+  int in_all = 0;
+  for (const auto& [name, times] : hosted_turned_away_) in_all += times;
+  const auto known = hosted_turned_away_.find(*device);
+  if (!AsksAboutJoin(known == hosted_turned_away_.end() ? 0 : known->second, in_all)) {
+    hosted_refused_.insert(request.id);  // (the next look tells the service)
+    return;
+  }
+  hosted_asking_ = request.id;
+  if (const std::optional<bool> qa = phone_sync::QaJoinAnswer()) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device, *qa), base::Seconds(1));
+  }
+  const HostedJoinQuestion question = HostedJoinQuestionText(base::UTF8ToUTF16(session_->email), HostedJoinNumber(*key), waiting);
+  phone_sync::ShowJoinPrompt(question.title, question.text, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device));
+}
+
+void CloudAccount::AnswerAboutDevice(std::string id, std::string device, bool allow) {
+  if (hosted_asking_ != id) return;  // (it ended while the window was on screen)
+  hosted_asking_.clear();
+  phone_sync::CloseJoinPrompt();
+  if (allow) {
+    hosted_allowed_.insert(std::move(id));
+  } else {
+    hosted_refused_.insert(std::move(id));
+    ++hosted_turned_away_[device];
+  }
+  setup_timer_.Start(FROM_HERE, base::TimeDelta(), this, &CloudAccount::ContinueSetup);
+}
+
+// This Profile no longer speaks for the account: a question on screen goes with it, and no answer given for one account counts for another.
+void CloudAccount::ForgetJoinQuestions() {
+  if (!hosted_asking_.empty()) phone_sync::CloseJoinPrompt();
+  hosted_asking_.clear();
+  hosted_allowed_.clear();
+  hosted_refused_.clear();
 }
 
 // This Mac stops waiting to be let in: without this, a computer of the vault could still let it in for ten minutes, and the plan would count a device nobody uses. Best effort, on its own

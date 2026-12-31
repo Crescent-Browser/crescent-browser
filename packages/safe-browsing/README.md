@@ -52,18 +52,37 @@ Risk's 600 `computeDiff` requests a minute.
 
 The ledger also counts billed calls per UTC day against
 `DAILY_HASH_SEARCH_BUDGET` (1,000 in production, at most $50 a day; 100 for
-dev). Past it, and past the per-address limit (60 uncached lookups a minute,
-`HASH_LOOKUPS`), lookups are refused with 503 or 429: Chromium backs off and
-treats the page as safe meanwhile, so browsing goes on unprotected rather than
-stopping. Web Risk's own errors are answered the same way.
+dev). Past it, lookups are refused with 503: Chromium backs off and treats the
+page as safe meanwhile, so browsing goes on unprotected rather than stopping.
+Web Risk's own errors are answered the same way.
+
+So the budget is everyone's protection, and nobody may spend it for the others
+(`limits` in `src/ledger.mjs`; production's numbers):
+
+| Limit | Production | Why |
+| --- | --- | --- |
+| One client, a day | 50 billed lookups | A person needs a few a day |
+| One client, once half the day's budget is gone | 10 | What is left goes to people with their first lookups |
+| Everyone, an hour | 250 | A flood takes protection away for an hour at most, not until midnight UTC |
+| One client, requests a minute (`HASH_LOOKUPS`) | 60 | Checked before the ledger, which is one object for everyone. Approximate: Cloudflare counts per location, and a burst over many connections gets past it |
+
+A client is an IPv4 address, or the /56 an IPv6 address is in. Somebody with a
+hundred networks and several hours can still use up a day; raise the budget
+then, or block them at Cloudflare. `usage.mjs` shows the count.
 
 ## Privacy
 
 - Google sees the proxy's requests, never a person's address, and gets only
   hash prefixes, as with Google's own Safe Browsing.
-- The proxy reads the client address only for the per-address limit. It logs
-  nothing (`observability` is off) and stores only the shared, per-prefix
-  answers, which name no person, and the number of billed calls per day.
+- The proxy reads the client address only for the limits above, and never logs
+  or stores it. How many billed lookups a client made today is stored in the
+  ledger under a hash of the address and the day, keyed with the Worker's secret
+  (`src/client-key.mjs`), and deleted within about an hour of the day's end
+  (UTC). Nothing says what was looked up. It has to be stored: Cloudflare drops
+  the ledger's memory after ten idle seconds, and a limit kept there with it.
+- The proxy logs nothing (`observability` is off). Besides those counts it
+  stores only the shared, per-prefix answers, which name no person, and the
+  number of billed calls per day and in the current hour.
 - The Web Risk key is a Worker secret and never appears in an answer or error.
 
 ## Deploy

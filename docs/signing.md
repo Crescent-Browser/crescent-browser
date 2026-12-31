@@ -154,13 +154,43 @@ unless that keychain holds exactly `Developer ID Application: Minyu Gao (RKS6P23
 check-identity`). `build_release.py` then signs the app and the DMG with that identity and `--team-id RKS6P2346W`. The keychain, the `.p8` and the
 `.pem` are deleted when the job ends, also when it fails. Test builds run on their own are not re-signed (left as the linker signed them) and use no secret.
 
+## The key that is not on GitHub
+
+The build signs the update manifest with a key from the `browser-release` environment. A second key, which only the owner holds,
+can be made a condition: pinned with `"status": "required"`, a browser built with it trusts no update without that signature,
+whoever else signed (`native/core/update/manifest.cc`, `Read`). Then the release workflow alone cannot update anybody; the
+owner's signature on the draft does. Browsers from before it ignore the extra signature and go on updating.
+
+**Setting it up, once.** On a computer that does not build releases and is not signed in to GitHub, with the key on a USB stick
+that is kept somewhere else, and a second stick as the backup (without this key those browsers can never be updated again):
+
+```
+python3 tools/release/update_manifest.py keygen --key-id crescent-owner-key --output /Volumes/<stick>/crescent-owner-key.pem
+```
+
+It prints the public half. Add that entry to `release/update-signing-keys.json` with `"status": "required"`, run
+`python3 -B tools/update_pinned_keys_header.py --write`, and merge both files before the tag of the release that should start it.
+The rule holds for every update *after* that release.
+
+**At every release after it.** The run makes its draft and says that the owner's signature is missing. On the owner's computer:
+
+```
+gh release download desktop-v<V> --dir draft                       # or download the files in the browser
+python3 tools/release/cosign.py draft --private-key /Volumes/<stick>/crescent-owner-key.pem
+gh release upload desktop-v<V> draft/*.update.json draft/SHA256SUMS.txt --clobber   # or in the browser
+```
+
+`cosign.py` signs only a manifest the build signed, beside the very installer it names. Look at that installer first: this
+signature is what lets it onto people's computers. Then publish the draft. Forgotten, nothing breaks: browsers refuse the update
+until it is there.
+
 ## Dates to remember
 
 - Developer ID Application certificate expires **2027-12-24**: create the next one in advance, sign with it, and keep both
   until the first has expired.
 - The membership renews yearly (enrolled 2026-11-24). If it lapses, apps stay installed but signing, TestFlight and updates stop.
-- Pin a **second** update key before the first release (`docs/releases.md`: normally two, the current and the next), so a key
-  can be rotated without stranding installed browsers.
+- Pin a **second** update key (`docs/releases.md`: normally two, the current and the next), so a key can be rotated without
+  stranding installed browsers. Make it the owner's key below.
 
 ## Rules for agents and scripts
 
