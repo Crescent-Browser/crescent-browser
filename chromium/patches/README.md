@@ -162,7 +162,9 @@ branding, and none of them is a `base::Feature`, which `--disable-features` coul
 - **Remote debugging** (`--remote-debugging-port`, `--remote-debugging-pipe`) needs a data folder other than the default one.
 - **`--load-extension` and `--disable-extensions-except`** load nothing into the default data folder.
 - **Another data folder has its own key**, so a copy of the default folder does not open there. `crescent/keychain_retry.cc` makes its key
-  providers by the same rule.
+  providers by the same rule. This third rule is macOS only: there the Keychain gives the key to Crescent alone. Windows (DPAPI) opens it for
+  every program of the signed-in person, so a rule in the browser would stop nobody; that needs app-bound encryption, which needs the
+  installer's elevated service.
 
 `--extensions-on-chrome-urls` is off too, as in Google Chrome. Tests give their own `--user-data-dir`, where all of it works. After a build:
 `node tools/chromium-launch-guards-smoke.mjs` with a packaged copy (its header says how). The exporter does not produce this file.
