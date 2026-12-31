@@ -37,7 +37,8 @@ if source.exists():
   actual_root=subprocess.check_output(['git','-C',str(source),'rev-parse','--show-toplevel'],text=True).strip()
   # Edited tracked files, or the staged crescent/ overlay, block a sync. Other untracked entries do not: an interrupted sync leaves
   # half-cloned dependencies, and old hooks leave generated files, which the resumed sync or hooks replace.
-  status=subprocess.check_output(['git','-C',str(source),'status','--porcelain'],text=True).splitlines()
+  # Nor does a dependency at another commit than src names, which is what an interrupted move to another Chromium leaves; gclient itself refuses one with edits.
+  status=subprocess.check_output(['git','-C',str(source),'status','--porcelain','--ignore-submodules=all'],text=True).splitlines()
   dirty='\n'.join(line for line in status if not line.startswith('?? ') or line.startswith('?? crescent/'))
   if pathlib.Path(actual_root).resolve()!=source.resolve() or dirty:blockers.append('Existing source checkout is modified or has a different root; refusing reset.')
 print(json.dumps({'target':pin['version'],'revision':pin['revision'],'freeDiskGiB':state['freeDiskGiB'],'resuming':resuming,'fetchRequested':args.fetch,'blockers':blockers},indent=2),flush=True)
