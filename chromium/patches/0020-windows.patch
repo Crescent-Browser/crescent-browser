@@ -327,6 +327,89 @@ index e5ec35a6b5..4c52de8aa4 100644
    // Timer for the total time spent running beforeunload handlers across all
    // browsers during a shutdown attempt.
    // This is emplaced when TryToCloseBrowsers() begins processing and is reset
+diff --git a/chrome/browser/password_manager/password_manager_util_win.cc b/chrome/browser/password_manager/password_manager_util_win.cc
+index 0d21181df9..90e197efed 100644
+--- a/chrome/browser/password_manager/password_manager_util_win.cc
++++ b/chrome/browser/password_manager/password_manager_util_win.cc
+@@ -216,8 +216,13 @@ int64_t GetPasswordLastChanged(const WCHAR* username) {
+   return changed.ToInternalValue();
+ }
+ 
++// Crescent: `may_sign_in` is false unless a person asks for something behind the
++// device's lock. The check is a sign-in with an empty password, which Windows
++// counts as a wrong one: upstream made it at the start of every new data
++// folder, and ten of those lock the account (crbug.com/541310282).
+ bool CheckBlankPasswordWithPrefs(const WCHAR* username,
+-                                 PasswordCheckPrefs* prefs) {
++                                 PasswordCheckPrefs* prefs,
++                                 bool may_sign_in) {
+   // If the user name has a backslash, then it is of the form DOMAIN\username.
+   // NetUserGetInfo() (called from GetPasswordLastChanged()) as well as
+   // LogonUser() below only wants the username portion.
+@@ -244,6 +249,11 @@ bool CheckBlankPasswordWithPrefs(const WCHAR* username,
+     need_recheck = false;
+   }
+ 
++  // Crescent: not known, so the account is taken to have a password.
++  if (need_recheck && !may_sign_in) {
++    return false;
++  }
++
+   if (need_recheck) {
+     // Mitigate the issues caused by loading DLLs on a background thread
+     // (http://crbug.com/41464781).
+@@ -280,10 +290,12 @@ bool CheckBlankPasswordWithPrefs(const WCHAR* username,
+ }
+ 
+ // Wrapper around CheckBlankPasswordWithPrefs to be called on UI thread.
+-bool CheckBlankPassword(const WCHAR* username, PrefService* local_state) {
++bool CheckBlankPassword(const WCHAR* username,
++                        PrefService* local_state,
++                        bool may_sign_in) {
+   PasswordCheckPrefs prefs;
+   prefs.Read(local_state);
+-  bool result = CheckBlankPasswordWithPrefs(username, &prefs);
++  bool result = CheckBlankPasswordWithPrefs(username, &prefs, may_sign_in);
+   prefs.Write(local_state);
+   return result;
+ }
+@@ -291,13 +303,14 @@ bool CheckBlankPassword(const WCHAR* username, PrefService* local_state) {
+ // Returns true if there is device authentication present on the machine, false
+ // otherwise.
+ bool DeviceAuthenticationPresent(const WCHAR* username,
+-                                 PrefService* local_state) {
++                                 PrefService* local_state,
++                                 bool may_sign_in) {
+   // If the machine is domain-joined, we should not check whether the password
+   // is blank and we should assume there is a password and thus there is device
+   // authentication present. Otherwise, if there is a non-blank password, also
+   // return that there is device authentication present.
+   return base::win::IsEnrolledToDomain() ||
+-         !CheckBlankPassword(username, local_state);
++         !CheckBlankPassword(username, local_state, may_sign_in);
+ }
+ 
+ }  // namespace
+@@ -318,7 +331,8 @@ bool AuthenticateUser(gfx::NativeWindow window,
+ 
+   // If there is no device authentication set up on the machine, then
+   // automatically authenticate the user.
+-  if (!DeviceAuthenticationPresent(cur_username, local_state)) {
++  if (!DeviceAuthenticationPresent(cur_username, local_state,
++                                   /*may_sign_in=*/true)) {
+     return true;
+   }
+ 
+@@ -385,7 +399,8 @@ bool CanAuthenticateWithScreenLock(PrefService* local_state) {
+     return false;
+   }
+ 
+-  return DeviceAuthenticationPresent(cur_username, local_state);
++  return DeviceAuthenticationPresent(cur_username, local_state,
++                                     /*may_sign_in=*/false);
+ }
+ 
+ }  // namespace password_manager_util_win
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
 index df5522578d..62cb6b3254 100644
 --- a/chrome/browser/sessions/session_restore.cc
