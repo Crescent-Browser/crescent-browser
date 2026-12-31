@@ -8,6 +8,23 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+// (only the methods called here have their names: the others keep their places in the table)
+[ComImport, Guid("14314595-b4bc-4055-95f2-58f2e42c9855"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IElements { int Length { get; } IElement GetElement(int index); }
+[ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IElement {
+  void SetFocus(); void GetRuntimeId(); void FindFirst();
+  IElements FindAll(int scope, [MarshalAs(UnmanagedType.IUnknown)] object condition);
+  void FindFirstBuildCache(); void FindAllBuildCache(); void BuildUpdatedCache();
+  [return: MarshalAs(UnmanagedType.Struct)] object GetCurrentPropertyValue(int property);
+}
+[ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAutomation {
+  void m1(); void m2(); void m3();
+  IElement ElementFromHandle(IntPtr h);
+  void m5(); void m6(); void m7(); void m8(); void m9(); void m10(); void m11(); void m12(); void m13(); void m14(); void m15(); void m16(); void m17(); void m18();
+  [return: MarshalAs(UnmanagedType.IUnknown)] object CreateTrueCondition();
+}
 public static class Win {
   delegate bool Proc(IntPtr h, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
@@ -46,6 +63,17 @@ public static class Win {
       SetKeyboardState(before);
       AttachThreadInput(me, them, false);
     }
+  }
+  // A part's description (UIA FullDescription, 30159: what a screen reader says after its name). The managed client has no such property, so the native one is asked, through the three interfaces below.
+  public static List<object[]> Described(IntPtr h) {
+    var automation = (IAutomation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("e22ad333-b25f-460c-83d0-0581107395c9")));
+    var all = automation.ElementFromHandle(h).FindAll(4, automation.CreateTrueCondition());
+    var found = new List<object[]>();
+    for (int i = 0; i < all.Length; i++) {
+      var part = all.GetElement(i);
+      found.Add(new object[] { part.GetCurrentPropertyValue(30005) as string, part.GetCurrentPropertyValue(30159) as string });
+    }
+    return found;
   }
   public static List<object[]> Of(uint want) {
     var found = new List<object[]>();
@@ -109,6 +137,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'elements' {
         $want = [string]$q.query
         $value = @(Get-Parts $q.window | Where-Object { -not $want -or ($_.Cached.Name -and $_.Cached.Name.ToLowerInvariant().Contains($want.ToLowerInvariant())) } | ForEach-Object { ConvertTo-Part $_ })
+      }
+      'described' {
+        # Every part of the window that has a description, with its name.
+        $value = @([Win]::Described($h) | Where-Object { $_[1] } | ForEach-Object { @{label = $_[0]; description = $_[1]} })
       }
       'invoke' {
         $part = Find-Part $q.window $q.name $q.role
