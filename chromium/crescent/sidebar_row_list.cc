@@ -490,6 +490,14 @@ void SidebarRowView::SetRenamePrefix(std::optional<std::u16string> prefix) {
   rename_prefix_ = std::move(prefix);
   elided_.clear();
   SchedulePaint();
+  list_->RenameFieldChanged(rename_prefix_.has_value());
+}
+
+// The view stands for another row now, or for none.
+void SidebarRowView::ForgetRenamePrefix() {
+  if (!rename_prefix_) return;
+  rename_prefix_.reset();
+  list_->RenameFieldChanged(false);
 }
 
 const SpaceOutlineRow& SidebarRowView::row() const {
@@ -501,7 +509,7 @@ void SidebarRowView::Bind(size_t index, bool reset) {
   const SpaceOutlineRow& data = list_->rows()[index];
   const bool other_row = key_ != list_->keys()[index];
   if (other_row && Renaming()) RenameRowRemoved(this, /*view_stays=*/true);
-  if (other_row) rename_prefix_.reset();
+  if (other_row) ForgetRenamePrefix();
   key_ = list_->keys()[index];
   elided_.clear();
   if (reset) {
@@ -603,7 +611,7 @@ void SidebarRowView::UpdateButton() {
 
 void SidebarRowView::Park() {
   RenameRowRemoved(this, /*view_stays=*/true);
-  rename_prefix_.reset();
+  ForgetRenamePrefix();
   rename_press_ = false;
   key_.clear();
   icons_.clear();
@@ -1794,6 +1802,12 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
 void SidebarRowList::SyncAX() {
   views::ViewAccessibility& ax = GetViewAccessibility();
   ax_width_ = width();
+  if (RowRenaming()) {
+    if (ax_by_key_.empty()) return;
+    ax_by_key_.clear();  // (the pointers first)
+    ax.RemoveAllVirtualChildViews();
+    return;
+  }
   std::set<std::string> wanted;
   for (const size_t index : shown_) wanted.insert(keys_[index]);
   for (auto it = ax_by_key_.begin(); it != ax_by_key_.end();) {
@@ -1838,6 +1852,16 @@ void SidebarRowList::SyncAX() {
     FillAXRow(*node, index, at);
   }
   UpdateActiveDescendant();
+}
+
+bool SidebarRowList::RowRenaming() const {
+  return std::ranges::any_of(built_, [](const auto& each) { return each.second->Renaming(); });
+}
+
+void SidebarRowList::RenameFieldChanged(bool shown) {
+  // The field takes the keyboard right after this, and is announced only when it is in the tree by then. The way back can wait (it may be asked for inside the field's own key handler).
+  if (shown) SyncAX();
+  else base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SidebarRowList::SyncAX, weak_.GetWeakPtr()));
 }
 
 // The node of one row whose facts changed: where it is and how many there are has not.
