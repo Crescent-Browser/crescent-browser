@@ -385,7 +385,7 @@ class RowCardController : public ui::EventObserver, public views::WidgetObserver
     SetUpSidebarCardBubble(bubble_.get(), SidebarCardLookFor(row, PlaceOf(row)));
     bubble_->SetContentsView(std::move(view));
     widget_ = views::BubbleDialogDelegate::CreateBubble(bubble_.get());
-    widget_->ShowInactive();
+    ShowSidebarCard(widget_.get());
     anchor_.SetView(row);
     tab_ = tab->GetWeakPtr();
     StopWaiting();
