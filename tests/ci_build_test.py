@@ -947,6 +947,16 @@ class Refusals(unittest.TestCase):
                 with self.assertRaisesRegex(ci_build.BuildError, 'GitHub-hosted'):
                     ci_build.require_runner('linux', system='Linux')
 
+    def test_a_blacksmith_runner_is_known_by_its_label(self):
+        blacksmith = {**self.HOSTED, 'RUNNER_ENVIRONMENT': 'self-hosted', 'CRESCENT_RUNNER_LABEL': 'blacksmith-32vcpu-ubuntu-2404'}
+        with patch.dict(os.environ, blacksmith):
+            ci_build.require_runner('linux', system='Linux')
+        for change in ({'CRESCENT_RUNNER_LABEL': 'self-hosted'}, {'CRESCENT_RUNNER_LABEL': 'my-blacksmith-box'},
+                       {'RUNNER_ENVIRONMENT': ''}, {'GITHUB_ACTIONS': ''}):
+            with self.subTest(change=change), patch.dict(os.environ, {**blacksmith, **change}):
+                with self.assertRaises(ci_build.BuildError):
+                    ci_build.require_runner('linux', system='Linux')
+
     def free_disk(self, platform, environment, temp):
         """`free-disk` with every way of starting a process replaced by a mock: nothing is run or deleted. Returns the
         exit status and the mock."""
