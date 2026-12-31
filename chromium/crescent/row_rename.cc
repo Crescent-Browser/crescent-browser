@@ -790,6 +790,10 @@ void BeginFolderNaming(Profile* profile, const std::string& folder, views::Widge
   CurrentSession()->WaitForRow();
 }
 
+void HoldRowsForClick(views::Widget* widget, const ui::Event& press) {
+  if (widget) RowsHeldForClick::Begin(widget, PresserOf(press));
+}
+
 void RequestRowRename(RenameRow* row) {
   tabs::TabInterface* tab = row ? row->RenameTab() : nullptr;
   if (!tab) return;
