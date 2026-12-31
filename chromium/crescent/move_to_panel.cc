@@ -30,6 +30,7 @@
 #include "base/no_destructor.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -733,7 +734,12 @@ void MoveToPanel::BuildPane() {
       choice.kind = Kind::kPinTop;
       // Already at the top level: there is nothing to move, unless it is to be snoozed there.
       choice.enabled = MovePinTopEnabled(facts_, Current().profile, Current().id, snooze_ >= 0);
-      const std::u16string note = snooze_ >= 0 ? u"⏰ " + crescent::SnoozeChipName(static_cast<size_t>(snooze_)) + u" · ⏎" : u"⏎";
+#if BUILDFLAG(IS_MAC)
+      const std::u16string key = u"⏎";
+#else
+      const std::u16string key = u"Enter";
+#endif
+      const std::u16string note = snooze_ >= 0 ? u"⏰ " + crescent::SnoozeChipName(static_cast<size_t>(snooze_)) + u" · " + key : key;
       AddChoice({u"📌", u"Pin at top level", choice.enabled || snooze_ >= 0 ? note : u"current", 0, true}, std::move(choice));
     }
     if (MoveKeepTodayShown(facts_, Current().profile, Current().id, snooze_ >= 0)) {
