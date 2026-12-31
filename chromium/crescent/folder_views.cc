@@ -1492,6 +1492,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     press.modifier = event.IsShiftDown() || event.IsControlDown() || event.IsAltDown() || event.IsCommandDown();
     press.in_split = in_split_row_ || (tab_ && tab_->IsSplit());
     rename_press_ = RenameTab() && PressStartsRename(press);
+    // The first click opened the page, and what the page says of itself has the folder make its rows again: not while this one is down, or the release has no row to rename.
+    if (rename_press_) HoldRowsForClick(GetWidget(), event);
     drag_.Pressed(event);
     MarkPress(event);
     return views::LabelButton::OnMousePressed(event);
