@@ -3,7 +3,9 @@
 // "New Tab" and folders named in their row, the extensions' icons in the page bar, the downloads list and its button, the Now Playing card and Go to Tab, what Ctrl+W leaves loaded, F7, and "New Tab Below".
 // (chromium-pins-keep-names-qa.mjs is main's own check of much of it, on macOS; its pages, facts and cases are taken over here.) The browser is headless, so no window is shown. Its views are read and pressed
 // through UI Automation and messages posted to its own windows (windows-uia-server.ps1: nothing moves the pointer, presses a real key or takes the focus), its pages through the debugger. A key with Ctrl is two
-// posted messages read while this check's helper shares its input state with the window's thread. Sound is muted, and Chromium's handling of the computer's media keys is off.
+// posted messages read while this check's helper shares its input state with the window's thread. Sound goes to no device (--disable-audio-output: --mute-audio empties the samples before the browser listens to them,
+// and no page is ever heard by it), and Chromium's handling of the computer's media keys is off.
+// EVERY case starts a browser on a new data folder, and each such first start tries the Windows account with an empty password (Chromium's password_manager_util_win.cc): many in a few minutes lock the account.
 // Synthetic loopback pages under *.test, throwaway data and configuration folders for every case.
 // Usage: node tools/windows-rows-and-cards-qa.mjs <chrome.exe> [group,group]     The run's folder is left, to look at. It exits 1 when a check fails.
 import assert from 'node:assert/strict';
@@ -26,7 +28,7 @@ assert.ok(/^[\x20-\x7e]+$/.test(run) && !run.includes(','), 'TEMP must be a plai
 const asked = {};
 const capital = text => text[0].toUpperCase() + text.slice(1).replaceAll('-', ' ');
 
-// Half a minute of a very quiet tone, as a WAV file: a page that plays it can be heard by the browser, and nothing comes out (--mute-audio).
+// Two minutes of a very quiet tone, as a WAV file: a page that plays it can be heard by the browser, and nothing comes out (there is no output device).
 function tone(seconds) {
   const rate = 8000, data = rate * seconds, out = Buffer.alloc(44 + data);
   out.write('RIFF', 0); out.writeUInt32LE(36 + data, 4); out.write('WAVEfmt ', 8); out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20); out.writeUInt16LE(1, 22);
@@ -88,6 +90,8 @@ const pinId = site => id(3, PINS.findIndex(([name]) => name === site) + 1);
 const PROFILES = {A: {folder: 'Default', name: 'Person'}, B: {folder: 'Profile 1', name: 'Elsewhere'}};
 const SECURE = [...MAY_NOTIFY, 'files', 'media-one', 'media-two', 'media-three', 'media-far'].map(site => `http://${site}.test`);
 
+const allowed = sites => Object.fromEntries(sites.map(site => [`http://${site}.test:80,*`, {last_modified: '13400000000000000', setting: 1}]));
+
 async function seed(data, {two = false, pins = PINS, downloads, prefs = {}} = {}) {
   const info = {};
   for (const side of two ? ['A', 'B'] : ['A']) {
@@ -102,7 +106,7 @@ async function seed(data, {two = false, pins = PINS, downloads, prefs = {}} = {}
     } : {workspace_registry: {version: 1, spaces: [{id: BEYOND, name: 'Beyond'}]}};
     await writeFile(join(data, folder, 'Preferences'), JSON.stringify({
       ...prefs, profile: {name, using_default_name: false, exit_type: 'Normal',
-        content_settings: {exceptions: {notifications: Object.fromEntries(MAY_NOTIFY.map(site => [`http://${site}.test:80,*`, {last_modified: '13400000000000000', setting: 1}]))}}},
+        content_settings: {exceptions: {notifications: allowed(MAY_NOTIFY), automatic_downloads: allowed(['files'])}}},
       ...(downloads ? {download: {default_directory: downloads, prompt_for_download: false, directory_upgrade: true}, savefile: {default_directory: downloads}} : {}),
       crescent: {onboarding: {completed: true}, auto_archive_hours: 0, peek: {new_tabs: false}, ...crescent},
     }));
@@ -133,8 +137,10 @@ class Browser extends TestBrowser {
   get sides() { return this.options.two ? ['A', 'B'] : ['A']; }
   async start() {
     await this.launch(binary, {}, [
-      '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--disable-features=HardwareMediaKeyHandling',
+      this.options.output ?? '--disable-audio-output', '--autoplay-policy=no-user-gesture-required', '--disable-features=HardwareMediaKeyHandling',
       onlyLocalHosts([`MAP *.test 127.0.0.1:${port}`]), `--unsafely-treat-insecure-origin-as-secure=${SECURE}`,
+      // (a browser without a window has a screen of 800 by 600, and popups stay on it; a case that asks where one opens needs a screen the window fits on)
+      ...(this.options.screen ? [`--screen-info=${this.options.screen}`] : []),
       ...(this.options.extensions ? [`--load-extension=${this.options.extensions}`] : [])]);
     for (const side of this.sides) await until(async () => this.windowOf(side), async () => `no window of ${PROFILES[side].name}: ` + JSON.stringify(await this.windows()), 60000, 500);
     await this.still(async () => (await this.rows()).map(r => r.label), 40000);
@@ -392,7 +398,8 @@ async function rename(b, name, to, pinned = true) {
   await pause(700);
 }
 // The "−" of the pinned row in front, pressed as a screen reader presses it. A click posted to the window does not reach it (the same press by UI Automation does what it says), and on a row that is not in
-// front the button only comes with a pointer that stays, which a window never shown does not have.
+// front the button only comes with a pointer that stays, which a window never shown does not have. A real press is covered by RowCardTest.TheButtonOfAPinClosesItsPageThenRemovesThePin
+// (chromium/crescent/row_card_interactive_uitest.cc).
 async function minus(b, name) {
   const row = await b.row(name), window = await b.windowOf('A');
   const button = await b.find(e => /^(Remove Pin|Close and Keep Pinned)$/.test(e.label) && e.frame && Math.abs(e.frame.y - row.frame.y) < 12, 'the "−" of the row', 6000);
@@ -714,7 +721,7 @@ async function closePanel(b, window) {
 groups.extensions = async () => {
   const name = 'QA Extension', folder = join(run, 'qa-extension');
   await extension(folder, name, 'Ctrl+Shift+Y');
-  const b = await Browser.fresh('extensions', {addresses: [TODAY], extensions: folder});
+  const b = await Browser.fresh('extensions', {addresses: [TODAY], extensions: folder, screen: '{1600x1000}'});
   await b.click('Today'); await b.ready('today');
   let icon;
   await soon('a new extension’s icon is shown in the page bar at first', async () => !!(icon = iconOf(await b.parts(), name)) || (await b.parts()).filter(e => e.frame && e.frame.y < 120).map(e => e.label), 20000);
@@ -734,7 +741,8 @@ groups.extensions = async () => {
     await soon(`${how}: Escape closes it`, async () => !(await popups(b)).length);
     await pause(500);
   };
-  await openedAtIcon('a press on the icon', () => uia.ask({do: 'invoke', window: main, name: icon.label, role: 'Button'}));
+  // (UI Automation offers the icon no press of its own, only "expand", which fails: Chromium's toolbar button. A click posted to the window opens it.)
+  await openedAtIcon('a press on the icon', () => uia.ask({do: 'mouse', what: 'click', window: main, name: icon.label, role: 'Button'}));
   await openedAtIcon('the extension’s key (Ctrl+Shift+Y)', () => uia.ask({do: 'chord', window: main, vk: VK.y, modifiers: ['ctrl', 'shift']}));
   // Hidden and shown in Page Controls: the eye of its tile (on a tile of a shown one it comes with the pointer or the keyboard).
   const eye = async (does) => {
@@ -783,19 +791,22 @@ groups.narrow = async () => {
   for (const width of [1400, 900, 800, 720, 660, 600, 560]) {
     await b.cdp.send('Browser.setWindowBounds', {windowId, bounds: {width, height: 900}});
     await pause(1500);
-    const bounds = (await b.cdp.send('Browser.getWindowBounds', {windowId})).bounds, hwnd = (await b.windows()).find(w => w.id === main), scale = hwnd.width / bounds.width;
+    const bounds = (await b.cdp.send('Browser.getWindowBounds', {windowId})).bounds;
     const parts = await b.parts();
-    const icons = names.map(n => iconOf(parts, n)).filter(Boolean);
-    const address = parts.find(e => e.label.startsWith('Address, ') && e.frame && e.frame.width > 0);
-    const reload = parts.find(e => e.role === 'Button' && /^(Reload|Stop)/.test(e.label) && e.frame && address && e.frame.x < address.frame.x && Math.abs(e.frame.y - address.frame.y) < 30);
-    const first = icons.sort((a, c) => a.frame.x - c.frame.x)[0];
-    const room = first && reload ? Math.round((first.frame.x - (reload.frame.x + reload.frame.width)) / scale) : null;
-    seen.push({width: bounds.width, icons: icons.length, address: address ? Math.round(address.frame.width / scale) : 0, room, order: icons.map(i => i.label.split('\n')[0])});
+    const icons = names.map(n => iconOf(parts, n)).filter(Boolean).sort((a, c) => a.frame.x - c.frame.x);
+    const bar = parts.find(e => e.role === 'ToolBar' && e.label === 'Page toolbar' && e.frame);
+    // (without a window on screen the handle's size does not follow these bounds: the scale is read off a button of the bar, 28 points wide)
+    const buttons = parts.filter(e => e.role === 'Button' && /^(Show Sidebar|Back|Forward|Reload|Stop)$/.test(e.label) && e.frame && bar && Math.abs(e.frame.y - bar.frame.y) < bar.frame.height);
+    const reload = buttons.find(e => /^(Reload|Stop)$/.test(e.label)), scale = (reload ?? buttons[0])?.frame.width / 28;
+    // What is left for the middle of the bar (the address): from the last button at its start to the first icon.
+    const room = icons.length && buttons.length ? Math.round((icons[0].frame.x - Math.max(...buttons.map(e => e.frame.x + e.frame.width))) / scale) : null;
+    seen.push({width: bounds.width, bar: bar && Math.round(bar.frame.width / scale), icons: icons.length, room, order: icons.map(i => i.label.split('\n')[0])});
   }
   say('     ' + JSON.stringify(seen.map(({order, ...s}) => s)));
   check('a wide window shows every icon', seen[0].icons === names.length || seen[0]);
   check('a narrower window shows fewer, from the last one on', seen.at(-1).icons < names.length && seen.every((s, i) => !i || s.icons <= seen[i - 1].icons) && seen.every(s => same(s.order, seen[0].order.slice(0, s.icons))) || seen);
-  check('wherever icons show, the address keeps 160 points', seen.every(s => !s.icons || s.room === null || s.room >= 160) || seen);
+  // (kPageBarExtensionsLeave: the icons take only what leaves the address 160)
+  check('wherever icons show, the address keeps 160 points', seen.every(s => !s.icons || s.room >= 160) || seen.map(({order, ...s}) => s));
 };
 
 // =============================================================== #217: the downloads list ===============================================================
@@ -900,12 +911,12 @@ async function playOn(b, site) {
 }
 groups.nowplaying = async () => {
   const b = await Browser.fresh('nowplaying', {addresses: ['http://media-one.test/', 'http://media-two.test/', TODAY]});
-  await b.click('Media-one player'); await playOn(b, 'media-one');
+  await b.click('Media one player'); await playOn(b, 'media-one');
   check('the page on screen has no card', !(await card(b)));
   await b.click('Today');
-  await soon('a page that plays has a card when another is in front', async () => (await cardTitle(b)) === 'Media-one song' || await cardTitle(b), 10000);
+  await soon('a page that plays has a card when another is in front', async () => (await cardTitle(b)) === 'Media one song' || await cardTitle(b), 10000);
   let parts = cardParts(await b.parts());
-  check('the card says the title and the artist', parts.some(e => e.label === 'Go to Media-one song') && parts.some(e => [e.label, e.help, e.value].some(t => (t ?? '').includes('Media-one artist'))) || parts.filter(e => /Media|Position/.test(e.label)).map(e => [e.label, e.help, e.value]));
+  check('the card says the title and the artist', parts.some(e => e.label === 'Go to Media one song') && parts.some(e => [e.label, e.help, e.value].some(t => (t ?? '').includes('Media one artist'))) || parts.filter(e => /Media|Position/.test(e.label)).map(e => [e.label, e.help, e.value]));
   const position = async () => cardParts(await b.parts()).find(e => e.label === 'Position')?.value;
   const first = await position(); await pause(2500); const second = await position();
   check('the card says the times, and they run', /\d:\d\d of 2:00/.test(first ?? '') && /\d:\d\d of 2:00/.test(second ?? '') && first !== second || {first, second});
@@ -915,30 +926,30 @@ groups.nowplaying = async () => {
   check('previous and next reach the page', /previoustrack/.test(now.said) && /nexttrack/.test(now.said) || now.said);
   await cardPress(b, 'Pause');
   check('pause pauses the page', (await media(b, 'media-one')).paused === true);
-  await soon('… the card stays, and offers "Play"', async () => (await cardTitle(b)) === 'Media-one song' && cardParts(await b.parts()).some(e => e.label === 'Play') || await cardTitle(b));
+  await soon('… the card stays, and offers "Play"', async () => (await cardTitle(b)) === 'Media one song' && cardParts(await b.parts()).some(e => e.label === 'Play') || await cardTitle(b));
   await cardPress(b, 'Play');
   check('play plays it again', (await media(b, 'media-one')).paused === false);
   await cardPress(b, 'Mute');
-  await soon('mute: the card offers "Unmute", and the page plays on', async () => cardParts(await b.parts()).some(e => e.label === 'Unmute') && (await media(b, 'media-one')).paused === false && (await cardTitle(b)) === 'Media-one song');
+  await soon('mute: the card offers "Unmute", and the page plays on', async () => cardParts(await b.parts()).some(e => e.label === 'Unmute') && (await media(b, 'media-one')).paused === false && (await cardTitle(b)) === 'Media one song');
   say('     rows while muted: ' + (await b.rows()).map(r => r.label).join(' | '));
   await cardPress(b, 'Unmute');
   // The page the media keys act on: the last that asked for sound.
-  await b.click('Media-two player'); await playOn(b, 'media-two');
-  check('the page on screen has no card: a page that plays elsewhere has it', (await cardTitle(b)) === 'Media-one song' || await cardTitle(b));
+  await b.click('Media two player'); await playOn(b, 'media-two');
+  check('the page on screen has no card: a page that plays elsewhere has it', (await cardTitle(b)) === 'Media one song' || await cardTitle(b));
   await b.click('Today');
-  await soon('one card, for the page that asked for sound last', async () => { const all = cardParts(await b.parts()).filter(e => e.label.startsWith('Now Playing: ')); return all.length === 1 && all[0].label === 'Now Playing: Media-two song' || all.map(e => e.label); }, 10000);
+  await soon('one card, for the page that asked for sound last', async () => { const all = cardParts(await b.parts()).filter(e => e.label.startsWith('Now Playing: ')); return all.length === 1 && all[0].label === 'Now Playing: Media two song' || all.map(e => e.label); }, 10000);
   await cardPress(b, 'Close Now Playing');
-  await soon('close takes that page’s card away: the other page that plays has it', async () => (await cardTitle(b)) === 'Media-one song' || await cardTitle(b));
+  await soon('close takes that page’s card away: the other page that plays has it', async () => (await cardTitle(b)) === 'Media one song' || await cardTitle(b));
   await cardPress(b, 'Close Now Playing');
   await soon('closed, no card', async () => !(await card(b)));
   check('closing the card stops nothing', (await media(b, 'media-one')).paused === false && (await media(b, 'media-two')).paused === false);
   // #220: a closed card comes back once you went to the tab.
   await pause(3000);
   check('#220: a closed card stays away while the page plays on', !(await card(b)) || await cardTitle(b));
-  await b.click('Media-one player'); await pause(1500);
-  check('#220: on the tab there is no card of it', (await cardTitle(b)) !== 'Media-one song');
+  await b.click('Media one player'); await pause(1500);
+  check('#220: on the tab there is no card of it', (await cardTitle(b)) !== 'Media one song');
   await b.click('Today');
-  await soon('#220: left again, the closed card is back', async () => (await cardTitle(b)) === 'Media-one song' || await cardTitle(b), 10000);
+  await soon('#220: left again, the closed card is back', async () => (await cardTitle(b)) === 'Media one song' || await cardTitle(b), 10000);
 };
 
 groups.gotab = async () => {
@@ -953,14 +964,14 @@ groups.gotab = async () => {
     check(`${what}: it plays on`, (await media(b, site)).paused === false);
   };
   const stop = site => b.inPage(site, `a.pause(), true`);
-  await b.click('Media-one player'); await playOn(b, 'media-one'); await b.click('Today');
+  await b.click('Media one player'); await playOn(b, 'media-one'); await b.click('Today');
   await goes('a page of the same Space', 'media-one');
   // Another Space.
   await toSpace(b, 'Work');
   await goes('a page of another Space', 'media-one', async () => soon('… the window shows that Space', async () => await space(b) === 'Home' || await space(b)));
   await stop('media-one');
   // A pin in a shut folder.
-  await b.click('Media-three'); await playOn(b, 'media-three'); await b.click('Today'); await pause(800);
+  await b.click('Media three'); await playOn(b, 'media-three'); await b.click('Today'); await pause(800);
   await uia.ask({do: 'invoke', window: await b.windowOf('A'), name: (await b.find(e => e.label.startsWith('Collapse folder: Music'), 'the folder')).label});
   await pause(1500);
   await goes('a pin in a shut folder', 'media-three', async () => {
@@ -975,8 +986,8 @@ groups.gotab = async () => {
   await playOn(b, 'media-far');
   await toOtherProfile(b, 'A', 'Home', 'B');
   await soon('switched back to the first Profile', async () => !(await visiblePages(b)).includes('media-far/') || await visiblePages(b), 10000);
-  await soon('the card of a page of another Profile is in this window', async () => (await cardTitle(b)) === 'Media-far song' || await cardTitle(b), 10000);
-  if ((await cardTitle(b)) === 'Media-far song') {
+  await soon('the card of a page of another Profile is in this window', async () => (await cardTitle(b)) === 'Media far song' || await cardTitle(b), 10000);
+  if ((await cardTitle(b)) === 'Media far song') {
     await cardPress(b, 'Go to Tab');
     await soon('a page of another Profile: Go to Tab brings that Profile’s window with the page', async () => same(await visiblePages(b), ['media-far/']) || await visiblePages(b), 15000);
     check('a page of another Profile: it plays on', (await media(b, 'media-far')).paused === false);
