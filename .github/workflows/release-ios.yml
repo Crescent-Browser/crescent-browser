@@ -39,7 +39,7 @@ jobs:
       build: ${{ steps.source.outputs.build }}
       release: ${{ steps.source.outputs.release }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -59,7 +59,7 @@ jobs:
     runs-on: ${{ (inputs.machines != 'default' && inputs.machines || vars.BUILD_MACHINES) == 'blacksmith' && 'blacksmith-6vcpu-macos-27' || vars.RELEASE_RUNNER_IOS || 'xcode-27' }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.source.outputs.commit }}
           persist-credentials: false
@@ -113,7 +113,7 @@ jobs:
         run: |
           echo "API_PRIVATE_KEYS_DIR=$RUNNER_TEMP/asc-keys" >> "$GITHUB_ENV"
           echo "EXPORT=$RUNNER_TEMP/ios-export" >> "$GITHUB_ENV"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.source.outputs.commit }}
           persist-credentials: false
