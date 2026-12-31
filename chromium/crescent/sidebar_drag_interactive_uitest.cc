@@ -173,13 +173,29 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, QuickDragsOfEveryRowOntoEveryOther) {
   model()->AddToNewGroup({2, 3});
   model()->ActivateTabAt(4);
   model()->AddToNewSplit({5}, split_tabs::SplitTabVisualData(), split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  const auto places = [this] {
+    std::string text;
+    for (int i = 0; i < model()->count(); ++i) {
+      text += " " + RowBounds(i).ToString() + (model()->IsTabPinned(i) ? "p" : "") + (model()->GetTabAtIndex(i)->IsSplit() ? "s" : "") + (model()->GetTabGroupForTab(i) ? "g" : "");
+    }
+    return text;
+  };
+  // The rows stand still after a drop before the next one is taken, as for a person.
+  const auto at_rest = [&places] {
+    std::string last;
+    base::TimeTicks since;
+    return base::test::RunUntil([&] {
+      if (std::string now = places(); now != last) last = std::move(now), since = base::TimeTicks::Now();
+      return base::TimeTicks::Now() - since > base::Milliseconds(150);
+    });
+  };
   for (int from = 0; from < kTabs; ++from) {
     for (int to = 0; to < kTabs; ++to) {
       if (from == to) continue;
-      SCOPED_TRACE(base::StringPrintf("row %d onto row %d", from, to));
-      std::string places;
-      for (int i = 0; i < kTabs; ++i) places += " " + RowBounds(i).ToString() + (model()->IsTabPinned(i) ? "p" : "") + (model()->GetTabAtIndex(i)->IsSplit() ? "s" : "") + (model()->GetTabGroupForTab(i) ? "g" : "");
-      LOG(ERROR) << "row " << from << " onto row " << to << ", window " << window_bounds().ToString() << ":" << places;
+      ASSERT_TRUE(at_rest());
+      SCOPED_TRACE(base::StringPrintf("row %d onto row %d of%s", from, to, places().c_str()));
+      LOG(INFO) << "row " << from << " onto row " << to << " of" << places();
+      ASSERT_TRUE(window_bounds().Contains(RowBounds(from)) && window_bounds().Contains(RowBounds(to)));
       RunTestSequence(PressRow(from), WithAnimations(), MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint(); })),
                       MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint() + gfx::Vector2d(0, 3); })), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved(), WithoutAnimations());
       ASSERT_EQ(model()->count(), kTabs);
