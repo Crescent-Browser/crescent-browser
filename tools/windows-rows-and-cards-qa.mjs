@@ -119,7 +119,7 @@ const open = new Set();
 let folderNumber = 0;
 const words = new Set();  // every word of the interface that a window of the check has shown
 
-const VK = {tab: 9, return: 13, escape: 27, down: 40, f4: 115, f7: 118, f: 70, t: 84, w: 87, y: 89};
+const VK = {back: 8, tab: 9, return: 13, escape: 27, down: 40, f4: 115, f7: 118, f: 70, t: 84, w: 87, y: 89};
 
 class Browser extends TestBrowser {
   // `addresses` are opened as tabs once the windows are there (a link on the command line would open in a Quick Window).
@@ -846,10 +846,23 @@ groups.downloads = async () => {
   check('the list has the group "Today", and no "Earlier" yet', parts.some(e => e.label === 'Today' && e.role !== 'Button') && !parts.some(e => e.label === 'Earlier') || parts.map(e => e.label).filter(Boolean));
   const order = ['notes.txt', 'report.txt', 'big.bin'].map(n => fileRow(parts, n)?.frame.y);
   check('the rows are newest first', order.every(Number.isFinite) && order[0] < order[1] && order[1] < order[2] || order);
-  const said = fileRow(parts, 'report.txt');
-  check('a row says when and from which site, under the name', /files\.test/.test(said?.help ?? '') && /ago|now/i.test(said?.help ?? '') || said);
-  const field = parts.find(e => e.label === 'Search Downloads'), main = await b.windowOf('A');
-  const search = async text => { await uia.ask({do: 'value', window: main, name: field.label, role: 'Edit', text}); await pause(900); return b.parts(); };
+  const main = await b.windowOf('A');
+  // The line under the name is the row button's description (library_views.cc RecentDownloadRow::Describe: SetDescription), which UI Automation gives as FullDescription and as nothing else.
+  const said = (await uia.ask({do: 'described', window: main})).find(e => e.label === 'report.txt')?.description;
+  check('a row says when and from which site, under the name', /^(Just now|\d+ (min|hr) ago) · files\.test$/.test(said ?? '') || said || 'no description');
+  const field = parts.find(e => e.label === 'Search Downloads');
+  // The list filters as a person types (ContentsChanged). A value set as a whole is not typing to Chromium's text field (textfield.cc: kSetValue calls SetText, which tells no controller), and letters posted
+  // to a hidden window reach no field: so the field is set to the text and one letter more, and that letter is taken away with a Backspace, which is an edit of the person's.
+  const search = async text => {
+    await uia.ask({do: 'focus', window: main, name: field.label, role: 'Edit'});
+    await uia.ask({do: 'value', window: main, name: field.label, role: 'Edit', text: text + 'q'});
+    await pause(300);
+    await b.key('back');
+    await pause(900);
+    const now = await b.parts(), there = now.find(e => e.label === field.label)?.value;
+    assert.equal(there, text, 'the search field does not say what was typed');
+    return now;
+  };
   parts = await search('report');
   check('search finds by name', !!fileRow(parts, 'report.txt') && !fileRow(parts, 'notes.txt') && !fileRow(parts, 'big.bin') || listRows(parts).map(e => e.label));
   parts = await search('files.test');
