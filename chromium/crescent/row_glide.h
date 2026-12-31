@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/timer/timer.h"
 #include "ui/views/view.h"
@@ -52,7 +53,7 @@ class RowGlide : public views::ViewObserver {
   // What is under way in one strip.
   struct Strip {
     std::map<views::View*, bool> rows;  // each with whether it is on its way up
-    std::vector<views::View*> unmasked;
+    std::vector<raw_ptr<views::View>> unmasked;
     RaisePinnedList raise;
     bool raised = false;
     base::OneShotTimer timer;
@@ -66,7 +67,7 @@ class RowGlide : public views::ViewObserver {
   void End(views::View* strip);
 
   std::map<views::View*, std::unique_ptr<Strip>> strips_;
-  std::vector<views::View*> watched_;
+  std::vector<raw_ptr<views::View>> watched_;
 };
 
 }  // namespace crescent

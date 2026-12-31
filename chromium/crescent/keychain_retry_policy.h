@@ -103,12 +103,13 @@ class Source {
 
 // Which key providers Chromium registers for the macOS Keychain (chrome/browser/browser_process_impl.cc, BrowserProcessImpl::PreMainMessageLoopRun): none when the feature is off (then
 // there is nothing to ask again); the shared "v10" key in the default user-data directory; and in any other directory a separate "v11" key made with another salt, "v10" being marked
-// unavailable there. A key asked for again must be made exactly the same way, or what it seals could not be opened by the browser's own Encryptor at the next launch.
+// unavailable there. A key asked for again must be made exactly the same way, or what it seals could not be opened by the browser's own Encryptor at the next launch. No feature decides
+// whether another directory has a key of its own (chromium/patches/0014-launch-switch-guards.patch): a command line could switch it off and open a copy of the default directory.
 enum class Layout { kNone, kDefaultDirectory, kOtherDirectory };
 
-constexpr Layout LayoutFor(bool provider_enabled, bool separate_other_directories, bool default_directory) {
+constexpr Layout LayoutFor(bool provider_enabled, bool default_directory) {
   if (!provider_enabled) return Layout::kNone;
-  return !separate_other_directories || default_directory ? Layout::kDefaultDirectory : Layout::kOtherDirectory;
+  return default_directory ? Layout::kDefaultDirectory : Layout::kOtherDirectory;
 }
 
 }  // namespace crescent::keychain_retry

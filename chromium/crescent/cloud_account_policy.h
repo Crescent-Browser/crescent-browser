@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/string_number_conversions.h"
@@ -31,6 +32,7 @@
 #include "crescent/computer_word.h"
 #include "crescent/hosted_follow_policy.h"
 #include "crescent/replica_slots.h"
+#include "crypto/hash.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -145,12 +147,16 @@ inline std::string_view HostedCheckoutRefusal(int status, std::string_view error
   return ComputerSessionAnswer(status, error) == "computerSession" ? "computerSession" : status == 0 ? "offline" : "failed";
 }
 
+// HostedProblemText of a Mac the person turned away on another computer of the vault. It asks again only when somebody at this Mac says so.
+inline constexpr std::string_view kJoinTurnedAway = "JOIN_TURNED_AWAY";
+
 // Why Crescent Cloud could not be set up or is not syncing, in plain words. `code` is the accounts service's, the sync service's or the sync core's refusal.
 inline std::string_view HostedProblemText(std::string_view code) {
   if (code == "subscription_required" || code == "ENTITLEMENT_INACTIVE")
     return "Your Crescent Cloud plan isn’t active. Your library stays on this " CRESCENT_COMPUTER ", and changes not sent yet are kept.";
   if (code == "enrollment_closed") return "Crescent Cloud isn’t taking new devices for this account. Check that your plan is active, then try again.";
   if (code == "DEVICE_LIMIT") return "Your plan has no room for another device (Cloud covers 2, Cloud Plus 6). Remove a device or change your plan.";
+  if (code == kJoinTurnedAway) return "Another computer on your plan didn’t let this " CRESCENT_COMPUTER " in. If you didn’t choose that, check again here and choose Allow there.";
   if (code == "STORAGE_FULL") return "Your Crescent Cloud storage is full. Changes not sent yet are kept on this " CRESCENT_COMPUTER ".";
   if (code == "deletion_unresolved") return "Crescent Cloud is still dealing with this account’s earlier vault. Try again later.";
   if (code == "hub_conflict") return "This account already has a Hub. To move it to Crescent Cloud, open Settings › Account on the computer that hosts it.";
@@ -323,6 +329,39 @@ inline bool HostedJoinStillWaiting(int status, std::string_view body) {
 
 // What the waiting device is told when the plan has no room for it.
 inline constexpr std::string_view kNoRoomAnswer = "device_limit";
+
+// What the waiting device is told when the person did not allow it.
+inline constexpr std::string_view kTurnedAwayAnswer = "denied";
+inline std::string HostedTurnedAwayAnswer() { return base::WriteJson(base::DictValue().Set("error", kTurnedAwayAnswer)).value_or("{}"); }
+
+// The problem a refusal of the service means for the device that asked.
+inline std::string_view HostedRefusalProblem(std::string_view error) {
+  return error == kNoRoomAnswer ? "DEVICE_LIMIT" : error == kTurnedAwayAnswer ? kJoinTurnedAway : "enrollment_closed";
+}
+
+// The number both computers show, so that the person can tell the device in front of them from any other that asks: six digits of the SHA-256 of the key the device asks with, which is the key
+// an approval admits.
+inline std::u16string HostedJoinNumber(std::string_view public_key) {
+  const auto digest = crypto::hash::Sha256(base::as_byte_span(public_key));
+  const uint32_t number = ((uint32_t{digest[0]} << 24) | (uint32_t{digest[1]} << 16) | (uint32_t{digest[2]} << 8) | digest[3]) % 1000000;
+  const std::string digits = base::NumberToString(1000000 + number);
+  return base::ASCIIToUTF16(digits.substr(1, 3) + " " + digits.substr(4));
+}
+
+// What a computer of the vault asks before it lets a device in (join_prompt.h shows it). An iPhone, and a Mac with an older version, show no number.
+struct HostedJoinQuestion {
+  std::u16string title, text;
+};
+inline HostedJoinQuestion HostedJoinQuestionText(std::u16string_view email, std::u16string_view number, size_t waiting) {
+  return {u"Let a new device into your library?",
+          std::u16string(u"A device signed in to ") + std::u16string(email.empty() ? u"your Crescent account" : email) +
+              u" asks to join your Crescent Cloud library. If you allow it, it gets your Spaces, folders, pins and open tabs.\n\nAllow it only if you are setting up that device now. If its screen shows a number, it must be " +
+              std::u16string(number) + u"." + (waiting > 1 ? u" More than one device is asking: compare the number." : u"")};
+}
+
+// Whether a request is put to the person. Not for a device they turned away twice, nor after four refusals of any device: somebody who asks until a tired person allows it gets no more questions
+// until Crescent starts again.
+inline bool AsksAboutJoin(int times_this_device_was_turned_away, int turned_away_in_all) { return times_this_device_was_turned_away < 2 && turned_away_in_all < 4; }
 
 // What to PUT as the answer, from what the core's `approve` gave: the signed record, or that there is no room. nullopt: it could not be done now (no connection, a plan that isn’t
 // active, a busy core), so nothing is answered and the request stays for a later look.

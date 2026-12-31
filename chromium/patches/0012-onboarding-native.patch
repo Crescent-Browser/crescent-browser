@@ -10,9 +10,10 @@ diff --git a/chrome/browser/infobars/confirm_infobar_creation_allowlist.h b/chro
    friend class GoogleApiKeysInfoBarDelegate;
    friend class InfoBarInternalsHandler;
 diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
+index a3f355e8e3..d1ee2311ac 100644
 --- a/chrome/browser/ui/startup/BUILD.gn
 +++ b/chrome/browser/ui/startup/BUILD.gn
-@@ -373,6 +373,9 @@
+@@ -380,6 +380,9 @@ source_set("impl") {
    if (!is_android) {
      deps += [ "//chrome/browser/ui:browser_tab_strip_tracker" ]
    }
@@ -44,9 +45,10 @@ diff --git a/chrome/browser/ui/startup/infobar_utils.cc b/chrome/browser/ui/star
  #if BUILDFLAG(IS_WIN)
    if (auto* startup_launch_manager =
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index a9dc534ad1..87f5cbd64f 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -1079,6 +1079,7 @@
+@@ -1090,6 +1090,7 @@ source_set("browser_view") {
      # crescent/default_browser.cc closes Chromium's own default-browser prompt.
      deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
    }
@@ -55,24 +57,26 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
      deps += [
        "//chrome/browser/ui/views:theme_profile_key",
 diff --git a/components/infobars/core/infobar_delegate.h b/components/infobars/core/infobar_delegate.h
+index e932f20ff0..b385130dea 100644
 --- a/components/infobars/core/infobar_delegate.h
 +++ b/components/infobars/core/infobar_delegate.h
-@@ -218,6 +218,8 @@
-     FORMS_AI_PRIVATE_INFERENCE_INFOBAR_DELEGATE_IOS = 138,
+@@ -219,6 +219,8 @@ class InfoBarDelegate {
      PASSWORD_SAVED_INFOBAR_DELEGATE_IOS = 139,
      CONTEXTUAL_CUE_INFOBAR_DELEGATE_IOS = 140,
+     NON_MODAL_SIGNIN_PROMO_INFOBAR_DELEGATE_IOS = 141,
 +    // Crescent values start at 1000 so they never collide with a value Chromium adds later.
 +    CRESCENT_DEFAULT_BROWSER_TRIAL_INFOBAR_DELEGATE = 1000,
    };
    // LINT.ThenChange(//tools/metrics/histograms/metadata/browser/enums.xml:InfoBarIdentifier)
  
 diff --git a/tools/metrics/histograms/metadata/browser/enums.xml b/tools/metrics/histograms/metadata/browser/enums.xml
+index b782a9d79d..02ddeedb0d 100644
 --- a/tools/metrics/histograms/metadata/browser/enums.xml
 +++ b/tools/metrics/histograms/metadata/browser/enums.xml
-@@ -373,6 +373,7 @@
-   <int value="138" label="FORMS_AI_PRIVATE_INFERENCE_INFOBAR_DELEGATE_IOS"/>
+@@ -351,6 +351,7 @@ chromium-metrics-reviews@google.com.
    <int value="139" label="PASSWORD_SAVED_INFOBAR_DELEGATE_IOS"/>
    <int value="140" label="CONTEXTUAL_CUE_INFOBAR_DELEGATE_IOS"/>
+   <int value="141" label="NON_MODAL_SIGNIN_PROMO_INFOBAR_DELEGATE_IOS"/>
 +  <int value="1000" label="CRESCENT_DEFAULT_BROWSER_TRIAL_INFOBAR_DELEGATE"/>
  </enum>
  

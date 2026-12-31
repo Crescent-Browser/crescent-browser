@@ -983,6 +983,19 @@ void HostedCrescentCloud() {
   CHECK(HostedJoinAnswer(R"({"ok":false,"error":"DEVICE_LIMIT"})") == R"({"error":"device_limit"})");
   for (const char* later : {R"({"ok":false,"error":"UNAVAILABLE"})", R"({"ok":false,"error":"NOT_READY"})", R"({"ok":false,"error":"ENTITLEMENT_INACTIVE"})", "{}", ""}) CHECK(!HostedJoinAnswer(later));
   CHECK(HostedJoinedText(1) != HostedJoinedText(2));
+  // The person did not allow it: the service is told, and the device waits for its own person before it asks again.
+  CHECK(HostedTurnedAwayAnswer() == R"({"error":"denied"})");
+  CHECK(HostedRefusalProblem("device_limit") == "DEVICE_LIMIT" && HostedRefusalProblem("denied") == kJoinTurnedAway && HostedRefusalProblem("") == "enrollment_closed");
+  CHECK(HostedProblemText(kJoinTurnedAway) != HostedProblemText("enrollment_closed"));
+  // Both computers show the same number: it comes from the key the device asks with, and another key has another number.
+  CHECK(HostedJoinNumber("k1") == u"570 987" && HostedJoinNumber("k2") != HostedJoinNumber("k1"));
+  const auto question = HostedJoinQuestionText(u"ana@example.com", HostedJoinNumber("k1"), 1);
+  CHECK(question.text.find(u"ana@example.com") != std::u16string::npos && question.text.find(HostedJoinNumber("k1")) != std::u16string::npos);
+  CHECK(HostedJoinQuestionText(u"", u"1", 1).text.find(u"your Crescent account") != std::u16string::npos);
+  CHECK(HostedJoinQuestionText(u"", u"1", 2).text.size() > HostedJoinQuestionText(u"", u"1", 1).text.size());
+  // Asking again and again does not bring more and more questions.
+  CHECK(AsksAboutJoin(0, 0) && AsksAboutJoin(1, 1) && AsksAboutJoin(1, 3) && AsksAboutJoin(0, 3));
+  CHECK(!AsksAboutJoin(2, 2) && !AsksAboutJoin(0, 4) && !AsksAboutJoin(1, 9));
 
   const auto checkout = ParseObject(HostedCheckoutBody("cloud-plus", "year").value_or(""));
   CHECK(checkout && checkout->size() == 2 && *checkout->FindString("plan") == "cloud-plus" && *checkout->FindString("interval") == "year");

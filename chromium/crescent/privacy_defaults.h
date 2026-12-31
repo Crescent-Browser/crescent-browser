@@ -9,7 +9,6 @@
 #include "components/embedder_support/pref_names.h"
 #include "components/payments/core/payment_prefs.h"
 #include "components/pref_registry/pref_registry_syncable.h"
-#include "components/privacy_sandbox/privacy_sandbox_prefs.h"
 
 namespace crescent {
 
@@ -18,9 +17,6 @@ inline void RegisterPrivacyDefaults(user_prefs::PrefRegistrySyncable* registry) 
   registry->SetDefaultPrefValue(prefs::kEnableHyperlinkAuditing, base::Value(false));
   // Network error pages don't ask Google for suggestions about the failed URL.
   registry->SetDefaultPrefValue(embedder_support::kAlternateErrorPagesEnabled, base::Value(false));
-  // Related Website Sets don't widen third-party cookie access between sites
-  // a list calls "related" (matters only when third-party cookies are blocked).
-  registry->SetDefaultPrefValue(prefs::kPrivacySandboxRelatedWebsiteSetsEnabled, base::Value(false));
   // canMakePayment() answers false: sites can't probe for saved payment
   // methods. Payment Request itself still works.
   registry->SetDefaultPrefValue(payments::kCanMakePaymentEnabled, base::Value(false));

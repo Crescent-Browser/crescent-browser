@@ -42,6 +42,7 @@
 #include "content/public/browser/weak_document_ptr.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+#include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
@@ -93,7 +94,7 @@ content::WebContents* ActiveContents(BrowserWindowInterface* browser) {
 // so they check both.
 bool CaptureBlocked(content::WebContents* contents) {
   const Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-  return profile->GetPrefs()->GetBoolean(prefs::kDisableScreenshots) ||
+  return profile->GetPrefs()->GetBoolean(policy::policy_prefs::kDisableScreenshots) ||
          enterprise_data_protection::IsScreenShareBlocked(contents);
 }
 

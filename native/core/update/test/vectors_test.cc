@@ -154,7 +154,8 @@ std::vector<PinnedKey> KeysFrom(const Value& keys) {
   for (const Value& k : Need(keys, "keys").values) {
     PinnedKey key;
     key.key_id = Need(k, "keyId").string;
-    key.active = Need(k, "status").string == "active";
+    key.required = Need(k, "status").string == "required";
+    key.active = key.required || Need(k, "status").string == "active";
     if (!DecodeBase64(Need(k, "publicKey").string, &key.public_key)) std::exit(2);
     out.push_back(key);
   }
@@ -194,10 +195,12 @@ void TestCanonicalization(const Value& vectors) {
 }
 
 void TestCases(const Value& vectors) {
-  const auto keys = KeysFrom(Need(vectors, "keys"));
+  const auto shared_keys = KeysFrom(Need(vectors, "keys"));
   size_t count = 0;
   for (const Value& c : Need(vectors, "cases").values) {
     const std::string name = Need(c, "name").string;
+    const Value* own = c.Get("keys");  // a case may bring its own key list
+    const auto keys = own ? KeysFrom(*own) : shared_keys;
     const Value& ctx = Need(c, "context");
     Context context;
     const auto now = ParseTime(Need(ctx, "now").string);
@@ -226,7 +229,7 @@ void TestCases(const Value& vectors) {
     ++count;
   }
   CHECK_EQ(count, Need(vectors, "cases").values.size());
-  CHECK(count >= 28);  // none of the file's cases is skipped
+  CHECK(count >= 33);  // none of the file's cases is skipped
 }
 
 void TestKeys(const Value& vectors) {
@@ -241,6 +244,7 @@ void TestKeys(const Value& vectors) {
       CHECK_EQ((*parsed)[i].key_id, built[i].key_id);
       CHECK((*parsed)[i].public_key == built[i].public_key);
       CHECK_EQ((*parsed)[i].active, built[i].active);
+      CHECK_EQ((*parsed)[i].required, built[i].required);
     }
   }
   CHECK_EQ(built.size(), size_t{sizeof(kPinnedKeyTexts) / sizeof(kPinnedKeyTexts[0])});

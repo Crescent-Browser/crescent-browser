@@ -233,7 +233,7 @@ class Window : public LiveTabContext {
   std::vector<std::unique_ptr<Tab>> tabs;
   std::vector<SavedGroup> saved;
   std::map<std::string, std::string> spaces;  // by identity; kSpace for the rest
-  std::vector<Tab*> added;                    // what the restore under way added
+  std::vector<raw_ptr<Tab>> added;                    // what the restore under way added
   bool misordered = false;                    // a split view's pages came in another order than listed
   // Set for the saved tab group sequences: a tab of a group that opens again has
   // a new identity (named here for the one it had), and the browser hears of the
