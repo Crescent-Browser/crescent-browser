@@ -189,19 +189,21 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, QuickDragsOfEveryRowOntoEveryOther) {
       return base::TimeTicks::Now() - since > base::Milliseconds(150);
     });
   };
+  int drags = 0;
   for (int from = 0; from < kTabs; ++from) {
     for (int to = 0; to < kTabs; ++to) {
       if (from == to) continue;
       ASSERT_TRUE(at_rest());
       SCOPED_TRACE(base::StringPrintf("row %d onto row %d of%s", from, to, places().c_str()));
-      LOG(INFO) << "row " << from << " onto row " << to << " of" << places();
       ASSERT_TRUE(window_bounds().Contains(RowBounds(from)) && window_bounds().Contains(RowBounds(to)));
       RunTestSequence(PressRow(from), WithAnimations(), MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint(); })),
-                      MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint() + gfx::Vector2d(0, 3); })), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved(), WithoutAnimations());
+                      MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint() + gfx::Vector2d(0, 3); })), Do([&drags] { drags += TabDragController::IsActive(); }), ReleaseMouse(),
+                      WaitForDrag(false), WindowHasNotMoved(), WithoutAnimations());
       ASSERT_EQ(model()->count(), kTabs);
       for (content::WebContents* page : pages) ASSERT_NE(model()->GetIndexOfWebContents(page), TabStripModel::kNoTab);
     }
   }
+  EXPECT_EQ(drags, kTabs * (kTabs - 1));
 }
 
 IN_PROC_BROWSER_TEST_F(SidebarDragTest, TodaysRowsChangePlaces) {
