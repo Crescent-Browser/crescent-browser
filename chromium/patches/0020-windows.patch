@@ -410,6 +410,22 @@ index 0d21181df9..90e197efed 100644
  }
  
  }  // namespace password_manager_util_win
+diff --git a/chrome/browser/process_singleton_win.cc b/chrome/browser/process_singleton_win.cc
+index 1a1c86974a..f0d946be0a 100644
+--- a/chrome/browser/process_singleton_win.cc
++++ b/chrome/browser/process_singleton_win.cc
+@@ -478,7 +478,10 @@ bool ProcessSingleton::Create() {
+       // machine that uses the same profile.
+       // The lockfile can also exist for a short amount of time while another
+       // Chrome process is getting terminated.
+-      const base::TimeDelta kTimeout = base::Seconds(5);
++      // Crescent: 20 seconds, not 5. Windows can take that long to end a browser
++      // that crashed or was killed, and giving up here starts no browser and
++      // says nothing.
++      const base::TimeDelta kTimeout = base::Seconds(20);
+       lock_file_ = CreateLockFileWithTimeout(
+           user_data_dir_.AppendASCII(kLockfile), kTimeout);
+ 
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
 index df5522578d..62cb6b3254 100644
 --- a/chrome/browser/sessions/session_restore.cc
