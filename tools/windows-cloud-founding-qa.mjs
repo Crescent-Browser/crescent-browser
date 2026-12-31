@@ -10,6 +10,9 @@
 //   payment   the payment page opens in a small window of its own, carries nothing of the account, and is brought forward rather than opened twice; closed, cancelled and paid are each said, a wrong
 //             address opens nothing, and the library is made once the accounts service reports the plan;
 //   found     a PC with a plan makes the library from Welcome, its content arrives, a second PC of the account joins and both sides sync;
+//   allow     a second PC of the account joins only once the person at the first says so: the window that asks shows the same number as the PC that waits; not answered, the PC goes on waiting and has nothing
+//             of the library; turned away, it says so and does not ask again by itself; after "Check again" there is a new question, and Allow lets it in. (The accounts service has to know the answer
+//             "denied"; the window's own buttons are pressed, through UI Automation.)
 //   kill      the browser ended by force at each request of the founding (held before the service sees it, and held with the service's answer not yet sent), with the payment page open, and right after the
 //             click: the next start finishes the library, there is one, and nothing of the PC's is gone;
 //   others    another computer makes the library first: while this one's claim or look is under way, while this one is dead, and with a file of this one's unused founding held open: this PC joins it;
@@ -27,6 +30,7 @@ import {createServer} from 'node:https';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
+import {UiaServer} from './chromium-archive-elsewhere-window.mjs';
 import {cloudServices, devtools, nativeDriver, SYNC, testAccount} from './windows-cloud-qa-services.mjs';
 
 const [browserArg, scratchArg, replicaArg, accountsArg, depsArg, onlyArg] = process.argv.slice(2);
@@ -135,7 +139,7 @@ const switches = pc => [
   '--no-proxy-server', '--crescent-safe-browsing-proxy=off', `--host-resolver-rules=MAP ${PAYMENT_HOST} ${payments.at}, MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost`,
   '--ignore-certificate-errors-spki-list=' + payments.pin, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr',
   '--crescent-import-source-root=' + at('no-other-browsers'), '--crescent-accounts-origin=' + accountsFront.origin, '--crescent-sync-origin-qa=' + syncFront.origin,
-  '--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits',
+  '--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', ...(pc.person ? [] : ['--crescent-join-prompt-qa=allow']),
 ];
 const running = child => child && child.exitCode === null && child.signalCode === null;
 
@@ -609,6 +613,78 @@ async function found() {
   });
 }
 
+async function allowed() {
+  await check('allow', 'a second PC joins only after Allow: not answered, turned away, asked again, let in', async () => {
+    const account = await newAccount({plan: true}), first = await newPc('asked', ['Desk', 'Desk two']), second = await newPc('asks', ['Home', 'Home two']);
+    first.person = true;
+    const uia = new UiaServer();
+    try {
+      await launch(first);
+      await signIn(first, account);
+      await choose(first);
+      await welcomeUntil(first, gone, 'the library was never made', 240000);
+      await finishWelcome(first);
+      await sees(first, (_, mine) => first.spaces.every(name => named(mine, 'space').includes(name)), 'the first PC has no library');
+      progress('the first PC has the library');
+
+      const TITLE = 'Let a new device into your library?', NUMBER = /\b\d{3} \d{3}\b/;
+      const question = async () => (await uia.ask({do: 'windows', pid: first.child.pid})).find(w => w.title === TITLE);
+      const says = async window => (await uia.ask({do: 'elements', window: window.id, query: ''})).map(e => e.label).join('\n');
+      // (a question just shown takes no press for half a second)
+      const answer = async (window, button) => { await pause(1000); await uia.ask({do: 'invoke', window: window.id, name: button, role: 'Button'}); await until(async () => !await question(), 'the question stayed after ' + button, 20000); };
+      const waiting = async () => (await account.api('GET', '/api/hosted-hub/enroll')).json.requests ?? [];
+      const message = () => page(second, "document.getElementById('client-message').textContent");
+      const outside = async why => {
+        assert.ok(!await page(second, "!document.getElementById('mac-sync-choice').hidden && !document.getElementById('client-continue').hidden"), 'the second PC is in ' + why);
+        assert.ok(!named(await nodesOf(second) ?? [], 'space').some(name => first.spaces.includes(name)), 'the second PC has the library ' + why);
+      };
+      const asks = async () => {
+        const window = await until(question, 'the first PC never asked', 180000), text = await says(window);
+        const here = NUMBER.exec(text)?.[0], there = await until(async () => NUMBER.exec(await message())?.[0], async () => 'the second PC shows no number: ' + await message(), 60000);
+        note(`the question: ${text.replace(/\s+/g, ' ').slice(0, 420)}`);
+        note(`the second PC: ${await message()}`);
+        assert.equal(here, there, 'the two PCs show different numbers');
+        assert.ok(text.includes(account.account.email), 'the question does not say whose account');
+        return window;
+      };
+
+      await launch(second);
+      await signIn(second, account);
+      await welcomeUntil(second, 'window.crescentWelcome?.step === 11', 'the second PC did not go to join', 180000);
+      await onPc(second);
+      await second.devtools.send('Target.createTarget', {url: 'about:blank', newWindow: true});
+      let window = await asks();
+      progress('asked');
+      await pause(75000);  // (longer than the minute between two looks)
+      await outside('before anybody answered');
+      assert.ok(await question(), 'the question went away by itself');
+      assert.equal((await waiting()).length, 1, 'the request ended by itself');
+      progress('not answered: it waits');
+
+      await answer(window, 'Don\u2019t Allow');
+      await until(async () => /didn\u2019t let this PC in/.test(await message()), async () => 'the second PC does not say that it was turned away: ' + await message(), 180000);
+      note(`turned away: ${await message()}`);
+      await pause(75000);
+      await outside('after it was turned away');
+      assert.ok(!await question(), 'the first PC asks again though nobody at the second one did anything');
+      assert.equal((await waiting()).length, 0, 'the second PC asked again by itself');
+      progress('turned away: it does not ask again by itself');
+
+      await page(second, "document.getElementById('client-retry').hidden ? (() => { throw Error('no Check again'); })() : document.getElementById('client-retry').click()");
+      window = await asks();
+      await outside('before the second answer');
+      await answer(window, 'Allow');
+      await welcomeUntil(second, "!document.getElementById('mac-sync-choice').hidden && !document.getElementById('client-continue').hidden", 'the second PC was let in and never asked about its own Spaces', 300000);
+      await page(second, "document.querySelector('input[name=\"mac-sync-choice\"][value=\"merge\"]').checked = true; document.getElementById('client-continue').click(); true");
+      await sees(second, (_, mine) => first.spaces.every(name => named(mine, 'space').includes(name)), 'the library did not reach the second PC', 300000);
+      await sees(first, (_, mine) => named(mine, 'space').includes('Home'), 'the second PC\'s Space did not reach the first');
+      progress('let in');
+    } finally {
+      uia.end();
+    }
+  });
+}
+
 // One founding that is ended by force at `cut`, then finished by the next start.
 async function killedAt(what, cut, {paid = true} = {}) {
   await check('kill', what, async () => {
@@ -842,6 +918,7 @@ try {
   await computersSession();  // (the stand-in for signing in as a computer does, from here on)
   await payment();
   await found();
+  await allowed();
   await kills();
   await others();
   await hub();
