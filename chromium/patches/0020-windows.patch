@@ -3557,6 +3557,21 @@ index 1b93620a63..b3ea6c8456 100644
               base::FEATURE_ENABLED_BY_DEFAULT
  #else
               base::FEATURE_DISABLED_BY_DEFAULT
+diff --git a/ui/base/win/internal_constants.h b/ui/base/win/internal_constants.h
+index 3b57ebe8a9..bd9e0cc415 100644
+--- a/ui/base/win/internal_constants.h
++++ b/ui/base/win/internal_constants.h
+@@ -24,6 +24,10 @@ inline constexpr wchar_t kLegacyRenderWidgetHostHwnd[] =
+ // compositor).
+ inline constexpr wchar_t kWindowTranslucent[] = L"Chrome.WindowTranslucent";
+ 
++// Crescent: a window that is never activated and still takes mouse presses (a
++// card beside the sidebar, with buttons).
++inline constexpr wchar_t kCrescentTakesPresses[] = L"Crescent.TakesPresses";
++
+ }  // namespace ui
+ 
+ #endif  // UI_BASE_WIN_INTERNAL_CONSTANTS_H_
 diff --git a/ui/message_center/vector_icons/chrome_product.icon b/ui/message_center/vector_icons/chrome_product.icon
 index bf0481342d..b86c0ec32f 100644
 --- a/ui/message_center/vector_icons/chrome_product.icon
@@ -3800,6 +3815,29 @@ index 360f0de443..8b05df2932 100644
    ui::ColorProvider* color_provider =
        ui::ColorProviderManager::Get().GetColorProviderFor(key);
    CHECK(color_provider);
+diff --git a/ui/views/win/hwnd_message_handler.cc b/ui/views/win/hwnd_message_handler.cc
+index 5c1a64a9a7..b4f8ba2b0d 100644
+--- a/ui/views/win/hwnd_message_handler.cc
++++ b/ui/views/win/hwnd_message_handler.cc
+@@ -2184,6 +2184,7 @@ void HWNDMessageHandler::OnDestroy() {
+   may_service_accessibility_requests_ = false;
+ 
+   ::RemoveProp(hwnd(), ui::kWindowTranslucent);
++  ::RemoveProp(hwnd(), ui::kCrescentTakesPresses);
+   session_change_observer_.reset();
+   delegate_->HandleDestroying();
+   // If the window going away is a fullscreen window then remove its references
+@@ -2506,6 +2507,10 @@ LRESULT HWNDMessageHandler::OnMouseActivate(UINT message,
+     if (delegate_->CanActivate()) {
+       return MA_ACTIVATE;
+     }
++    // Crescent: its press is not lost (ui::kCrescentTakesPresses).
++    if (::GetProp(hwnd(), ui::kCrescentTakesPresses)) {
++      return MA_NOACTIVATE;
++    }
+     return MA_NOACTIVATEANDEAT;
+   }
+   if (::GetWindowLong(hwnd(), GWL_EXSTYLE) & WS_EX_NOACTIVATE) {
 diff --git a/ui/webui/resources/images/chrome_logo_dark.svg b/ui/webui/resources/images/chrome_logo_dark.svg
 index 19ba047be4..f6ac2bafb9 100644
 --- a/ui/webui/resources/images/chrome_logo_dark.svg
