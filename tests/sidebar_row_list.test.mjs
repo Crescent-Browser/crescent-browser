@@ -106,7 +106,9 @@ test('a refresh compares the Space\'s rows with the card\'s list; the card is ma
   assert.match(list, /class SidebarRowAX : public views::AXVirtualView/);
   assert.match(list, /ax\.AddVirtualChildViewAt\(std::move\(made\), at\)/, 'nodes are put in at their place');
   assert.match(list, /ax\.RemoveVirtualChildView\(gone\)/, 'and only those that are not wanted any more are taken out');
-  assert.doesNotMatch(list, /RemoveAllVirtualChildViews/, 'the node that assistive technology is on is not replaced by a rebuild');
+  // Only while a row is renamed are there none: they would hide the field from assistive technology.
+  assert.match(list, /if \(RowRenaming\(\)\) \{\n    if \(ax_by_key_\.empty\(\)\) return;\n    ax_by_key_\.clear\(\);[^\n]*\n    ax\.RemoveAllVirtualChildViews\(\);\n    return;\n  \}/);
+  assert.equal(list.match(/RemoveAllVirtualChildViews/g).length, 1, 'the node that assistive technology is on is not replaced by a rebuild');
   for (const action of ['kDoDefault', 'kFocus', 'kScrollToMakeVisible', 'kShowContextMenu']) assert.match(list, new RegExp(`AddAction\\(ax::mojom::Action::${action}\\)`), `a node says it takes ${action} (or its actions never reach it)`);
   assert.match(list, /SetActiveDescendant\(\*target\)/, 'the row or button that has the keyboard is named to assistive technology');
   assert.match(list, /PressPinRowButton\(rows_\[found->second\]\.tab\.get\(\), event, announced\)/, 'a press by assistive technology is of the button it was told of');
