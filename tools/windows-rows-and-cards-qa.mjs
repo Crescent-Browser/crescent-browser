@@ -916,7 +916,11 @@ groups.nowplaying = async () => {
   await b.click('Today');
   await soon('a page that plays has a card when another is in front', async () => (await cardTitle(b)) === 'Media one song' || await cardTitle(b), 10000);
   let parts = cardParts(await b.parts());
-  check('the card says the title and the artist', parts.some(e => e.label === 'Go to Media one song') && parts.some(e => [e.label, e.help, e.value].some(t => (t ?? '').includes('Media one artist'))) || parts.filter(e => /Media|Position/.test(e.label)).map(e => [e.label, e.help, e.value]));
+  check('the card says the title', parts.some(e => e.label === 'Go to Media one song') || parts.map(e => e.label).filter(Boolean));
+  // The artist is the card's second line (now_playing.cc NowPlayingBody: a label inside the button, which a screen reader does not go into): in any name, help, value or description of the window.
+  const described = await uia.ask({do: 'described', window: await b.windowOf('A')});
+  const told = [...(await b.parts()).flatMap(e => [e.label, e.help, e.value]), ...described.map(e => e.description)].filter(Boolean);
+  check('the card says the artist to a screen reader', told.some(t => t.includes('Media one artist')) || {card: parts.filter(e => /Media|Position/.test(e.label)).map(e => [e.label, e.help, e.value]), described: described.filter(e => /Media/.test(e.label + e.description))});
   const position = async () => cardParts(await b.parts()).find(e => e.label === 'Position')?.value;
   const first = await position(); await pause(2500); const second = await position();
   check('the card says the times, and they run', /\d:\d\d of 2:00/.test(first ?? '') && /\d:\d\d of 2:00/.test(second ?? '') && first !== second || {first, second});
