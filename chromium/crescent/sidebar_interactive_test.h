@@ -143,15 +143,15 @@ class SidebarInteractiveTest : public VerticalTabsInteractiveTestMixin<Interacti
   auto DropAndWaitFor(base::RepeatingCallback<bool()> done) {
     return Steps(ReleaseMouse(), WaitForDrag(false), PollState(kDropped, done), WaitForState(kDropped, true), StopObservingState(kDropped));
   }
-  // From here on the way a person has it. (Before this the rows' places are read, which an animation moves.)
-  auto WithAnimations() { return SetAnimations(gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED); }
-  auto WithoutAnimations() { return SetAnimations(gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED); }
   auto SetAnimations(gfx::Animation::RichAnimationRenderMode mode) {
     return Do([this, mode] {
       no_animation_.reset();
       no_animation_ = gfx::AnimationTestApi::SetRichAnimationRenderMode(mode);
     });
   }
+  // The way a person has it. (Not while the rows' places are read: an animation moves them.)
+  auto WithAnimations() { return SetAnimations(gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED); }
+  auto WithoutAnimations() { return SetAnimations(gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED); }
   auto WindowHasNotMoved() {
     return Do([this] {
       EXPECT_EQ(window_bounds(), before_);
