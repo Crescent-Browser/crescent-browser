@@ -5,6 +5,7 @@
 #include "crescent/space_menu.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "crescent/space_card_footer_policy.h"
 #include "crescent/keyboard_parity.h"
 #include "crescent/sidebar_row_drop.h"
@@ -1275,8 +1276,14 @@ void ShowDeleteSpaceDialog(BrowserWindowInterface* browser, const std::string& i
   dialog->SetAccessibleTitle(DeleteSpaceTitle(name));
   dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk) | static_cast<int>(ui::mojom::DialogButton::kCancel));
   // The keys the buttons answer to, as Arc shows them (Return is Delete, Escape is Cancel: the dialog's own defaults).
+#if BUILDFLAG(IS_MAC)
   dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Delete   ↩");
   dialog->SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Cancel   esc");
+#else
+  // (named as the keys of a PC are, shortcut_tooltip_policy.h)
+  dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Delete   Enter");
+  dialog->SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Cancel   Esc");
+#endif
   dialog->SetButtonStyle(ui::mojom::DialogButton::kOk, ui::ButtonStyle::kProminent);
   dialog->SetShowCloseButton(false);
   auto* view = dialog->SetContentsView(std::make_unique<DeleteSpaceView>(browser->GetWeakPtr(), id, name, spaces, std::move(labels), std::move(names), ImportedPinsBeingMade(profile)));
