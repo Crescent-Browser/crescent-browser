@@ -24,6 +24,9 @@
 
 class BrowserWindowInterface;
 class Profile;
+namespace ui {
+class Event;
+}
 namespace tabs {
 class TabInterface;
 }
@@ -68,6 +71,9 @@ class RenameRow {
 void RenameRowAdded(RenameRow* row);
 // `view_stays`: the row's view lives on, for another row (a list that gives its views back to a pool): the field is taken out of it.
 void RenameRowRemoved(RenameRow* row, bool view_stays = false);
+
+// Keeps every folder's rows as they are until the button or finger of `press` is let go.
+void HoldRowsForClick(views::Widget* widget, const ui::Event& press);
 
 // Starts renaming `row`'s tab in place, a moment from now (after the click that asked has done its work). Does nothing when the row has no
 // tab to rename.
