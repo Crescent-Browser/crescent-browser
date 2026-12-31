@@ -18,6 +18,12 @@ on:
     tags:
       - 'ios-v*'
   workflow_dispatch:
+    inputs:
+      machines:
+        description: Where the unsigned app is archived. default follows the BUILD_MACHINES repository variable.
+        default: default
+        type: choice
+        options: [default, github, blacksmith]
 permissions:
   contents: read
 concurrency:
@@ -50,7 +56,7 @@ jobs:
     name: Archive (unsigned)
     needs: source
     # The iPhone app needs Xcode 27; GitHub's macos-26 images stop at Xcode 26.6 (docs/releases.md).
-    runs-on: ${{ vars.RELEASE_RUNNER_IOS || 'xcode-27' }}
+    runs-on: ${{ (inputs.machines != 'default' && inputs.machines || vars.BUILD_MACHINES) == 'blacksmith' && 'blacksmith-6vcpu-macos-27' || vars.RELEASE_RUNNER_IOS || 'xcode-27' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
