@@ -751,10 +751,16 @@ groups.extensions = async () => {
     check(`${how}: the popup opens`, !!up);
     if (!up) return;
     await pause(1200);
-    const box = (await b.windows()).find(w => !before.has(w.id) && w.width > 100 && w.height > 40);
+    // (headless keeps a window's place to itself (hwnd_message_handler_headless.cc), so the system's rectangle of a popup stays 0 by 0: UI Automation says where it is)
+    let box;
+    for (const w of await b.windows()) {
+      const frame = !before.has(w.id) && (await b.elements(w.id)).find(e => e.frame?.width > 100 && e.frame.height > 40)?.frame;
+      if (frame) box ??= {id: w.id, ...frame};
+    }
     const at = iconOf(await b.parts(), name).frame, middle = at.x + at.width / 2;
     check(`${how}: the popup is at the icon`, !!box && box.x <= middle && middle <= box.x + box.width && Math.abs(box.y - (at.y + at.height)) < 40 || {icon: at, popup: box});
-    for (const window of [box?.id, main]) if (window) await uia.ask({do: 'key', window, vk: VK.escape}).catch(() => {});
+    // Escape goes to the popup, which has the keyboard.
+    await uia.ask({do: 'key', window: box?.id ?? main, vk: VK.escape}).catch(() => {});
     await soon(`${how}: Escape closes it`, async () => !(await popups(b)).length);
     await pause(500);
   };
