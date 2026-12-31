@@ -6,6 +6,7 @@
 #include <set>
 
 #include "base/strings/stringprintf.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "crescent/keyboard_parity.h"
 #include "crescent/sidebar_commands.h"
