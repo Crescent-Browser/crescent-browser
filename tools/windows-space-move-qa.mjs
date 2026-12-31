@@ -11,7 +11,7 @@
 //   meanwhile:*   text typed while the move is under way takes it back
 //   copy:*        a copy used in the other Profile while the move is under way, which is then taken back (the session write is failed): the used page stays there, in its first Space, the others do not
 //   new:*         the move into a Profile made for it
-//   leave:*       a page of the Space that asks "Leave site?" and is told to stay: it is left in the old Profile's first Space, and the next move of that Space does not take it
+//   leave:*       a page of the Space that asks "Leave site?" and is told to stay: it is left in the old Profile's first Space, and does not go along when that Space, the next to move, moves
 //   fail:*, unwritable:*  a move whose session write fails, or during which another program holds a Profile's Preferences: nothing is lost. (What the person is told is written in the log, not required: section 13
 //                 says nothing of it.)
 //   control:*     the check of the check: the Space damaged, doubled or misplaced on the disk behind the browser's back must make it fail
@@ -574,12 +574,14 @@ async function failedWrite(label) {
   return told(note);
 }
 
+// A file that can be neither read nor written ('None') stops the move before it begins: what is written down of it is read back beside both Profiles' files.
+const NOT_BEGUN = 'a Space move could not be written down';
 // The other Profile's Preferences are held by another program (`share`: what it still lets others do): the move is not made, and once the file is free it can be made.
 async function newUnwritable(label, share) {
   const b = await ready(label), release = await holdFile(await b.prefsFile('B'), share);
   try {
     await b.setProfile('Workside');
-    await b.logged('a Space move could not be saved in the receiving Profile');
+    await b.logged(share === 'None' ? NOT_BEGUN : 'a Space move could not be saved in the receiving Profile');
     await pause(3000);
     const note = await notes(b);
     await check(b, 'A', 'with the other Profile not writable');
@@ -593,17 +595,18 @@ async function newUnwritable(label, share) {
     await release().catch(() => {});
   }
 }
-// The old Profile's Preferences are held while the Space moves: its one write does not happen. Then the browser ends (`end`: 'quit' or 'kill' while the file is still held, 'freed' a quit after it is free) and the
-// file says which holds: the old Profile still has all of the Space (the other Profile's copy is taken out at the next start) or nothing of it.
+// The old Profile's Preferences are held while the Space moves. Readable ('Read'), the move is made and only its one write of the old Profile does not happen; not readable ('None'), it is not begun. Then the browser
+// ends (`end`: 'quit' or 'kill' while the file is still held, 'freed' a quit after it is free) and the file says which holds: the old Profile still has all of the Space (the other Profile's copy is taken out at
+// the next start) or nothing of it.
 async function oldUnwritable(label, share, end) {
-  const b = await ready(label), release = await holdFile(await b.prefsFile('A'), share);
+  const b = await ready(label), release = await holdFile(await b.prefsFile('A'), share), made = share !== 'None';
   try {
     await b.setProfile('Workside');
-    await b.logged('a Space move could not be saved in the old Profile');
+    await b.logged(made ? 'a Space move could not be saved in the old Profile' : NOT_BEGUN);
     await pause(3000);
     const note = await notes(b);
     if (note) await b.answer('OK', 'OK');
-    await check(b, 'B', 'with the old Profile not writable');
+    await check(b, made ? 'B' : 'A', 'with the old Profile not writable');
     if (end === 'freed') await release();
     if (end === 'kill') await b.kill(); else await b.quit();
     await release();
@@ -611,7 +614,8 @@ async function oldUnwritable(label, share, end) {
     assert.ok(whole(disk.A) || nothing(disk.A), `the old Profile has a part of the Space — ${all}`);
     idsApart(disk, 'after the browser ended');
     const owner = whole(disk.A) ? 'A' : 'B';
-    return `${told(note)}; after the next start ${await twoStarts(b, owner, 'with the file free')}`;
+    if (!made) assert.equal(owner, 'A', `a move that was not begun has taken the Space — ${all}`);
+    return `${told(note)}; after the next start ${await twoStarts(b, owner, 'with the file free', made ? undefined : [])}`;
   } finally {
     await release().catch(() => {});
   }
@@ -660,11 +664,17 @@ async function stays(label) {
   await b.show('A', 'pin-one');
   await b.setProfile('Workside');
   await b.answer('Leave site?', 'Cancel');
+  // The two Profiles' browser contexts, told now: Gamma's pages, which tell Homeside's, are about to leave it.
+  const contexts = await b.contexts();
+  const tabsNow = async () => {
+    const all = await b.pages();
+    return Object.fromEntries(['A', 'B'].map(side => [side, all.filter(t => t.browserContextId === contexts[side]).map(t => nameOf(t.url)).filter(Boolean).sort()]));
+  };
   const has = async (A, B, when) => {
     const expected = {A: [...A].sort(), B: [...B].sort()};
-    await until(async () => JSON.stringify(await b.tabs().catch(() => null)) === JSON.stringify(expected), 'no', 30000, 500).catch(() => {});
+    await until(async () => JSON.stringify(await tabsNow().catch(() => null)) === JSON.stringify(expected), 'no', 30000, 500).catch(() => {});
     await pause(3000);
-    const tabs = await b.still(() => b.tabs());
+    const tabs = await b.still(tabsNow);
     assert.deepEqual(tabs, expected, `${when}: the tabs of each Profile are ${JSON.stringify(tabs)}, not ${JSON.stringify(expected)}`);
   };
   await has([...STAYS.A, 'today-one'], [...STAYS.B, ...MOVING], 'after the move, the page told to stay');
@@ -677,7 +687,7 @@ async function stays(label) {
   if (asked) await b.answer('Leave site?', 'Cancel');
   await has(['today-one'], [...STAYS.B, ...MOVING, ...STAYS.A], `after the next Space moved${asked ? ' (the page that had been told to stay asked again)' : ''}`);
   assert.ok(!asked, 'the page that had been told to stay asked again when the next Space moved');
-  await b.evaluate(await b.target('A', 'today-one'), 'window.onbeforeunload = null, true');
+  await b.evaluate((await b.pages()).find(t => t.browserContextId === contexts.A && nameOf(t.url) === 'today-one'), 'window.onbeforeunload = null, true');
   await b.quit();
 }
 
