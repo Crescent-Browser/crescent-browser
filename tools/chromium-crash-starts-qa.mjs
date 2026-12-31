@@ -31,7 +31,7 @@ const until = async (check, what, ms = 20000) => {
   for (const end = Date.now() + ms; ; await pause(100)) {
     const value = await Promise.resolve().then(check).catch(error => { last = ': ' + String(error.message).slice(0, 300); });
     if (value) return value;
-    assert.ok(Date.now() < end, what + last);
+    assert.ok(Date.now() < end, (typeof what === 'function' ? what() : what) + last);
   }
 };
 const today = pages => pages.filter(p => !p.endsWith('-pin'));
@@ -434,8 +434,9 @@ const CASES = [
       const contexts = letter === 'd' ? targets.filter(t => !others.has(t.browserContextId)) : targets.filter(t => own(t) && own(t).startsWith(letter));
       const pages = targets.filter(t => t.browserContextId === contexts[0].browserContextId);
       const seen = await Promise.all(pages.map(t => letter !== 'd' && /-pin$/.test(t.url) ? null : person.evaluate(t, 'document.visibilityState')));  // (an unloaded pin takes no keys)
+      person.sawLast = JSON.stringify({profiles: targets.map(t => `${t.browserContextId.slice(0, 4)} ${t.url}`), of: letter, seen});
       return pages[seen.indexOf('visible')];
-    }, 'no page shows in the window of ' + letter);
+    }, () => `no page shows in the window of ${letter}: ${person.sawLast}`);
     const move = async (from, to) => {  // (again if the key was lost: no other window shows)
       for (let i = 0, front = look(person).front; i < 3 && look(person).front === front; i++) {
         await person.press('space' + to, await inWindow(from));
