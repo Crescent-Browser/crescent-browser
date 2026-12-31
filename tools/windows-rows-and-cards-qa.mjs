@@ -700,15 +700,15 @@ groups.folders = async () => {
   check('a card shows a Today tab’s own name', cardNames(parts).includes('named today') || cardNames(parts));
   const main = await b.windowOf('A'), row = parts.find(e => e.label.startsWith('Open tab: named today') && e.frame);
   if (row) {
+    // The field opens in the card's row, with the whole name selected: Backspace and Return leave it empty, which gives the page's own title back (row_rename_policy.h). Only that field does that.
     await uia.ask({do: 'mouse', what: 'double', window: main, name: row.label});
-    const renaming = await until(async () => (await b.parts()).find(e => e.role === 'Edit' && e.label === 'Tab name'), 'no field', 6000).catch(() => null);
-    check('a double click on a row of a card renames it there', !!renaming);
-    if (renaming) {
-      await setName(b, 'from the card'); await b.key('return');
-      await soon('… and the card and the sidebar say the new name', async () => cardNames(await b.parts()).includes('from the card') || cardNames(await b.parts()));
-      await leaveSpacesPage(b);
-      await soon('… in the sidebar too', async () => has(await b.names(), 'from the card'));
-    }
+    await pause(1500);
+    // (UI Automation is not told of the field on a card: the list's virtual nodes stand for its rows (sidebar_row_list.cc SyncAX), and in Chromium those hide every real child view, the field with them)
+    check('… and a screen reader is told of the name field there', (await b.parts()).some(e => e.role === 'Edit' && e.label === 'Tab name') || (await b.everything()).filter(e => e.focused).map(e => [e.role, e.label]));
+    await b.key('back'); await b.key('return');
+    await soon('a double click on a row of a card renames it there', async () => cardNames(await b.parts()).includes('Today') && !cardNames(await b.parts()).includes('named today') || cardNames(await b.parts()));
+    await leaveSpacesPage(b);
+    await soon('… in the sidebar too', async () => has(await b.names(), 'Today') === true && !(await b.names()).includes('named today') || await b.names());
   }
 };
 
