@@ -168,16 +168,19 @@ def require_platform(name):
 
 
 def require_runner(name, system=None):
-    """The machine-changing steps run only on a GitHub-hosted GitHub Actions runner of the platform they build. They delete
-    software and change settings: a self-hosted runner is somebody's machine, so it is refused, and so is a runner that
-    does not say what it is."""
+    """The machine-changing steps run only on a throwaway GitHub Actions runner of the platform they build: a GitHub-hosted
+    one, or one of Blacksmith's, which register as self-hosted and are known by the label the job asked for. They delete
+    software and change settings: any other self-hosted runner is somebody's machine, so it is refused, and so is a runner
+    that does not say what it is."""
     if os.environ.get('GITHUB_ACTIONS') != 'true':
         raise BuildError('This step deletes preinstalled software or writes a Chromium checkout under .cache; '
                          'it runs only on a GitHub Actions runner (GITHUB_ACTIONS=true).')
     environment = os.environ.get('RUNNER_ENVIRONMENT')
-    if environment != 'github-hosted':
+    blacksmith = environment == 'self-hosted' and os.environ.get('CRESCENT_RUNNER_LABEL', '').startswith('blacksmith-')
+    if environment != 'github-hosted' and not blacksmith:
         raise BuildError('This step deletes preinstalled software or writes a Chromium checkout under .cache; it runs only '
-                         'on a GitHub-hosted GitHub Actions runner (RUNNER_ENVIRONMENT=github-hosted), not '
+                         'on a GitHub-hosted GitHub Actions runner (RUNNER_ENVIRONMENT=github-hosted) or a '
+                         'Blacksmith one, not '
                          + (repr(environment) if environment is not None else 'one that does not say') + '.')
     expected = require_platform(name)['system']
     actual = system or host.system()
