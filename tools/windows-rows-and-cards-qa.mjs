@@ -391,12 +391,12 @@ async function rename(b, name, to, pinned = true) {
   }
   await pause(700);
 }
-// The "−" of a pinned row, which comes with the pointer.
+// The "−" of the pinned row in front, pressed as a screen reader presses it. A click posted to the window does not reach it (the same press by UI Automation does what it says), and on a row that is not in
+// front the button only comes with a pointer that stays, which a window never shown does not have.
 async function minus(b, name) {
   const row = await b.row(name), window = await b.windowOf('A');
-  await b.pointAt('move', row);
   const button = await b.find(e => /^(Remove Pin|Close and Keep Pinned)$/.test(e.label) && e.frame && Math.abs(e.frame.y - row.frame.y) < 12, 'the "−" of the row', 6000);
-  await uia.ask({do: 'mouse', what: 'click', window, x: Math.round(button.frame.x + button.frame.width / 2), y: Math.round(button.frame.y + button.frame.height / 2)});
+  await uia.ask({do: 'invoke', window, name: button.label, role: 'Button'});
   await pause(1100);
 }
 // The Spaces page: the Library's button, then "Spaces".
