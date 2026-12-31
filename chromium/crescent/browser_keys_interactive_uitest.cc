@@ -1347,6 +1347,18 @@ class RowRenameTest : public BrowserKeysTest {
     views::View* const found = FindByName(BrowserView::GetBrowserViewForBrowser(window ? window : browser()), u"Tab name");
     return found ? views::AsViewClass<views::Textfield>(found) : nullptr;
   }
+  // What a rename that did not begin, or did not last, looks like: said when a test waits for one in vain.
+  std::string RenameState() {
+    HWND front = ::GetForegroundWindow();
+    wchar_t title[200] = {};
+    ::GetWindowText(front, title, 200);
+    DWORD process = 0;
+    ::GetWindowThreadProcessId(front, &process);
+    views::View* const focused = browser_view().GetFocusManager()->GetFocusedView();
+    return base::StrCat({"active tab ", base::UTF16ToUTF8(page()->GetTitle()), ", renaming ", IsRenamingTab(model()->GetActiveTab()) ? "yes" : "no", ", field ", Field() ? (Field()->HasFocus() ? "with the keyboard" : "without the keyboard") : "none",
+                         ", keyboard on ", focused ? focused->GetClassName() : "nothing", ", window ", browser_view().GetWidget()->IsActive() ? "active" : "not active", ", in front: ", base::WideToUTF8(title),
+                         process == ::GetCurrentProcessId() ? " (this program)" : " (another program)"});
+  }
   bool FieldOpen(int index) { return IsRenamingTab(model()->GetTabAtIndex(index)) && Field() && Field()->HasFocus(); }
   // A double click on the row of the tab at `index`, and the field that it opens.
   void Rename(int index) {
@@ -1736,7 +1748,7 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, AClickOnAPinOfASortedFolderOpensThatPin) {
   ASSERT_TRUE(b && d);
   LetClicksExpire();
   Click(TitlePoint(PinRow(u"b")->GetBoundsInScreen()), 2);
-  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); }));
+  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); })) << RenameState();
   ASSERT_EQ(page(), b);
   Type("z");
   LetClicksExpire();
@@ -1758,7 +1770,7 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ALongPressOnAPinOfASortedFolderOpensThatPi
   ASSERT_TRUE(b && d);
   LetClicksExpire();
   Click(TitlePoint(PinRow(u"b")->GetBoundsInScreen()), 2);
-  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); }));
+  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); })) << RenameState();
   Type("z");
   LetClicksExpire();
   LongPress(TitlePoint(PinRow(u"d")->GetBoundsInScreen()));
@@ -1771,7 +1783,7 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, ALongPressOnAPinOfASortedFolderOpensThatPi
   ASSERT_TRUE(Soon([&] { return PinRow(u"d") != nullptr; }));
   LetClicksExpire();
   Click(TitlePoint(PinRow(u"d")->GetBoundsInScreen()), 2);
-  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); }));
+  ASSERT_TRUE(Soon([&] { return IsRenamingTab(model()->GetActiveTab()) && Field() && Field()->HasFocus(); })) << RenameState();
   Type("a");
   LetClicksExpire();
   const gfx::Point c = TitlePoint(PinRow(u"c", other)->GetBoundsInScreen());
