@@ -938,7 +938,9 @@ class CommandBarBubble : public views::BubbleDialogDelegate, public display::Dis
     // Without a views shadow, macOS gives this translucent window a native
     // shadow that follows the painted shape.
     set_corner_radius(0);
-    set_shadow(views::BubbleBorder::NO_SHADOW);
+    ShadowConfiguration no_shadow = shadow_config();
+    no_shadow.shadow_type = views::BubbleBorder::NO_SHADOW;
+    set_shadow_config(no_shadow);
     SetBackgroundColor(SK_ColorTRANSPARENT);
     set_border_style({.draw_border_stroke = false});
     set_adjust_if_offscreen(false);

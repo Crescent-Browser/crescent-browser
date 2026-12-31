@@ -48,8 +48,7 @@ class UnavailableKeyProvider : public os_crypt_async::KeyProvider {
 };
 
 Layout CurrentLayout() {
-  return LayoutFor(base::FeatureList::IsEnabled(features::kUseKeychainKeyProvider), base::FeatureList::IsEnabled(features::kKeychainKeyProviderUserDataDirProtection),
-                   chrome::IsUsingDefaultDataDirectory().value_or(false));
+  return LayoutFor(base::FeatureList::IsEnabled(features::kUseKeychainKeyProvider), chrome::IsUsingDefaultDataDirectory().value_or(false));
 }
 
 // A new OSCryptAsync with the providers Chromium's own was made with (browser_process_impl.cc, the macOS block of PreMainMessageLoopRun): the same tags, salts and precedences, so

@@ -76,6 +76,12 @@ def main():
     manifest = directory / 'release.json'; manifest.write_text(json.dumps(data, indent=2) + '\n')
     notes = directory / 'release-notes.md'; notes.write_text('Crescent Browser ' + version + '\n\nProduction-signed installers verified by the release workflow. Review and approve release notes before publishing.\n\nSource commit: `' + commit + '`\n')
     subprocess.run(['gh', 'release', 'create', tag, *map(str, paths), str(checksums), str(manifest), '--repo', CONTRACT['repository'], '--verify-tag', '--draft', '--title', 'Crescent Browser ' + version, '--notes-file', str(notes)], check=True)
+    keys = update_manifest.load_keys(UPDATE_KEYS)
+    waiting = sorted({key for m in manifests for key in update_manifest.missing_signers(
+        keys, {entry['keyId'] for entry in json.loads(m.read_text())['signatures']})})
+    if waiting:
+        print(f'::warning::Not ready to publish: {", ".join(waiting)} must sign the update manifests of this draft first '
+              '(docs/signing.md, "The key that is not on GitHub"). Until then browsers refuse the update.')
 
 
 if __name__ == '__main__':

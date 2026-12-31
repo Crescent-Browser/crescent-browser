@@ -100,7 +100,9 @@ can say.
 The proxy's daily budget (1,000 calls, $50 a day, about $1,500 a month) caps
 the bill; past it, lookups that would be billed are refused until the next UTC
 day and pages are treated as safe meanwhile. It has to grow with the number of
-people.
+people. One client gets a twentieth of it a day and all of them a quarter of it
+an hour, so that nobody can switch the protection off for everyone (the table
+in the package README).
 
 **Pricing.** No change to Crescent's prices now. Protection stays free for
 everyone: a browser that warns about phishing only for paying people would put

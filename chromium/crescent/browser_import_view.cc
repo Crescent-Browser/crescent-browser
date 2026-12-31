@@ -86,6 +86,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/profiles/profile_attributes_storage_observer.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -1296,7 +1297,7 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
     // First setup: the first source goes into the Profile Welcome runs in (Default) instead of a new one (import_default_policy.h).
     if(TakesDefault(token)) {Step(0,u"Opening your Profile");ImportIntoDefault(origin_.get());return;}
     Step(0,u"Creating the Profile");
-    ProfileManager::CreateMultiProfileAsync(base::UTF8ToUTF16(*library.FindString("name")),0,true,
+    ProfileManager::CreateMultiProfileAsync(base::UTF8ToUTF16(*library.FindString("name")),profiles::GetPlaceholderAvatarIndex(),true,
         base::BindOnce(&ImportView::Created,weak_.GetWeakPtr()));
   }
   void ShowResults() {

@@ -2424,7 +2424,9 @@ void SplitRowMoves() {
             CHECK_LE(to, static_cast<int>(others.size()));
             // Never inside another row (MoveSplitTo's CHECK).
             if (to > 0 && to < static_cast<int>(others.size())) CHECK_NE(others[to - 1], others[to]);
-            others.insert(others.begin() + to, static_cast<size_t>(size), moved);
+            // A range, not (count, value): the libc++ of Chromium 160.0.8195.45 puts those at the end when there is room and more go in than follow.
+            const std::vector<int> pages(static_cast<size_t>(size), moved);
+            others.insert(others.begin() + to, pages.begin(), pages.end());
             const auto at = std::ranges::find(others, moved);
             if (before) {
               CHECK(at + size != others.end() && *(at + size) == next);

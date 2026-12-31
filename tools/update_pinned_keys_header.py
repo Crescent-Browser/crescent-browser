@@ -27,7 +27,8 @@ namespace crescent::update {
 struct PinnedKeyText {
   const char* key_id;
   const char* public_key;  // canonical base64 of the 32-byte key
-  bool active;
+  bool active;    // false: retired
+  bool required;  // active, and no update is trusted without its signature
 };
 inline constexpr PinnedKeyText kPinnedKeyTexts[] = {
 %s};
@@ -38,7 +39,8 @@ inline constexpr PinnedKeyText kPinnedKeyTexts[] = {
 
 def render():
     data = json.loads(KEYS.read_text())
-    rows = ''.join('    {"%s", "%s", %s},\n' % (k['keyId'], k['publicKey'], 'true' if k['status'] == 'active' else 'false')
+    flag = {True: 'true', False: 'false'}
+    rows = ''.join('    {"%s", "%s", %s, %s},\n' % (k['keyId'], k['publicKey'], flag[k['status'] != 'retired'], flag[k['status'] == 'required'])
                    for k in data['keys'])
     return TEMPLATE % rows
 
