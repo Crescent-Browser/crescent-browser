@@ -165,6 +165,14 @@ class Platforms(unittest.TestCase):
                         self.assertNotIn('secrets.', job, job_name)
                         self.assertNotIn('environment:', job, job_name)
 
+    def test_only_jobs_without_secrets_can_leave_github(self):
+        for path in WORKFLOWS.glob('*.yml'):
+            for job_name, job in jobs(text(path)).items():
+                if 'blacksmith-' in job:
+                    with self.subTest(workflow=path.name, job=job_name):
+                        self.assertNotIn('secrets.', job)
+                        self.assertNotIn('environment:', job)
+
     def test_test_builds_use_no_secret(self):
         for name in ('macos', 'linux'):
             job = jobs(text(PLATFORM_WORKFLOWS[name]))['test-package']
