@@ -69,7 +69,7 @@ test('the isolated world id is one ExecuteJavaScriptInIsolatedWorld accepts (it 
   const header = read('chromium/patches/0008-browser-services-and-features.patch');
   assert.match(header, /\+  ISOLATED_WORLD_ID_CRESCENT_BOOSTS,/, 'the patch adds a named world to Chromium\'s list');
   // Chromium's enum as it is upstream (chrome/common/chrome_isolated_world_ids.h at the pinned revision), with ours added where the patch puts it.
-  const names = ['TRANSLATE', 'INDIGO', 'CHROME_INTERNAL', 'AUTOFILL_CUSTOM_FORM_CONTROLS', 'ACTOR', 'CRESCENT_BOOSTS', 'APPLESCRIPT', 'EXTENSIONS'];
+  const names = ['TRANSLATE', 'INDIGO', 'CHROME_INTERNAL', 'ACTOR', 'CRESCENT_BOOSTS', 'APPLESCRIPT', 'EXTENSIONS'];
   const id = name => CONTENT_END + 1 + names.indexOf(name);
   assert.ok(id('CRESCENT_BOOSTS') > 0 && id('CRESCENT_BOOSTS') <= MAX, `the id (${id('CRESCENT_BOOSTS')}) is inside 1..${MAX}`);
   assert.ok(id('CRESCENT_BOOSTS') < id('EXTENSIONS'), 'below the extensions\' worlds');
@@ -77,9 +77,9 @@ test('the isolated world id is one ExecuteJavaScriptInIsolatedWorld accepts (it 
   // The patch puts it before the macOS-only and extension entries, after Actor.
   assert.match(header, /ISOLATED_WORLD_ID_ACTOR,\n \n\+  \/\/ Crescent: Boosts' stylesheets and scripts \(crescent\/boost_engine\.h\)\.\n\+  ISOLATED_WORLD_ID_CRESCENT_BOOSTS,/);
   // The Android Java copy of the list (LINT.IfChange) is kept in step: the new id is after Actor and the two after it move up by one.
-  assert.match(header, /\+    int ISOLATED_WORLD_ID_CRESCENT_BOOSTS = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 6;/);
-  assert.match(header, /\+    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 7;/);
-  assert.match(header, /\+    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 8;/);
+  assert.match(header, /\+    int ISOLATED_WORLD_ID_CRESCENT_BOOSTS = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 5;/);
+  assert.match(header, /\+    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 6;/);
+  assert.match(header, /\+    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds\.ISOLATED_WORLD_ID_CONTENT_END \+ 7;/);
   const engineHeader = crescent('boost_engine.h');
   assert.match(engineHeader, /kBoostWorldId = ISOLATED_WORLD_ID_CRESCENT_BOOSTS;/);
   assert.match(engineHeader, /static_assert\(kBoostWorldId <= content::ISOLATED_WORLD_ID_MAX/, 'the compiler checks the range');

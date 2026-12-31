@@ -36,9 +36,10 @@ const char* ReasonCode(Result result);
 struct PinnedKey {
   std::string key_id;
   std::array<uint8_t, 32> public_key{};
-  bool active = false;  // false: retired
+  bool active = false;    // false: retired
+  bool required = false;  // active, and no update is trusted without its signature
 };
-// A key list in the shape of release/update-signing-keys.json: 1 or 2 active keys, up to 32 retired, unique ids and keys. Nothing when it is not one.
+// A key list in the shape of release/update-signing-keys.json: 1 or 2 active (or required) keys, up to 32 retired, unique ids and keys. Nothing when it is not one.
 std::optional<std::vector<PinnedKey>> ParsePinnedKeys(std::string_view json);
 // The keys this browser was built with (pinned_keys.h, generated from release/update-signing-keys.json).
 std::vector<PinnedKey> BuiltInKeys();

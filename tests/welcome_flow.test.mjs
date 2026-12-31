@@ -520,11 +520,11 @@ test('a computer that finds the library made already goes to Import, and one tha
   let page = await load({accountSetup: account({lookup: {state: 'cloudReady', hosted: true, hostedFounder: true}})});
   await page.advance(100);
   assert.equal(page.step, 2);
-  page = await load({accountSetup: account({lookup: {state: 'cloudWaiting', hosted: true}})});
+  page = await load({accountSetup: account({lookup: {state: 'cloudWaiting', hosted: true, hostedNumber: '482 913'}})});
   await page.advance(100);
   assert.equal(page.step, 11);
   assert.equal(page.$('title-11').textContent, 'Waiting for your other computer.');
-  assert.match(page.$('client-message').textContent, /There is nothing to approve\. If that computer has an older version of Crescent, update it first\./);
+  assert.match(page.$('client-message').textContent, /Check that the window there shows 482 913, then choose Allow, and your library comes over\./);
 });
 
 // ---- Appearance after an import that brings its own look ----

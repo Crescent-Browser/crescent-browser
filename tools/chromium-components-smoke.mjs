@@ -48,12 +48,13 @@ const REMOVED = {
   ceofaddefefcbblgcgnibnonglccbfja: 'Optimization Guide On DeviceModels Manifest', kpfeefaldebcckpkaeelpiecbjfpbmle: 'Optimization Guide Geolocation Permission Predictions',
   ninodabcejpeglfjbkhdplaoglpcbffj: 'Actor Safety Lists', lmelglejhemejginpboagddgdfbepgmp: 'Optimization Hints', gcmjkmgdlgnkkcocmoeiminaijmmjnii: 'Subresource Filter Rules',
   obedbbhbpmojnkanicioggnmelmoomoc: 'OnDeviceHeadSuggest', ggkkehgbnfjpeggfpleeakpidbkibbmn: 'Crowd Deny', pficcddpglkpaaihklmahepgjmefdnom: 'Captcha Providers',
+  aadedcgdooinnahidejdmjkhmpgaofpk: 'Autofill Custom Form Control Scripts',
   hajigopbbjhghbfimgkfmpenfkclmohk: 'Amount Extraction Heuristic Regexes', bjbcblmdcnggnibecjikpoljcgkbgphl: 'WASM TTS Engine', lbimbicckdokpoicboneldipejkhjgdg: 'Chrome TranslateKit',
   gdlnbajieokkmdlodloaihlkadfnhngo: 'TranslateKit language pack (en-es)',
 };
 // Folders an earlier start left in the Profile's data folder, and one that must stay.
 const OLD_FOLDERS = ['OptimizationGuideModelsManifest', 'OptGuidePredictionModels', 'Subresource Filter', 'ActorSafetyLists', 'AmountExtractionHeuristicRegexes', 'CaptchaProviders',
-  'Crowd Deny', 'OnDeviceHeadSuggestModel', 'OptimizationHints', 'WasmTtsEngine', 'TranslateKit', 'screen_ai'];
+  'AutofillCustomFormControlScripts', 'Crowd Deny', 'OnDeviceHeadSuggestModel', 'OptimizationHints', 'WasmTtsEngine', 'TranslateKit', 'screen_ai'];
 const KEPT_FOLDER = 'ZxcvbnData';
 // Every Google host a component download could come from or be sent to: all mapped to the loopback server, so none can be reached. www.google.com is mapped too (an update can
 // redirect to it) but it is also the default search engine's address, so the browser may reach it for reasons that are not components: it is not one of the hosts asserted on.

@@ -37,15 +37,11 @@ test('only the first answer to a WebSocket ping runs its callback', () => {
 });
 
 test('a theme change passes over a bubble that has closed', () => {
+  // Chromium has this check itself since 160.0.8195, so the patch no longer adds it, and must not bring the unchecked call back.
   const patch = read('chromium/patches/0006-sidebar-and-window-views.patch');
-  const path = 'ui/views/bubble/bubble_dialog_delegate_view.cc';
-  const start = patch.indexOf(`diff --git a/${path} b/${path}`);
-  assert.ok(start >= 0, `${path} is not in the patch`);
-  const end = patch.indexOf('\ndiff --git ', start + 10);
-  const lines = patch.slice(start, end < 0 ? undefined : end).split('\n');
-  const added = lines.filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1)).join('\n');
-  assert.ok(lines.includes('-    owner_->GetWidget()->ThemeChanged();'), "Chromium's unchecked call is taken out");
-  assert.match(added, /Widget\* const bubble_widget = owner_->GetWidget\(\);\s*if \(bubble_widget && !bubble_widget->IsClosed\(\)\) \{\s*bubble_widget->ThemeChanged\(\);\s*\}/);
+  assert.ok(!patch.includes('ui/views/bubble/bubble_dialog_delegate_view.cc') || !/^\+.*owner_->GetWidget\(\)->ThemeChanged\(\);/m.test(patch));
+  const [major, , build] = JSON.parse(read('tools/chromium-target.json')).version.split('.').map(Number);
+  assert.ok(major > 160 || (major === 160 && build >= 8195), 'an older Chromium needs the check in the patch again');
 });
 
 test("the shield's bubble leaves no delegate behind when it closes by itself", () => {
@@ -74,5 +70,5 @@ test('the full-screen notice needs no key for Full Screen (from Chromium 162 its
   const start = patch.indexOf(`diff --git a/${path} b/${path}`);
   assert.ok(start >= 0, `${path} is not in the patch`);
   const end = patch.indexOf('\ndiff --git ', start + 10);
-  assert.match(patch.slice(start, end < 0 ? undefined : end), /^-  CHECK\(got_accelerator, base::NotFatalUntil::M162\);$/m);
+  assert.match(patch.slice(start, end < 0 ? undefined : end), /^-  D?CHECK\(got_accelerator[^\n]*\);$/m);
 });

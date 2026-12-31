@@ -1,7 +1,8 @@
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 37ce369b18..76476be4c5 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -1100,7 +1100,15 @@
+@@ -1104,7 +1104,15 @@ source_set("browser_view") {
      ]
    }
    if (is_mac) {

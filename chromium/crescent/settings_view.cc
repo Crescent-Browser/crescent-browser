@@ -5029,7 +5029,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!problem.empty()) Note(card, base::UTF8ToUTF16(cloud::HostedProblemText(problem)));
     const bool waiting = FollowWaitingRow(card);
     if (hosted->HostedJoinWaiting() && !hosted->ReplicaJoined()) {
-      if (problem.empty()) Note(card, u"Joining. Open Crescent Browser on a computer that is already on your plan, and it lets this " CRESCENT_COMPUTER " in by itself. If it has an older version of Crescent, update it first.");
+      if (problem.empty()) Note(card, u"Joining. Open Crescent Browser on a computer that is already on your plan. Check that the window there shows " + hosted->HostedJoinNumberHere() + u", then choose Allow. If no window opens, update Crescent there first.");
     } else if (hosted->ReplicaJoined()) {
       if (problem.empty() && !waiting && crescent::mac_sync::MacSync::Get()->AccountsDiffer().empty()) {
         const auto sync_view = crescent::mac_sync::MacSync::Get()->view();

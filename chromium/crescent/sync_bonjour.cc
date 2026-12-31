@@ -4,6 +4,7 @@
 #include <string>
 
 #include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ptr_exclusion.h"
 #include "base/memory/ref_counted.h"
 #include "base/synchronization/lock.h"
@@ -21,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <type_traits>
 #include <vector>
 #endif
 
@@ -192,7 +194,7 @@ class BrowseSession : public base::RefCountedThreadSafe<BrowseSession> {
   void Close();  // on the queue: every reference to the responder is released (closed_ is the sign)
 
   RAW_PTR_EXCLUSION dispatch_queue_t queue_ = nullptr;
-  std::vector<DNSServiceRef> browses_;  // one for each interface of the look
+  std::vector<raw_ptr<std::remove_pointer_t<DNSServiceRef>>> browses_;  // one for each interface of the look
   std::vector<std::unique_ptr<Lookup>> lookups_;
   bool closed_ = false;
   std::set<uint32_t> interfaces_;
@@ -256,7 +258,7 @@ void BrowseSession::Close() {
     lookup->resolve = nullptr;
     lookup->addresses = nullptr;
   }
-  for (DNSServiceRef browse : browses_) DNSServiceRefDeallocate(browse);
+  for (auto& browse : browses_) DNSServiceRefDeallocate(browse.ExtractAsDangling());
   browses_.clear();
 }
 

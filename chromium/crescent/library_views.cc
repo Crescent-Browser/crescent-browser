@@ -907,7 +907,7 @@ class DownloadEntry : public views::View, public views::ViewObserver {
   raw_ptr<views::Button> cancel_ = nullptr;
   raw_ptr<LibraryTextButton> bin_ = nullptr;
   raw_ptr<views::View> warning_ = nullptr;
-  std::vector<raw_ptr<views::View, VectorExperimental>> choices_;
+  std::vector<raw_ptr<views::View>> choices_;
   base::ScopedMultiSourceObservation<views::View, views::ViewObserver> focus_{this};
   base::WeakPtrFactory<DownloadEntry> weak_{this};
 };

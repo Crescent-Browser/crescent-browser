@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/memory/raw_ptr.h"
+
 namespace crescent {
 
 // Local State: a list of strings, one per icon the person has placed:
@@ -89,7 +91,7 @@ struct Placement {
   std::vector<std::string> keys;
   std::vector<std::vector<SpaceRowItem>> at;  // Parallel to `keys`.
   std::vector<bool> hidden;                   // A collapsed Profile's later slot.
-  std::vector<const SpaceRowProfile*> unplaced;  // In natural order.
+  std::vector<raw_ptr<const SpaceRowProfile>> unplaced;  // In natural order.
 };
 
 inline Placement Place(const std::vector<SpaceRowProfile>& profiles, const std::vector<std::string>& saved) {
