@@ -1,20 +1,26 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Windows only. A whole Space moved to another Profile from its menu (Set Profile) on one computer: one real browser, two Profiles, synthetic loopback pages, a throwaway data folder whose path has a space and
-// letters outside ASCII. The Space that moves (Alpha, of Homeside) has a pin, a folder with two pins and two Today pages. The browser is headless, so no window is shown; its menus and questions are driven
-// through UI Automation (windows-uia-server.ps1): nothing moves the pointer, presses a real key or takes the focus.
+// letters outside ASCII. The rules are docs/plans/all-profiles-sync.md, section 13. The Space that moves (Alpha, of Homeside) has an icon, a pin, a folder with two pins (one with a name and emoji of its own) and two
+// Today pages. In the other Profile it is made anew, under new ids, so what is compared is told by name. The browser is headless, so no window is shown; its menus and questions are driven through UI Automation
+// (windows-uia-server.ps1): nothing moves the pointer, presses a real key or takes the focus.
 //   move:*        the move, looked at, then again after a quit and a start
-//   kill:*        the browser ended (TerminateProcess) while the move stands at each of its steps, then started twice: before the final mark the Space is in the old Profile only, after it in the new one only
+//   kill:*        the browser ended (TerminateProcess) while the move stands at each of its steps, then started twice. Before the old Profile's one write the Space is there whole and the other Profile's copy of it
+//                 is taken out; pages that the other Profile's session brought back stay, in its first Space. After that write the Space is in the other Profile only; a page that the old session brings back stays
+//                 in the old Profile's first Space. The second start closes nothing and adds nothing.
 //   typed:*       a page of the Space with text typed into it asks first
 //   meanwhile:*   text typed while the move is under way takes it back
-//   copy:*        a copy used in the other Profile while the move is under way, which is then taken back (the session write is failed): the used page stays there, the others do not
+//   copy:*        a copy used in the other Profile while the move is under way, which is then taken back (the session write is failed): the used page stays there, in its first Space, the others do not
 //   new:*         the move into a Profile made for it
-//   fail:*, unwritable:*  a move whose session write fails, or whose Profile's Preferences another program holds: nothing is lost (what the person is told is written in the log, and only "the move is not saved yet"
-//                 is required)
-//   control:*     the check of the check: the Space damaged or doubled on the disk behind the browser's back must make it fail
+//   leave:*       a page of the Space that asks "Leave site?". While the question is open no other move takes it along. Told to stay, it is a page of the old Profile like any other, in its first Space: a move of another
+//                 Space leaves it there, a move of that one takes it along
+//   fail:*, unwritable:*  a move whose session write fails, or during which another program holds a Profile's Preferences: nothing is lost. (What the person is told is written in the log, not required: section 13
+//                 says nothing of it.) Where the old Profile's one write failed, its session may have been saved without the Space's tabs: its Today pages may then be in the other Profile only.
+//   control:*     the check of the check: the Space damaged, doubled or misplaced on the disk behind the browser's back must make it fail
 // What is compared: the synthetic pages among the tabs of each Profile (the debugger); the Spaces the footer of a window names, each with its Profile; after switching to every Space in turn, the rows its
-// sidebar shows (UI Automation); and, after a quit, the Spaces, folders and pins of each Profile's Preferences and the list of moves in Local State. All of it is compared whole: a page or a Space that is
-// missing, in two places or in another Space fails.
-// Not covered: a Space moved by a drag on the Spaces page or by deleting its Profile; sync; a shown window and real input.
+// sidebar shows (UI Automation); and, after a quit, the Spaces, folders and pins of each Profile's Preferences, their ids (none is in two Profiles) and the list of moves in Local State. All of it is compared
+// whole: a page, pin or name that is missing, in two places or in another Space fails. The only tolerance is the one above, for the copies and pages that a move which did not run to its end may leave.
+// Not covered: a Space moved by a drag on the Spaces page or by deleting its Profile; sync, and so the question before a move into a Profile that does not sync (with sync off none is asked: move:plain), the
+// deletion markers and what other computers see; split views; a shown window and real input.
 // A build that is not official: `--crescent-row-move-qa` is compiled into no other. TEMP is where the run's folder is made (it must be a path of ASCII letters: the switch's file names are read as ASCII).
 // Usage: node tools/windows-space-move-qa.mjs <chrome.exe> [case,case]     The run's folder is left, to look at. (`case` may be given up to any colon: "kill" runs every kill case.)
 import assert from 'node:assert/strict';
@@ -40,10 +46,12 @@ const {origin, nameOf} = pages;
 const uuid = n => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
 const pin = (n, name, space, more = {}) => ({id: uuid(n), url: origin + name, title: name, space, ...more});
 const RECIPES = uuid(9), INBOX = uuid(8);
+const ICON = '🧪';  // Alpha's
+const BREAD = {name: 'Rye loaf', emoji: '🍞'};  // a pin's own name and emoji
 const SIDES = {
-  A: {folder: 'Default', name: 'Homeside', spaces: [{id: uuid(1), name: 'Alpha'}, {id: uuid(2), name: 'Gamma'}],
+  A: {folder: 'Default', name: 'Homeside', spaces: [{id: uuid(1), name: 'Alpha', icon: ICON}, {id: uuid(2), name: 'Gamma'}],
     folders: [{id: RECIPES, name: 'Recipes', space_id: uuid(1), parent_id: '', collapsed: false}],
-    pins: [pin(12, 'pin-one', uuid(1)), pin(13, 'soup', uuid(1), {folder: RECIPES}), pin(14, 'bread', uuid(1), {folder: RECIPES}), pin(15, 'a-stays', uuid(2)), pin(16, 'gamma-pin', uuid(2))]},
+    pins: [pin(12, 'pin-one', uuid(1)), pin(13, 'soup', uuid(1), {folder: RECIPES}), pin(14, 'bread', uuid(1), {folder: RECIPES, ...BREAD}), pin(15, 'a-stays', uuid(2)), pin(16, 'gamma-pin', uuid(2))]},
   B: {folder: 'Profile 1', name: 'Workside', spaces: [{id: uuid(3), name: 'Beta'}, {id: uuid(4), name: 'Delta'}],
     folders: [{id: INBOX, name: 'Inbox', space_id: uuid(3), parent_id: '', collapsed: false}],
     pins: [pin(21, 'b-stays', uuid(3)), pin(22, 'delta-stays', uuid(4))]},
@@ -54,19 +62,25 @@ const TODAY = ['today-one', 'today-two'];  // open in Alpha
 const PINS = ['pin-one', 'soup', 'bread'];
 const MOVING = [...PINS, ...TODAY];
 const STAYS = {A: ['a-stays', 'gamma-pin'], B: ['b-stays', 'delta-stays']};
-const PAGES = [...MOVING, ...STAYS.A, ...STAYS.B, 'elsewhere'];
+const PAGES = [...MOVING, ...STAYS.A, ...STAYS.B, 'elsewhere', 'zeta-pin'];
 const FOLDERS = ['Recipes', 'Inbox'];
 // The Spaces that never move, each with its rows.
 const HOME = {A: {Gamma: ['a-stays', 'gamma-pin']}, B: {Beta: ['Folder: Inbox', 'b-stays'], Delta: ['delta-stays']}};
 const ALPHA = ['Folder: Recipes', ...MOVING].sort();
+const ALPHA_PINS = ['pin-one in Alpha', 'soup in Alpha/Recipes', `bread “${BREAD.name}” ${BREAD.emoji} in Alpha/Recipes`];  // as `disk` tells them
+const ALPHA_IDS = [uuid(1), RECIPES, uuid(12), uuid(13), uuid(14)];  // what the Space and all in it are called in Homeside before a move
+const PIN_IDS = {'pin-one': uuid(12), soup: uuid(13), bread: uuid(14)};
+const GONE_FOLDER = '/no such folder';
+const OTHER = {A: 'B', B: 'A'};
+const FIRST = {A: 'Gamma', B: 'Beta'};  // the first Space of each Profile, Alpha aside
 
-async function seed(data) {
+async function seed(data, more = {}) {  // (`more`: {spaces, pins} that Homeside has besides)
   const cache = {};
   for (const side of Object.values(SIDES)) {
     cache[side.folder] = {name: side.name, is_using_default_name: false};
     await mkdir(join(data, side.folder), {recursive: true});
     await writeFile(join(data, side.folder, 'Preferences'), JSON.stringify({profile: {name: side.name, using_default_name: false},
-      crescent: {onboarding: {completed: true}, auto_archive_hours: 0, peek: {new_tabs: false}, workspace_registry: {version: 1, spaces: side.spaces}, kept_pins: side.pins, sidebar_folders: {version: 1, folders: side.folders}}}));
+      crescent: {onboarding: {completed: true}, auto_archive_hours: 0, peek: {new_tabs: false}, workspace_registry: {version: 1, spaces: [...side.spaces, ...side === SIDES.A ? more.spaces ?? [] : []]}, kept_pins: [...side.pins, ...side === SIDES.A ? more.pins ?? [] : []], sidebar_folders: {version: 1, folders: side.folders}}}));
   }
   await writeFile(join(data, 'Local State'), JSON.stringify({browser: {confirm_to_quit: false}, profile: {info_cache: cache}}));
 }
@@ -76,12 +90,12 @@ const open = new Set();
 let folderNumber = 0;
 
 class Browser extends TestBrowser {
-  static async fresh(label) {
+  static async fresh(label, more) {
     const dir = join(root, `${++folderNumber} ${label.replaceAll(':', ' ')}`), browser = new Browser();
     Object.assign(browser, {dir, name: dir.slice(root.length + 1), data: join(dir, 'data'), config: join(dir, 'config'), log: join(dir, 'browser.log'), flags: join(flags, String(folderNumber))});
     await mkdir(join(dir, 'no other browsers'), {recursive: true});
     await mkdir(browser.flags, {recursive: true});
-    await seed(browser.data);
+    await seed(browser.data, more);
     open.add(browser);
     return browser;
   }
@@ -120,6 +134,7 @@ class Browser extends TestBrowser {
   }
   // The browser context of each Profile: A's and B's by the pages that never move, the made Profile's by being neither.
   async contexts() {
+    if (this.told) return this.told;  // (a case that moves the pages which tell them)
     const all = await this.pages();
     const of = own => all.find(t => own.includes(nameOf(t.url)))?.browserContextId;
     const A = of(STAYS.A), B = of(STAYS.B);
@@ -150,8 +165,16 @@ class Browser extends TestBrowser {
       return `${space} — ${profile ?? e.label}`;
     }).sort();
   }
+  // Folders and pages, by their names. (A pin with a name of its own is shown by it: in a folder after its emoji, "Open pin: 🍞 Rye loaf", out of one alone, "Rye loaf - Pinned". One that has gone on from its page says "/ " before what it shows.)
   rowsOf(elements) {
-    return elements.flatMap(e => [...FOLDERS.filter(f => e.label === 'Folder: ' + f).map(f => 'Folder: ' + f), ...PAGES.filter(page => isPageRow(e, page, origin))]).sort();
+    return elements.flatMap(found => {
+      const e = {...found, label: (found.label ?? '').replace(/^Open pin: \/ /, 'Open pin: ')};
+      const folders = FOLDERS.filter(f => e.label === 'Folder: ' + f).map(f => 'Folder: ' + f);
+      const names = page => [page, ...(page === 'bread' ? [BREAD.name, `${BREAD.emoji} ${BREAD.name}`] : [])];
+      const pages = PAGES.filter(page => names(page).some(name => isPageRow(e, name, origin)));
+      // (a tab's row that is none of these is told as it is: it is a row that should not be there)
+      return folders.length || pages.length || e.role !== 'TabItem' ? [...folders, ...pages] : ['row: ' + found.label];
+    }).sort();
   }
   // The window of `side` shown in `space`, and the rows of its sidebar.
   async rowsIn(side, space) {
@@ -161,7 +184,7 @@ class Browser extends TestBrowser {
     await uia.ask({do: 'invoke', window, name: button.label, role: 'Button'});
     await until(async () => (await this.elements(window)).some(e => e.label === 'Space: ' + space), `${PROFILE[side]} did not come to show ${space}`, 15000);
     // A window that another Profile's has taken over from is hidden, and lays nothing out until it is shown again: rows of the Space it showed before stay in it. A page of the Space, activated, shows the window.
-    const own = {Alpha: 'pin-one', Gamma: 'a-stays', Beta: 'b-stays', Delta: 'delta-stays'}[space];
+    const own = {Alpha: 'pin-one', Gamma: 'a-stays', Beta: 'b-stays', Delta: 'delta-stays', Zeta: 'zeta-pin'}[space];
     const context = (await this.contexts())[side], there = own && (await this.pages()).find(t => t.browserContextId === context && nameOf(t.url) === own);
     if (there) {
       await this.cdp.send('Target.activateTarget', {targetId: there.targetId});
@@ -210,16 +233,16 @@ class Browser extends TestBrowser {
     await this.show('A', 'pin-one');
     await pause(1500);  // (the session is written half a second after a change)
   }
-  // Set Profile in the menu of Alpha, in A's window: the Profile to move it to, or "New Profile…". A browser that will stand at a step is not asked anything more.
-  async setProfile(choice) {
-    const window = await this.windowOf('A');
-    if (!(await this.elements(window)).some(e => e.label === 'Space options: Alpha')) await this.showSpace('A', 'Alpha');
+  // Set Profile in the menu of a Space of Homeside (Alpha), in its window: the Profile to move it to, or "New Profile…". A browser that will stand at a step is not asked anything more.
+  async setProfile(choice, space = 'Alpha') {
+    const window = await this.windowOf('A'), own = {Alpha: 'pin-one', Gamma: 'a-stays', Zeta: 'zeta-pin'}[space], options = 'Space options: ' + space;
+    if (!(await this.elements(window)).some(e => e.label === options)) await this.showSpace('A', space);
     for (let tries = 1; ; tries++) {
       // (a window that another has taken over from is not the one in use; a person clicks into it again, a posted message does not)
-      if (tries > 1) await this.show('A', 'pin-one');
-      await this.invoke('Space options: Alpha', 'Button', [window]);
+      if (tries > 1) await this.show('A', own);
+      await this.invoke(options, 'Button', [window]);
       if (await until(async () => (await this.menuItems()).some(i => i.label === 'Set Profile'), 'no menu', 5000).catch(() => false)) break;
-      assert.ok(tries < 3, 'the menu of Alpha did not open');
+      assert.ok(tries < 3, `the menu of ${space} did not open`);
       say('     (no menu of the Space: its window is made the one in use, and once more)');
     }
     let found = await this.item(label => label === 'Set Profile', 'Set Profile');
@@ -237,6 +260,8 @@ class Browser extends TestBrowser {
     await this.invoke('Create Profile', 'Button', [dialog.window]);
   }
 
+  async logged(words) { await until(async () => (await readFile(this.log, 'utf8')).includes(words), `the browser never logged “${words}”`, 60000, 500); }
+
   // ---- the files, while the browser is not running ----
   async disk() {
     const state = await this.state(), out = {journal: state.crescent?.pending_space_moves ?? []};
@@ -244,12 +269,14 @@ class Browser extends TestBrowser {
       const side = Object.keys(PROFILE).find(key => PROFILE[key] === info.name);
       assert.ok(side, 'a Profile the check does not know: ' + info.name);
       const prefs = JSON.parse(await readFile(join(this.data, folder, 'Preferences'), 'utf8')).crescent ?? {};
-      const spaces = new Map((prefs.workspace_registry?.spaces ?? []).map(s => [s.id, s.name]));
-      const folders = new Map((prefs.sidebar_folders?.folders ?? []).map(f => [f.id, {name: f.name, space: spaces.get(f.space_id) ?? 'no such Space'}]));
+      const spaces = prefs.workspace_registry?.spaces ?? [], folders = prefs.sidebar_folders?.folders ?? [], pins = prefs.kept_pins ?? [];
+      const spaceNames = new Map(spaces.map(s => [s.id, s.name])), folderNames = new Map(folders.map(f => [f.id, f.name]));
       out[side] = {
-        spaces: [...spaces.values()].sort(),
-        folders: [...folders.values()].map(f => `${f.name} in ${f.space}`).sort(),
-        pins: (prefs.kept_pins ?? []).map(p => `${nameOf(p.url)} in ${spaces.get(p.space) ?? 'no such Space'}${p.folder ? '/' + (folders.get(p.folder)?.name ?? 'no such folder') : ''}`).sort(),
+        spaces: spaces.map(s => s.name).sort(),
+        icons: Object.fromEntries(spaces.filter(s => s.icon).map(s => [s.name, s.icon])),
+        folders: folders.map(f => `${f.name} in ${spaceNames.get(f.space_id) ?? 'no such Space'}`).sort(),
+        pins: pins.map(p => `${nameOf(p.url)}${p.name ? ` “${p.name}”` : ''}${p.emoji ? ' ' + p.emoji : ''} in ${spaceNames.get(p.space) ?? 'no such Space'}${p.folder ? '/' + (folderNames.get(p.folder) ?? 'no such folder') : ''}`).sort(),
+        ids: [...spaces, ...folders, ...pins].map(x => x.id),
       };
     }
     return out;
@@ -270,24 +297,60 @@ function madeProfileOnly(owner, value) {
   return value;
 }
 
-// The browser comes to have the pages where `owner` says; what it then has is compared whole.
-async function check(b, owner, when, {ms = 45000, walk = true} = {}) {
-  const expected = tabsOf(owner);
-  await until(async () => JSON.stringify(await b.tabs().catch(() => null)) === JSON.stringify(expected), 'no', ms, 500).catch(() => {});
+// The tabs are where `owner` says. `left`: the moved pages that may besides be in the other Profile, or back in the old one (each once). `elsewhere`: those that may be there instead. Gives the extra ones.
+function extraTabs(tabs, owner, left, when, elsewhere = []) {
+  const want = tabsOf(owner), said = why => `${when}: the tabs of each Profile are ${JSON.stringify(tabs)}, not as they should be: ${why}`;
+  assert.deepEqual(Object.keys(tabs).sort(), Object.keys(want).sort(), said('the Profiles that have pages'));
+  let extra = [];
+  for (const side of sidesOf(owner)) {
+    const rest = [...tabs[side]];
+    for (const page of want[side]) {
+      if (!rest.includes(page) && side === owner && elsewhere.includes(page) && tabs[OTHER[owner]].includes(page)) continue;
+      assert.ok(rest.includes(page), said(`${page} is not in ${PROFILE[side]}`));
+      rest.splice(rest.indexOf(page), 1);
+    }
+    if (side === OTHER[owner]) {
+      assert.ok(rest.every(page => left.includes(page)) && new Set(rest).size === rest.length, said(`${PROFILE[side]} has more than it may`));
+      extra = rest.sort();
+    } else {
+      assert.deepEqual(rest, [], said(`${PROFILE[side]} has more than it should`));
+    }
+  }
+  return extra;
+}
+// The browser comes to have the pages where `owner` says; what it then has is compared whole. Extra pages that `left` allows are rows of the first Space of their Profile. Gives the extra pages.
+async function check(b, owner, when, {ms = 45000, walk = true, left = [], elsewhere = []} = {}) {
+  await until(async () => { try { extraTabs(await b.tabs(), owner, left, when, elsewhere); return true; } catch { return false; } }, 'no', ms, 500).catch(() => {});
   await pause(2000);
-  const tabs = await b.still(() => b.tabs());
-  assert.deepEqual(tabs, expected, `${when}: the tabs of each Profile are ${JSON.stringify(tabs)}, not ${JSON.stringify(expected)}`);
+  const tabs = await b.still(() => b.tabs()), extra = extraTabs(tabs, owner, left, when, elsewhere);
   for (const side of sidesOf(owner)) assert.ok(await b.windowOf(side), `${when}: ${PROFILE[side]} has no window`);
   const footer = madeProfileOnly(owner, await b.still(() => b.footer()));
   assert.deepEqual(footer, footerOf(owner), `${when}: the Spaces are ${footer.join(', ')}`);
-  if (!walk) return;
-  const layout = madeProfileOnly(owner, await b.layout());
-  assert.deepEqual(layout, layoutOf(owner), `${when}: the rows of the Spaces are ${JSON.stringify(layout)}`);
+  if (!walk) return extra;
+  const layout = madeProfileOnly(owner, await b.layout()), want = layoutOf(owner);
+  const gone = elsewhere.filter(page => !tabs[owner].includes(page));
+  if (gone.length) want[owner] = {...want[owner], Alpha: want[owner].Alpha.filter(row => !gone.includes(row))};
+  if (extra.length) {
+    const side = OTHER[owner];
+    want[side] = {...want[side], [FIRST[side]]: [...want[side][FIRST[side]], ...extra].sort()};
+  }
+  assert.deepEqual(layout, want, `${when}: the rows of the Spaces are ${JSON.stringify(layout)}, not ${JSON.stringify(want)}`);
+  return extra;
 }
-// The files after a quit say the same.
-async function files(b, owner, when) {
+// No id is in two Profiles.
+function idsApart(disk, when) {
+  const seen = new Map();
+  for (const side of ['A', 'B', 'N']) for (const id of disk[side]?.ids ?? []) {
+    assert.ok(!seen.has(id) || seen.get(id) === side, `${when}: the id ${id} is in ${PROFILE[seen.get(id)]} and in ${PROFILE[side]} — ${JSON.stringify(disk)}`);
+    seen.set(id, side);
+  }
+}
+// The files after a quit say the same. `left`: the extra pages that `check` found: a pin among them may be kept, in the first Space of its Profile and in no folder. After a move, a pin that the old Profile's old
+// session brought back is the old page: it has its old id, and may still name the folder it was in, which is gone (no folder is shown: `check`). Gives those that do.
+async function files(b, owner, when, left = []) {
   const disk = await b.disk();
   const all = `${when}: ${JSON.stringify(disk)}`;
+  idsApart(disk, when);
   for (const side of sidesOf(owner)) {
     assert.ok(disk[side], `the Profile ${PROFILE[side]} is not in Local State — ${all}`);
     const own = side === owner, home = SIDES[side];
@@ -297,10 +360,24 @@ async function files(b, owner, when) {
     const folders = [...(side === 'B' ? ['Inbox in Beta'] : []), ...(own ? ['Recipes in Alpha'] : [])].sort();
     assert.deepEqual(disk[side].folders, folders, `the folders in the file of ${PROFILE[side]} — ${all}`);
     const stays = (home?.pins ?? []).filter(p => !PINS.includes(p.title)).map(p => `${p.title} in ${home.spaces.find(s => s.id === p.space).name}`);
-    const pins = [...stays, ...(own ? ['pin-one in Alpha', 'soup in Alpha/Recipes', 'bread in Alpha/Recipes'] : [])].sort();
-    assert.deepEqual(disk[side].pins, pins, `the pins in the file of ${PROFILE[side]} — ${all}`);
+    const extra = [...disk[side].pins];
+    for (const line of [...stays, ...(own ? ALPHA_PINS : [])]) {
+      assert.ok(extra.includes(line), `the pin “${line}” is not in the file of ${PROFILE[side]} — ${all}`);
+      extra.splice(extra.indexOf(line), 1);
+    }
+    const kept = extra.map(line => line.split(' ')[0]), where = ' in ' + FIRST[side], old = side === 'A' && owner !== 'A';
+    assert.ok(extra.every((line, i) => side === OTHER[owner] && left.includes(kept[i]) && PINS.includes(kept[i]) && (line.endsWith(where) || old && line.endsWith(where + GONE_FOLDER))) && new Set(kept).size === kept.length,
+      `the file of ${PROFILE[side]} has pins it may not have (${extra.join('; ')}) — ${all}`);
+    if (own) assert.equal(disk[side].icons.Alpha, ICON, `the icon of the Space is gone — ${all}`);
+  }
+  // A moved Space is made anew; one that was not moved is as it was.
+  if (owner === 'A') assert.deepEqual(ALPHA_IDS.filter(id => !disk.A.ids.includes(id)), [], `Alpha or something in it has another id although it was not moved — ${all}`);
+  else {
+    const back = left.map(page => PIN_IDS[page]);
+    assert.deepEqual(ALPHA_IDS.filter(id => disk[owner].ids.includes(id) || disk.A.ids.includes(id) && !back.includes(id)), [], `an id of the old Space lives on — ${all}`);
   }
   assert.deepEqual(disk.journal, [], `a move is still written down in Local State — ${all}`);
+  return disk.A.pins.filter(line => line.endsWith(GONE_FOLDER));
 }
 // Quit, started again: the same, in the browser and then in the files.
 async function againAndFiles(b, owner, when = 'after a quit and a start') {
@@ -309,6 +386,21 @@ async function againAndFiles(b, owner, when = 'after a quit and a start') {
   await check(b, owner, when);
   await b.quit();
   await files(b, owner, when);
+}
+// After a move that did not run to its end: two starts. Copies may be left (`left` of check) and the second start closes and adds nothing. `must`: those that have to be there.
+async function twoStarts(b, owner, what, must) {
+  await b.start();
+  const first = await check(b, owner, `the first start ${what}`, {ms: 60000, left: MOVING});
+  if (must) assert.deepEqual(first, [...must].sort(), `the first start ${what}: the pages left in ${PROFILE[OTHER[owner]]} are [${first.join(', ')}], not [${[...must].sort().join(', ')}]`);
+  await pause(3000);
+  await b.quit();
+  await files(b, owner, `after the first start ${what}`, first);
+  await b.start();
+  const second = await check(b, owner, `the second start ${what}`, {left: MOVING});
+  assert.deepEqual(second, first, `the second start ${what} did not leave what the first had left`);
+  await b.quit();
+  const gone = await files(b, owner, `after the second start ${what}`, second);
+  return `in ${PROFILE[owner]}; pages left in ${PROFILE[OTHER[owner]]}: ${first.join(', ') || 'none'}${gone.length ? `; kept pins of ${PROFILE.A} that name a folder it no longer has: ${gone.join(', ')}` : ''}`;
 }
 
 async function ready(label, qa = {}) {
@@ -326,12 +418,21 @@ async function moved(label) {
   await check(b, 'B', 'after the move');
   const note = await notes(b);
   assert.ok(!note, 'a note says that something went wrong: ' + note?.text);
+  assert.ok(!await b.said('your other computers'), 'a question about other computers although sync is off');
   await againAndFiles(b, 'B');
 }
 
-// Where the Space may be after a kill that found the move at that step: before the final mark in the old Profile, after it in the new one.
-const KILL = {'space-registry': 'A', 'space-made': 'A', 'space-written': 'A', 'space-closed': 'B', 'space-saved': 'B'};
-async function killed(label, step) {
+// Section 13's table, by the steps of `--crescent-row-move-qa`: where the Space is after a kill there, and which of its pages must then be in the other Profile (none given: any).
+//   space-registry  2. taken in: the other Profile's file has the Space. No page is there yet.
+//   space-made      3. made, its session not yet written.
+//   space-written   3. made, its session written: it brings the pages back.
+//   space-closed    4. the old Profile has let go in memory; its one write has not happened.
+//   space-saved     4. let go, on the disk.
+const KILL = {'space-registry': {owner: 'A', back: []}, 'space-made': {owner: 'A'}, 'space-written': {owner: 'A', back: MOVING}, 'space-closed': {owner: 'A', back: MOVING}, 'space-saved': {owner: 'B'}};
+const whole = side => side.spaces.includes('Alpha') && side.folders.includes('Recipes in Alpha') && ALPHA_PINS.every(line => side.pins.includes(line));
+const nothing = side => !side.spaces.includes('Alpha') && !side.folders.some(f => f.startsWith('Recipes ')) && !side.pins.some(line => PINS.includes(line.split(' ')[0]));
+// The browser ended while the move stands at `step`.
+async function endedAt(label, step) {
   const b = await ready(label, {[step]: true});
   await b.setProfile('Workside');
   await b.held(step);
@@ -340,11 +441,18 @@ async function killed(label, step) {
   const stood = Date.now() - (await stat(b.flag(step))).mtimeMs;
   assert.ok(stood < 20000, `the kill came ${Math.round(stood / 1000)} s after the move stood at “${step}”: too late to say anything of that step`);
   await b.kill();
-  await b.start();
-  await check(b, KILL[step], 'the first start after the kill', {ms: 60000});
-  await pause(3000);
-  await againAndFiles(b, KILL[step], 'the second start after the kill');
-  return 'in ' + PROFILE[KILL[step]];
+  return b;
+}
+async function killed(label, step) {
+  const b = await endedAt(label, step), {owner, back} = KILL[step];
+  // What the files say at the kill: the step is where the table puts it, the old Profile has all of the Space or nothing of it, and no id is in both.
+  const disk = await b.disk(), all = `at the kill: ${JSON.stringify(disk)}`;
+  assert.equal(disk.journal.length, 1, `the move is not written down — ${all}`);
+  assert.ok(whole(disk.A) || nothing(disk.A), `the old Profile has a part of the Space — ${all}`);
+  assert.equal(whole(disk.A), owner === 'A', `the old Profile's file — ${all}`);
+  assert.ok(disk.B.spaces.includes('Alpha') && disk.B.folders.includes('Recipes in Alpha'), `the other Profile's file has not taken the Space in — ${all}`);
+  idsApart(disk, 'at the kill');
+  return twoStarts(b, owner, 'after the kill', back);
 }
 
 const QUESTION = 'isn\'t sent or saved';
@@ -411,13 +519,10 @@ async function usedCopy(label, kind, use) {
     await b.loaded(copy, 'elsewhere');
   }
   const left = use === 'looked' ? null : use === 'navigated' ? 'elsewhere' : page;
-  const expected = {A: tabsOf('A').A, B: [...STAYS.B, ...(left ? [left] : [])].sort()};
-  await until(async () => JSON.stringify(await b.tabs().catch(() => null)) === JSON.stringify(expected), 'no', 45000, 500).catch(() => {});
+  const may = left ? [left] : [];
+  const what = async when => assert.deepEqual(extraTabs(await b.still(() => b.tabs()), 'A', may, when), may, `${when}: the used page is not in Workside`);
+  await until(async () => { try { await what('now'); return true; } catch { return false; } }, 'no', 45000, 500).catch(() => {});
   await pause(3000);
-  const what = async (when) => {
-    const tabs = await b.still(() => b.tabs());
-    assert.deepEqual(tabs, expected, `${when}: the tabs of each Profile are ${JSON.stringify(tabs)}, not ${JSON.stringify(expected)}`);
-  };
   await what('after the take-back');
   const note = await notes(b);
   if (left) {
@@ -426,30 +531,27 @@ async function usedCopy(label, kind, use) {
     await b.answer('A page you used there', 'OK');
   }
   if (use === 'typed') assert.equal(await b.textOf(await b.target('B', page)), 'typed in the copy', 'the text typed into the copy is gone');
-  // The rows: A as before; in B the used page in one of its own Spaces, and nothing else of Alpha.
+  // The rows: A as before; in B the used page in its first Space, and nothing else of Alpha.
   const rows = async when => {
     assert.deepEqual(await b.still(() => b.footer()), footerOf('A'), `${when}: the Spaces are not as before the move`);
     const layout = await b.layout();
     assert.deepEqual(layout.A, layoutOf('A').A, `${when}: the rows of Homeside are ${JSON.stringify(layout.A)}`);
-    const inB = Object.values(layout.B).flat(), own = Object.values(HOME.B).flat();
-    const extra = inB.filter(row => !own.includes(row));
-    assert.equal(inB.length - extra.length, own.length, `${when}: a row of Workside is gone: ${JSON.stringify(layout.B)}`);
     // (a pin's row may go by the pin's own name after the page has gone on)
-    if (left) assert.ok(extra.length === 1 && (extra[0] === left || extra[0] === page), `${when}: the used page is not one row of Workside: ${JSON.stringify(layout.B)}`);
-    else assert.deepEqual(extra, [], `${when}: Workside has more than it had: ${JSON.stringify(layout.B)}`);
-    return Object.entries(layout.B).find(([, list]) => extra.length && list.includes(extra[0]))?.[0];
+    const shown = left && layout.B.Beta.includes(left) ? left : page;
+    assert.deepEqual(layout.B, {...HOME.B, Beta: [...HOME.B.Beta, ...(left ? [shown] : [])].sort()}, `${when}: the rows of Workside are ${JSON.stringify(layout.B)}`);
   };
-  const space = await rows('after the take-back');
+  await rows('after the take-back');
   const inFiles = async when => {
     const disk = await b.disk(), all = `${when}: ${JSON.stringify(disk)}`;
+    idsApart(disk, when);
+    assert.ok(whole(disk.A), `Alpha is not whole in Homeside — ${all}`);
     assert.deepEqual(disk.A.spaces, ['Alpha', 'Gamma'], all);
-    assert.deepEqual(disk.A.folders, ['Recipes in Alpha'], all);
-    assert.deepEqual(disk.A.pins, ['a-stays in Gamma', 'bread in Alpha/Recipes', 'gamma-pin in Gamma', 'pin-one in Alpha', 'soup in Alpha/Recipes'], all);
     assert.deepEqual(disk.B.spaces, ['Beta', 'Delta'], `Workside has another Space in its file — ${all}`);
+    assert.deepEqual(disk.B.folders, ['Inbox in Beta'], `the folders of Workside — ${all}`);
     const extra = disk.B.pins.filter(p => !['b-stays in Beta', 'delta-stays in Delta'].includes(p));
-    assert.ok(extra.length <= (left && kind === 'pin' ? 1 : 0), `Workside has pins of Alpha in its file — ${all}`);
+    assert.ok(extra.length <= (left && kind === 'pin' ? 1 : 0) && extra.every(p => p === 'soup in Beta'), `Workside has pins of Alpha in its file — ${all}`);
     assert.deepEqual(disk.journal, [], `a move is still written down in Local State — ${all}`);
-    return `${disk.B.folders.join(', ')}; ${extra.join(', ') || 'no pin of Alpha'}`;
+    return extra.join(', ') || 'no pin of Alpha';
   };
   await b.quit();
   const kept = await inFiles('after the quit');
@@ -459,62 +561,89 @@ async function usedCopy(label, kind, use) {
   await rows('after a quit and a start');
   await b.quit();
   await inFiles('after a quit and a start');
-  return left ? `the used page is in Workside/${space}; files of Workside: ${kept}; note: ${note.text}` : `nothing stays in Workside; note: ${note?.text ?? 'none'}`;
+  return left ? `the used page is in Workside/Beta; pins of Alpha in Workside's file: ${kept}` : `nothing stays in Workside; ${told(note)}`;
 }
 
-// The session write of the other Profile fails and nobody has used a copy: the move is taken back, and the person is told.
+const told = note => note ? 'said: ' + note.text : 'the person is told nothing';
+
+// The session write of the other Profile fails and nobody has used a copy: the move is taken back.
 async function failedWrite(label) {
   const b = await ready(label, {'space-fail': 1, time: true});
   await b.setProfile('Workside');
-  await b.stepped('space-written');
+  await b.logged('a Space move is taken back: the receiving Profile\'s session');
   await pause(3000);
-  const note = await until(() => notes(b), 'nothing', 8000).catch(() => null);
-  assert.ok(note, 'the person is told nothing');
-  await b.answer('OK', 'OK').catch(() => {});
+  const note = await notes(b);
+  if (note) await b.answer('OK', 'OK');
   await check(b, 'A', 'after the take-back');
   await againAndFiles(b, 'A');
-  return 'said: ' + note.text;
+  return told(note);
 }
 
-// A Profile's Preferences are held by another program while the Space moves. `share`: with no sharing (held: it can be neither read nor written) or so that it can be read only (held-read).
-// Before the final mark the move is not made, and once the file is free it can be made. With the old Profile's file readable only, the move is final: it is finished now or at the next start.
-async function unwritable(label, side, share, {kill = false} = {}) {
-  const b = await ready(label), file = await b.prefsFile(side);
-  const release = await holdFile(file, share);
-  const told = note => note ? 'said: ' + note.text : 'the person is told nothing';
+// After a move whose write of the old Profile did not reach the disk: the old Profile's session may have been saved without the Space's tabs, so a Today page may be in the other Profile only. Required: the Space
+// and its pins in one Profile, every page in at least one, and the next start changes nothing more. Says where the pages ended.
+async function startsAfterFailedWrite(b, owner) {
+  let first, where;
+  for (const nth of ['first', 'second']) {
+    const when = `the ${nth} start with the file free`;
+    await b.start();
+    const extra = await check(b, owner, when, {ms: 60000, left: MOVING, elsewhere: TODAY});
+    const tabs = await b.still(() => b.tabs());
+    if (where) {
+      assert.deepEqual(tabs, where, `${when} changed the tabs`);
+      assert.deepEqual(extra, first, `${when} did not leave what the first had left`);
+    }
+    [first, where] = [extra, tabs];
+    await pause(3000);
+    await b.quit();
+    await files(b, owner, `after ${when}`, extra);
+  }
+  const at = page => ['A', 'B'].filter(side => where[side].includes(page)).map(side => PROFILE[side]).join(' and ');
+  return `the Space and its pins in ${PROFILE[owner]}; ${TODAY.map(page => `${page} in ${at(page)}`).join(', ')}; moved pages also in ${PROFILE[OTHER[owner]]}'s first Space: ${first.join(', ') || 'none'}`;
+}
+
+// A file that can be neither read nor written ('None') stops the move before it begins: what is written down of it is read back beside both Profiles' files.
+const NOT_BEGUN = 'a Space move could not be written down';
+// The other Profile's Preferences are held by another program (`share`: what it still lets others do): the move is not made, and once the file is free it can be made.
+async function newUnwritable(label, share) {
+  const b = await ready(label), release = await holdFile(await b.prefsFile('B'), share);
   try {
     await b.setProfile('Workside');
-    const note = await until(() => notes(b), 'nothing', 40000).catch(() => null);
+    await b.logged(share === 'None' ? NOT_BEGUN : 'a Space move could not be saved in the receiving Profile');
     await pause(3000);
-    assert.ok(note, 'the person is told nothing');
-    if (side === 'B' || share === 'None') {
-      await check(b, 'A', 'with a Profile not writable');
-      await release();
-      if (note) await b.answer('OK', 'OK').catch(() => {});
-      // Once the file is free the Space can be moved: at once, or (when the browser says that the move before is still written down) after a restart.
-      await b.setProfile('Workside');
-      let refused = null;
-      await until(async () => (refused = await notes(b)) || (await b.tabs()).B?.includes('pin-one'), 'the new move did not begin and nothing was said', 40000, 500);
-      if (refused) {
-        await b.answer('OK', 'OK').catch(() => {});
-        await check(b, 'A', 'after the refused move');
-        await b.quit();
-        await b.start();
-        await check(b, 'A', 'after a restart, the move before not made');
-        await b.setProfile('Workside');
-      }
-      await check(b, 'B', 'after a new move');
-      await againAndFiles(b, 'B');
-      return told(note) + (refused ? `; a new move at once is refused: ${refused.text}` : '; a new move at once works');
-    }
-    assert.ok(note, 'the person was not told that the old Profile was not saved');
-    await check(b, 'B', 'with the old Profile not writable');
-    if (kill) await b.kill(); else await b.quit();
+    const note = await notes(b);
+    await check(b, 'A', 'with the other Profile not writable');
     await release();
-    await b.start();
-    await check(b, 'B', 'after a start with the file free', {ms: 60000});
+    if (note) await b.answer('OK', 'OK');
+    await b.setProfile('Workside');
+    await check(b, 'B', 'after a new move');
     await againAndFiles(b, 'B');
     return told(note);
+  } finally {
+    await release().catch(() => {});
+  }
+}
+// The old Profile's Preferences are held while the Space moves. Readable ('Read'), the move is made and only its one write of the old Profile does not happen; not readable ('None'), it is not begun. Then the browser
+// ends (`end`: 'quit' or 'kill' while the file is still held, 'freed' a quit after it is free) and the file says which holds: the old Profile still has all of the Space (the other Profile's copy is taken out at
+// the next start) or nothing of it.
+async function oldUnwritable(label, share, end) {
+  const b = await ready(label), release = await holdFile(await b.prefsFile('A'), share), made = share !== 'None';
+  try {
+    await b.setProfile('Workside');
+    await b.logged(made ? 'a Space move could not be saved in the old Profile' : NOT_BEGUN);
+    await pause(3000);
+    const note = await notes(b);
+    if (note) await b.answer('OK', 'OK');
+    await check(b, made ? 'B' : 'A', 'with the old Profile not writable');
+    if (end === 'freed') await release();
+    if (end === 'kill') await b.kill(); else await b.quit();
+    await release();
+    const disk = await b.disk(), all = `after the browser ended: ${JSON.stringify(disk)}`;
+    assert.ok(whole(disk.A) || nothing(disk.A), `the old Profile has a part of the Space — ${all}`);
+    idsApart(disk, 'after the browser ended');
+    const owner = whole(disk.A) ? 'A' : 'B';
+    if (!made) assert.equal(owner, 'A', `a move that was not begun has taken the Space — ${all}`);
+    const after = !made ? await twoStarts(b, owner, 'with the file free', []) : end === 'freed' ? await twoStarts(b, owner, 'with the file free') : await startsAfterFailedWrite(b, owner);
+    return `${told(note)}; after the next start ${after}`;
   } finally {
     await release().catch(() => {});
   }
@@ -553,22 +682,118 @@ async function intoNew(label, typed) {
   await againAndFiles(b, 'N');
 }
 
+// A page of the Space (today-one) asks "Leave site?" when the move closes it. While the question is open no other move takes it along; told to stay, it is a page of the old Profile like any other, shown in its
+// first Space (space_menu.cc, class LeavingPage; section 13). Homeside has two Spaces more here: Zeta with a pin, and Eta, which never moves.
+const MORE = {spaces: [{id: uuid(5), name: 'Zeta'}, {id: uuid(6), name: 'Eta'}], pins: [pin(17, 'zeta-pin', uuid(5))]};
+const HOMESIDE = [...STAYS.A, 'zeta-pin', 'today-one'], WORKSIDE = [...STAYS.B, ...MOVING];  // the tabs once Alpha has moved
+// Alpha is moved, and the question is open.
+async function asking(label) {
+  const b = await Browser.fresh(label, MORE);
+  await b.start();
+  await b.openToday();
+  const page = await b.show('A', 'today-one');
+  await b.evaluate(page, "window.onbeforeunload = () => 'stay', true");
+  await b.show('A', 'pin-one');
+  await b.setProfile('Workside');
+  await until(() => b.said('Leave site?'), 'the page did not ask', 15000);
+  await until(async () => (await b.tabs()).B?.includes('today-two'), 'the pages did not come to Workside');
+  b.told = await b.contexts();  // (Gamma's pages, which tell Homeside's, are about to leave it)
+  return {b, page};
+}
+async function hasTabs(b, A, B, when) {
+  const expected = {A: [...A].sort(), B: [...B].sort()};
+  await until(async () => JSON.stringify(await b.tabs().catch(() => null)) === JSON.stringify(expected), 'no', 30000, 500).catch(() => {});
+  await pause(3000);
+  const tabs = await b.still(() => b.tabs());
+  assert.deepEqual(tabs, expected, `${when}: the tabs of each Profile are ${JSON.stringify(tabs)}, not ${JSON.stringify(expected)}`);
+}
+async function hasRows(b, side, space, rows, when) {
+  const shown = await b.rowsIn(side, space);
+  assert.deepEqual(shown, [...rows].sort(), `${when}: ${space} of ${PROFILE[side]} shows ${shown.join(', ')}`);
+}
+// Quit, and what the files say of the Spaces.
+async function quitWith(b, A, B) {
+  await b.quit();
+  const disk = await b.disk(), all = JSON.stringify(disk);
+  idsApart(disk, 'after the quit');
+  assert.deepEqual(disk.A.spaces, A, `the Spaces in the file of Homeside — ${all}`);
+  assert.deepEqual(disk.B.spaces, B, `the Spaces in the file of Workside — ${all}`);
+  assert.deepEqual(disk.journal, [], `a move is still written down in Local State — ${all}`);
+}
+// The first Space, where the page is shown, moves while the question is still open.
+async function leaveOpen(label) {
+  const {b, page} = await asking(label);
+  await hasTabs(b, HOMESIDE, WORKSIDE, 'after the move, while the page asks');
+  await b.setProfile('Workside', 'Gamma');
+  const A = ['zeta-pin', 'today-one'], B = [...WORKSIDE, ...STAYS.A];
+  await hasTabs(b, A, B, 'after Gamma moved while the page still asks');
+  await b.cdp.send('Target.activateTarget', {targetId: page.targetId});  // (the question is shown with its page)
+  await b.answer('Leave site?', 'Cancel');
+  await hasTabs(b, A, B, 'after Stay');
+  await hasRows(b, 'B', 'Gamma', STAYS.A, 'after Stay');
+  await hasRows(b, 'B', 'Alpha', ALPHA, 'after Stay');
+  await hasRows(b, 'A', 'Zeta', A, 'after Stay');  // (the first Space now)
+  await b.evaluate(page, 'window.onbeforeunload = null, true');
+  await quitWith(b, ['Eta', 'Zeta'], ['Alpha', 'Beta', 'Delta', 'Gamma']);
+  return 'it stayed in Homeside, and Workside has the one copy of the first move';
+}
+// Told to stay first; then another Space moves, then the one the page is in.
+async function leaveStayed(label) {
+  const {b} = await asking(label);
+  await b.answer('Leave site?', 'Cancel');
+  await hasTabs(b, HOMESIDE, WORKSIDE, 'after Stay');
+  await hasRows(b, 'A', 'Gamma', [...STAYS.A, 'today-one'], 'after Stay');
+  await hasRows(b, 'B', 'Alpha', ALPHA, 'after Stay');
+  await b.setProfile('Workside', 'Zeta');
+  await hasTabs(b, [...STAYS.A, 'today-one'], [...WORKSIDE, 'zeta-pin'], 'after another Space moved');
+  assert.ok(!await b.said('Leave site?'), 'the page asked when another Space moved');
+  await hasRows(b, 'A', 'Gamma', [...STAYS.A, 'today-one'], 'after another Space moved');
+  await b.setProfile('Workside', 'Gamma');
+  const asked = await until(() => b.said('Leave site?'), 'no', 15000).catch(() => null);
+  if (asked) await b.answer('Leave site?', 'Leave');
+  await hasTabs(b, [], [...WORKSIDE, 'zeta-pin', ...STAYS.A, 'today-one'], 'after the Space it was in moved');
+  await hasRows(b, 'B', 'Gamma', [...STAYS.A, 'today-one'], 'after the Space it was in moved');
+  await quitWith(b, ['Eta'], ['Alpha', 'Beta', 'Delta', 'Gamma', 'Zeta']);
+  return `it went along with Gamma${asked ? ' (and asked again)' : ''}`;
+}
+
 // The check of the check: the files are damaged while the browser is not running, and the same looks that the cases make must fail, on the damage that was done (`shows`).
 // The pages that a failure of the tabs' look says each Profile had.
 const hadTabs = failed => JSON.parse(/the tabs of each Profile are (\{.*?\}), not/.exec(failed)?.[1] ?? 'null');
+async function mustFail(b, owner, left, shows) {
+  let failed = '';
+  try {
+    await b.start();
+    const extra = await check(b, owner, 'after the damage', {left});
+    await b.quit();
+    await files(b, owner, 'after the damage', extra);
+  } catch (error) { failed = error.message; }
+  await b.quit().catch(() => {});
+  assert.ok(shows(failed), `the check did not fail as it should: ${failed || 'it passed'}`);
+  return 'it failed with: ' + failed.split('\n')[0].slice(0, 400);
+}
+// A finished move, then damaged.
 async function control(label, damage, shows) {
   const b = await ready(label);
   await b.setProfile('Workside');
   await check(b, 'B', 'after the move', {walk: false});
   await b.quit();
   await damage(b);
-  let failed = '';
-  try { await b.start(); await check(b, 'B', 'after the damage'); await b.quit(); await files(b, 'B', 'after the damage'); } catch (error) { failed = error.message; }
-  await b.quit().catch(() => {});
-  assert.ok(shows(failed), `the check did not fail as it should: ${failed || 'it passed'}`);
-  return 'it failed with: ' + failed.split('\n')[0].slice(0, 400);
+  return mustFail(b, 'B', [], shows);
+}
+// A move cut short by a kill, then damaged: the look that tolerates what such a move may leave must still fail.
+async function controlKilled(label, step, damage, shows) {
+  const b = await endedAt(label, step);
+  await damage(b);
+  return mustFail(b, 'A', MOVING, shows);
 }
 const editPrefs = async (b, side, edit) => { const file = await b.prefsFile(side), value = JSON.parse(await readFile(file, 'utf8')); edit(value.crescent); await writeFile(file, JSON.stringify(value)); };
+// A Profile loses a pin: from its list of pins, and its session, which would bring the tab back.
+async function losePin(b, side, page) {
+  await editPrefs(b, side, crescent => { crescent.kept_pins = crescent.kept_pins.filter(p => nameOf(p.url) !== page); });
+  const folder = join(b.data, SIDES[side].folder);
+  for (const name of await readdir(folder)) if (name.startsWith('Sessions')) await rm(join(folder, name), {recursive: true, force: true});
+}
 
 const cases = {
   'move:plain': moved,
@@ -581,16 +806,15 @@ const cases = {
   'new:typed:cancel': label => intoNew(label, 'Cancel'),
   'new:typed:move': label => intoNew(label, 'Move'),
   'fail:session': failedWrite,
-  'unwritable:B:held': label => unwritable(label, 'B', 'None'),
-  'unwritable:B:held-read': label => unwritable(label, 'B', 'Read'),
-  'unwritable:A:held': label => unwritable(label, 'A', 'None'),
-  'unwritable:A:held-read': label => unwritable(label, 'A', 'Read'),
-  'unwritable:A:held-read:kill': label => unwritable(label, 'A', 'Read', {kill: true}),
-  'control:lost': label => control(label, async b => {
-    await editPrefs(b, 'B', crescent => { crescent.kept_pins = crescent.kept_pins.filter(p => nameOf(p.url) !== 'pin-one'); });
-    const folder = join(b.data, SIDES.B.folder);
-    for (const name of await readdir(folder)) if (name.startsWith('Sessions')) await rm(join(folder, name), {recursive: true, force: true});
-  }, failed => { const had = hadTabs(failed); return !!had && !had.A.includes('pin-one') && !had.B.includes('pin-one'); }),
+  'leave:open': leaveOpen,
+  'leave:stayed': leaveStayed,
+  'unwritable:B:held': label => newUnwritable(label, 'None'),
+  'unwritable:B:held-read': label => newUnwritable(label, 'Read'),
+  'unwritable:A:held': label => oldUnwritable(label, 'None', 'quit'),
+  'unwritable:A:held-read': label => oldUnwritable(label, 'Read', 'quit'),
+  'unwritable:A:held-read:freed': label => oldUnwritable(label, 'Read', 'freed'),
+  'unwritable:A:held-read:kill': label => oldUnwritable(label, 'Read', 'kill'),
+  'control:lost': label => control(label, b => losePin(b, 'B', 'pin-one'), failed => { const had = hadTabs(failed); return !!had && !had.A.includes('pin-one') && !had.B.includes('pin-one'); }),
   'control:twice': label => control(label, async b => {
     const moved = JSON.parse(await readFile(await b.prefsFile('B'), 'utf8')).crescent;
     const space = moved.workspace_registry.spaces.find(s => s.name === 'Alpha');
@@ -601,6 +825,11 @@ const cases = {
       delete crescent.dead_spaces;
     });
   }, failed => { const had = hadTabs(failed); return !!had && had.A.includes('pin-one') && had.B.includes('pin-one'); }),
+  // The old Profile lacks a pin that the other has a copy of: the copy does not make up for it.
+  'control:left:lost': label => controlKilled(label, 'space-written', b => losePin(b, 'A', 'pin-one'), failed => { const had = hadTabs(failed); return !!had && !had.A.includes('pin-one') && had.B.includes('pin-one'); }),
+  // A copy that is not in the first Space of the other Profile.
+  'control:left:elsewhere': label => controlKilled(label, 'space-registry', b => editPrefs(b, 'B', crescent => { crescent.kept_pins.push(pin(40, 'soup', uuid(4))); }),
+    failed => failed.includes('the rows of the Spaces are') && failed.includes('"Delta":["delta-stays","soup"]')),
 };
 const chosen = Object.keys(cases).filter(name => !wanted || wanted.some(w => name === w || name.startsWith(w + ':')));
 for (const w of wanted ?? []) assert.ok(chosen.some(name => name === w || name.startsWith(w + ':')), `no case "${w}": ${Object.keys(cases).join(', ')}`);
@@ -620,6 +849,7 @@ try {
       say(`FAIL ${name}: ${String(error.message ?? error).slice(0, 2500)}`);
       for (const b of open) {
         say('     ' + b.dir);
+        if (!b.child) continue;  // (it failed with its browser ended: there is nothing to look at)
         for (const window of await b.windows().catch(() => [])) console.log(`       [${window.title}] ${(await b.elements(window.id)).filter(e => e.label).map(e => `${e.role}:${e.label}`).join(' | ').slice(0, 2500)}`);
         console.log('       tabs: ' + JSON.stringify(await b.tabs().catch(error => error.message)));
       }
