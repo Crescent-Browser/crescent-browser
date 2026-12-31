@@ -3,6 +3,7 @@
 
 #include <utility>
 
+#include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -21,6 +22,13 @@
 #include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
+
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+
+#include "ui/base/win/internal_constants.h"
+#include "ui/views/win/hwnd_util.h"
+#endif
 
 namespace crescent {
 
@@ -77,6 +85,13 @@ void SetUpSidebarCardBubble(views::BubbleDialogDelegate* bubble, const SidebarCa
   bubble->set_margins(gfx::Insets());
   bubble->set_corner_radius(kSidebarCardRadius);
   bubble->SetBackgroundColor(SkColor(look.surface));
+}
+
+void ShowSidebarCard(views::Widget* card) {
+#if BUILDFLAG(IS_WIN)
+  ::SetProp(views::HWNDForWidget(card), ui::kCrescentTakesPresses, reinterpret_cast<HANDLE>(1));
+#endif
+  card->ShowInactive();
 }
 
 }  // namespace crescent
