@@ -332,6 +332,9 @@ class NowPlayingBody : public views::Button {
     subtitle_->SetEnabledColor(SkColor(look.dim));
     GetViewAccessibility().SetName(base::StrCat({u"Go to ", title}));
     SetTooltipText(title);
+    // The second line, the artist or the site, for a screen reader. (After the tooltip, which may set a description of its own.)
+    if (subtitle.empty()) GetViewAccessibility().RemoveDescription();
+    else GetViewAccessibility().SetDescription(subtitle);
   }
   // Where the two lines end (the buttons beside them begin), from the body's left edge, and whether the bar is under them.
   void SetTextEnd(int end, bool bar) {
