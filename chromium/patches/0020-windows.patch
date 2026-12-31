@@ -895,17 +895,18 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
 index 9d3c7200f4..8a3e3f9d82 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -765,6 +765,9 @@ source_set("browser_view") {
+@@ -765,6 +765,10 @@ source_set("browser_view") {
      sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
      frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
    }
 +  if (is_win) {
 +    sources += [ "//crescent/input_state_win.cc", "//crescent/quick_window_hotkey_win.cc" ]
++    libs = [ "comctl32.lib" ]  # (row_rename.cc, plan_end_cover_win.cc: SetWindowSubclass)
 +  }
    # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
    # (crescent/updater, docs/plans/in-app-updater.md).
    sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
-@@ -1112,16 +1115,26 @@ source_set("browser_view") {
+@@ -1112,16 +1116,25 @@ source_set("browser_view") {
        "//chromeos/ui/wm",
      ]
    }
@@ -927,7 +928,6 @@ index 9d3c7200f4..8a3e3f9d82 100644
 +  }
 +  if (is_win) {
 +    sources += [ "//crescent/wifi_info_win.cc", "//crescent/cloud_social_auth_win.cc", "//crescent/plan_end_cover_win.cc" ]
-+    libs = [ "comctl32.lib" ]  # (plan_end_cover_win.cc: SetWindowSubclass)
 +  }
 +  if (is_mac) {
 +    sources += [ "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
