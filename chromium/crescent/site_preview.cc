@@ -431,7 +431,7 @@ class PreviewController : public ProfileObserver {
 
   void Open(views::View* tile, Profile* profile) {
     widget_ = views::BubbleDialogDelegate::CreateBubble(bubble_.get());
-    widget_->ShowInactive();
+    ShowSidebarCard(widget_.get());
     anchor_.SetView(tile);
     shown_profile_ = profile;
     if (!observations_.IsObservingSource(profile)) observations_.AddObservation(profile);
