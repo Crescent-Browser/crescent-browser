@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 8b7977f105..b54a088a02 100644
+index 4772cd2202..32a23b8a5b 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
 @@ -3,6 +3,15 @@
@@ -18,7 +18,7 @@ index 8b7977f105..b54a088a02 100644
  
  #include <AppKit/AppKit.h>
  #include <dispatch/dispatch.h>
-@@ -1126,6 +1135,7 @@
+@@ -1121,6 +1130,7 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
  }
  
  - (void)windowDidBecomeMain:(NSNotification*)notify {
@@ -26,7 +26,7 @@ index 8b7977f105..b54a088a02 100644
    BrowserWindowInterface* browser =
        GlobalBrowserCollection::GetInstance()->FindBrowserWithWindow(
            gfx::NativeWindow([notify object]));
-@@ -1620,6 +1630,8 @@
+@@ -1623,6 +1633,8 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
          // current tab should not open if there's a window- or app-modal dialog.
          case IDC_OPEN_FILE:
          case IDC_NEW_TAB:
@@ -35,7 +35,7 @@ index 8b7977f105..b54a088a02 100644
          case IDC_FOCUS_LOCATION:
          case IDC_FOCUS_SEARCH:
          case IDC_SHOW_HISTORY:
-@@ -1681,6 +1693,27 @@
+@@ -1684,6 +1696,27 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
      return;
    }
  
@@ -63,7 +63,7 @@ index 8b7977f105..b54a088a02 100644
    // Handle the case where we're dispatching a command from a sender that's in a
    // browser window. This means that the command came from a background window
    // and is getting here because the foreground window is not a browser window.
-@@ -1745,23 +1778,42 @@
+@@ -1748,23 +1781,42 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
    }
  
    NSInteger tag = [sender tag];
@@ -108,7 +108,7 @@ index 8b7977f105..b54a088a02 100644
      case IDC_FOCUS_SEARCH:
        chrome::ExecuteCommand(ActivateOrCreateBrowser(profile),
                               IDC_FOCUS_SEARCH);
-@@ -1858,6 +1910,12 @@
+@@ -1861,6 +1913,12 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
                      hasVisibleWindows:(BOOL)hasVisibleWindows {
    // If the browser is currently trying to quit, don't do anything and return NO
    // to prevent AppKit from doing anything.
@@ -121,7 +121,7 @@ index 8b7977f105..b54a088a02 100644
    if (browser_shutdown::IsTryingToQuit())
      return NO;
  
-@@ -1925,6 +1983,9 @@
+@@ -1928,6 +1986,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
            if (!profile) {
              return;
            }
@@ -131,7 +131,7 @@ index 8b7977f105..b54a088a02 100644
            CreateBrowser(profile);
          }),
          app_controller_mac::kShowProfilePickerOnFailure);
-@@ -1945,6 +2006,8 @@
+@@ -1948,6 +2009,8 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
    _menuState->UpdateCommandEnabled(IDC_CLEAR_BROWSING_DATA, true);
    _menuState->UpdateCommandEnabled(IDC_RESTORE_TAB, false);
    _menuState->UpdateCommandEnabled(IDC_FOCUS_LOCATION, true);
@@ -140,7 +140,7 @@ index 8b7977f105..b54a088a02 100644
    _menuState->UpdateCommandEnabled(IDC_FOCUS_SEARCH, true);
    _menuState->UpdateCommandEnabled(IDC_SHOW_BOOKMARK_MANAGER, true);
    _menuState->UpdateCommandEnabled(IDC_SHOW_HISTORY, true);
-@@ -2422,6 +2485,9 @@
+@@ -2427,6 +2490,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
  
  // Updates menu items in the File menu to match the main window.
  - (void)updateMenuItemKeyEquivalents {
@@ -150,7 +150,7 @@ index 8b7977f105..b54a088a02 100644
    // If the browser window has tabs, assign ⇧⌘W to "Close Window"
    // and ⌘W to "Close Tab", otherwise hide the "Close Tab" item and
    // assign ⌘W to "Close Window".
-@@ -2646,8 +2712,17 @@
+@@ -2660,8 +2726,17 @@ void UpdateProfileInUse(Profile* profile) {
    [AppController.sharedController setLastProfile:profile];
  }
  
@@ -169,7 +169,7 @@ index 8b7977f105..b54a088a02 100644
    if (!profile)
      return;  // No suitable profile to open the URLs, do nothing.
    // Prefer a regular (non-incognito) profile
-@@ -2655,6 +2730,18 @@
+@@ -2669,6 +2744,18 @@ void OpenStartupTabsInBrowserWithProfile(const StartupTabs& tabs,
      profile = ProfileManager::MaybeForceOffTheRecordMode(
          profile->GetOriginalProfile());
    }
@@ -188,7 +188,7 @@ index 8b7977f105..b54a088a02 100644
    // Use FindTabbedBrowser() to ensure URLs open in a normal tabbed browser
    // window, not in PWA/app windows which cannot accept new tabs.
    BrowserWindowInterface* browser =
-@@ -2835,7 +2922,9 @@
+@@ -2850,7 +2937,9 @@ void TabRestorer::DoRestoreTab(Profile* profile, SessionID session_id) {
    if (session_id.is_valid()) {
      service->RestoreEntryById(context, session_id,
                                ui::mojom::WindowOpenDisposition::kUnknown);
@@ -328,7 +328,7 @@ index 5d6d0a2025..8d686c635e 100644
    // The child helper process should outlive its parent.
    base::LaunchOptions options;
 diff --git a/chrome/browser/notifications/mac/notification_dispatcher_mojo.cc b/chrome/browser/notifications/mac/notification_dispatcher_mojo.cc
-index ee9fb1381d..823f49190e 100644
+index 585338731a..ecc1aa87fd 100644
 --- a/chrome/browser/notifications/mac/notification_dispatcher_mojo.cc
 +++ b/chrome/browser/notifications/mac/notification_dispatcher_mojo.cc
 @@ -4,11 +4,16 @@
@@ -421,7 +421,7 @@ index ee9fb1381d..823f49190e 100644
    GetOrCreateService()->DisplayNotification(
        CreateMacNotification(notification_type, profile, notification),
        WrapCallbackWithAsyncDefaultInvokeIfNotRun(
-@@ -398,3 +443,18 @@ void NotificationDispatcherMojo::DispatchGetAllNotificationsReply(
+@@ -429,3 +474,18 @@ void NotificationDispatcherMojo::DispatchGetAllNotificationsReply(
        std::move(notification_ids));
    std::move(callback).Run(std::move(identifiers));
  }
@@ -441,7 +441,7 @@ index ee9fb1381d..823f49190e 100644
 +}
 +}  // namespace crescent
 diff --git a/chrome/browser/notifications/mac/notification_dispatcher_mojo.h b/chrome/browser/notifications/mac/notification_dispatcher_mojo.h
-index 4b25446f54..a4bba6fb8b 100644
+index fae4e93e51..1516b3a66a 100644
 --- a/chrome/browser/notifications/mac/notification_dispatcher_mojo.h
 +++ b/chrome/browser/notifications/mac/notification_dispatcher_mojo.h
 @@ -63,6 +63,10 @@ class NotificationDispatcherMojo
@@ -456,7 +456,7 @@ index 4b25446f54..a4bba6fb8b 100644
    enum ShutdownType {
      // The service was shutdown because Chrome no longer needed it to alive.
 diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
-index 2282c9cddf..bedfee3940 100644
+index a39cadf8cf..75034f7286 100644
 --- a/chrome/browser/ui/cocoa/BUILD.gn
 +++ b/chrome/browser/ui/cocoa/BUILD.gn
 @@ -118,6 +118,8 @@ source_set("cocoa") {
@@ -500,7 +500,7 @@ index f097095ce6..96f77e21de 100644
  }
  
 diff --git a/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm b/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
-index d60c0876ab..5e388698dc 100644
+index 956e1d988b..89c26601c4 100644
 --- a/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
 +++ b/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
 @@ -8,6 +8,8 @@
@@ -784,7 +784,7 @@ index 5e507eb268..b31706b43d 100644
  
    return main_menu;
 diff --git a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
-index 261d990252..75b49eaa95 100644
+index bb9776e4a8..329e2e34e7 100644
 --- a/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
 +++ b/chrome/browser/ui/views/frame/browser_native_widget_mac.mm
 @@ -43,6 +43,11 @@
@@ -799,7 +799,7 @@ index 261d990252..75b49eaa95 100644
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/frame/browser_widget.h"
  #include "chrome/browser/ui/views/frame/glass_frame_service.h"
-@@ -420,6 +425,26 @@ void BrowserNativeWidgetMac::ValidateUserInterfaceItem(
+@@ -421,6 +426,26 @@ void BrowserNativeWidgetMac::ValidateUserInterfaceItem(
  
    // Generate return value (enabled state).
    result->enable = chrome::IsCommandEnabled(browser, tag);
@@ -826,7 +826,7 @@ index 261d990252..75b49eaa95 100644
    switch (tag) {
      case IDC_CLOSE_TAB:
        // Disable "close tab" if the receiving window is not tabbed.
-@@ -667,7 +692,28 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
+@@ -668,7 +693,28 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
      int32_t command,
      ui::mojom::WindowOpenDisposition window_open_disposition,
      bool is_before_first_responder) {
@@ -857,7 +857,7 @@ index 261d990252..75b49eaa95 100644
      return false;
    }
 diff --git a/chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm b/chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm
-index 34b52a6fd0..ed9dbf2c40 100644
+index 9ebb334c42..f4d280e3ce 100644
 --- a/chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm
 +++ b/chrome/browser/ui/views/frame/immersive_mode_controller_mac.mm
 @@ -38,6 +38,13 @@
@@ -874,7 +874,7 @@ index 34b52a6fd0..ed9dbf2c40 100644
  // This FocusSearch connects BrowserView, the overlay widget and the tab
  // overlay widget to form a complete focus traversal cycle. It finds the
  // next focusable view from another widget when the FocusManager cannot
-@@ -103,7 +110,7 @@ void ImmersiveModeControllerMac::SetEnabled(bool enabled) {
+@@ -107,7 +114,7 @@ void ImmersiveModeControllerMac::SetEnabled(bool enabled) {
    if (enabled) {
      // Vertical tab strip should stay visible and will not be reparented to the
      // tab overlay.
@@ -883,7 +883,7 @@ index 34b52a6fd0..ed9dbf2c40 100644
        tab_widget_height_ = browser_view_->tab_strip_view()->height();
        tab_widget_height_ += static_cast<BrowserFrameViewMac*>(
                                  browser_view_->browser_widget()->GetFrameView())
-@@ -369,7 +376,7 @@ void ImmersiveModeControllerMac::OnViewBoundsChanged(
+@@ -384,7 +391,7 @@ void ImmersiveModeControllerMac::OnViewBoundsChanged(
    // OnViewBoundsChanged does not get called.
    // tab_overlay_widget size should only be set if we aren't drawing the
    // vertical tabstrip.
@@ -893,10 +893,10 @@ index 34b52a6fd0..ed9dbf2c40 100644
      browser_view_->tab_overlay_widget()->SetSize(new_size);
      browser_view_->tab_overlay_view()->SetSize(new_size);
 diff --git a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
-index 95532e9a29..e3f0c40efa 100644
+index 07e2cfbd05..5640fae0d0 100644
 --- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
 +++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
-@@ -211,6 +211,12 @@ struct NSEdgeAndCornerThicknesses {
+@@ -227,6 +227,12 @@ struct NSEdgeAndCornerThicknesses {
  }
  @end
  
@@ -909,7 +909,7 @@ index 95532e9a29..e3f0c40efa 100644
  @implementation NativeWidgetMacNSWindow {
   @private
    CommandDispatcher* __strong _commandDispatcher;
-@@ -759,6 +765,16 @@ struct NSEdgeAndCornerThicknesses {
+@@ -793,6 +799,16 @@ struct NSEdgeAndCornerThicknesses {
  
    NSEventType type = [event type];
  
@@ -926,7 +926,7 @@ index 95532e9a29..e3f0c40efa 100644
    // Handle double-click on custom draggable regions outside the native
    // titlebar. macOS AppKit natively handles double-click-to-zoom for the
    // native titlebar region (via _NSTitlebarContainerView), but not for custom
-@@ -772,7 +788,12 @@ struct NSEdgeAndCornerThicknesses {
+@@ -806,7 +822,12 @@ struct NSEdgeAndCornerThicknesses {
      const BOOL hitCustomDraggableArea =
          NSPointInRect(event.locationInWindow, self.contentLayoutRect) &&
          [[self contentView] hitTest:event.locationInWindow] == nil;
@@ -996,9 +996,10 @@ diff --git a/chrome/browser/notifications/notification_common.cc b/chrome/browse
    chrome::ShowContentSettingsExceptions(
        browser_displayer.browser_window_interface(),
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
+index 4558f256b2..2de1dc7813 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
-@@ -39,6 +39,9 @@
+@@ -41,6 +41,9 @@
  #include "base/trace_event/trace_event.h"
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
@@ -1008,7 +1009,7 @@ diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/brows
  #include "chrome/browser/app_mode/app_mode_utils.h"
  #include "chrome/browser/apps/app_service/app_service_proxy.h"
  #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
-@@ -530,6 +533,14 @@
+@@ -556,6 +559,14 @@ void OpenNewWindowForFirstRun(const base::CommandLine& command_line,
                                chrome::startup::IsFirstRun is_first_run,
                                bool proceed) {
    if (!proceed) {
@@ -1024,10 +1025,10 @@ diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/brows
    }
  
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 1a3cf7dee3..e4701c23c3 100644
+index 975a016341..68763b5e79 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -68,6 +68,9 @@
+@@ -67,6 +67,9 @@
  #include "base/task/single_thread_task_runner.h"
  #include "base/trace_event/trace_event.h"
  #include "build/build_config.h"
@@ -1037,7 +1038,7 @@ index 1a3cf7dee3..e4701c23c3 100644
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
  #include "chrome/browser/app_mode/app_mode_utils.h"
-@@ -1711,6 +1714,14 @@ void BrowserView::Show() {
+@@ -1469,6 +1472,14 @@ void BrowserView::Show() {
      return;
    }
  
@@ -1052,7 +1053,7 @@ index 1a3cf7dee3..e4701c23c3 100644
    if (auto* manager = InitialWebUIManager::From(browser())) {
      if (manager->RequestDeferShow(base::BindOnce(
              &BrowserView::Show, weak_ptr_factory_.GetWeakPtr()))) {
-@@ -1776,6 +1787,14 @@ void BrowserView::ShowInactive() {
+@@ -1534,6 +1545,14 @@ void BrowserView::ShowInactive() {
      return;
    }
  
@@ -1067,7 +1068,7 @@ index 1a3cf7dee3..e4701c23c3 100644
    if (auto* manager = InitialWebUIManager::From(browser())) {
      if (manager->RequestDeferShow(base::BindOnce(
              &BrowserView::ShowInactive, weak_ptr_factory_.GetWeakPtr()))) {
-@@ -1839,6 +1858,14 @@ void BrowserView::Activate() {
+@@ -1600,6 +1619,14 @@ void BrowserView::Activate() {
      return;
    }
  

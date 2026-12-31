@@ -89,10 +89,10 @@ index 080b180c42..a940a363f7 100644
      <message name="IDS_SETTINGS_CERTIFICATE_MANAGER_V2_READ_FILE_ERROR" desc="Eror message displayed in certificate manager when the user tried to import a certificate but the file could not be read.">
        Error reading file
 diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
-index 752d2dd809..4b32d1bb29 100644
+index c0e84af68c..34211c9863 100644
 --- a/chrome/app/chromium_strings.grd
 +++ b/chrome/app/chromium_strings.grd
-@@ -294,15 +294,15 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+@@ -294,10 +294,10 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
          </then>
          <else>
            <message name="IDS_PRODUCT_NAME" desc="The Chrome application name" translateable="false">
@@ -105,13 +105,7 @@ index 752d2dd809..4b32d1bb29 100644
            </message>
          </else>
        </if>
-       <message name="IDS_APP_MENU_YOUR_CHROME_HEADER" desc="Header title for the Your Chromium section in the main App Menu">
--        Your Chromium
-+        Your Crescent
-       </message>
-       <if expr="is_win">
-         <message name="IDS_SXS_SHORTCUT_NAME" desc="Unused in Chromium builds" translateable="false">
-@@ -312,15 +312,15 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+@@ -309,15 +309,15 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
          <message name="IDS_SHORTCUT_NAME_DEV" desc="Unused in Chromium builds" translateable="false">
          </message>
          <message name="IDS_PRODUCT_DESCRIPTION" desc="Browser description">
@@ -130,7 +124,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
        <if expr="is_linux">
-@@ -331,19 +331,19 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+@@ -328,19 +328,19 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
            Cancel
          </message>
          <message name="IDS_TERMS_DIALOG_TITLE" desc="Window title for the Terms of Service dialog">
@@ -154,7 +148,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_SETTINGS_ACCOUNT_ROW_DESCRIPTION_WITH_MEMBERSHIP" is_accessibility_with_no_ui="true" desc="Read by screen readers for the account row at the top of the Settings page, which shows the user's name and email, when the user has an AI subscription. Tapping on the row opens the Account settings page." formatter_data="android_java">
          <ph name="USER_NAME">%1$s<ex>Jessica Doe</ex></ph>, <ph name="EMAIL">%2$s<ex>jessica@gmail.com</ex></ph>. Membership.
-@@ -370,7 +370,7 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+@@ -367,7 +367,7 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
        </if>
        <if expr="not is_macosx and not is_chromeos">
          <message name="IDS_TASK_MANAGER_TITLE" desc="The title of the Task Manager window">
@@ -163,7 +157,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
        <message name="IDS_TASK_MANAGER_SEARCH_PLACEHOLDER" desc="The placeholder text for the Search bar in the Task Manager window">
-@@ -404,18 +404,18 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
+@@ -403,18 +403,18 @@ If you update this file, be sure also to update google_chrome_strings.grd. -->
          All tasks
        </message>
        <message name="IDS_SESSION_CRASHED_VIEW_UMA_OPTIN" desc="Text besides the checkbox to let users optin to UMA in the restore from previous crash bubble.">
@@ -185,7 +179,7 @@ index 752d2dd809..4b32d1bb29 100644
  
  New bookmarks can’t be saved in your account until you delete some. If you sign out now, unsaved bookmarks will be deleted.
          </message>
-@@ -430,7 +430,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -429,7 +429,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
              <ph name="LINE_BREAK">&lt;br&gt;</ph>
              • Delete cookies and other temporary site data
              <ph name="LINE_BREAK">&lt;br&gt;</ph>
@@ -194,7 +188,7 @@ index 752d2dd809..4b32d1bb29 100644
              <ph name="LINE_BREAKS">&lt;br&gt;&lt;br&gt;</ph>
              Bookmarks, history, and saved passwords won't be affected.
          </message>
-@@ -458,7 +458,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -457,7 +457,7 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
            </then>
            <else>
              <message name="IDS_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for titles displayed in tabs and popup windows">
@@ -203,7 +197,7 @@ index 752d2dd809..4b32d1bb29 100644
              </message>
            </else>
          </if>
-@@ -466,19 +466,19 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -465,19 +465,19 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
        <if expr="is_chromeos">
          <!-- Browser Window Title Format -->
          <message name="IDS_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for titles displayed in tabbed browser windows">
@@ -226,7 +220,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
        <if expr="is_macosx">
-@@ -497,18 +497,18 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -496,18 +496,18 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
          </then>
          <else>
            <message name="IDS_ACCESSIBLE_BROWSER_WINDOW_TITLE_FORMAT" desc="The format for the accessible name of a tabbed browser window">
@@ -249,7 +243,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <if expr="_is_chrome_for_testing_branded">
          <then>
-@@ -536,129 +536,129 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
+@@ -535,129 +535,129 @@ New bookmarks can’t be saved in your account until you delete some. If you sig
          </then>
          <else>
            <message name="IDS_ABOUT_TERMS_OF_SERVICE" desc="The terms of service label in the About box." translateable="false">
@@ -408,7 +402,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_PREFERENCES_UNREADABLE_ERROR" desc="Error displayed on startup when user preferences file can not be read">
  Your preferences can not be read.
-@@ -668,18 +668,18 @@ Some features may be unavailable and changes to preferences won't be saved.
+@@ -667,18 +667,18 @@ Some features may be unavailable and changes to preferences won't be saved.
        <message name="IDS_PREFERENCES_CORRUPT_ERROR" desc="Error displayed on startup when user preferences file can not be read">
  Your preferences file is corrupt or invalid.
  
@@ -430,7 +424,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_PASSWORD_MANAGER_BRAND_NAME" desc="This string is used both as a standalone label and injected into sentences. Please translate this as a standalone noun in the Nominative case to ensure it looks correct in titles. Sentence structures surrounding it may read slightly awkwardly.">
          Password Manager
-@@ -692,60 +692,60 @@ Chromium is unable to recover your settings.
+@@ -691,60 +691,60 @@ Chromium is unable to recover your settings.
        </message>
        <if expr="is_macosx">
        <message name="IDS_PASSWORDS_AUTHENTICATION_PROMPT_PREFIX" desc="Text shown in the beginning of the OS-level user authentication prompt before performing a seneitive operation such as show passwords in plain text.">
@@ -507,7 +501,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_ELEVATION_SERVICE_DESCRIPTION"
                   desc="The description of the Windows elevation service. Displayed in the Windows Services management console.">
-@@ -758,10 +758,10 @@ Chromium is unable to recover your settings.
+@@ -757,10 +757,10 @@ Chromium is unable to recover your settings.
        </if>
        <if expr="not is_android">
          <message name="IDS_PASSWORD_MANAGER_IMPORT_DIALOG_TITLE" desc="The title of the file selection dialog for importing passwords">
@@ -520,7 +514,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
        <!-- Options Dialog -->
-@@ -776,15 +776,15 @@ Chromium is unable to recover your settings.
+@@ -775,15 +775,15 @@ Chromium is unable to recover your settings.
            Uninstall
          </message>
          <message name="IDS_PIN_INFOBAR_TEXT" desc="Text to show in an infobar when Chromium is not pinned to the taskbar.">
@@ -539,7 +533,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_PIN_INFOBAR_DOCK_BUTTON" desc="Label for the button on an infobar offering to keep Chromium in the Dock.">
            Keep in Dock
-@@ -794,245 +794,245 @@ Chromium is unable to recover your settings.
+@@ -793,245 +793,245 @@ Chromium is unable to recover your settings.
              <!-- Pin InfoBar Experimental strings -->
        <if expr="is_win">
          <message name="IDS_PIN_INFOBAR_EXPERIMENTAL_MESSAGE_1" translateable="false" desc="Message text for the experimental pin infobar version 1 on Windows">
@@ -847,7 +841,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_OPEN_WEB_STORE_BUTTON_TEXT" desc="Text for the open Chrome Web Store button." formatter_data="android_java">
            Open Chrome Web Store
-@@ -1041,53 +1041,53 @@ Chromium is unable to recover your settings.
+@@ -1040,53 +1040,53 @@ Chromium is unable to recover your settings.
  
        <!-- Extension Safety Check Detail Page strings -->
        <message name="IDS_SAFETY_CHECK_EXTENSIONS_MALWARE" desc="The text explaining the reason for disabling extension. The extension in question contains malware.">
@@ -917,7 +911,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
  
        <!-- Anchored Message-->
-@@ -1097,19 +1097,19 @@ Chromium is unable to recover your settings.
+@@ -1096,19 +1096,19 @@ Chromium is unable to recover your settings.
  
        <!-- Main Chrome menu -->
        <message name="IDS_APPMENU_TOOLTIP" desc="The tooltip to show for the browser menu">
@@ -941,7 +935,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
  
        <if expr="use_titlecase and not is_chromeos">
-@@ -1121,12 +1121,12 @@ Chromium is unable to recover your settings.
+@@ -1120,12 +1120,12 @@ Chromium is unable to recover your settings.
            </then>
            <else>
              <message name="IDS_ABOUT" desc="In Title Case: The text label of the About Chrome menu item">
@@ -956,7 +950,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
        <if expr="not use_titlecase and not is_chromeos">
-@@ -1138,42 +1138,42 @@ Chromium is unable to recover your settings.
+@@ -1137,42 +1137,42 @@ Chromium is unable to recover your settings.
            </then>
            <else>
              <message name="IDS_ABOUT" desc="The text label of the About Chrome menu item">
@@ -1008,7 +1002,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
  
-@@ -1183,25 +1183,25 @@ Chromium is unable to recover your settings.
+@@ -1182,25 +1182,25 @@ Chromium is unable to recover your settings.
  
        <!-- Chrome sign-in page -->
        <message name="IDS_CHROME_SIGNIN_TITLE" desc="Title on the about:chrome-signin page" translateable="false">
@@ -1039,7 +1033,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_SESSION_RESTORE_LINK" desc="Text for the link in the session restore infobar to open the Settings page.">
           Settings.
-@@ -1211,68 +1211,68 @@ Chromium is unable to recover your settings.
+@@ -1210,68 +1210,68 @@ Chromium is unable to recover your settings.
        </message>
        <!-- Enterprise sign-in dialog -->
        <message name="IDS_ENTERPRISE_VALUE_PROPOSITION_PROFILE_REQUIRED_BY_ORG_TITLE" desc="Title of the screen in the profile creation flow where the user is asked whether they want to confirm signing in to Chromium with their enterprise account when it is mandatory to sign in to Chromium with the enterprise account.">
@@ -1123,7 +1117,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <if expr="_is_chrome_for_testing_branded">
          <then>
-@@ -1282,30 +1282,30 @@ Chromium is unable to recover your settings.
+@@ -1281,30 +1281,30 @@ Chromium is unable to recover your settings.
          </then>
          <else>
            <message name="IDS_NTP_CUSTOMIZE_BUTTON_LABEL" desc="Label for button on the New Tab Page that opens dialog to customize Chromium browser.">
@@ -1160,7 +1154,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
  
        <!-- Realbox Strings -->
-@@ -1319,7 +1319,7 @@ Chromium is unable to recover your settings.
+@@ -1318,7 +1318,7 @@ Chromium is unable to recover your settings.
        <!-- Signin Email Confirmation tab modal dialog -->
        <if expr="not is_chromeos">
          <message name="IDS_SIGNIN_EMAIL_CONFIRMATION_TITLE" desc="Title of the signin email confirmation tab modal dialog.">
@@ -1169,7 +1163,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
  
-@@ -1327,255 +1327,255 @@ Chromium is unable to recover your settings.
+@@ -1326,258 +1326,258 @@ Chromium is unable to recover your settings.
        <if expr="not use_titlecase">
          <message name="IDS_AVATAR_BUTTON_INTERCEPT_BUBBLE_CHROME_SIGNIN_TEXT"
            desc="Text asking the user to sign into Chromium while the Chromium Signin Bubble intercept is shown.">
@@ -1264,6 +1258,19 @@ index 752d2dd809..4b32d1bb29 100644
          <message name="IDS_ACCOUNT_PREVIEW_PROFILE_SEPARATION_SUBTITLE_EXTENSIONS" desc="Body of the web signin interception bubble with account preview, informing the user they can keep accounts separate and access extensions on all their devices.">
 -          <ph name="EXISTING_USER">$1<ex>Elisa</ex></ph> is already signed in. To keep your browsing separate, sign in to Chromium in your own profile as <ph name="USER_EMAIL_ADDRESS">$2<ex>bob.beckett@gmail.com</ex></ph>. You’ll also get your extensions and more on all your devices.
 +          <ph name="EXISTING_USER">$1<ex>Elisa</ex></ph> is already signed in. To keep your browsing separate, sign in to Crescent in your own profile as <ph name="USER_EMAIL_ADDRESS">$2<ex>bob.beckett@gmail.com</ex></ph>. You’ll also get your extensions and more on all your devices.
+         </message>
+         <!-- Smart Account Switching Startup Prompt & Confirmation Bubble Branded Strings -->
+         <message name="IDS_ACCOUNT_SWITCHING_BUBBLE_TITLE" desc="Title of the Smart Account Switching startup prompt bubble inviting the user to use their recommended Google Account.">
+-          Get more of your saved Chromium info
++          Get more of your saved Crescent info
+         </message>
+         <message name="IDS_ACCOUNT_SWITCHING_BUBBLE_INTRO_DESC" desc="Introductory body paragraph of the Smart Account Switching startup prompt bubble explaining the benefit of using the same account across devices.">
+-          When you use the same account in Chromium on all your devices, you can get more of your data and pick up where you left off.
++          When you use the same account in Crescent on all your devices, you can get more of your data and pick up where you left off.
+         </message>
+         <message name="IDS_ACCOUNT_SWITCHING_IN_PROFILE_CONFIRMATION_BUBBLE_BODY" desc="Secondary body paragraph of the Smart Account Switching confirmation bubble shown after an in-profile account switch.">
+-          You can always manage your account in Chromium from this menu.
++          You can always manage your account in Crescent from this menu.
          </message>
          <!-- Account Preview Settings Signin Promo Subtitles -->
          <message name="IDS_ACCOUNT_PREVIEW_SETTINGS_PROMO_SUBTITLE_PASSWORDS_WITH_DEVICE" desc="Subtitle of a sign-in promo in Settings informing the user they can access their passwords from their other device.">
@@ -1399,22 +1406,6 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
  
-       <!-- Sync/sign-in error messages -->
-       <if expr="is_chromeos">
-         <message name="IDS_SYNC_PASSPHRASE_ERROR_BUBBLE_VIEW_MESSAGE_2" desc="Message in the sync error bubble view when the user needs to enter their sync passphrase.">
--          To use and save Chromium data in your Google Account, enter your passphrase
-+          To use and save Crescent data in your Google Account, enter your passphrase
-         </message>
-         <message name="IDS_SYNC_NEEDS_KEYS_FOR_EVERYTHING_ERROR_BUBBLE_VIEW_MESSAGE_2" desc="Message in the sync error notification when the user needs to reauth to retrieve the sync encryption keys and resume sync.">
--          To use and save Chromium data in your Google Account, verify it's you
-+          To use and save Crescent data in your Google Account, verify it's you
-         </message>
-         <message name="IDS_SYNC_RECOVERABILITY_DEGRADED_FOR_EVERYTHING_ERROR_BUBBLE_VIEW_MESSAGE_2" desc="Message in the sync error notification when the user needs to reauth to add recovery options, affecting all sync data.">
--          To make sure you can always use and save Chromium data in your Google Account, verify it's you
-+          To make sure you can always use and save Crescent data in your Google Account, verify it's you
-         </message>
-       </if>
- 
        <!-- Profile Menu -->
        <message name="IDS_PROFILE_MENU_SIGNIN_PROMO_BUTTON" meaning="Button" desc="Text for the button in the sign-in promo in the profile menu when the used is signed out.">
 -        Sign in to Chromium
@@ -1480,6 +1471,14 @@ index 752d2dd809..4b32d1bb29 100644
 -        QR code to sign in to Chromium as <ph name="USER_NAME">$1<ex>Elisa Beckett</ex></ph>
 +        QR code to sign in to Crescent as <ph name="USER_NAME">$1<ex>Elisa Beckett</ex></ph>
        </message>
+       <message name="IDS_QR_CODE_BUBBLE_SIGNIN_ON_PHONE_SUBTITLE_BOOKMARKS" desc="Subtitle of the cross-device sign-in QR Code bubble shown right after saving a bookmark.">
+-        To always get back to sites you've bookmarked, scan the QR code with your phone's camera to sign in to Chromium.
++        To always get back to sites you've bookmarked, scan the QR code with your phone's camera to sign in to Crescent.
+       </message>
+       <message name="IDS_QR_CODE_BUBBLE_SIGNIN_ON_PHONE_SUBTITLE_PASSWORDS" desc="Subtitle of the cross-device sign-in QR Code bubble shown right after saving a password.">
+-        To use your saved passwords across devices, scan the QR code with your phone's camera to sign in to Chromium.
++        To use your saved passwords across devices, scan the QR code with your phone's camera to sign in to Crescent.
+       </message>
  
        <message name="IDS_APP_ALSO_DELETE_APPS_DATA" desc="Checkbox text to ask the user during uninstall; Whether they want to remove associated data for the app being uninstalled. Only used when uninstalling an app associated with a particular website.">
 -        Remove this app's data from Chromium
@@ -1497,7 +1496,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <if expr="is_win">
          <message name="IDS_APP_SHORTCUTS_SUBDIR_NAME_BETA" desc="Unused in Chromium builds" translateable="false">
-@@ -1586,44 +1586,44 @@ Chromium is unable to recover your settings.
+@@ -1588,44 +1588,44 @@ Chromium is unable to recover your settings.
  
        <!-- MediaStream capture status tray icon -->
        <message name="IDS_MEDIA_STREAM_STATUS_TRAY_TEXT_AUDIO_AND_VIDEO" desc="Tool tip for the capture status tray icon when microphone and camera are being used">
@@ -1553,7 +1552,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_TUTORIAL_PASSWORD_MANAGER_CLICK_PASSWORD_MANAGER" desc="The description of the 'click password manager' step in password manager tutorial">
            Click “Password Manager”
-@@ -1638,29 +1638,29 @@ Chromium is unable to recover your settings.
+@@ -1640,29 +1640,29 @@ Chromium is unable to recover your settings.
  
        <!-- Settings API bubble -->
        <message name="IDS_EXTENSIONS_SETTINGS_API_SECOND_LINE_START_PAGES" desc="Second line in the Settings API bubble. Only shown if the secondary change by the extension was just the start pages. The triple single quotes are needed to preserve the space before and after the sentence which is needed when the language (Chrome is being translated to) uses space as word separator. Please preserve them, unless the language being translated to does not use space as word separator.">
@@ -1589,7 +1588,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_INBOUND_MDNS_RULE_NAME_BETA" desc="Unused in Chromium builds" translateable="false">
          </message>
-@@ -1669,7 +1669,7 @@ Chromium is unable to recover your settings.
+@@ -1671,7 +1671,7 @@ Chromium is unable to recover your settings.
          <message name="IDS_INBOUND_MDNS_RULE_NAME_DEV" desc="Unused in Chromium builds" translateable="false">
          </message>
          <message name="IDS_INBOUND_MDNS_RULE_DESCRIPTION" desc="The description of the firewall rule allowing inbound mDNS traffic.">
@@ -1598,7 +1597,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_INBOUND_MDNS_RULE_DESCRIPTION_BETA" desc="Unused in Chromium builds" translateable="false">
          </message>
-@@ -1681,51 +1681,51 @@ Chromium is unable to recover your settings.
+@@ -1683,51 +1683,51 @@ Chromium is unable to recover your settings.
  
        <if expr="not is_android">
          <message name="IDS_CONTENT_CONTEXT_ACCESSIBILITY_LABELS_BUBBLE_TEXT" desc="The text of a bubble that confirms users allows integrating the accessibility labels service of Google to Chromium.">
@@ -1661,7 +1660,7 @@ index 752d2dd809..4b32d1bb29 100644
            </message>
          </if>
        </if>
-@@ -1733,23 +1733,23 @@ Chromium is unable to recover your settings.
+@@ -1735,23 +1735,23 @@ Chromium is unable to recover your settings.
        <!-- Update Recommended dialog -->
        <if expr="not is_chromeos">
          <message name="IDS_UPDATE_RECOMMENDED_DIALOG_TITLE" desc="The window title for the Update Recommended dialog.">
@@ -1693,7 +1692,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_RELAUNCH_AND_UPDATE" desc="The button in the Update Recommended dialog which updates and relaunches Chrome.">
            Relaunch
-@@ -1757,10 +1757,10 @@ Chromium is unable to recover your settings.
+@@ -1759,10 +1759,10 @@ Chromium is unable to recover your settings.
        </if>
        <if expr="is_chromeos">
          <message name="IDS_UPDATE_RECOMMENDED_DIALOG_TITLE" desc="The window title for the Update Recommended dialog.">
@@ -1706,7 +1705,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_RELAUNCH_AND_UPDATE" desc="The button in the Update Recommended dialog which updates and restarts ChromeOS.">
            Restart
-@@ -1769,127 +1769,127 @@ Chromium is unable to recover your settings.
+@@ -1771,137 +1771,137 @@ Chromium is unable to recover your settings.
  
        <if expr="is_win or is_macosx or is_linux">
          <message name="IDS_UPDATE_RECOMMENDED_DIALOG_TITLE_ALT" desc="Alternate window title for the Update Recommended dialog." translateable="false">
@@ -1744,14 +1743,26 @@ index 752d2dd809..4b32d1bb29 100644
 +          Crescent is out of date
          </message>
        </if>
-       <message name="IDS_UPGRADE_BUBBLE_TITLE" desc="Text for the title of the upgrade bubble view.">
--        Can't update Chromium
-+        Can't update Crescent
-       </message>
-       <message name="IDS_UPGRADE_BUBBLE_TEXT" desc="Text for the upgrade bubble view full description.">
--        Chromium couldn't update to the latest version, so you're missing out on new features and security fixes.
-+        Crescent couldn't update to the latest version, so you're missing out on new features and security fixes.
-       </message>
+       <if expr="is_linux">
+         <message name="IDS_UPGRADE_BUBBLE_TITLE" desc="Text for the title of the upgrade bubble view on Linux when Chromium is out of date.">
+-          Chromium is out of date
++          Crescent is out of date
+         </message>
+         <message name="IDS_UPGRADE_BUBBLE_TEXT" desc="Text for the upgrade bubble view full description on Linux instructing the user to update via their system package manager.">
+-          You're missing out on new features and security fixes. To update Chromium, use your package manager.
++          You're missing out on new features and security fixes. To update Crescent, use your package manager.
+         </message>
+       </if>
+       <if expr="not is_linux">
+         <message name="IDS_UPGRADE_BUBBLE_TITLE" desc="Text for the title of the upgrade bubble view.">
+-          Can't update Chromium
++          Can't update Crescent
+         </message>
+         <message name="IDS_UPGRADE_BUBBLE_TEXT" desc="Text for the upgrade bubble view full description.">
+-          Chromium couldn't update to the latest version, so you're missing out on new features and security fixes.
++          Crescent couldn't update to the latest version, so you're missing out on new features and security fixes.
+         </message>
+       </if>
  
        <!-- User menu errors -->
        <message name="IDS_SYNC_ERROR_USER_MENU_UPGRADE_BUTTON" desc="Button in the header of desktop user menu that prompts the user to update Chrome to fix the out-of-date Chrome client error.">
@@ -1868,7 +1879,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_LOCAL_NETWORK_ACCESS_PERMISSION_DESC" desc="Text shown in the macOS permission dialog, describing why Chrome needs the permission to access local network.">
            This will allow you to select from available devices and display content on them.
-@@ -1898,12 +1898,12 @@ Chromium is unable to recover your settings.
+@@ -1910,12 +1910,12 @@ Chromium is unable to recover your settings.
  
        <!-- Side panel strings -->
        <message name="IDS_SIDE_PANEL_CUSTOMIZE_CHROME_TITLE" desc="The name of the Customize Chrome feature in the side panel combo box.">
@@ -1883,7 +1894,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
  
        <!-- Lens Overlay Strings -->
-@@ -1953,7 +1953,7 @@ Chromium is unable to recover your settings.
+@@ -1965,7 +1965,7 @@ Chromium is unable to recover your settings.
            You can pin Search in side panel to ask questions as you browse
          </message>
          <message name="IDS_SIDE_PANEL_CONTEXTUAL_TASKS_PINNABLE_IPH_IN_CHROME" desc="The body text of the IPH describing that the Contextual Tasks side panel is pinnable.">
@@ -1892,7 +1903,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_SIDE_PANEL_CONTEXTUAL_TASKS_PINNABLE_IPH_PANEL" desc="The body text of the IPH describing that the Contextual Tasks side panel is pinnable.">
            You can pin Search panel to ask questions as you browse
-@@ -1971,7 +1971,7 @@ Chromium is unable to recover your settings.
+@@ -1983,7 +1983,7 @@ Chromium is unable to recover your settings.
            You can reopen Search in side panel to ask questions while you browse
          </message>
          <message name="IDS_CONTEXTUAL_TASKS_EPHEMERAL_TOOLBAR_BUTTON_IPH_IN_CHROME" desc="The body text of the IPH describing that the Contextual Tasks ephemeral toolbar button can be used to reopen Google Search in Chrome.">
@@ -1901,7 +1912,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_CONTEXTUAL_TASKS_EPHEMERAL_TOOLBAR_BUTTON_IPH_PANEL" desc="The body text of the IPH describing that the Contextual Tasks ephemeral toolbar button can be used to reopen Google Search panel.">
            You can reopen Search panel to ask questions while you browse
-@@ -1994,7 +1994,7 @@ Chromium is unable to recover your settings.
+@@ -2006,7 +2006,7 @@ Chromium is unable to recover your settings.
          <message name="IDS_CONTEXTUAL_TASKS_EPHEMERAL_TOOLBAR_BUTTON_IPH_SCREENREADER_IN_CHROME"
            desc="The screen reader text of the IPH describing that the Contextual Tasks ephemeral toolbar button can be used to reopen Google Search in Chrome."
            is_accessibility_with_no_ui="true">
@@ -1910,7 +1921,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_CONTEXTUAL_TASKS_EPHEMERAL_TOOLBAR_BUTTON_IPH_SCREENREADER_PANEL"
            desc="The screen reader text of the IPH describing that the Contextual Tasks ephemeral toolbar button can be used to reopen Google Search panel."
-@@ -2011,7 +2011,7 @@ Chromium is unable to recover your settings.
+@@ -2023,7 +2023,7 @@ Chromium is unable to recover your settings.
            New icon, same shortcut: Click to ask questions as you browse with Search in side panel.
          </message>
          <message name="IDS_CONTEXTUAL_TASKS_PINNED_ICON_CHANGED_IPH_IN_CHROME" desc="The body text of the one-time toast IPH informing users who previously pinned the Google Search in Chrome shortcut that its toolbar icon has been updated.">
@@ -1919,7 +1930,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_CONTEXTUAL_TASKS_PINNED_ICON_CHANGED_IPH_PANEL" desc="The body text of the one-time toast IPH informing users who previously pinned the Google Search panel shortcut that its toolbar icon has been updated.">
            New icon, same shortcut: Click to ask questions as you browse with Search panel.
-@@ -2034,7 +2034,7 @@ Chromium is unable to recover your settings.
+@@ -2046,7 +2046,7 @@ Chromium is unable to recover your settings.
          <message name="IDS_CONTEXTUAL_TASKS_PINNED_ICON_CHANGED_IPH_SCREENREADER_IN_CHROME"
            desc="The screen reader text of the one-time toast IPH informing users who previously pinned the Google Search in Chrome shortcut that its toolbar icon has been updated."
            is_accessibility_with_no_ui="true">
@@ -1928,7 +1939,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_CONTEXTUAL_TASKS_PINNED_ICON_CHANGED_IPH_SCREENREADER_PANEL"
            desc="The screen reader text of the one-time toast IPH informing users who previously pinned the Google Search panel shortcut that its toolbar icon has been updated."
-@@ -2051,13 +2051,13 @@ Chromium is unable to recover your settings.
+@@ -2063,13 +2063,13 @@ Chromium is unable to recover your settings.
            Success! You can now easily ask questions as you browse with Search in side panel
          </message>
          <message name="IDS_TUTORIAL_CONTEXTUAL_TASKS_STEP3_IN_CHROME" desc="The body text of the third step of the Contextual Tasks tutorial.">
@@ -1944,7 +1955,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <!-- Overlay WebUI Strings -->
          <message name="IDS_LENS_OVERLAY_COPY"
-@@ -2337,7 +2337,7 @@ Chromium is unable to recover your settings.
+@@ -2345,7 +2345,7 @@ Chromium is unable to recover your settings.
          </message>
          <message name="IDS_LENS_PERMISSION_BUBBLE_DIALOG_LEARN_MORE_ABOUT_GOOGLE_LENS_LINK"
            desc="Accessibility label for text link that is shown to users to learn more about privacy in relation to Google Lens.">
@@ -1953,15 +1964,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_LENS_PERMISSION_BUBBLE_DIALOG_TITLE"
            desc="The title of the lens permission search bubble dialog, introducing Lens as a way to search what's on their screen.">
-@@ -2384,14 +2384,14 @@ Chromium is unable to recover your settings.
-       <!-- OOBE -->
-       <if expr="is_chromeos">
-         <message name="IDS_INSTALLING_UPDATE" desc="Label shown on the updates installation screen during OOBE">
--          Please wait while Chromium installs the latest system updates.
-+          Please wait while Crescent installs the latest system updates.
-         </message>
-       </if>
- 
+@@ -2392,7 +2392,7 @@ Chromium is unable to recover your settings.
        <!-- Native notifications for Windows 10 -->
        <if expr="is_win">
          <message name="IDS_WIN_NOTIFICATION_SETTINGS_CONTEXT_MENU_ITEM_NAME" desc="The name of the button in Windows Notification Center which leads to Chrome notification settings.">
@@ -1970,7 +1973,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
        <!-- Relaunch notification bubble and dialog. -->
-@@ -2399,233 +2399,233 @@ Chromium is unable to recover your settings.
+@@ -2400,233 +2400,233 @@ Chromium is unable to recover your settings.
          <if expr="not is_chromeos">
            <message name="IDS_RELAUNCH_RECOMMENDED_TITLE" desc="The title of a dialog that tells users that a browser relaunch is recommended for an update available for some number of days.">
              {0, plural,
@@ -2280,7 +2283,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
  
          <!-- Feature Showcase - Password Manager -->
-@@ -2633,7 +2633,7 @@ Chromium is unable to recover your settings.
+@@ -2634,7 +2634,7 @@ Chromium is unable to recover your settings.
            Stay safe with Password Manager
          </message>
          <message name="IDS_FEATURE_SHOWCASE_PASSWORD_MANAGER_SUBTITLE" desc="Description for the Password Manager page in the Feature Showcase.">
@@ -2289,7 +2292,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
  
          <!-- Feature Showcase - Lens -->
-@@ -2646,14 +2646,14 @@ Chromium is unable to recover your settings.
+@@ -2647,14 +2647,14 @@ Chromium is unable to recover your settings.
  
          <!-- Feature Showcase - Gemini -->
          <message name="IDS_FEATURE_SHOWCASE_GEMINI_TITLE" desc="This is the headline for the Gemini (AI assistant) opt-in screen. It introduces the benefit of AI assistance for productivity. (CHAR LIMIT = 60)">
@@ -2306,7 +2309,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
  
        <!-- Notification quiet permission IPH -->
-@@ -2666,20 +2666,20 @@ Chromium is unable to recover your settings.
+@@ -2667,20 +2667,20 @@ Chromium is unable to recover your settings.
  
        <!-- ChromeLabs bubble -->
        <message name="IDS_CHROMELABS_RELAUNCH_FOOTER_MESSAGE" desc="Text that shows in the footer of the Chrome Labs bubble when relaunch is needed for changes to take effect.">
@@ -2331,7 +2334,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_TAILORED_SECURITY_UNCONSENTED_PROMOTION_MESSAGE_DESCRIPTION" desc="Description shown in the message shown when a user changes their account-level tailored security setting encouraging them to enable Enhanced Safe Browsing">
          Enhanced protection does more to block phishing and malware
-@@ -2691,39 +2691,39 @@ Chromium is unable to recover your settings.
+@@ -2692,39 +2692,39 @@ Chromium is unable to recover your settings.
        <!--Launch On Startup-->
        <if expr="is_win">
          <message name="IDS_SETTINGS_FOREGROUND_LAUNCH_ON_STARTUP_LABEL" desc="Label for settings toggle button that enables or disables opening Chromium on system startup">
@@ -2381,7 +2384,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_NO_UPDATE_RESPONSE" desc="Updater response for no updates when handling install result.">
            No update is available
-@@ -2954,65 +2954,65 @@ Chromium is unable to recover your settings.
+@@ -2955,65 +2955,65 @@ Chromium is unable to recover your settings.
          <!--Windows service strings.-->
          <message name="IDS_UPDATER_SERVICE_DISPLAY_NAME"
                   desc="The name of the Windows service. Displayed in the Windows Services management console.">
@@ -2460,7 +2463,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
        <if expr="is_macosx">
-@@ -3024,31 +3024,31 @@ Chromium is unable to recover your settings.
+@@ -3025,31 +3025,31 @@ Chromium is unable to recover your settings.
        <!-- Toast Strings-->
        <if expr="not is_android">
          <message name="IDS_CLEAR_BROWSING_DATA_TOAST_BODY" desc="Text on a toast notification that is shown when browsing data is successfully cleared.">
@@ -2499,7 +2502,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_GLIC_STATUS_ICON_TOOLTIP_CANARY" translateable="false" desc="This is the tooltip that is shown when the glic status icon is hovered and the Glic window is closed. It indicates that this is the Canary version of the browser.">
          Open Gemini (Canary)
-@@ -3060,7 +3060,7 @@ Chromium is unable to recover your settings.
+@@ -3061,7 +3061,7 @@ Chromium is unable to recover your settings.
          Open Gemini (Beta)
        </message>
        <message name="IDS_GLIC_STATUS_ICON_TOOLTIP_CLOSE" translateable="false" desc="This is the tooltip that is shown when the glic status icon is hovered and the Glic window is open.">
@@ -2508,7 +2511,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_GLIC_STATUS_ICON_TOOLTIP_CLOSE_CANARY" translateable="false" desc="This is the tooltip that is shown when the glic status icon is hovered and the Glic window is open. It indicates that this is the Canary version of the browser.">
          Close Gemini (Canary)
-@@ -3072,63 +3072,63 @@ Chromium is unable to recover your settings.
+@@ -3073,63 +3073,63 @@ Chromium is unable to recover your settings.
          Close Gemini (Beta)
        </message>
        <message name="IDS_GLIC_STATUS_ICON_MENU_SHOW" translateable="false" desc="This is the menu item for showing the glic UI.">
@@ -2567,27 +2570,27 @@ index 752d2dd809..4b32d1bb29 100644
 -        Gemini Enterprise in Chromium
 +        Gemini Enterprise in Crescent
        </message>
-       <message name="IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_TOGGLE" desc="Heading for the setting row in Gemini Enterprise in Chromium settings that allows a user to switch back to their unmanaged consumer Gemini assistant when Gemini Enterprise was enabled by a device-level policy.">
-         Switch back to your unmanaged Gemini assistant
+       <message name="IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_TOGGLE" desc="Heading for a setting row in Gemini Enterprise in Chromium settings that lets a user switch back to their unmanaged consumer Gemini assistant when Gemini Enterprise was enabled by a device-level policy. DOMAIN is the managing organization's domain name (e.g. example.com) or the fallback phrase 'your organization'.">
+         Switch back to Gemini not managed by <ph name="DOMAIN">$1<ex>example.com</ex></ph>
        </message>
-       <message name="IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_TOGGLE_SUBLABEL" desc="Description for the setting row in Gemini Enterprise in Chromium settings that explains switching back to the unmanaged consumer Gemini assistant and relaunching Chromium.">
--        You can switch to the Gemini assistant originally associated with your Google Account and not managed by <ph name="DOMAIN">$1<ex>example.com</ex></ph>. Answers will no longer be grounded in files or services managed by <ph name="DOMAIN">$1<ex>example.com</ex></ph> and your chat history won’t carry over. It may not be suitable to use for work. Switching requires relaunching Chromium.
-+        You can switch to the Gemini assistant originally associated with your Google Account and not managed by <ph name="DOMAIN">$1<ex>example.com</ex></ph>. Answers will no longer be grounded in files or services managed by <ph name="DOMAIN">$1<ex>example.com</ex></ph> and your chat history won’t carry over. It may not be suitable to use for work. Switching requires relaunching Crescent.
+       <message name="IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_TOGGLE_SUBLABEL" desc="Description for a setting row in Gemini Enterprise in Chromium settings explaining that the user can switch back to their unmanaged consumer Gemini assistant and that switching requires relaunching Chromium. DOMAIN is the managing organization's domain name (e.g. example.com) or the fallback phrase 'your organization'.">
+-        You can switch to Gemini originally associated with your Google Account and not managed by <ph name="DOMAIN">$1<ex>example.com</ex></ph>. Switching requires relaunching Chromium.
++        You can switch to Gemini originally associated with your Google Account and not managed by <ph name="DOMAIN">$1<ex>example.com</ex></ph>. Switching requires relaunching Crescent.
        </message>
-       <message name="IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_BUTTON" desc="Label for the button in Gemini settings that switches between Gemini Enterprise and consumer Gemini on this profile and relaunches Chromium.">
--        Relaunch Chromium to switch
-+        Relaunch Crescent to switch
+       <message name="IDS_SETTINGS_GEIC_ENABLED_BY_DEVICE_POLICY_BUTTON" desc="Action button label (verb phrase) in Chromium Gemini settings that switches between Gemini Enterprise and consumer Gemini on the current profile and relaunches Chromium.">
+-        Relaunch Chromium
++        Relaunch Crescent
        </message>
-       <message name="IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_TOGGLE" desc="Heading for the setting row in Gemini in Chromium settings that allows a user to switch to Gemini Enterprise when Gemini Enterprise was enabled by a device-level policy.">
-         Switch to Gemini Enterprise
+       <message name="IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_TOGGLE" desc="Heading for a setting row in Gemini in Chromium settings that lets a user switch to Gemini Enterprise when it is offered by a device-level policy. DOMAIN is the managing organization's domain name (e.g. example.com) or the fallback phrase 'your organization'.">
+         Switch to Gemini Enterprise managed by <ph name="DOMAIN">$1<ex>example.com</ex></ph>
        </message>
-       <message name="IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_TOGGLE_SUBLABEL" desc="Description for the setting row in Gemini in Chromium settings that explains switching to Gemini Enterprise and relaunching Chromium.">
--        This managed browser can use a Gemini assistant set up for work by <ph name="DOMAIN">$1<ex>example.com</ex></ph>. It can find info and provide answers grounded in the organization’s files and approved services. Using it with a personal profile may not be recommended. Chat history won’t carry over. Switching requires relaunching Chromium.
-+        This managed browser can use a Gemini assistant set up for work by <ph name="DOMAIN">$1<ex>example.com</ex></ph>. It can find info and provide answers grounded in the organization’s files and approved services. Using it with a personal profile may not be recommended. Chat history won’t carry over. Switching requires relaunching Crescent.
+       <message name="IDS_SETTINGS_GLIC_SWITCH_TO_GEIC_TOGGLE_SUBLABEL" desc="Description for a setting row in Gemini in Chromium settings explaining that the managed browser can use Gemini Enterprise set up for work by DOMAIN and that switching requires relaunching Chromium. DOMAIN is the managing organization's domain name (e.g. example.com) or the fallback phrase 'your organization'.">
+-        This managed browser can use Gemini set up for work by <ph name="DOMAIN">$1<ex>example.com</ex></ph>. It can find info and provide answers grounded in the organization’s files and services. Switching requires relaunching Chromium.
++        This managed browser can use Gemini set up for work by <ph name="DOMAIN">$1<ex>example.com</ex></ph>. It can find info and provide answers grounded in the organization’s files and services. Switching requires relaunching Crescent.
        </message>
        <message name="IDS_SETTINGS_GEIC_DEFAULT_MANAGEMENT_DOMAIN" desc="Fallback noun phrase used in place of a domain name when the device manager domain is not known.">
          your organization
-@@ -3136,32 +3136,32 @@ Chromium is unable to recover your settings.
+@@ -3137,32 +3137,32 @@ Chromium is unable to recover your settings.
  
        <if expr="is_macosx">
          <message name="IDS_OMNIBOX_EVERYWHERE_STATUS_ICON_MENU_TOGGLE" desc="In Title Case: Label for the toggle item in the Search in Chromium status tray context menu.">
@@ -2628,7 +2631,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
        <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_TITLE" desc="Title of the Omnibox Everywhere section on the search settings page.">
-@@ -3169,94 +3169,94 @@ Chromium is unable to recover your settings.
+@@ -3170,96 +3170,96 @@ Chromium is unable to recover your settings.
        </message>
        <if expr="is_macosx">
          <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_TOGGLE" desc="Name of the toggle that controls whether Search with Chromium is shown in the Mac menu bar (on Mac only).">
@@ -2636,8 +2639,14 @@ index 752d2dd809..4b32d1bb29 100644
 +          Show search with Crescent in the menu bar and turn on keyboard shortcut
          </message>
        </if>
-       <if expr="is_win or is_linux or is_chromeos">
-         <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_TOGGLE" desc="Name of the toggle that controls whether Search with Chromium is shown in the system tray (on ChromeOS, Windows and Linux).">
+       <if expr="is_win">
+         <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_TOGGLE" desc="Name of the toggle that controls whether Search with Chromium is shown in the Windows taskbar (on Windows only).">
+-          Show search with Chromium in Windows taskbar and turn on keyboard shortcut
++          Show search with Crescent in Windows taskbar and turn on keyboard shortcut
+         </message>
+       </if>
+       <if expr="is_linux or is_chromeos">
+         <message name="IDS_SETTINGS_OMNIBOX_EVERYWHERE_TOGGLE" desc="Name of the toggle that controls whether Search with Chromium is shown in the system tray (on ChromeOS and Linux).">
 -          Show search with Chromium in system tray and turn on keyboard shortcut
 +          Show search with Crescent in system tray and turn on keyboard shortcut
          </message>
@@ -2661,8 +2670,8 @@ index 752d2dd809..4b32d1bb29 100644
 +        Search with Crescent from anywhere
        </message>
        <message name="IDS_LOOMNIBOX_FRE_LENS_SECONDARY" desc="Secondary description detailing Google Lens functionality in Loomnibox.">
--        Ask about content outside of Chromium, like other apps or files
-+        Ask about content outside of Crescent, like other apps or files
+-        Share a screenshot of content outside of Chromium, like other apps or files
++        Share a screenshot of content outside of Crescent, like other apps or files
        </message>
        <message name="IDS_LOOMNIBOX_FRE_TO_SEARCH_OR_CUSTOMIZE" desc="Text in the Stage 2 FRE chin following the shortcut dropdown indicating it searches with Chromium or customizes in settings.">
 -        to search with Chromium or customize in <ph name="BEGIN_LINK">&lt;a href="#" class="settings-link"&gt;</ph>Settings<ph name="END_LINK">&lt;/a&gt;</ph>
@@ -2730,10 +2739,6 @@ index 752d2dd809..4b32d1bb29 100644
        </if>
  
        <!-- UNO Promo strings for bookmarks -->
-       <message name="IDS_BOOKMARK_INSTALLED_PROMO_EXPLICIT_SIGNIN_MESSAGE" desc="Text of the promo displayed at the bottom of the bookmark bubble asking the user to enable UNO.">
--        To get this bookmark and more on all your devices, sign in to Chromium
-+        To get this bookmark and more on all your devices, sign in to Crescent
-       </message>
        <message name="IDS_BOOKMARK_INSTALLED_BUBBLE_PROMO_EXPLICIT_SIGNIN_MESSAGE" desc="Text of the promo displayed after the bookmark bubble asking the user to enable UNO.">
 -        To get your bookmarks and more on all your devices, sign in to Chromium. This bookmark will be saved in your Google Account after you sign in.
 +        To get your bookmarks and more on all your devices, sign in to Crescent. This bookmark will be saved in your Google Account after you sign in.
@@ -2746,7 +2751,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_DICE_MIGRATION_CONFIRMATION_TOAST_BUTTON" desc="The text on the button of the confirmation toast shown after the user clicks the accept button on the Dice Migration dialog, that allows the users to control the sync settings or sign out of Chrome.">
          Manage
-@@ -3266,12 +3266,12 @@ Chromium is unable to recover your settings.
+@@ -3269,12 +3269,12 @@ Chromium is unable to recover your settings.
        <if expr="not is_android">
          <if expr="use_titlecase">
            <message name="IDS_PROFILE_MENU_ACCOUNT_SETTINGS_BUTTON" desc="Button in the avatar menu bubble view for opening Chrome account settings.">
@@ -2761,7 +2766,7 @@ index 752d2dd809..4b32d1bb29 100644
            </message>
          </if>
        </if>
-@@ -3285,13 +3285,13 @@ Chromium is unable to recover your settings.
+@@ -3288,13 +3288,13 @@ Chromium is unable to recover your settings.
          </message>
  
          <message name="IDS_DICTATION_ONBOARDING_TITLE" desc="The title string in the onboarding dialog for the dictation feature." translateable="false">
@@ -2777,7 +2782,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
          <message name="IDS_DICTATION_ONBOARDING_BULLET_DISCLAIMER" desc="The disclaimer text in the onboarding dialog describing the use of AI and potential for mistakes and providing a link for more details." translateable="false">
            Dictation uses AI and can make mistakes. <ph name="LEARN_MORE_LINK">$1<ex>Learn more</ex></ph>
-@@ -3301,59 +3301,59 @@ Chromium is unable to recover your settings.
+@@ -3304,74 +3304,74 @@ Chromium is unable to recover your settings.
        <!--Desktop to iOS promo strings-->
        <if expr="not is_android">
          <message name="IDS_IOS_DESKTOP_ESB_PROMO_BUBBLE_DESCRIPTION_REMINDER" desc="The description for the iOS desktop ESB promo bubble with a reminder button.">
@@ -2852,9 +2857,29 @@ index 752d2dd809..4b32d1bb29 100644
 -          Next time you open Chromium on your <ph name="DEVICE_TYPE">$1<ex>iPhone</ex></ph>, you’ll see a prompt to use tab groups.
 +          Next time you open Crescent on your <ph name="DEVICE_TYPE">$1<ex>iPhone</ex></ph>, you’ll see a prompt to use tab groups.
          </message>
+         <message name="IDS_IOS_DESKTOP_SAFETY_PROMO_BUBBLE_DESCRIPTION_QR" desc="The description for the iOS desktop Safety promo bubble with a QR code.">
+-          Scan the QR code with your phone to download Chromium and sign in to your Google Account.
++          Scan the QR code with your phone to download Crescent and sign in to your Google Account.
+         </message>
+         <message name="IDS_IOS_DESKTOP_SAFETY_PROMO_BUBBLE_TITLE_QR" desc="The title for the iOS desktop Safety promo bubble with a QR code.">
+-          Get Chromium’s best safety features on the go, with the Chromium app on your phone
++          Get Crescent’s best safety features on the go, with the Crescent app on your phone
+         </message>
+         <message name="IDS_IOS_DESKTOP_SAFETY_PROMO_BUBBLE_DESCRIPTION_REMINDER" desc="The description for the iOS desktop Safety promo bubble with a reminder.">
+-          Get Chromium’s best safety features on the go with Chromium
++          Get Crescent’s best safety features on the go with Crescent
+         </message>
+         <message name="IDS_IOS_DESKTOP_SAFETY_PROMO_BUBBLE_TITLE_REMINDER" desc="The title for the iOS desktop Safety promo bubble with a reminder.">
+-          Take the safety of Chromium on the go with the Chromium app on your <ph name="DEVICE_TYPE">$1<ex>iPhone</ex></ph>
++          Take the safety of Crescent on the go with the Crescent app on your <ph name="DEVICE_TYPE">$1<ex>iPhone</ex></ph>
+         </message>
+         <message name="IDS_IOS_DESKTOP_SAFETY_PROMO_REMINDER_CONFIRMATION" desc="Body text of the promo bubble that appears after the user chooses to be reminded of safety features on their iOS device.">
+-          Next time you open Chromium on your <ph name="DEVICE_TYPE">$1<ex>iPhone</ex></ph>, you’ll see a prompt to get Chromium’s best safety features.
++          Next time you open Crescent on your <ph name="DEVICE_TYPE">$1<ex>iPhone</ex></ph>, you’ll see a prompt to get Crescent’s best safety features.
+         </message>
        </if>
  
-@@ -3364,7 +3364,7 @@ Chromium is unable to recover your settings.
+@@ -3382,7 +3382,7 @@ Chromium is unable to recover your settings.
        </message>
        <message name="IDS_DEFAULT_SEARCH_ENGINE_RESET_NOTIFICATION_BODY"
           desc="Body text of the notification shown when Chromium resets the default search engine, explaining that a change from outside Chromium was detected.">
@@ -2863,7 +2888,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_DEFAULT_SEARCH_ENGINE_RESET_NOTIFICATION_GOT_IT_BUTTON"
           desc="Label for the 'Got it' button in the default search engine reset notification, which dismisses the UI.">
-@@ -3392,27 +3392,27 @@ Chromium is unable to recover your settings.
+@@ -3410,37 +3410,37 @@ Chromium is unable to recover your settings.
  
        <!-- JS optimizations bubble -->
        <message name="IDS_JS_OPTIMIZATION_BUBBLE_BODY_NON_POLICY_BODY" desc="Body text for the JavaScript optimization bubble when disabled for other reasons.">
@@ -2884,6 +2909,19 @@ index 752d2dd809..4b32d1bb29 100644
 -        To send this tab to another device, sign in to Chromium there
 +        To send this tab to another device, sign in to Crescent there
        </message>
+       <!-- Delight Dino Bookmark IPH -->
+       <message name="IDS_DELIGHT_DINO_BOOKMARK_IPH_BODY" desc="Body text shown on the in-product help bubble after losing the offline Chromium Dino game, encouraging the user to click the bookmark star to save chrome://dino." translateable="false">
+-        Click the star to add the Chromium Dino game to your bookmarks bar
++        Click the star to add the Crescent Dino game to your bookmarks bar
+       </message>
+       <message name="IDS_DELIGHT_DINO_BOOKMARK_IPH_SCREENREADER" desc="Screen reader text for the in-product help bubble after losing the offline Chromium Dino game, describing how to bookmark chrome://dino via the address bar." translateable="false">
+-        Select the bookmark star in the address bar to add the Chromium Dino game to your bookmarks bar
++        Select the bookmark star in the address bar to add the Crescent Dino game to your bookmarks bar
+       </message>
+       <message name="IDS_DELIGHT_DINO_BOOKMARK_TITLE" desc="Default title for the chrome://dino bookmark created when clicking the bookmark star from the Dino game-over in-product help prompt." translateable="false">
+-        Chromium Dino Game
++        Crescent Dino Game
+       </message>
        <if expr="not use_titlecase">
          <message name="IDS_CONTEXT_MENU_SEND_TAB_TO_SELF_SIGN_IN" desc="The label for a menu item to sign in to Chromium in the Send Tab to Self context menu when signed out.">
 -          Sign in to Chromium
@@ -2897,7 +2935,7 @@ index 752d2dd809..4b32d1bb29 100644
          </message>
        </if>
  
-@@ -3427,7 +3427,7 @@ If this page isn’t working as expected, try allowing optimization.
+@@ -3455,7 +3455,7 @@ If this page isn’t working as expected, try allowing optimization.
          Close Search in side panel
        </message>
        <message name="IDS_CONTEXTUAL_TASKS_EPHEMERAL_BUTTON_CLOSE_TOOL_TIP_IN_CHROME" desc="The tooltip text used for the contextual task ephemeral toolbar button when the side panel is open.">
@@ -2906,7 +2944,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_CONTEXTUAL_TASKS_EPHEMERAL_BUTTON_CLOSE_TOOL_TIP_PANEL" desc="The tooltip text used for the contextual task ephemeral toolbar button when the side panel is open.">
          Close Search panel
-@@ -3442,7 +3442,7 @@ If this page isn’t working as expected, try allowing optimization.
+@@ -3470,7 +3470,7 @@ If this page isn’t working as expected, try allowing optimization.
          Reopen Search in side panel
        </message>
        <message name="IDS_CONTEXTUAL_TASKS_SIDE_PANEL_REOPEN_TOOL_TIP_IN_CHROME" desc="The tooltip text used for contextual task toolbar button">
@@ -2915,7 +2953,7 @@ index 752d2dd809..4b32d1bb29 100644
        </message>
        <message name="IDS_CONTEXTUAL_TASKS_SIDE_PANEL_REOPEN_TOOL_TIP_PANEL" desc="The tooltip text used for contextual task toolbar button">
          Reopen Search panel
-@@ -3462,10 +3462,10 @@ If this page isn’t working as expected, try allowing optimization.
+@@ -3526,10 +3526,10 @@ If this page isn’t working as expected, try allowing optimization.
  
        <!-- Enterprise device signals disclaimer -->
        <message name="IDS_ENTERPRISE_DEVICE_SIGNALS_DISCLAIMER_TITLE" desc="Title of an enterprise device signals collection disclaimer modal dialog. The dialog is shown on Chrome startup to managed Chrome users who have not previously acknowledged device signals collection.">
@@ -2966,10 +3004,10 @@ index 596aee77f4..8f3f15852d 100644
    <message name="IDS_EXTENSIONS_ZERO_STATE_IPH_SHOPPING_CATEGORY_LABEL" desc="Label for the button that opens the Chrome Web Store shopping category page.">
      Find coupons
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index fb791c67e0..91ce212631 100644
+index abee8d241a..7fb289895e 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
-@@ -1420,7 +1420,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -1395,7 +1395,7 @@ are declared in tools/grit/grit_args.gni.
        <!-- Page menu. Android has separate strings for its menu -->
        <if expr="not is_android">
          <message name="IDS_APP_MENU_SEARCH_PLACEHOLDER" desc="Placeholder text for the search bar in the app menu.">
@@ -2978,16 +3016,16 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_APP_MENU_SEARCH_BOOKMARKS_HEADER" desc="Section header for bookmark matches in the App Menu search results.">
            Bookmarks
-@@ -1664,7 +1664,7 @@ are declared in tools/grit/grit_args.gni.
-           T&amp;ake screenshot
+@@ -1645,7 +1645,7 @@ are declared in tools/grit/grit_args.gni.
+           &amp;Inspect devices
          </message>
          <message name="IDS_CHROMELABS" desc="The text label of the Chrome Labs menu item">
 -          Chrome &amp;Labs...
 +          Crescent &amp;Labs...
          </message>
        </if>
-       <!-- macOS Capitalization Policy (go/chrome-capitalization):
-@@ -1720,7 +1720,7 @@ are declared in tools/grit/grit_args.gni.
+       <if expr="is_chromeos">
+@@ -1703,7 +1703,7 @@ are declared in tools/grit/grit_args.gni.
            Reopen Closed Split View
          </message>
          <message name="IDS_CHROMELABS" desc="In Title Case: The text label of the Chrome Labs menu item">
@@ -2996,7 +3034,7 @@ index fb791c67e0..91ce212631 100644
          </message>
        </if>
  
-@@ -1743,7 +1743,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -1726,7 +1726,7 @@ are declared in tools/grit/grit_args.gni.
        </if>
  
        <message name="IDS_TOS_NOTIFICATION_TITLE" desc="The title of the notification that informs the user that a term of service change is coming." formatter_data="android_java">
@@ -3005,7 +3043,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_TOS_NOTIFICATION_BODY_TEXT" desc="The body text of the notification that informs the user that a term of service change is coming." formatter_data="android_java">
          Please review the new terms
-@@ -2807,7 +2807,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -2789,7 +2789,7 @@ are declared in tools/grit/grit_args.gni.
        </message>
        <message name="IDS_DOWNLOAD_BUBBLE_ESB_PROMO"
                 desc="Text for the in-product-help bubble shown for the esb promo download bubble.">
@@ -3014,7 +3052,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_DOWNLOAD_BUBBLE_ESB_PROMO_CUSTOM_ACTION"
                 desc="Text for the custom action within the in-product-help bubble shown for the esb promo download bubble.">
-@@ -3215,7 +3215,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -3197,7 +3197,7 @@ are declared in tools/grit/grit_args.gni.
        </message>
        <if expr="_google_chrome">
          <message name="IDS_DOWNLOAD_ROW_ESB_PROMOTION" desc="Link button text that teaches the user about Enhanced Protection.">
@@ -3023,7 +3061,7 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_DOWNLOAD_ROW_ESB_PROMO_A11Y" desc="ARIA (accessibility) label describing a link which opens in a new tab.">
            Opens security settings page in a new tab
-@@ -3325,7 +3325,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -3307,7 +3307,7 @@ are declared in tools/grit/grit_args.gni.
        </message>
        <message name="IDS_DOWNLOAD_LOCAL_DECRYPTION_PROMPT_ALERT"
                 desc="Accessible alert announced when a local decryption prompt appears on a suspicious archive">
@@ -3032,7 +3070,7 @@ index fb791c67e0..91ce212631 100644
        </message>
  
        <!-- Web App Window Title string -->
-@@ -3530,7 +3530,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -3512,7 +3512,7 @@ are declared in tools/grit/grit_args.gni.
            Quit
          </message>
          <message name="IDS_QUIT_WITH_APPS_EXPLANATION" desc="Text displayed in a notification explaining that Chrome will continue running in the background as long as there are Chrome Apps open.">
@@ -3041,7 +3079,7 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_QUIT_WITH_APPS_QUIT_LABEL" desc="Button text to quit all running Chrome apps.">
            Quit all Chrome Apps
-@@ -3979,13 +3979,13 @@ are declared in tools/grit/grit_args.gni.
+@@ -3961,13 +3961,13 @@ are declared in tools/grit/grit_args.gni.
          Notifications from this site may be disruptive
        </message>
        <message name="IDS_NOTIFICATIONS_QUIET_PERMISSION_BUBBLE_PREDICTION_SERVICE_DESCRIPTION" desc="Text used as notification message when requesting permission for Web Notifications via a notification. Used when the prediction service has decided that the user will be very unlikely to grant this permission.">
@@ -3057,7 +3095,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_GEOLOCATION_QUIET_PERMISSION_BUBBLE_ALLOW_BUTTON" desc="Text displayed on the button that enables geolocation for a site. This button is part of the geolocation status bubble, which is triggered when a user clicks on the blocked geolocation icon in the omnibox.">
          Allow for this site
-@@ -4485,7 +4485,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -4467,7 +4467,7 @@ are declared in tools/grit/grit_args.gni.
          Allow remote debugging?
        </message>
        <message name="IDS_DEV_TOOLS_CONNECTION_DIALOG_MESSAGE_PART_1" desc="Message displayed in the dialog asking user to confirm allowing a debugging connection to this browser instance.">
@@ -3066,7 +3104,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_DEV_TOOLS_CONNECTION_DIALOG_MESSAGE_PART_2" desc="Message displayed in the dialog asking user to confirm allowing a debugging connection to this browser instance.">
          Only web developers should turn on this feature, and only use it with trusted apps.
-@@ -4878,7 +4878,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -4845,7 +4845,7 @@ are declared in tools/grit/grit_args.gni.
          Toolbar
        </message>
        <message name="IDS_UTILITY_PROCESS_FILE_UTILITY_NAME" desc="The name of the utility process used for various Chrome specific file operations.">
@@ -3075,7 +3113,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <if expr="not is_android">
          <message name="IDS_UTILITY_PROCESS_PROFILE_IMPORTER_NAME" desc="The name of the utility process used for importing profiles.">
-@@ -4900,7 +4900,7 @@ are declared in tools/grit/grit_args.gni.
+@@ -4867,7 +4867,7 @@ are declared in tools/grit/grit_args.gni.
          </if>
        </if>
        <message name="IDS_SERVICE_PROCESS_DOCUMENT_ANALYSIS_NAME" desc="The name of the service process used for document analysis operations as part of Safe Browsing.">
@@ -3084,7 +3122,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <!-- Theme preview infobar -->
        <message name="IDS_THEME_INSTALL_INFOBAR_LABEL" desc="Text displayed on an infobar when a theme has been installed.">
-@@ -5904,13 +5904,13 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -5859,13 +5859,13 @@ Keep your key file in a safe place. You will need it to create new versions of y
          "<ph name="EXTENSION_NAME">$1<ex>Babylon Toolbar</ex></ph>" added
        </message>
        <message name="IDS_EXTENSION_EXTERNAL_INSTALL_ALERT_BUBBLE_HEADING_APP" desc="The heading text (below the title) for the bubble that alerts the user that a new external app was installed.">
@@ -3101,7 +3139,7 @@ index fb791c67e0..91ce212631 100644
        </message>
  
        <message name="IDS_EXTENSIONS_ADDED_WITHOUT_KNOWLEDGE" desc="Text shown in the extensions settings for items that might have been forcefully added to Chrome without the user's knowledge">
-@@ -6376,7 +6376,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -6331,7 +6331,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
        </message>
  
        <message name="IDS_APP_HOME_REMOVE_APP" desc="Menu entry label for removing an app from context menu on App Home that isn't locally installed">
@@ -3110,7 +3148,7 @@ index fb791c67e0..91ce212631 100644
        </message>
  
        <message name="IDS_APP_HOME_APP_SETTINGS" desc="Menu entry label for navigation to App Settings page for an app from context menu on App Home">
-@@ -6761,7 +6761,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -6716,7 +6716,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
        </message>
  
        <message name="IDS_BAD_FLAGS_FROM_FILE_WARNING_MESSAGE" desc="Message shown when command-line flags are loaded from a file. [Keep it short so it fits in the infobar.]">
@@ -3119,7 +3157,7 @@ index fb791c67e0..91ce212631 100644
        </message>
  
        <!-- Blocked Displaying/Running Insecure Content bubble -->
-@@ -7349,7 +7349,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -7307,7 +7307,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          Cards
        </message>
        <message name="IDS_NTP_CUSTOMIZE_NO_BACKGROUND_LABEL" desc="The label for the 'Default Chrome' tile in the customization menu on the New Tab Page">
@@ -3128,7 +3166,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_CUSTOMIZE_CHROME_CHANGE_THEME_LABEL" desc="The label for the action button for changing Chrome theme in the New Tab Page customize chrome side panel.">
          Change theme
-@@ -7370,7 +7370,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -7325,7 +7325,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          <ph name="THIRD_PARTY_NTP_MANAGER">$1<ex>ZomboCom</ex></ph> is managing your new tab page, opens in a new tab
        </message>
        <message name="IDS_NTP_CUSTOMIZE_CHROME_RESET_TO_CLASSIC_CHROME_COMPLETE" desc="Text for a screenreader to read aloud when the user's theme has finished changing to classic chrome in the Customize Chrome side panel.">
@@ -3137,7 +3175,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_CUSTOMIZE_CHROME_RESET_TO_UPLOADED_IMAGE_COMPLETE" desc="Text for a screenreader to read aloud when the user's theme has finished changing to an uploaded image in the Customize Chrome side panel.">
          Theme updated to uploaded image
-@@ -8298,10 +8298,10 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8250,10 +8250,10 @@ Keep your key file in a safe place. You will need it to create new versions of y
          <ph name="MODULE_NAME">$1<ex>Make Chrome Yours</ex></ph> hidden
        </message>
        <message name="IDS_NTP_MODULES_SETUP_LIST_INFO" desc="Text shown in the body of the info dialog of the Make Chrome Yours card.">
@@ -3150,7 +3188,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MODULES_INFO_BUTTON_TITLE" desc="Text shown in tooltip of info button of an NTP module.">
          About this card
-@@ -8364,7 +8364,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8316,7 +8316,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          You’re seeing suggested files to help you easily get back to your most recent activity in Google Drive.
          <ph name="BREAK">&lt;br&gt;</ph>
          <ph name="BREAK">&lt;br&gt;</ph>
@@ -3159,7 +3197,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MODULES_DRIVE_SEE_MORE" desc="A label for the see more button in the Drive module.">
          See more
-@@ -8379,7 +8379,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8331,7 +8331,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          You’re seeing suggested files to help you easily get back to your most recent activity in Microsoft SharePoint and OneDrive.
          <ph name="BREAK">&lt;br&gt;</ph>
          <ph name="BREAK">&lt;br&gt;</ph>
@@ -3168,7 +3206,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MODULES_MICROSOFT_FILES_DISABLE_BUTTON_TEXT" desc="Text shown on the disable button of a NTP Microsoft files card.">
          Don't show SharePoint and OneDrive files
-@@ -8415,7 +8415,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8367,7 +8367,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          You’re seeing your calendar to help you easily navigate to your next event in Google Calendar.
          <ph name="BREAK">&lt;br&gt;</ph>
          <ph name="BREAK">&lt;br&gt;</ph>
@@ -3177,7 +3215,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MODULES_GOOGLE_CALENDAR_MORE_ACTIONS" desc="Text shown on the tooltip for the 3 dot menu on the Google Calendar card on the NTP.">
          More actions for Google Calendar
-@@ -8442,7 +8442,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8394,7 +8394,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
         You’re seeing your calendar to help you easily navigate to your next event in Outlook Calendar.
         <ph name="BREAK">&lt;br&gt;</ph>
         <ph name="BREAK">&lt;br&gt;</ph>
@@ -3186,7 +3224,7 @@ index fb791c67e0..91ce212631 100644
       </message>
        <message name="IDS_NTP_MODULES_CALENDAR_JOIN_MEETING_BUTTON_TEXT" desc="Text shown on button on the NTP Calendar cards for joining a video conference." meaning="Click here to join your video conference meetings.">
          Join Meeting
-@@ -8502,13 +8502,13 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8454,13 +8454,13 @@ Keep your key file in a safe place. You will need it to create new versions of y
          You’re seeing pages you've visited and suggested searches to help you easily get back to your most recent activity.
          <ph name="BREAK">&lt;br&gt;</ph>
          <ph name="BREAK">&lt;br&gt;</ph>
@@ -3202,7 +3240,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MODULES_HISTORY_CLUSTERS_SENTENCE2" desc="Variant of the name of the History Clusters module in sentence case shown in various UIs.">
          Journeys
-@@ -8544,7 +8544,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8496,7 +8496,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          You’re seeing tabs from other devices to help you easily get back to your most recent activity.
          <ph name="BREAK">&lt;br&gt;</ph>
          <ph name="BREAK">&lt;br&gt;</ph>
@@ -3211,7 +3249,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MODULES_TAB_RESUMPTION_MULTI_DISMISS" desc="String text for module dismissal in the Tab Resumption module.">
          Tabs hidden
-@@ -8580,7 +8580,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8532,7 +8532,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          You’re seeing your recently used tab groups to help you easily pick up where you left off.
          <ph name="BREAK">&lt;br&gt;</ph>
          <ph name="BREAK">&lt;br&gt;</ph>
@@ -3220,7 +3258,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MODULES_TAB_GROUPS_TITLE" desc="Title for Tab Groups NTP module on the new tab page.">
          Your tab groups
-@@ -8621,7 +8621,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8573,7 +8573,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
         If this card is disabled, your Microsoft cards such as SharePoint and OneDrive files and Outlook Calendar will be disabled as well.
        </message>
        <message name="IDS_NTP_MODULES_LAUNCHPAD_TITLE" translateable="false" desc="Title for the Launchpad module on the New Tab Page.">
@@ -3229,7 +3267,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MODULES_LAUNCHPAD_ZERO_STATE_GREETING" translateable="false" desc="Greeting shown in the zero state Launchpad module on the New Tab Page when there are no tasks to display.">
          You're all caught up
-@@ -8629,10 +8629,10 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8618,10 +8618,10 @@ Keep your key file in a safe place. You will need it to create new versions of y
  
        <!-- Mobile NTP Middle Slot Promo -->
        <message name="IDS_NTP_MOBILE_PROMO_HEADER" desc="Header for a promo that shows on the Desktop NTP prompting user to scan a QR code with their mobile device">
@@ -3242,7 +3280,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_NTP_MOBILE_PROMO_QR_CODE_LABEL" desc="Accessibility label for a QR code that shows on the Desktop NTP that prompts the user to scan it.">
          Scan QR Code
-@@ -8767,7 +8767,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -8756,7 +8756,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          Please try again later
        </message>
        <message name="IDS_SHOW_CUSTOMIZE_CHROME_SIDE_PANEL" desc="The title of the menu item for showing the Customize Chrome side panel.">
@@ -3251,7 +3289,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <if expr="use_titlecase">
          <message name="IDS_SHOW_CUSTOMIZE_CHROME_TOOLBAR" desc="The title of the menu item for showing the toolbar section of the Customize Chrome side panel.">
-@@ -10091,7 +10091,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -10083,7 +10083,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
            Open
          </message>
          <message name="IDS_INTENT_PICKER_BUBBLE_VIEW_STAY_IN_CHROME" desc="Message contained in a button to continue the navigation within Chrome.">
@@ -3260,7 +3298,7 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_INTENT_PICKER_BUBBLE_VIEW_INITIATING_ORIGIN" desc="The label for the initiating origin of the intent picker.">
            From <ph name="ORIGIN">$1<ex>https://google.com</ex></ph>
-@@ -10196,7 +10196,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -10188,7 +10188,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
            You can find it in your Addresses and More
          </message>
          <message name="IDS_IOS_DESKTOP_ADDRESS_PROMO_BUBBLE_FOOTER_DESCRIPTION_QR" desc="The description for the iOS desktop address promo bubble footer which lets the user know how to use their saved addresses on their phone: follow the QR code, download Chrome for iOS and sign in to their account.">
@@ -3269,7 +3307,7 @@ index fb791c67e0..91ce212631 100644
          </message>
        </if>
  
-@@ -10219,7 +10219,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -10211,7 +10211,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
            </message>
          </if>
          <message name="IDS_IOS_DESKTOP_PAYMENT_PROMO_BUBBLE_FOOTER_DESCRIPTION_QR" desc="The description for the iOS desktop payment promo bubble footer which lets the user know how to use their saved payment methods on their phone: follow the QR code, download Chrome for iOS and sign in to their account.">
@@ -3278,7 +3316,7 @@ index fb791c67e0..91ce212631 100644
          </message>
        </if>
  
-@@ -10448,7 +10448,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -10440,7 +10440,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          To go back more than 1 page, click and hold the Back button.
        </message>
        <message name="IDS_CHROME_TIP" desc="Accessible name used by a screen reader for the in-product-help or tutorial bubble icon." is_accessibility_with_no_ui="true">
@@ -3287,7 +3325,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_EXTENSIONS_MENU_IPH_ENTRY_POINT_TITLE" desc="">
          See what extensions can read or change a site
-@@ -10478,7 +10478,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -10470,7 +10470,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
           Enhance your browser with extensions
        </message>
        <message name="IDS_EXTENSIONS_ZERO_STATE_PROMO_CUSTOM_ACTION_IPH_DESCRIPTION" desc="Body text shown on the promotional UI appearing when the user has no extensions installed.">
@@ -3296,7 +3334,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_EXTENSIONS_ZERO_STATE_PROMO_CUSTOM_ACTION_IPH_ACCEPT" desc="Text on the custom action button that opens a new tab to the Chrome Web Store.">
           Discover extensions
-@@ -10654,10 +10654,10 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -10649,10 +10649,10 @@ Keep your key file in a safe place. You will need it to create new versions of y
  
        <!-- Customize Chrome Tutorial Strings -->
        <message name="IDS_TUTORIAL_CUSTOMIZE_CHROME_START_TUTORIAL_IPH" desc="The description of the IPH to start the customize chrome tutorial">
@@ -3309,7 +3347,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_TUTORIAL_CUSTOMIZE_CHROME_CHANGE_THEME" desc="The description of the 'change theme' step in customize chrome tutorial">
          Click “Change theme” to explore themes inspired by artists, nature and more
-@@ -10672,7 +10672,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -10667,7 +10667,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
          Click the back arrow to explore other options
        </message>
        <message name="IDS_TUTORIAL_CUSTOMIZE_CHROME_SUCCESS_BODY" desc="The description of the body text in the 'success' step in customize chrome tutorial">
@@ -3318,7 +3356,7 @@ index fb791c67e0..91ce212631 100644
        </message>
  
        <!-- Password Manager Tutorial Strings -->
-@@ -10760,12 +10760,12 @@ Keep your key file in a safe place. You will need it to create new versions of y
+@@ -10755,12 +10755,12 @@ Keep your key file in a safe place. You will need it to create new versions of y
           Show original content?
        </message>
        <message name="IDS_NEAR_OOM_REDUCTION_MESSAGE_DESCRIPTION" desc="The description of the message stating that the browser removed some content on the page using too much memory.">
@@ -3333,7 +3371,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_TAILORED_SECURITY_UNCONSENTED_MESSAGE_ACCEPT" desc="The text on the 'accept' button when asking if the user wants to enable Enhanced Safe Browsing">
          Turn on
-@@ -10867,10 +10867,10 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -10862,10 +10862,10 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            Use Google Password Manager to sign in faster to sites from any of your devices
          </message>
          <message name="IDS_PASSWORDS_SAVE_PRIMING_PROMO_BODY_NOT_SIGNED_IN" desc="Body of IPH prompting users to consider saving passwords">
@@ -3346,7 +3384,7 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_PASSWORDS_SAVE_RECOVERY_PROMO_BODY" desc="Body of IPH prompting users to reconsider saving passwords">
            To save your password to Google Password Manager, click the key
-@@ -11174,10 +11174,10 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11166,10 +11166,10 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
          Delete browsing data
        </message>
        <message name="IDS_CLEAR_BROWSING_DATA_HISTORY_NOTICE" desc="A dialog informing the user that their Chrome browsing history was deleted, but other forms of history can still be found on Google My Activity.">
@@ -3359,7 +3397,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_CLEAR_BROWSING_DATA_HISTORY_NOTICE_OK" desc="Button in a dialog that informs the user that the deletion of Chrome's browsing data has been completed.">
          Ok, got it
-@@ -11199,7 +11199,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11191,7 +11191,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
        </message>
  
        <message name="IDS_ZOOMLEVELS_CHROME_ERROR_PAGES_LABEL" desc="Label for zoom level list entry for Chrome error pages.">
@@ -3368,7 +3406,7 @@ index fb791c67e0..91ce212631 100644
        </message>
  
        <message name="IDS_STORAGE_ACCESS_MANAGE_TEXT" desc="The text on the button to manage the StorageAcccess settings.">
-@@ -11947,7 +11947,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -11934,7 +11934,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
  
        <!-- Tab Group Deletion Dialog -->
        <message name="IDS_TAB_GROUP_DELETION_DIALOG_MISSING_EMAIL" desc="The email address used in the deletion dialog body when an email is missing.">
@@ -3377,7 +3415,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_TAB_GROUP_DELETION_DIALOG_BODY_SYNCED_DELETE" desc="The body text for deleting a synced group or groups. Displayed in the Tab Group Deletion Dialog.">
          {GROUP_COUNT, plural,
-@@ -12510,7 +12510,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -12497,7 +12497,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            Collaborate with others
          </message>
          <message name="IDS_DATA_SHARING_NEED_SIGN_IN_AND_SYNC_HISTORY_BODY" desc="The body of dialog that prompts users to sign in and opt in to history sync.">
@@ -3386,7 +3424,7 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_DATA_SHARING_NEED_SYNC_HISTORY_BODY" desc="The body of dialog that prompts users to sign in and opt in to history sync.">
            To share tabs and collaborate with others, sync your history and tabs to <ph name="EMAIL">$1<ex>foo@gmail.com</ex></ph>
-@@ -12537,7 +12537,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -12524,7 +12524,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            Make sure you trust the person that sent this invitation
          </message>
          <message name="IDS_DATA_SHARING_SIGNED_OUT_BODY" desc="The body text of the dialog that prompts users to allow Chrome sign in.">
@@ -3395,7 +3433,7 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_DATA_SHARING_SETTINGS" desc="The generic text on buttons that take users to Chrome settings page.">
            Settings
-@@ -12713,7 +12713,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -12700,7 +12700,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            Relaunch to update
          </message>
          <message name="IDS_APP_MENU_BUTTON_UPDATE_ALT3" desc="Alternate short label next to app-menu button when an update is available.">
@@ -3404,7 +3442,7 @@ index fb791c67e0..91ce212631 100644
          </message>
        </if>
        <message name="IDS_APP_MENU_BUTTON_ERROR" desc="Short label next to app-menu button when the user needs to resolve something.">
-@@ -12755,10 +12755,10 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -12742,10 +12742,10 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
          <ph name="APP_NAME">$1<ex>html5rocks.com</ex></ph> is sharing a window and audio.
        </message>
        <message name="IDS_MEDIA_TAB_CAPTURE_NOTIFICATION_TEXT" desc="label used in screen capture notification UI to show the screen sharing status when the stream is consumed by the same app initiating the window picker">
@@ -3417,7 +3455,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_MEDIA_SCREEN_CAPTURE_NOTIFICATION_HIDE" desc="Text shown on a link that hides the notification that the screen is being captured.">
          Hide
-@@ -12833,7 +12833,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -12815,7 +12815,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
        <!-- Killed Tab Strings -->
        <if expr="is_chromeos">
          <message name="IDS_KILLED_TAB_BY_OOM_MESSAGE" desc="The message displayed on the killed tab page when the page was killed by an out of memory error.">
@@ -3426,7 +3464,7 @@ index fb791c67e0..91ce212631 100644
          </message>
        </if>
        <message name="IDS_KILLED_TAB_FEEDBACK_MESSAGE" desc="The text to auto-populate the feedback page with. The triple single quotes are needed to preserve the line break.">
-@@ -12972,7 +12972,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -12954,7 +12954,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            This extension violates the Chrome Web Store policy.
          </message>
          <message name="IDS_EXTENSIONS_BLOCKLISTED_POTENTIALLY_UNWANTED" desc="The text explaining the reason for disabling extension or app. The extension in question might have been installed without user consent.">
@@ -3435,7 +3473,7 @@ index fb791c67e0..91ce212631 100644
          </message>
  
          <!-- Enhanced Safe Browsing CRX allowlist warning -->
-@@ -13008,7 +13008,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -12990,7 +12990,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
            <ph name="THIRD_PARTY_TOOL_NAME">$1<ex>SuperDuper PC Cleaner Pro</ex></ph> wants to reset your settings.
          </message>
          <message name="IDS_TRIGGERED_RESET_PROFILE_SETTINGS_EXPLANATION" desc="Dialog title for reset dialog triggered by a third party tool">
@@ -3444,7 +3482,7 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_TRIGGERED_RESET_PROFILE_SETTINGS_DEFAULT_TOOL_NAME" desc="Default tool name when a reset was triggered but a name could not be found.">
            A cleanup tool
-@@ -13140,7 +13140,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
+@@ -13122,7 +13122,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google
          Sent!
        </message>
        <message name="IDS_TUTORIAL_SEND_TAB_TO_SELF_SUCCESS_BODY" desc="Success description educating about sign-in and cross-device sharing.">
@@ -3453,7 +3491,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_SEND_TAB_TO_SELF_VERIFY_ITS_YOU_PROMO_TITLE" desc="Title of the send-tab-to-self sign-in promo bubble when the user needs to verify their identity (reauthenticate).">
          Send a link to another device
-@@ -16217,19 +16217,19 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -16239,19 +16239,19 @@ Please help our engineers fix this problem. Tell us what happened right before y
  
      <!-- Automation infobar -->
      <message name="IDS_CONTROLLED_BY_AUTOMATION" desc="Message shown when the browser session is being controlled by an automated test.">
@@ -3476,7 +3514,7 @@ index fb791c67e0..91ce212631 100644
      </message>
  
      <!-- Security Key permission -->
-@@ -16518,7 +16518,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -16540,7 +16540,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        </message>
        <if expr="is_macosx">
          <message name="IDS_WEBAUTHN_YOUR_CHROME_PROFILE" desc="Menu item text. The user selects this to use a hardware-based authentication mechanism that is built in to the computer, such as a fingerprint reader. The credential itself is stored in the Chrome profile, however, and this text emphasizes that.">
@@ -3485,7 +3523,7 @@ index fb791c67e0..91ce212631 100644
          </message>
        </if>
        <message name="IDS_WEBAUTHN_TRANSPORT_INTERNAL" desc="Menu item text. The user selects this to use a hardware-based authentication mechanism that is built in to the computer, such as a fingerprint reader.">
-@@ -16608,7 +16608,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -16630,7 +16630,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
  
        <if expr="is_macosx">
          <message name="IDS_WEBAUTHN_BLUETOOTH_PERMISSION" desc="Body text in a dialog that appears when the user has requested some function that depends on Bluetooth, but Chrome doesn't have permission to use Bluetooth. The action on this dialog is a button that will open the macOS System Settings so that the user can grant permission.">
@@ -3494,7 +3532,7 @@ index fb791c67e0..91ce212631 100644
          </message>
        </if>
  
-@@ -16784,7 +16784,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -16806,7 +16806,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
          On other devices
        </message>
        <message name="IDS_WEBAUTHN_SOURCE_CHROME_PROFILE" desc="The subtitle shown in a button that lets the user select a passkey to sign in, indicating that the passkey resides in the user's Chrome Profile.">
@@ -3503,7 +3541,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_WEBAUTHN_SOURCE_ICLOUD_KEYCHAIN" desc="The subtitle shown in a button that lets the user select a passkey to sign in, indicating that the passkey resides in Apple Passwords. Apple Passwords is an Apple brand and should be translated the same as it is in Apple devices. If you edit the language code in https://support.apple.com/es-es/104955 you can see how Apple translates it in several languages. ('Passwords' is usually localized.)">
          Apple Passwords
-@@ -17236,24 +17236,24 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -17268,24 +17268,24 @@ Please help our engineers fix this problem. Tell us what happened right before y
      </message>
  
      <message name="IDS_TAILORED_SECURITY_ENABLED_DIALOG_MAIN_TEXT" desc="Title shown in the tab dialog when the account tailored security setting changes for a consented primary account">
@@ -3533,7 +3571,7 @@ index fb791c67e0..91ce212631 100644
      </message>
      <message name="IDS_TAILORED_SECURITY_UNCONSENTED_ACCEPT_BUTTON" desc="The text on the accept button in the tab modal dialog when the account tailored security setting changes for an unconsented primary account">
        Turn on
-@@ -17267,7 +17267,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -17299,7 +17299,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        Enhanced Safe Browsing is on
      </message>
      <message name="IDS_TAILORED_SECURITY_CONSENTED_ENABLE_MESSAGE_DESCRIPTION" desc="Description shown in the Android message when the account tailored security setting changes for a consented primary account">
@@ -3542,7 +3580,7 @@ index fb791c67e0..91ce212631 100644
      </message>
      <message name="IDS_TAILORED_SECURITY_CONSENTED_DISABLE_MESSAGE_TITLE" desc="Title shown in the Android message when the account tailored security setting changes for a consented primary account">
        Enhanced Safe Browsing is off
-@@ -17846,10 +17846,10 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -17871,10 +17871,10 @@ Please help our engineers fix this problem. Tell us what happened right before y
          From your recent search
        </message>
        <message name="IDS_MULTISTEP_FILTER_IPH_BODY" desc="Text shown in the IPH bubble for educating users about Multistep Filter." translateable="false">
@@ -3555,7 +3593,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_LINK_COPIED_TOAST_BODY" desc="Text on a toast notification that is shown when one or more links are successfully copied. [ICU Syntax]">
          {LINKS, plural, =1 {Link copied} other {Links copied}}
-@@ -17909,7 +17909,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -17934,7 +17934,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
          Close
        </message>
        <message name="IDS_NON_MILESTONE_UPDATE_TOAST_BODY" desc="Text on a toast notification that is shown when a non milestone update is complete.">
@@ -3564,7 +3602,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_GLIC_SHARE_IMAGE_FAILED_TOAST_BODY" desc="Text on a toast notification that is shown when sharing an image with Gemini fails (when using the 'Create image with Gemini' context menu item)">
          Could not share image with Gemini. Try again or try another image.
-@@ -18101,7 +18101,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18143,7 +18143,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        Launch application
      </message>
      <message name="IDS_IWA_INSTALLER_VERIFICATION_TITLE" desc="Title of the verification step of the IWA installation">
@@ -3573,7 +3611,7 @@ index fb791c67e0..91ce212631 100644
      </message>
      <message name="IDS_IWA_INSTALLER_VERIFICATION_SUBTITLE" desc="Subtitle of the verification step of the IWA installation">
        Please wait while verification is in progress
-@@ -18113,7 +18113,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18155,7 +18155,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
          other {Checking public key and integrity block... # minutes remaining}}
      </message>
      <message name="IDS_IWA_INSTALLER_VERIFICATION_ERROR_TITLE" desc="Title of an error popup during the verification step of the Isolated Web App installer">
@@ -3582,7 +3620,7 @@ index fb791c67e0..91ce212631 100644
      </message>
      <message name="IDS_IWA_INSTALLER_VERIFICATION_ERROR_SUBTITLE" desc="Subtitle of an error popup during the verification step of the Isolated Web App installer">
        This bundle might be broken or compromised. Please close this window and download it again
-@@ -18144,8 +18144,8 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18186,8 +18186,8 @@ Please help our engineers fix this problem. Tell us what happened right before y
          </message>
          <message name="IDS_SETTINGS_SAFETY_HUB_REVOKED_PERMISSIONS_MENU_NOTIFICATION" desc="Title for the permissions review Safety Check module on the Magic Stack. Shown when Safety Check has identified several sites that send abusive notifications.">
            {NUM_SITES, plural,
@@ -3593,7 +3631,7 @@ index fb791c67e0..91ce212631 100644
          </message>
          <message name="IDS_SETTINGS_SAFETY_HUB_COMPROMISED_PASSWORDS_MENU_NOTIFICATION" desc="Summary for the compromised passwords Safety Check module on the Magic Stack. Shown when Safety Check has identified insecure credentials.">
            {NUM_SITES, plural,
-@@ -18164,7 +18164,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18206,7 +18206,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
  
      <!-- PDF Searchify elements. -->
      <message name="IDS_PDF_SEARCHIFY_IPH_TITLE" desc="Title of in product help to introduce PDF Searchify feature.">
@@ -3602,7 +3640,7 @@ index fb791c67e0..91ce212631 100644
      </message>
      <message name="IDS_PDF_SEARCHIFY_IPH_BODY" desc="Content of in product help to introduce PDF Searchify feature.">
      PDFs automatically get converted so you can search and select text
-@@ -18198,7 +18198,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18240,7 +18240,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
      Always allow
    </message>
    <message name="IDS_CHROME_NO_LONGER_SHOW_WARNINGS_NOTIFICATION_BODY" desc="The body for the notification sent by Chrome informing the user that their decision to never show warnings for the url has been applied.">
@@ -3611,7 +3649,7 @@ index fb791c67e0..91ce212631 100644
    </message>
    <message name="IDS_CHROME_NO_LONGER_SHOW_WARNINGS_NOTIFICATION_TITLE_NEW" desc="The title for the notification sent by Chrome informing the user that their decision to never show warnings for the url has been applied.">
      Notifications allowed from <ph name="DOMAIN">$1<ex>example.com</ex></ph>
-@@ -18291,7 +18291,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18333,7 +18333,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        Find your <ph name="FILENAME">$1<ex>document.pdf</ex></ph> in the <ph name="FEATURE_NAME">$2<ex>Saved from Chrome</ex></ph> folder
      </message>
      <message name="IDS_SAVE_TO_DRIVE_FOLDER_NAME" desc="Name of the folder in Drive where files saved from Chrome are stored." meaning="Name of the folder in Drive where files saved from Chrome are stored. Please use the short version of the branded term for Google Chrome i.e. Chrome">
@@ -3620,7 +3658,7 @@ index fb791c67e0..91ce212631 100644
      </message>
      <message name="IDS_ACCOUNT_CHOOSER_DRIVE" desc="Google Drive product name.">
        Drive
-@@ -18308,10 +18308,10 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18350,10 +18350,10 @@ Please help our engineers fix this problem. Tell us what happened right before y
  
      <!-- Tips Notifications-->
      <message name="IDS_TIPS_NOTIFICATIONS_HELPFUL_BUTTON_TEXT" desc="Text for the helpful button found on tips notifications.">
@@ -3633,7 +3671,7 @@ index fb791c67e0..91ce212631 100644
      </message>
      <message name="IDS_TIPS_NOTIFICATIONS_ENHANCED_SAFE_BROWSING_SUBTITLE" desc="Subtitle for the enhanced safe browsing tip notification.">
        Add an extra layer of security against online threats with enhanced protection
-@@ -18341,7 +18341,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18383,7 +18383,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        Create, save, and manage your passwords so you can easily sign in
      </message>
      <message name="IDS_TIPS_NOTIFICATIONS_SIGNIN_TITLE" desc="Title for the sign-in tip notification. [CHAR_LIMIT=32]">
@@ -3642,7 +3680,7 @@ index fb791c67e0..91ce212631 100644
      </message>
      <message name="IDS_TIPS_NOTIFICATIONS_SIGNIN_SUBTITLE" desc="Subtitle for the sign-in tip notification.">
        Sign in to easily continue on all your devices
-@@ -18362,7 +18362,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18404,7 +18404,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
        Pick up where you left off
      </message>
      <message name="IDS_TIPS_NOTIFICATIONS_RECENT_TABS_SUBTITLE" desc="Subtitle for the recent tabs tip notification.">
@@ -3651,7 +3689,7 @@ index fb791c67e0..91ce212631 100644
      </message>
  
      <!-- chrome://updater -->
-@@ -18530,7 +18530,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18572,7 +18572,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
          Updater Scope: <ph name="OUTCOMES">$1<ex>Per-system updater, Per-user updater</ex></ph>
        </message>
        <message name="IDS_UPDATER_HELP_CENTER_TOOLTIP" desc="Tooltip for the help center link about maintaining Chrome updates.">
@@ -3660,7 +3698,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_UPDATER_INACTIVE_VERSIONS_LABEL" desc="A label for a list of inactive versions of the Chrome Updater. Multiple Chrome Updater versions may be present on a users machine but only one may be active at a time.">
          Inactive Versions:
-@@ -18698,7 +18698,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18740,7 +18740,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
          Update Error
        </message>
        <message name="IDS_UPDATER_VIEW_ALL_CHROME_POLICIES" desc="Label for a button that opens the chrome://policy page.">
@@ -3669,7 +3707,7 @@ index fb791c67e0..91ce212631 100644
        </message>
        <message name="IDS_UPDATER_VIEW_RAW_DETAILS" desc="Title of the button to display the contents of a Chrome Updater log in JSON format">
          Source
-@@ -18727,7 +18727,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
+@@ -18769,7 +18769,7 @@ Please help our engineers fix this problem. Tell us what happened right before y
  
      <!-- Chrome finds Notifications -->
      <message name="IDS_CHROME_FINDS_NOTIFICATIONS_HELPFUL_BUTTON_TEXT" desc="Text for the helpful button found on Chrome finds notifications.">
@@ -3679,10 +3717,10 @@ index fb791c67e0..91ce212631 100644
      <message name="IDS_CHROME_FINDS_NOTIFICATIONS_UNHELPFUL_BUTTON_TEXT" desc="Text for the unhelpful button found on Chrome finds notifications.">
        Not interested
 diff --git a/chrome/app/glic_strings.grdp b/chrome/app/glic_strings.grdp
-index 964e6073c1..86ed200b82 100644
+index 58b20a3d3a..2cf1a7d7a7 100644
 --- a/chrome/app/glic_strings.grdp
 +++ b/chrome/app/glic_strings.grdp
-@@ -121,7 +121,7 @@
+@@ -127,7 +127,7 @@
      Your organization has turned off this feature
    </message>
    <message name="IDS_GLIC_INELIGIBLE_ACCOUNT_NOTICE_HEADER" desc="This is the headline on the Gemini ineligible account notice.">
@@ -3691,7 +3729,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_GLIC_INELIGIBLE_ACCOUNT_NOTICE" desc="This is the text of the Gemini ineligible account notice.">
      Check that you're eligible and meet the requirements
-@@ -133,25 +133,25 @@
+@@ -139,43 +139,43 @@
      Ask Gemini about anything as you browse, and get answers grounded in files and services across your organization
    </message>
    <message name="IDS_GLIC_RELAUNCH_REQUIRED_ACTION_BUTTON" desc="Button label on the notice shown in the Gemini side panel that relaunches Chrome to apply a provider change.">
@@ -3721,9 +3759,30 @@ index 964e6073c1..86ed200b82 100644
 -    Your organization has updated policies and requires you to relaunch Chrome to continue using Gemini Enterprise in Chrome
 +    Your organization has updated policies and requires you to relaunch Crescent to continue using Gemini Enterprise in Crescent
    </message>
- 
-   <message name="IDS_GLIC_MANAGED_BY_ORGANIZATION" desc="Text shown when the feature is managed by the organization but not disabled." formatter_data="android_java">
-@@ -181,7 +181,7 @@
+   <message name="IDS_GLIC_PROVIDER_SWITCH_NOTICE_GEMINI_TO_GEIC_HEADER" desc="Headline on the notice shown in the Gemini side panel after an administrator configured Gemini Enterprise and Chrome switched to it.">
+     You're now browsing with Gemini Enterprise
+   </message>
+   <message name="IDS_GLIC_PROVIDER_SWITCH_NOTICE_GEMINI_TO_GEIC_BODY" desc="Body text on the notice shown in the Gemini side panel after an administrator configured Gemini Enterprise and Chrome switched to it.">
+-    Your organization set up Gemini Enterprise in Chrome. Ask Gemini about anything as you browse, and get answers grounded in files and services across your organization.
++    Your organization set up Gemini Enterprise in Crescent. Ask Gemini about anything as you browse, and get answers grounded in files and services across your organization.
+   </message>
+   <message name="IDS_GLIC_PROVIDER_SWITCH_NOTICE_GEIC_TO_GEMINI_HEADER" desc="Headline on the notice shown in the Gemini side panel after an administrator turned off Gemini Enterprise and Chrome switched to Gemini in Chrome.">
+     Gemini Enterprise is no longer available
+   </message>
+   <message name="IDS_GLIC_PROVIDER_SWITCH_NOTICE_GEIC_TO_GEMINI_BODY" desc="Body text on the notice shown in the Gemini side panel after an administrator turned off Gemini Enterprise and Chrome switched to Gemini in Chrome.">
+-    Your organization turned off Gemini Enterprise in Chrome. You can continue using Gemini in Chrome, but it will no longer find or reference information managed by your organization. Your chat history may not carry over.
++    Your organization turned off Gemini Enterprise in Crescent. You can continue using Gemini in Crescent, but it will no longer find or reference information managed by your organization. Your chat history may not carry over.
+   </message>
+   <message name="IDS_GLIC_PROVIDER_SWITCH_NOTICE_GEIC_TO_OTHER_GEIC_HEADER" desc="Headline on the notice shown in the Gemini side panel after an administrator changed the Gemini Enterprise configuration and Chrome applied it.">
+     Gemini Enterprise was updated
+   </message>
+   <message name="IDS_GLIC_PROVIDER_SWITCH_NOTICE_GEIC_TO_OTHER_GEIC_BODY" desc="Body text on the notice shown in the Gemini side panel after an administrator changed the Gemini Enterprise configuration and Chrome applied it.">
+-    Your organization updated its policies for Gemini Enterprise in Chrome. Your chat history may not carry over.
++    Your organization updated its policies for Gemini Enterprise in Crescent. Your chat history may not carry over.
+   </message>
+   <message name="IDS_GLIC_PROVIDER_SWITCH_NOTICE_ACTION_BUTTON" desc="Button label on the notice shown in the Gemini side panel after Chrome switched provider for the user. Dismisses the notice and loads the new provider.">
+     Continue
+@@ -208,7 +208,7 @@
      Preview
    </message>
    <message name="IDS_SETTINGS_GLIC_INLINE_CUE_MENU_PREVIEW_TEXT" desc="Text displayed in the preview box with highlighted words.">
@@ -3732,7 +3791,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_SETTINGS_GLIC_INLINE_CUE_MENU_BLOCKED_EXCEPTIONS" desc="Header for the list of sites blocked from showing the inline cue menu.">
      Not allowed to show text actions
-@@ -214,7 +214,7 @@
+@@ -241,7 +241,7 @@
      Keyboard shortcut
    </message>
    <message name="IDS_SETTINGS_GLIC_HOTKEY_GLOBAL_SCOPE_DESCRIPTION" desc="Description for the hotkey scope setting to allow it to work globally.">
@@ -3741,7 +3800,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_SETTINGS_GLIC_KEYBOARD_SHORTCUT_EDIT_LABEL" desc="Label of the edit keyboard shortcut setting button.">
      Edit keyboard shortcut
-@@ -364,22 +364,22 @@
+@@ -391,22 +391,22 @@
         and will be finalized and replaced next week. This also includes finalizing the links for
         "Learn more about Gemini tasks" and "unexpected actions". -->
    <message name="IDS_GLIC_EXPERIMENTAL_OPT_IN_TITLE" desc="Title for the experimental opt-in dialog" is_accessibility_with_no_ui="true">
@@ -3768,7 +3827,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_WHEN_ON_2" desc="Bullet point explaining notifications when this setting is enabled." formatter_data="android_java">
      Gemini will decide which actions to take based on the tasks you start or update.
-@@ -388,7 +388,7 @@
+@@ -415,7 +415,7 @@
      Gemini will have access to the same sites as you, including the sites you’re signed in to. It will share necessary info with third parties, which could include personal info you might find sensitive.
    </message>
    <message name="IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_CONSIDER_2" desc="Bullet point explaining access risk when enabling this setting." formatter_data="android_java">
@@ -3777,7 +3836,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_SETTINGS_GLIC_EXPERIMENTAL_TRIGGERING_CONSIDER_3" desc="Bullet point explaining user responsibility and risks for this setting." formatter_data="android_java">
      Gemini may make mistakes, like sharing your info or making purchases without asking. <ph name="LINK_BEGIN">&lt;a href="$1" target="_blank"&gt;</ph>Review the risks<ph name="LINK_END">&lt;/a&gt;</ph>.
-@@ -400,16 +400,16 @@
+@@ -427,16 +427,16 @@
      Review the risks of using Gemini
    </message>
    <message name="IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE" desc="Title for the Gemini feature introduction screen" formatter_data="android_java">
@@ -3798,7 +3857,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_WHEN_ON_1" desc="First point in 'when on' column of the 'let Gemini browse for you' expands" formatter_data="android_java">
      Gemini can help you book appointments, create shopping carts, or do other tasks you give it.
-@@ -547,7 +547,7 @@
+@@ -574,7 +574,7 @@
  
    <!-- Gemini tab strip button label -->
    <message name="IDS_GLIC_SETTING_LABEL" desc="Label in setting list used to open Gemini in Chrome settings." formatter_data="android_java">
@@ -3807,7 +3866,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_GLIC_BUTTON_ENTRYPOINT_LABEL" desc="Label on the button used to open Gemini in Chrome." formatter_data="android_java">
      Gemini
-@@ -613,7 +613,7 @@
+@@ -640,7 +640,7 @@
      Get help with your tasks
    </message>
    <message name="IDS_GLIC_TRYIT_BODY" desc="Text for a promo pointing to the Gemini icon in Chrome, that opens Gemini in Chrome if selected.">
@@ -3816,7 +3875,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
  
    <!-- Shortcut IPH -->
-@@ -621,7 +621,7 @@
+@@ -648,7 +648,7 @@
      <ph name="message">$1<ex>Use Ctrl+⌘+G to open Gemini in Chrome</ex></ph>
    </message>
    <message name="IDS_GLIC_SHORTCUT_IPH_TEXT" desc="Title for a promo pointing to the Gemini icon in Chrome. It informs the user about a keyboard shortcut for quicly opening Gemini in Chrome.">
@@ -3825,7 +3884,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
  
    <!-- Selection Nudge -->
-@@ -646,10 +646,10 @@
+@@ -685,10 +685,10 @@
  
    <!-- Educational Tip -->
    <message name="IDS_EDUCATIONAL_TIP_GLIC_TITLE" desc="Title for the Glic educational tip card." formatter_data="android_java">
@@ -3838,7 +3897,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_EDUCATIONAL_TIP_GLIC_BUTTON" desc="Button text for the Glic educational tip card." formatter_data="android_java">
      Pin on toolbar
-@@ -677,10 +677,10 @@
+@@ -716,10 +716,10 @@
      Gemini
    </message>
    <message name="IDS_GLIC_LOCATION_MISMATCH_NOTICE_HEADER" desc="Headline on the notice when Gemini is unavailable in the current dynamic location.">
@@ -3851,7 +3910,7 @@ index 964e6073c1..86ed200b82 100644
    </message>
    <message name="IDS_GLIC_GET_HELP" desc="Link or button label text to open help documentation.">
      Get help
-@@ -742,7 +742,7 @@
+@@ -781,7 +781,7 @@
    </message>
    <if expr="is_android">
      <message name="IDS_GLIC_FRE_DIALOG_TITLE" desc="Headline of the dialog that asks the user to turn on Gemini in Chrome the first time they open it." formatter_data="android_java">
@@ -4058,7 +4117,7 @@ index cb3391a537..66243cd654 100644
      </else>
    </if>
 diff --git a/chrome/app/profiles_strings.grdp b/chrome/app/profiles_strings.grdp
-index c65b234154..86ad828819 100644
+index 3546dd9bc3..14d90f3286 100644
 --- a/chrome/app/profiles_strings.grdp
 +++ b/chrome/app/profiles_strings.grdp
 @@ -171,7 +171,7 @@
@@ -4080,7 +4139,7 @@ index c65b234154..86ad828819 100644
    <message name="IDS_COMPOSEBOX_DRIVE_CONTEXT_MENU_OPTION_VERIFY_PROMO_TITLE" desc="The title in the sign-in promo bubble shown to users when interacting with the Google Drive context menu option in the composebox while sign-in credentials have expired.">
      Verify it's you
 diff --git a/chrome/app/settings_chromium_strings.grdp b/chrome/app/settings_chromium_strings.grdp
-index 0ea364b094..8613c3a811 100644
+index 1c4429bc3c..b9d5f8b1fd 100644
 --- a/chrome/app/settings_chromium_strings.grdp
 +++ b/chrome/app/settings_chromium_strings.grdp
 @@ -4,7 +4,7 @@
@@ -4182,7 +4241,7 @@ index 0ea364b094..8613c3a811 100644
          </message>
        </else>
      </if>
-@@ -114,279 +114,279 @@
+@@ -114,272 +114,272 @@
  
    <!-- Preloading Page-->
    <message name="IDS_SETTINGS_PRELOAD_PAGES_STANDARD_PRELOADING_WHEN_ON_BULLET_TWO" desc="Bullet point in the standard preloading and when on column. Informs the user about what the standard preloading setting does.">
@@ -4216,10 +4275,6 @@ index 0ea364b094..8613c3a811 100644
      <message name="IDS_SETTINGS_SIGNIN_ALLOWED" desc="The title of the preference to allow to sign-in to Chrome">
 -    Allow Chromium sign-in
 +    Allow Crescent sign-in
-     </message>
-     <message name="IDS_SETTINGS_SIGNIN_ALLOWED_DESC" desc="The description of the preference to allow to sign-in to Chrome">
--    By turning this off, you can sign in to Google sites like Gmail without signing in to Chromium
-+    By turning this off, you can sign in to Google sites like Gmail without signing in to Crescent
      </message>
      <message name="IDS_SETTINGS_SIGNIN_ALLOWED_DESC_2" desc="The description of the preference to allow to sign-in to Chrome">
 -    Shows prompts to sign in to Chromium
@@ -4340,10 +4395,6 @@ index 0ea364b094..8613c3a811 100644
 +    This will delete your browsing data from this device. To retrieve your data later, sign in to Crescent as <ph name="USER_EMAIL">$1<ex>foo@example.com</ex></ph>.
    </message>
  <if expr="not is_chromeos">
-   <message name="IDS_SETTINGS_CUSTOMIZE_YOUR_CHROME_PROFILE" desc="Label of the link that takes you to the page to customize your chrome profile.">
--    Customize your Chromium profile
-+    Customize your Crescent profile
-   </message>
    <message name="IDS_SETTING_NAME_YOUR_PROFILE" desc="Title of the edit local profile name section on the manage profile page.">
 -    Name your Chromium profile
 +    Name your Crescent profile
@@ -4352,10 +4403,6 @@ index 0ea364b094..8613c3a811 100644
    <message name="IDS_SETTINGS_PEOPLE_SIGN_IN_PROMPT_SECONDARY_WITH_ACCOUNT" desc="The secondary text displayed to prompt users to enable sync for an account that is alredy present in Chromium.">
 -    Sync and personalize Chromium across your devices
 +    Sync and personalize Crescent across your devices
-   </message>
-   <message name="IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT" desc="The secondary text displayed to prompt users to enable sync for an account that is already present in Chromium.">
--    To get your passwords and more on all your devices, sign in to Chromium
-+    To get your passwords and more on all your devices, sign in to Crescent
    </message>
    <message name="IDS_SETTINGS_PEOPLE_EXPLICIT_SIGN_IN_PROMPT_SECONDARY_WITH_NO_ACCOUNT_WITH_BOOKMARKS" desc="The secondary text displayed to prompt users to enable sync for an account that is already present in Chromium.">
 -    To get your passwords, bookmarks, and more on all your devices, sign in to Chromium
@@ -4403,10 +4450,12 @@ index 0ea364b094..8613c3a811 100644
 -    Link Chromium and other Google services for personalization and other purposes
 +    Link Crescent and other Google services for personalization and other purposes
    </message>
+   <if expr="is_chromeos">
      <message name="IDS_SETTINGS_ERROR_PASSPHRASE_USER_ERROR_DESCRIPTION" desc="Subtitle of settings page that indicates user must re-enter their sync password.">
--    To use and save Chromium data in your Google Account, enter your passphrase
-+    To use and save Crescent data in your Google Account, enter your passphrase
-   </message>
+-      To use and save Chromium data in your Google Account, enter your passphrase
++      To use and save Crescent data in your Google Account, enter your passphrase
+     </message>
+   </if>
    <message name="IDS_SETTINGS_ERROR_TRUSTED_VAULT_USER_ERROR_DESCRIPTION" desc="Error description of the sync/signin error header of the settings page.">
 -    To use and save Chromium data in your Google Account, verify it's you
 +    To use and save Crescent data in your Google Account, verify it's you
@@ -4541,7 +4590,7 @@ index 0ea364b094..8613c3a811 100644
    </message>
    <if expr="is_chromeos">
      <then>
-@@ -396,7 +396,7 @@
+@@ -389,7 +389,7 @@
      </then>
      <else>
        <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_CARD_HEADER_RESTART" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This title of the card is shown when Chrome is not up to date but there is an update available and the user needs to restart their browser to finish the update. Shown above the subtitle 'Relaunch to finish update. Your tabs will reopen'.">
@@ -4550,7 +4599,7 @@ index 0ea364b094..8613c3a811 100644
        </message>
      </else>
    </if>
-@@ -408,57 +408,57 @@
+@@ -401,57 +401,57 @@
      </then>
      <else>
        <message name="IDS_SETTINGS_SAFETY_HUB_VERSION_CARD_HEADER_UPDATED" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. The version card, which this text is a part of, informs the user whether their Chrome is up to date. This title of the card is shown when Chrome is up to date and the user does not need to take any action. Shown above the subtitle that is the Chrome version.">
@@ -4624,7 +4673,7 @@ index 0ea364b094..8613c3a811 100644
    </message>
    <!-- Dictation Settings Page -->
    <!-- TODO(b/510738735): Make these translatable when finalized. -->
-@@ -466,7 +466,7 @@
+@@ -459,7 +459,7 @@
      Dictation
    </message>
    <message name="IDS_SETTINGS_DICTATION_SETTING_SUBLABEL" translateable="false" desc="Sublabel for the Dictation setting entry point in Settings > AI page.">
@@ -4633,48 +4682,40 @@ index 0ea364b094..8613c3a811 100644
    </message>
    <message name="IDS_SETTINGS_DICTATION_SHORTCUT_SUBLABEL" translateable="false" desc="Sublabel for the keyboard shortcut setting in Dictation settings page.">
      Open Dictation with a keyboard shortcut
-@@ -474,31 +474,31 @@
+@@ -467,24 +467,24 @@
  
    <!-- On-device AI Settings Page -->
    <message name="IDS_SETTINGS_SYSTEM_FEATURE_ON_DEVICE_AI_ENABLED_SUB_LABEL" desc="This string describes what turning off the toggle implies.">
 -    To power features like scam detection, Chromium can use AI models that run directly on your device. When this is off, these features might not work. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" aria-description="$2"&gt;</ph>Learn more about on-device AI<ph name="END_LINK">&lt;/a&gt;</ph>
 +    To power features like scam detection, Crescent can use AI models that run directly on your device. When this is off, these features might not work. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" aria-description="$2"&gt;</ph>Learn more about on-device AI<ph name="END_LINK">&lt;/a&gt;</ph>
    </message>
-   <!-- TODO(crbug.com/573643364): Make these translatable when finalized. -->
-   <message name="IDS_SETTINGS_ON_DEVICE_AI_ROW_SUB_LABEL" translateable="false" desc="Sublabel for the On-device AI entry point row in Settings > AI page.">
--    Manage AI that Chromium and sites use for features like writing help and more
-+    Manage AI that Crescent and sites use for features like writing help and more
-   </message>
-   <message name="IDS_SETTINGS_ON_DEVICE_AI_CAPABILITIES_LABEL" translateable="false" desc="Label for the global toggle in the On-device AI settings subpage.">
-     Use on-device AI
-   </message>
-   <message name="IDS_SETTINGS_ON_DEVICE_AI_CAPABILITIES_SUB_LABEL" translateable="false" desc="Sublabel for the global toggle in the On-device AI settings subpage. Describes what on-device AI is used for and links to a learn more page.">
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_CAPABILITIES_SUB_LABEL" desc="Sublabel for the global toggle in the On-device AI settings subpage. Describes what on-device AI is used for and links to a learn more page.">
 -    Sites and Chromium can use AI that runs directly on your device for features like summaries, proofreading, captions, and more. This is separate from Gemini in Chromium. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" aria-description="$2"&gt;</ph>Learn more about on-device AI<ph name="END_LINK">&lt;/a&gt;</ph>
 +    Sites and Crescent can use AI that runs directly on your device for features like summaries, proofreading, captions, and more. This is separate from Gemini in Crescent. <ph name="BEGIN_LINK">&lt;a href="$1" target="_blank" aria-description="$2"&gt;</ph>Learn more about on-device AI<ph name="END_LINK">&lt;/a&gt;</ph>
    </message>
-   <message name="IDS_SETTINGS_ON_DEVICE_AI_WHEN_ON_AUTO_UPDATES" translateable="false" desc="Bullet point in the 'When on' column of the On-device AI settings subpage. Explains that Chrome manages model downloads and updates.">
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_WHEN_ON_AUTO_UPDATES" desc="Bullet point in the 'When on' column of the On-device AI settings subpage. Explains that Chrome manages model downloads and updates.">
 -    Chromium downloads and updates these AI models automatically
 +    Crescent downloads and updates these AI models automatically
    </message>
-   <message name="IDS_SETTINGS_ON_DEVICE_AI_CONSIDER_WHEN_OFF" translateable="false" desc="Bullet point in the 'Things to consider' column of the On-device AI settings subpage. Explains what happens when the setting is off.">
--    When off, Chromium removes on-device AI models and won't download them again. Some sites and Chromium features might not work
-+    When off, Crescent removes on-device AI models and won't download them again. Some sites and Crescent features might not work
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_CONSIDER_WHEN_OFF" desc="Bullet point in the 'Things to consider' column of the On-device AI settings subpage. Explains what happens when the setting is off.">
+-    When off, Chromium removes on-device AI models and won't download them again. Some sites and Chromium features might not work.
++    When off, Crescent removes on-device AI models and won't download them again. Some sites and Crescent features might not work.
    </message>
-   <message name="IDS_SETTINGS_ON_DEVICE_AI_CONSIDER_STORAGE" translateable="false" desc="Bullet point in the 'Things to consider' column of the On-device AI settings subpage. Explains device storage usage and automatic cleanup of unused models.">
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_CONSIDER_STORAGE" desc="Bullet point in the 'Things to consider' column of the On-device AI settings subpage. Explains device storage usage and automatic cleanup of unused models.">
 -    Uses device storage. Chromium removes unused AI models after 45 days or when storage is low
 +    Uses device storage. Crescent removes unused AI models after 45 days or when storage is low
    </message>
-   <message name="IDS_SETTINGS_ON_DEVICE_AI_TURN_OFF_DIALOG_BODY" translateable="false" desc="Body text of the confirmation dialog shown when the user turns off the On-device AI toggle in the On-device AI settings subpage.">
--    Chromium will remove AI models from this device. Some sites and Chromium features might not work
-+    Crescent will remove AI models from this device. Some sites and Crescent features might not work
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_TURN_OFF_DIALOG_BODY" desc="Body text of the confirmation dialog shown when the user turns off the On-device AI toggle in the On-device AI settings subpage.">
+-    Chromium will remove AI models from this device. Some sites and Chromium features might not work.
++    Crescent will remove AI models from this device. Some sites and Crescent features might not work.
    </message>
-   <message name="IDS_SETTINGS_ON_DEVICE_AI_MODELS_DESCRIPTION" translateable="false" desc="Description under the header of the section in the On-device AI settings subpage that lists the AI models downloaded to the device.">
+   <message name="IDS_SETTINGS_ON_DEVICE_AI_MODELS_DESCRIPTION" desc="Description under the header of the section in the On-device AI settings subpage that lists the AI models downloaded to the device.">
 -    You can remove them anytime. Chromium may automatically download them again when a site or a feature needs them.
 +    You can remove them anytime. Crescent may automatically download them again when a site or a feature needs them.
    </message>
  </grit-part>
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index 58b7213a06..b9794d979a 100644
+index c8b580b624..7282c95444 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -65,7 +65,7 @@
@@ -4686,7 +4727,7 @@ index 58b7213a06..b9794d979a 100644
        </message>
        <message name="IDS_ABOUT_CHROME_AUTOUPDATE_ALL_IS_ON" desc="The text in About Page to indicate automatic update is turned on.  Mac-only.">
          Automatic updates are turned on.
-@@ -209,7 +209,7 @@
+@@ -203,7 +203,7 @@
        Reset toolbar to default settings
      </message>
      <message name="IDS_SETTINGS_CHROME_COLORS" desc="Text of the label describing 'Chrome Colors' theme.">
@@ -4695,7 +4736,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_COLOR_SCHEME_MODE" desc="Text of the label for selecting a color scheme mode for the browser.">
        Mode
-@@ -287,7 +287,7 @@
+@@ -281,7 +281,7 @@
        Google Search
      </message>
      <message name="IDS_SETTINGS_SIDE_PANEL_ALIGNMENT_CHROME_PANELS" desc="Label for the default Chrome Panels alignment setting.">
@@ -4704,7 +4745,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_SIDE_PANEL_ALIGNMENT_A11Y_LABEL" is_accessibility_with_no_ui="true" desc="Accessible label for side panel alignment dropdown menus, combining the side panel item name and the side panel position category name for screen readers.">
        <ph name="ITEM_NAME">$1<ex>Google Search AI Mode</ex></ph> <ph name="CATEGORY_NAME">$2<ex>Side panel position</ex></ph>
-@@ -324,7 +324,7 @@
+@@ -318,7 +318,7 @@
  
      <!-- Common -->
      <message name="IDS_SETTINGS_SEARCH_NO_RESULTS_HELP" desc="Help text for a search that has no results.">
@@ -4713,7 +4754,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
     <message name="IDS_SETTINGS_CONTROLLED_BY_EXTENSION_TITLE" desc="Title of the disclaimer that a setting's value is being controlled by an extension.">
       An extension is controlling this setting
-@@ -785,16 +785,16 @@
+@@ -745,16 +745,16 @@
        Edit in Google Account
      </message>
      <message name="IDS_SETTINGS_HOME_AND_WORK_ADDRESS_REMOVE" desc="Label for a context menu item that removes the selected home and work address from Chrome.">
@@ -4734,7 +4775,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_HOME_ADDRESS_REMOVE_CONFIRMATION_DIALOG_NOTICE" desc="Body for the dialog that asks for confirmation to remove the selected home address from Chrome.">
        Your home address can help you get things done across Google services, like more relevant Search results and directions in Google Maps. You can edit or delete your address in your <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;</ph>Google Account<ph name="END_LINK">&lt;/a&gt;</ph> <ph name="USERNAME">$2<ex>example@gmail.com</ex></ph>.
-@@ -1349,10 +1349,10 @@
+@@ -1309,10 +1309,10 @@
        Sites you visit can verify that you're a real person and not a bot
      </message>
      <message name="IDS_SETTINGS_ANTI_ABUSE_WHEN_ON_SECTION_ONE" desc="A description that informs users that Chrome saves a small amount of data when the anti-abuse features are enabled.">
@@ -4747,7 +4788,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_ANTI_ABUSE_WHEN_ON_SECTION_THREE" desc="A description that informs users how their browsing could be helped by the anti-abuse features.">
        Browsing is faster because a site is less likely to ask you to verify you're a real person
-@@ -1412,7 +1412,7 @@
+@@ -1372,7 +1372,7 @@
        Web &#38; App Activity
      </message>
      <message name="IDS_SETTINGS_PRIVACY_GUIDE_COMPLETION_CARD_AI_SETTINGS_LABEL" desc="Text of the AI Innovations sublabel in the completion card of the 'Privacy Guide'.">
@@ -4756,7 +4797,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_PRIVACY_GUIDE_MSBB_CARD_HEADER" desc="Header of the 'make searches and browsing better' card in the 'Privacy Guide'.">
        Choose your search and browsing quality
-@@ -1473,7 +1473,7 @@
+@@ -1433,7 +1433,7 @@
          Sends an obfuscated portion of the URL to Google through a privacy server that hides your IP address
        </message>
        <message name="IDS_SETTINGS_PRIVACY_GUIDE_SAFE_BROWSING_CARD_STANDARD_PROTECTION_PRIVACY_DESCRIPTION1_PROXY" desc="A part of the privacy description of the standard protection section of the safe browsing card in the 'Privacy Guide'.">
@@ -4765,7 +4806,7 @@ index 58b7213a06..b9794d979a 100644
        </message>
      </if>
  
-@@ -1581,10 +1581,10 @@
+@@ -1541,10 +1541,10 @@
      </message>
      <if expr="_google_chrome">
        <message name="IDS_SETTINGS_SAFEBROWSING_STANDARD_DESC_PROXY" desc="Description for safe browsing standard protection mode">
@@ -4778,7 +4819,7 @@ index 58b7213a06..b9794d979a 100644
        </message>
      </if>
      <message name="IDS_SETTINGS_SAFEBROWSING_STANDARD_EXPAND_ACCESSIBILITY_LABEL" desc="Label for the button that toggles showing the detailed description of safe browsing standard protection. Only visible by screen reader software.">
-@@ -1793,10 +1793,10 @@
+@@ -1756,10 +1756,10 @@
        Learn more about resetting settings
      </message>
      <message name="IDS_SETTINGS_RESET_AUTOMATED_DIALOG_V2_TITLE" desc="The title of the dialog informing the user that automated resetting of some settings occurred.">
@@ -4791,7 +4832,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_RESET_PINNED_TABS" desc="A string that is used to describe the pinned tabs setting.">
        Pinned tabs
-@@ -1932,7 +1932,7 @@
+@@ -1898,7 +1898,7 @@
        Site search
      </message>
      <message name="IDS_SETTINGS_SEARCH_ENGINES_SITE_SEARCH_EXPLANATION" desc="Explanation for 'Site Search' section. Used interchangeably with IDS_SETTINGS_SEARCH_ENGINES_SITE_SEARCH_EXPLANATION_STARTER_PACK">
@@ -4800,7 +4841,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_SEARCH_ENGINES_NO_SITES_ADDED" desc="Text shown when the 'Site Search' section is empty">
        No sites added
-@@ -1947,7 +1947,7 @@
+@@ -1913,7 +1913,7 @@
        Extensions
      </message>
      <message name="IDS_SETTINGS_SEARCH_ENGINES_EXTENSION_ENGINES_EXPLANATION" desc="Explanation for a section that displays search engines added by extensions">
@@ -4809,7 +4850,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_SEARCH_ENGINES_NAME" desc="Label for a table column that holds the name of a search engine or site search provider">
        Name
-@@ -2649,7 +2649,7 @@
+@@ -2615,7 +2615,7 @@
      </if>
      <if expr="is_win and _google_chrome">
        <message name="IDS_SETTINGS_SITE_SETTINGS_PROTECTED_CONTENT_IDENTIFIERS_ALLOWED_SUB_LABEL" desc="A subtitle for the ‘Protected Content IDs’ setting, shown if user chooses to allow Protected Content IDs. This text explains that enabling protected content IDs may result in live captioning not working.">
@@ -4818,7 +4859,7 @@ index 58b7213a06..b9794d979a 100644
        </message>
      </if>
      <message name="IDS_SETTINGS_SITE_SETTINGS_PROTOCOL_HANDLERS_DESCRIPTION" desc="Description of the protocol handlers content setting.">
-@@ -2860,7 +2860,7 @@
+@@ -2826,7 +2826,7 @@
        Insecure content is blocked by default on secure sites
      </message>
      <message name="IDS_SETTINGS_SITE_SETTINGS_PDF_DOWNLOAD_PDFS" desc="Label for downloading PDF documents instead of automatically opening them in Chrome.">
@@ -4827,7 +4868,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_SITE_SETTINGS_RECENT_ACTIVITY" desc="Label for the section which contains the user's recent permissions changes">
        Recent activity
-@@ -3125,7 +3125,7 @@
+@@ -3091,7 +3091,7 @@
        No sites added
      </message>
      <message name="IDS_SETTINGS_SITE_SETTINGS_BLOCK_AUTOPLAY" desc="A label for a toggle in site settings to block autoplay. If the toggle is on then Chrome will block autoplay by default and use an algorithm to determine which sites should still be able to autoplay. If the toggle is off then autoplay will be enabled for all sites.">
@@ -4836,7 +4877,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_SITE_SETTINGS_EMPTY_ALL_SITES_PAGE" desc="Explanation shown when there are no sites that have appeared yet on the All Sites page.">
        Sites you visit will appear here
-@@ -3352,7 +3352,7 @@
+@@ -3315,7 +3315,7 @@
        Sync is paused
      </message>
      <message name="IDS_SETTINGS_PEOPLE_SIGN_IN_PROMPT" desc="The text displayed to prompt users to sign in to chrome.">
@@ -4845,7 +4886,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_PEOPLE_SYNC_TURN_OFF" desc="The label for the button that lets the user turn off profile syncing with their gaia account.">
        Turn off
-@@ -3430,14 +3430,14 @@
+@@ -3387,14 +3387,14 @@
        You can turn on sync anytime in settings
      </message>
      <message name="IDS_SYNC_UNAVAILABLE_FOR_NON_GOOGLE_ACCOUNT" desc="Text explaining that Sync service is unavailable for Dasherless profile.">
@@ -4862,7 +4903,7 @@ index 58b7213a06..b9794d979a 100644
        </message>
        <message name="IDS_SETTINGS_COOKIES_CHECKBOX_LABEL" desc="Label for the checkbox which enables or disables syncing cookies between multiple browser instances.">
          Cookies
-@@ -3668,7 +3668,7 @@
+@@ -3625,7 +3625,7 @@
          Use graphics acceleration when available
        </message>
        <message name="IDS_SETTINGS_SYSTEM_FEATURE_NOTIFICATIONS_LABEL" desc="Label for the toggle that enables Chrome system notifications about features.">
@@ -4871,7 +4912,7 @@ index 58b7213a06..b9794d979a 100644
        </message>
        <message name="IDS_SETTINGS_SYSTEM_PROXY_SETTINGS_LABEL" desc="Label for the control that opens the system network proxy settings. These settings apply to the entire computer.">
          Open your computer's proxy settings
-@@ -4012,7 +4012,7 @@
+@@ -3983,7 +3983,7 @@
        Enhanced Safe Browsing is on
      </message>
      <message name="IDS_SETTINGS_SAFETY_HUB_SB_ON_ENHANCED_SUBHEADER" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. Safe browsing card in this page shows the current state of Safe browsing setting (chrome://settings/security). This string is the body text of the Safe Browsing card when the current state is Enhanced protection.">
@@ -4880,7 +4921,7 @@ index 58b7213a06..b9794d979a 100644
      </message>
      <message name="IDS_SETTINGS_SAFETY_HUB_SB_ON_STANDARD_HEADER" desc="Safety Hub settings page (chrome://settings/safetyHub) gives users an overview over their safety status. Safe browsing card in this page shows the current state of Safe browsing setting (chrome://settings/security). This string is the headline of the Safe Browsing card when the current state is Standard protection.">
        Safe Browsing is on
-@@ -4098,10 +4098,10 @@
+@@ -4069,10 +4069,10 @@
          AI innovations
        </message>
        <message name="IDS_SETTINGS_AI_PAGE_TITLE" desc="This label is on the left Navigation sidebar in Chrome’s settings. It tells the user that they can see settings related to AI (artificial intelligence) in this section. It is a noun phrase that refers to our collection of AI settings. These settings include Help me write and more.">
@@ -4893,7 +4934,7 @@ index 58b7213a06..b9794d979a 100644
        </message>
        <message name="IDS_SETTINGS_AI_PAGE_MAIN_MANAGED_LEARN_MORE_ACCESSIBILITY_LABEL" desc="This string is found in a link that takes the user to the AI features and policies help center article when the user taps it. The tone should be informative">
          Learn more about using generative AI at work
-@@ -4124,7 +4124,7 @@
+@@ -4095,7 +4095,7 @@
          Automated Password Change
        </message>
        <message name="IDS_SETTINGS_PASSWORD_CHANGE_SUBLABEL" desc="Sublabel for password change entry in settings. The description of the feature beneath the “Automated password change” feature title. This and the bullets beneath this paragraph represent the full description of the feature. * “public” does two things: 1) it provides distance between “Chrome” and “data breach”, because we don’t want users to associate the breach with Chrome (Chrome didn’t have a data leak, 2) and related, it might reassure the user to know that Chrome is using public information to establish these lists of compromised passwords. * “Google Password Manager can offer…”: The user has to agree to have this feature update their password for them each time. So Google Password Manager is ‘offering’ to do something for the user.">
@@ -4902,7 +4943,7 @@ index 58b7213a06..b9794d979a 100644
        </message>
        <message name="IDS_SETTINGS_PASSWORD_CHANGE_DATA_BREACH" desc="Bullet 1 of 2 that appears beneath the “When used” subtitle. This string is repetitive of the feature description, but we want to have a complete description of what happens when the feature is used. * “Google Password Manager asks…”: This part is similar to the general feature description above, but it’s written as if the feature is being used by the user, so we use “asks” and not “can offer”. * “Strong password”: As an existing autofill feature, Google Password Manager can offer to generate and save passwords for the user. These passwords are typically stronger than passwords the user might create on their own">
          If one of your passwords is found in a data breach, Google Password Manager asks if you want it changed to a strong password
-@@ -4160,7 +4160,7 @@
+@@ -4131,7 +4131,7 @@
  
    <!-- Experimental settings strings -->
    <message name="IDS_SETTINGS_AI_PAGE_MAIN_TITLE" desc="This string is the title of a card that sets the context for the ‘AI innovations’ section of Chrome’s settings. Here, the user can see settings related to AI (artificial intelligence) in this section; these settings include Help me write and more. This title is before the ‘Things to consider’ subheading and bullet points. We want users to read this card and understand the considerations that apply to all Chrome’s AI features. The tone should be motivating." formatter_data="android_java">
@@ -4912,7 +4953,7 @@ index 58b7213a06..b9794d979a 100644
    <message name="IDS_SETTINGS_AI_PAGE_MAIN_SUBLABEL_1" desc="This is a bullet point on a card that sets the context for the ‘AI innovations’ section of Chrome’s settings. Here, the user can see settings related to AI (artificial intelligence) in this section; these settings include Help me write and more. This bullet point is after the ‘Reimagine Chrome, supercharged with AI’ title and ‘Things to consider’ subheading. We want users to read this card and understand the considerations that apply to all Chrome’s AI features. This bullet point specifically notes that AI features are actively developing and results may include errors. The tone should be informative." formatter_data="android_java">
      These features use AI, are in early development, and won’t always get it right
 diff --git a/chrome/app/shared_settings_strings.grdp b/chrome/app/shared_settings_strings.grdp
-index 74336ee89d..89dba95ca1 100644
+index 42dbce2926..f19ff93927 100644
 --- a/chrome/app/shared_settings_strings.grdp
 +++ b/chrome/app/shared_settings_strings.grdp
 @@ -188,10 +188,10 @@
@@ -4935,9 +4976,9 @@ index 74336ee89d..89dba95ca1 100644
 -    If an image doesn’t have a useful description, Chrome will try to provide one for you. To create descriptions, images are sent to Google.
 +    If an image doesn’t have a useful description, Crescent will try to provide one for you. To create descriptions, images are sent to Google.
    </message>
-   <message name="IDS_SETTINGS_MAIN_NODE_ANNOTATIONS_DOWNLOAD_COMPLETE" desc="Success message when it has downloaded main node annotation files.">
-     Main node annotation files downloaded
-@@ -311,7 +311,7 @@
+   <message name="IDS_SETTINGS_ENABLE_CARET_BROWSING_TITLE" desc="Name of the setting to enable Caret Browsing, which allows you to move around any web page using a text caret.">
+     Navigate pages with a text cursor
+@@ -293,7 +293,7 @@
      Enhanced spell check
    </message>
    <message name="IDS_SETTINGS_ENABLE_LOGGING_PREF" desc="The label of the checkbox to enable/disable crash and user metrics logging. This string does not need a Chromium counter-part because it will only be visible if Google-branded.">
@@ -4946,15 +4987,6 @@ index 74336ee89d..89dba95ca1 100644
    </message>
    <message name="IDS_SETTINGS_ENABLE_LOGGING_PREF_DESC" desc="The description of the checkbox to enable/disable crash and user metrics logging">
      Automatically sends usage statistics and crash reports to Google
-@@ -392,7 +392,7 @@
-     Sync
-   </message>
-   <message name="IDS_SETTINGS_ENCRYPT_WITH_SYNC_PASSPHRASE_LABEL" desc="Label for the radio button which, when selected, causes synced settings to be encrypted with a user-provided password.">
--    Encrypt synced data with your own <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>sync passphrase<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>. Payment methods and addresses from Google Pay won’t be encrypted. Browsing history from Chrome won’t sync.
-+    Encrypt synced data with your own <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>sync passphrase<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>. Payment methods and addresses from Google Pay won’t be encrypted. Browsing history from Crescent won’t sync.
-   </message>
-   <message name="IDS_SETTINGS_PASSPHRASE_EXPLANATION_TEXT" desc="Message shown when explicit passphrase is selected.">
-     Only someone with your passphrase can read your encrypted data. The passphrase is not sent to or stored by Google. If you forget your passphrase or want to change this setting, you'll need to <ph name="BEGIN_LINK">&lt;a href="$1" target=&quot;_blank&quot;&gt;<ex>&lt;a href="$1" target=&quot;_blank&quot;&gt;</ex></ph>reset sync<ph name="END_LINK">&lt;/a&gt;<ex>&lt;/a&gt;</ex></ph>.
 diff --git a/chrome/app/skills_strings.grdp b/chrome/app/skills_strings.grdp
 index 0b388f3a4f..a61d4de8f4 100644
 --- a/chrome/app/skills_strings.grdp
@@ -5021,7 +5053,7 @@ index 00aa5c6ceb..4237675f3d 100644
          <message name="IDS_SUPPORT_TOOL_CHROMEOS_BLUETOOTH_FLOSS" desc="Bluetooth logs if Floss is enabled on the device. Floss is the project that works on converging on a single Bluetooth stack between Android and ChromeOS.">
              ChromeOS Bluetooth
 diff --git a/components/autofill_payments_strings.grdp b/components/autofill_payments_strings.grdp
-index 8e0c52471a..981f8b9e08 100644
+index 5e38e96826..3506365ab3 100644
 --- a/components/autofill_payments_strings.grdp
 +++ b/components/autofill_payments_strings.grdp
 @@ -62,7 +62,7 @@
@@ -5174,7 +5206,7 @@ index 8e0c52471a..981f8b9e08 100644
    <message name="IDS_AUTOFILL_VIRTUAL_CARD_ENROLL_CONFIRMATION_SUCCESS_DESCRIPTION_TEXT" desc="Description text for confirmation shown after virtual card enrollment is successful.">
      You can now use a virtual card to check out more securely with autofill.
 diff --git a/components/autofill_strings.grdp b/components/autofill_strings.grdp
-index 4f998e5e12..a8517b4046 100644
+index 27cb9ab2d5..16f76af3ff 100644
 --- a/components/autofill_strings.grdp
 +++ b/components/autofill_strings.grdp
 @@ -13,18 +13,18 @@
@@ -5308,16 +5340,7 @@ index 4f998e5e12..a8517b4046 100644
      </message>
    </if>
    <!-- Autofill Settings Pages -->
-@@ -920,7 +920,7 @@
-     Another verification is in progress. Try again later.
-   </message>
-   <message name="IDS_AUTOFILL_AT_MEMORY_SEARCH_AFFORDANCE_TITLE" desc="Title of the AtMemory search trigger affordance." translateable="false">
--    Try searching in Chrome Memory
-+    Try searching in Crescent Memory
-   </message>
-   <message name="IDS_AUTOFILL_AT_MEMORY_SEARCH_AFFORDANCE_SUBTITLE" desc="Descriptor under the query for enhanced autofill. 'Gemini' is a brand name and should match standard branding guidelines across languages.">
-     Find and fill with Gemini
-@@ -947,7 +947,7 @@
+@@ -929,7 +929,7 @@
      Couldn't find this info
    </message>
    <message name="IDS_AUTOFILL_AT_MEMORY_UNSUPPORTED_QUERY_DESCRIPTION" desc="A linkout that suggests using Gemini for a broader search or query, as the current recall feature could not handle the request. This text is a verb phrase short for the longer phrase: 'Try submitting your query to the Gemini in Chrome side panel'.">
@@ -5326,7 +5349,7 @@ index 4f998e5e12..a8517b4046 100644
    </message>
    <message name="IDS_AUTOFILL_AT_MEMORY_PREVIOUSLY_FILLED" desc="Title shown in the AtMemory suggestions above suggestions that was previously filled on this page." translateable="false">
      Previously filled
-@@ -1687,7 +1687,7 @@
+@@ -1599,7 +1599,7 @@
        Info saved to device only
      </message>
      <message name="IDS_AUTOFILL_AI_LOCAL_SAVE_NOTIFICATION_DESCRIPTION" desc="The body text of an informational dialog. The user sees this after a failed attempt to save to Google Wallet. 'Couldn't save...' acknowledges the server failure. 'Saved to Chrome...' confirms the safety of the data (local fallback). 'Chrome will offer...' sets expectations that the system will retry the cloud save the next time this data is accessed.">
@@ -5335,7 +5358,7 @@ index 4f998e5e12..a8517b4046 100644
      </message>
      <message name="IDS_AUTOFILL_AI_LOCAL_SAVE_NOTIFICATION_DISMISS_BUTTON_LABEL" desc="A button on an informational dialog. Clicking this button dismisses the dialog. The user accepts that the data is saved locally for now.">
        Got it
-@@ -1720,12 +1720,12 @@
+@@ -1632,12 +1632,12 @@
    </message>
  
    <message name="IDS_AUTOFILL_AI_ENTITY_SUPPRESSION_CONFIRMATION_TITLE" desc="Title of the dialog that asks the user to confirm that an Autofill AI suggestion should no longer be suggested by Chrome.">
@@ -5351,7 +5374,7 @@ index 4f998e5e12..a8517b4046 100644
    </message>
    <message name="IDS_AUTOFILL_AI_ENTITY_SUPPRESSION_CONFIRMATION_ACCEPT_BUTTON" desc="Label of the button that confirms that Chrome should stop suggesting an Autofill AI suggestion.">
      Remove
-@@ -1919,7 +1919,7 @@
+@@ -1828,7 +1828,7 @@
        Info saved to device only
      </message>
      <message name="IDS_AUTOFILL_AI_SAVE_OR_UPDATE_ENTITY_FAILED_WALLET_SAVE_DIALOG_DESCRIPTION" desc="The description text of the dialog shown when an entity (like passport, driver's license, etc) fails to be saved to Google Wallet." formatter_data="android_java">
@@ -5360,7 +5383,7 @@ index 4f998e5e12..a8517b4046 100644
      </message>
      <message name="IDS_AUTOFILL_AI_SNACK_BAR_CONFIRMATION_BUTTON_LABEL" desc="The confirmation button text of the dialog shown when an entity (like passport, driver's license, etc) fails to be saved to Google Wallet." formatter_data="android_java">
        Got it
-@@ -1946,14 +1946,14 @@
+@@ -1855,14 +1855,14 @@
      <!-- LINT.IfChange(SuppressionDialogTags) -->
      <message name="IDS_AUTOFILL_AI_SUPPRESSION_DIALOG_BODY" desc="Description for the modal confirmation dialog on Android." translateable="false">
        From Gemini and connected apps · <ph name="SRC_LINK">&lt;src_link&gt;</ph>View sources<ph name="END_SRC_LINK">&lt;/src_link&gt;</ph>
@@ -5377,7 +5400,7 @@ index 4f998e5e12..a8517b4046 100644
      </message>
      <message name="IDS_AUTOFILL_AI_ATTRIBUTION_BOTTOM_SHEET_TITLE" desc="Title for the Autofill AI source attribution bottom sheet on Android." formatter_data="android_java">
        Sources
-@@ -1982,7 +1982,7 @@ You can remove this suggestion from Chrome. Your original source won't be delete
+@@ -1891,7 +1891,7 @@ You can remove this suggestion from Chrome. Your original source won't be delete
    <!-- Autofill AI Suppression Snackbar Strings (Android) -->
    <if expr="is_android">
      <message name="IDS_AUTOFILL_AI_SUPPRESSION_UNDO_SNACKBAR_MESSAGE" desc="Informational message shown in the snackbar after an Autofill AI suggestion has been removed from Chrome on Android.">
@@ -5386,7 +5409,7 @@ index 4f998e5e12..a8517b4046 100644
      </message>
      <message name="IDS_AUTOFILL_AI_SUPPRESSION_UNDO_SNACKBAR_ACTION" meaning="Verb: action button to undo removal of an Autofill AI suggestion" desc="Action button label shown in the snackbar for ~10 seconds allowing the user to undo removal of an Autofill AI suggestion on Android. Keep label concise.">
        Undo
-@@ -2068,24 +2068,24 @@ You can remove this suggestion from Chrome. Your original source won't be delete
+@@ -1958,24 +1958,24 @@ You can remove this suggestion from Chrome. Your original source won't be delete
    </message>
    <if expr="_google_chrome">
      <message name="IDS_SETTINGS_AUTOFILL_AI_TOGGLE_SUB_LABEL" desc="The description of the setting. By 'understand forms better', we mean that when a user submits a form on a website, and if they're using smarter form understanding, this feature can offer to save the user's submitted info. When Chrome saves that info, we save the submitted values and consider the page context." formatter_data="android_java">
@@ -5417,7 +5440,7 @@ index 4f998e5e12..a8517b4046 100644
      </message>
    </if>
  
-@@ -2105,7 +2105,7 @@ You can remove this suggestion from Chrome. Your original source won't be delete
+@@ -1995,7 +1995,7 @@ You can remove this suggestion from Chrome. Your original source won't be delete
      When you make a request for enhanced autofill, your usage data, requests, and page details are shared with Google to improve the autofill experience
    </message>
    <message name="IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_WHEN_USED_1" desc="Bullet point 1 under When used in the quality logging section.">
@@ -5426,7 +5449,7 @@ index 4f998e5e12..a8517b4046 100644
    </message>
    <message name="IDS_SETTINGS_SUGGESTIONS_FROM_GEMINI_WHEN_USED_2" desc="Bullet point 2 under When used in the quality logging section.">
      System data, including form fields and feature performance, is analyzed to improve future suggestions
-@@ -2199,7 +2199,7 @@ You can remove this suggestion from Chrome. Your original source won't be delete
+@@ -2089,7 +2089,7 @@ You can remove this suggestion from Chrome. Your original source won't be delete
        Smarter autofill, kept private
      </message>
      <message name="IDS_AUTOFILL_AI_PRIVATE_INFERENCE_NOTICE_SHEET_DESCRIPTION" desc="Body text of an informational notice explaining that page content may be processed in a private space in the cloud to improve autofill. 'Chrome' is a Google product name and must remain unlocalized." formatter_data="android_java">
@@ -5435,7 +5458,7 @@ index 4f998e5e12..a8517b4046 100644
      </message>
      <message name="IDS_AUTOFILL_AI_PRIVATE_INFERENCE_NOTICE_SHEET_OK_BUTTON" desc="Acknowledgment button label to dismiss the informational notice." formatter_data="android_java">
        Got it
-@@ -2221,7 +2221,7 @@ You can remove this suggestion from Chrome. Your original source won't be delete
+@@ -2111,7 +2111,7 @@ You can remove this suggestion from Chrome. Your original source won't be delete
        Confirm action
      </message>
      <message name="IDS_AUTOFILL_TAPJACKING_CREDIT_CARD_CONFIRMATION_DIALOG_DESCRIPTION" desc="The description shown in the confirmation dialog which asks the user to authorize filling a credit card. The dialog notifies the user that some UI surface is currently overlaying Chrome." translateable="false">
@@ -5506,7 +5529,7 @@ index e53751bd3b..d4524e54ed 100644
    <message name="IDS_COLLABORATION_SHARED_TAB_GROUPS_AVAILABLE_AGAIN_IPH_MESSAGE" desc="The text that appears in the in-product help tooltip anchored on the tab groups panel when the shared tab groups are available again (typically after having updated the app)." formatter_data="android_java">
      Your shared tab groups are available again
 diff --git a/components/commerce_strings.grdp b/components/commerce_strings.grdp
-index a600ffc3d0..a7a365afa3 100644
+index c84b506d78..90039bfc40 100644
 --- a/components/commerce_strings.grdp
 +++ b/components/commerce_strings.grdp
 @@ -13,7 +13,7 @@
@@ -5528,7 +5551,7 @@ index a600ffc3d0..a7a365afa3 100644
      <message name="IDS_CHROME_NOTIFICATION_SETTINGS_FOR_PRICE_TRACKING" desc="The button text within the description for managing mobile price drop popup notifications. When user clicks this button, we send them to the Chrome notification settings." formatter_data="android_java">
        settings
 diff --git a/components/components_chromium_strings.grd b/components/components_chromium_strings.grd
-index 154a930642..bdf0873b15 100644
+index 96eed2ce54..23152790e5 100644
 --- a/components/components_chromium_strings.grd
 +++ b/components/components_chromium_strings.grd
 @@ -196,7 +196,7 @@
@@ -5625,7 +5648,7 @@ index 154a930642..bdf0873b15 100644
          </message>
        </if>
  
-@@ -298,36 +298,36 @@
+@@ -298,42 +298,42 @@
          </then>
          <else>
            <message name="IDS_PAGE_INFO_INTERNAL_PAGE" desc="Message to display in the page info bubble when the page you are on is a chrome:// page or about:something.">
@@ -5666,6 +5689,14 @@ index 154a930642..bdf0873b15 100644
          <message name="IDS_IOS_DESKTOP_LENS_PROMO_NOTIFICATION_TITLE" desc="The title for the iOS desktop Lens promo notification.">
 -          Chromium Tip: Search With Lens
 +          Crescent Tip: Search With Lens
+         </message>
+         <message name="IDS_IOS_DESKTOP_SAFETY_PROMO_NOTIFICATION_BODY" desc="The body for the iOS desktop Safety promo notification.">
+-          Use the Chromium app to take the safety of Chromium on the go
++          Use the Crescent app to take the safety of Crescent on the go
+         </message>
+         <message name="IDS_IOS_DESKTOP_SAFETY_PROMO_NOTIFICATION_TITLE" desc="The title for the iOS desktop Safety promo notification.">
+-          Reminder: Chromium’s best safety features in your pocket
++          Reminder: Crescent’s best safety features in your pocket
          </message>
        </if>
      </messages>
@@ -5708,7 +5739,7 @@ index a7c36b23a7..8fd742a5ae 100644
    <message name="IDS_CONTEXTUAL_TASKS_CUSTOMIZE_CHROME_LABEL_PANEL" desc="The label shown in the Customize Chrome settings menu to pin Contextual Tasks to the toolbar.">
      Google Search panel
 diff --git a/components/enterprise_strings.grdp b/components/enterprise_strings.grdp
-index ef2e438add..51b3efacd0 100644
+index eff9d1d574..ed7b4f0887 100644
 --- a/components/enterprise_strings.grdp
 +++ b/components/enterprise_strings.grdp
 @@ -19,7 +19,7 @@
@@ -5720,7 +5751,7 @@ index ef2e438add..51b3efacd0 100644
    </message>
    <message name="IDS_ENTERPRISE_CONTENT_ANALYSIS_COPY_SCANNING_MESSAGE" desc="Message inserted into the clipboard instead of the intended data while content analysis scanning is ongoing.">
      Based on your organization's policies, the content you copied is being scanned for sensitive information. Pasting may be allowed after the scan is complete.
-@@ -132,7 +132,7 @@
+@@ -152,7 +152,7 @@
    </message>
  
    <message name="IDS_ENTERPRISE_PROXY_AUTHN_ERROR_HEADING" desc="Heading in the enterprise proxy error page when sign-in is required by organization policy.">
@@ -5824,7 +5855,7 @@ index 6125f35fa1..a3b4237260 100644
    <message name="IDS_HEAVY_AD_INTERVENTION_BUTTON_RELOAD" desc="Label for the button that reloads the page and disables the intervention">
      Reload and show anyway
 diff --git a/components/history_strings.grdp b/components/history_strings.grdp
-index 80ac1ffdba..f8f7e0a69a 100644
+index af7430b5fa..6217827ac3 100644
 --- a/components/history_strings.grdp
 +++ b/components/history_strings.grdp
 @@ -221,7 +221,7 @@
@@ -5836,7 +5867,7 @@ index 80ac1ffdba..f8f7e0a69a 100644
    </message>
    <message name="IDS_COMPARE_HISTORY_MENU_ARIA_LABEL" desc="Aria label for menu button for a row in tab compare history">
      More actions for comparison table <ph name="COMPARE_SET_NAME"><ex>e-bikes</ex>$1</ph>
-@@ -306,7 +306,7 @@
+@@ -327,7 +327,7 @@
      See website actions
    </message>
    <message name="IDS_HISTORY_CRITICAL_ACTION_APP_MENU_IPH_BODY" desc="Text shown in the IPH bubble attached to the Chrome app menu teaching users where to view Gemini's auto browse actions.">
@@ -6362,27 +6393,10 @@ index 480e8831d9..32c34bb6b6 100644
    <!-- iOS Omnibox Actions non-title strings -->
    <!-- Same as IDS_OMNIBOX_PEDAL_LAUNCH_INCOGNITO_SUGGESTION_CONTENTS but with "window" changed to "tab" -->
 diff --git a/components/omnibox_strings.grdp b/components/omnibox_strings.grdp
-index ffb5d2249f..a42c93d39a 100644
+index 2097f303f4..3da55b5ab0 100644
 --- a/components/omnibox_strings.grdp
 +++ b/components/omnibox_strings.grdp
-@@ -366,13 +366,13 @@
-     Resume your journey
-   </message>
-   <message name="IDS_OMNIBOX_ACTION_HISTORY_CLUSTERS_SEARCH_SUGGESTION_CONTENTS" desc="The button tooltip for the History Clusters omnibox action. Clicking this button takes users to a view of their browsing history related to the attached suggestion.">
--    Resume your journey to see relevant activity in your Chrome history
-+    Resume your journey to see relevant activity in your Crescent history
-   </message>
-   <message name="IDS_ACC_OMNIBOX_ACTION_HISTORY_CLUSTERS_SEARCH_SUFFIX" desc="Suffix for spoken suggestion description with action button to explain keystroke used to Search History Clusters.">
--    <ph name="HISTORY_CLUSTERS_SEARCH_FOCUSED_FRIENDLY_MATCH_TEXT">$1<ex>dog food</ex></ph>, press Tab, then Enter to resume your journey and see relevant activity in your Chrome history
-+    <ph name="HISTORY_CLUSTERS_SEARCH_FOCUSED_FRIENDLY_MATCH_TEXT">$1<ex>dog food</ex></ph>, press Tab, then Enter to resume your journey and see relevant activity in your Crescent history
-   </message>
-   <message name="IDS_ACC_OMNIBOX_ACTION_HISTORY_CLUSTERS_SEARCH" desc="Announcement when the Search History Clusters action button is focused.">
--    Resume your journey button, press Enter to resume your journey and see relevant activity in your Chrome history
-+    Resume your journey button, press Enter to resume your journey and see relevant activity in your Crescent history
-   </message>
- 
-   <!-- Omnibox Actions in Suggest. -->
-@@ -559,16 +559,16 @@
+@@ -547,16 +547,16 @@
    </message>
    <!-- Accessibility announcements made for the Chrome tip IPH suggestions sometimes shown at the bottom of the Omnibox -->
    <message name="IDS_ACC_CHROME_TIP" desc="Announcement that is read after the last suggestion when the IPH row is present in the Omnibox.">
@@ -6403,7 +6417,7 @@ index ffb5d2249f..a42c93d39a 100644
    </message>
  
    <!-- Site Search/Keyword mode Starter Pack strings. Note: kCurrentDataVersion in template_url_starter_pack_data.cc must also be updated when changing these values. -->
-@@ -642,7 +642,7 @@
+@@ -630,7 +630,7 @@
    </message>
  
    <message name="IDS_ACC_OMNIBOX_IPH_LINK_SELECTED" desc="Announcement when an IPH Chrome Tip link is selected.">
@@ -6522,7 +6536,7 @@ index 3d28cece5c..e2939eac9a 100644
      </if>
  
 diff --git a/components/password_manager_strings.grdp b/components/password_manager_strings.grdp
-index 4cda2d021c..48600573b5 100644
+index e349a5cc6f..091b6849ea 100644
 --- a/components/password_manager_strings.grdp
 +++ b/components/password_manager_strings.grdp
 @@ -41,12 +41,12 @@
@@ -6869,7 +6883,7 @@ index 48b8736080..bc014bbab1 100644
      </if>
  
 diff --git a/components/security_interstitials_strings.grdp b/components/security_interstitials_strings.grdp
-index 690bb1b9a5..ba4e564948 100644
+index 9dbe57ac65..ae32d31247 100644
 --- a/components/security_interstitials_strings.grdp
 +++ b/components/security_interstitials_strings.grdp
 @@ -42,7 +42,7 @@
@@ -7038,7 +7052,7 @@ index 690bb1b9a5..ba4e564948 100644
    </message>
    <message name="IDS_ABH_PROMPT_INCOGNITO_PRIMARY_PARAGRAPH" desc="Main paragrpah of the Ask-before-HTTP warning dialog. This warning is shown when the browser tries to upgrade a navigation to a site to HTTPS but the site does not support HTTPS. The user is seeing this warning because they are browsing in Incognito mode.">
      You are seeing this warning because this site does not support HTTPS and you are in Incognito mode. <ph name="LEARN_MORE">$1<ex>Learn more about this warning</ex></ph>
-@@ -602,7 +602,7 @@
+@@ -609,7 +609,7 @@
      Mark as safe
    </message>
    <message name="IDS_SAFE_BROWSING_HATS_CUSTOM_INVITATION" desc="The custom invitation string shown in the Happiness Tracking Survey (HaTS) prompt banner for Safe Browsing warnings (such as red warning interstitials or suspicious site warnings) on Android">
@@ -7077,7 +7091,7 @@ index 1bedeb0109..5275875b0a 100644
    <message name="IDS_SEND_TAB_TO_SELF_POST_SEND_NO_INTERNET_TOAST" desc = "Text for a toast indicating that the tab could not be sent because of no internet connection." formatter_data="android_java">
      Something went wrong. Check your internet connection and try again.
 diff --git a/components/smart_tab_sharing.grdp b/components/smart_tab_sharing.grdp
-index 722881f25b..372758abef 100644
+index 16e3b553fd..5be221e8cf 100644
 --- a/components/smart_tab_sharing.grdp
 +++ b/components/smart_tab_sharing.grdp
 @@ -8,7 +8,7 @@
@@ -7098,7 +7112,7 @@ index 722881f25b..372758abef 100644
    </message>
    <message name="IDS_STS_SETTINGS_OPTION_1_LEARN_MORE" desc="No implementation or screenshot yet. See http://crbug.com/490510281 for context.">
      Learn more
-@@ -70,7 +70,7 @@
+@@ -85,7 +85,7 @@
      Automatically share relevant tabs for better responses in this thread?
    </message>
    <message name="IDS_STS_IPH_TRY_IT_BODY" desc="Body text before the link for the custom IPH promoting smart tab sharing.">
@@ -7107,7 +7121,7 @@ index 722881f25b..372758abef 100644
    </message>
    <message name="IDS_STS_IPH_TRY_IT_BODY_V2" desc="Body text before the link for the custom IPH promoting smart tab sharing.">
      Get more tailored responses by automatically sharing open tabs in this window if they’re related to this thread.
-@@ -90,7 +90,7 @@
+@@ -105,7 +105,7 @@
      Always share relevant tabs for better responses?
    </message>
    <message name="IDS_STS_IPH_DEFAULT_ON_BODY" desc="Body text before the link for the custom IPH promoting enablement of smart tab sharing by default.">
@@ -7204,7 +7218,7 @@ index 49d980c638..c9f8673964 100644
    </message>
  </grit-part>
 diff --git a/extensions/strings/extensions_strings.grd b/extensions/strings/extensions_strings.grd
-index f9b2679ff7..9aa5e08dbe 100644
+index 051d0b1c3c..37c99764f2 100644
 --- a/extensions/strings/extensions_strings.grd
 +++ b/extensions/strings/extensions_strings.grd
 @@ -471,7 +471,7 @@

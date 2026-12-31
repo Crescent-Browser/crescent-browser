@@ -32,8 +32,10 @@ Where Safe Browsing's lists come from decides what it does
   list updates and hash lookups (Chromium's v4 protocol) go to Crescent's
   server, which answers from Google Cloud Web Risk. The browser sends no Google
   key; Google sees only the proxy, and only 4-byte hash prefixes; the proxy
-  logs nothing and keeps only shared per-prefix answers and one number a day,
-  its billed lookups in total. Standard protection
+  logs nothing and stores only shared per-prefix answers and how many billed
+  lookups there were in total, by day and in the current hour. It counts each
+  address's lookups of the day in memory, so that nobody can use up everyone's,
+  and never writes them down. Standard protection
   only: pages and download addresses are checked against the malware, phishing
   and unwanted-software lists. `GoogleSafeBrowsingServicesAvailable()` is false,
   so Enhanced protection, extended reporting, download and File System Access
@@ -73,7 +75,6 @@ policy, still wins. Profiles that never changed a setting get the new default.
 | --- | --- | --- | --- |
 | `enable_a_ping` (hyperlink auditing) | on | off | Sites that count clicks with `<a ping>` lose that count. |
 | Alternate error pages | on | off | Network error pages no longer suggest a corrected address from Google. |
-| Related Website Sets | on | off | Only matters when third-party cookies are blocked (Incognito, or by choice). Sites that share sign-in across a declared set may ask you to sign in again. |
 | `canMakePayment` | on | off | Sites can't probe for saved payment methods, so some checkouts show a generic button. Payment Request itself still works. |
 
 Kept as Chromium has them, deliberately:
@@ -258,7 +259,7 @@ in a running build.
 | Socket | A WebSocket to the same host says "something changed", so the Mac need not ask often. It is opened with `NSURLSession`, **not** Chromium's network stack: the request policy, NetLog and Chromium's proxy and DNS settings do not apply to it (the system's do). The code refuses any other host, follows no redirect, and uses no cookies or stored credentials. |
 | When | While the Profile is signed in: a journal pull every 30 s without the socket and every 5 min with it (a ping every 45 s), one at once after a change on either side, and the account's vault and devices waiting to join about once a minute, at once when the socket says one is waiting. A paused or lapsed plan refuses writes; unsent changes stay on the Mac. |
 | Sent to sync | Requests signed by this computer's own key (never the account token, no cookies): the vault ID, the device ID and public keys in the membership records, and end-to-end encrypted changes. The service can see sizes, times and the network address. |
-| Sent to accounts | For the first computer: the signed founding record (public), a signature tying it to the account and this installation, and the installation identifier. For a joining computer: its public key and a random number; the approving computer answers with membership records, whose vault key is wrapped for the new device only. The library stays end-to-end encrypted: the sync and accounts services never hold its key, so a computer already in the vault has to wrap it for the new one. **Such a computer does that by itself, without asking, for any device signed in to the same account while the plan has room** (2026-12-19): whoever can sign in to the account can join its library while one of its computers is on. Settings > Account says when a device joined. A Personal Hub is different: the computer that hosts it asks in a window (Allow / Don't Allow) before a device joins |
+| Sent to accounts | For the first computer: the signed founding record (public), a signature tying it to the account and this installation, and the installation identifier. For a joining computer: its public key and a random number; the approving computer answers with membership records, whose vault key is wrapped for the new device only. The library stays end-to-end encrypted: the sync and accounts services never hold its key, so a computer already in the vault has to wrap it for the new one. **Such a computer asks the person first**, in a window (Allow / Don't Allow) with a number that the new computer shows too; being signed in to the account is not enough. A device that is turned away is told so, and asks again only when its own person says so. Settings > Account says when a device joined. The computer that hosts a Personal Hub asks in the same way. (A version of Crescent from before 2026-12-29 lets a device in without asking: update every computer.) |
 | A move of the library | Only after the person confirms one, or by itself when their plan ends (below). To accounts: `POST /api/hosted-hub/move` and `GET /api/hosted-hub/handover`, with the move's ID, the library's ID and public keys and signatures. To sync: the encrypted library itself, and signed requests about the move. |
 | A library another computer moved | This Mac follows it by itself. To accounts: the `POST /api/hub-setup` lookup, `GET /api/hosted-hub/handover` and, when the computer that has the library is not found on the local network, `/api/link` (a request for that computer's addresses, as a joining Mac makes). On the local network: one Bonjour look for that computer. |
 | A plan that ends | A signed-in Mac tells the accounts service that it exists (`PUT /api/computers/this`): its name as other devices see it, its platform, and the ID and size of the library it syncs through Crescent Cloud, if any. Sent when one of these changes; signing out takes the Mac off the list (`DELETE`). It asks `GET /api/plan-end` every 15 minutes (every minute while an ended plan covers the browser), and when a window comes to the front, at most once a minute. Before a plan's library comes to this Mac it also sends how much disk space is needed and free (`POST /api/plan-end/space`). Choosing a computer, ending a plan or keeping it are `POST`s to the same address, sent only when the person chooses them. |
@@ -298,8 +299,9 @@ PDF raises nothing.
 | Trust Token key commitments | Anti-fraud key list for sites that use it | Keep |
 | Media engagement preload | Autoplay defaults | Keep |
 | Subresource filter | Google's abusive-ad list (never applied without Safe Browsing) | **Off**; Crescent's blocking uses EasyList, shipped in the app |
-| Optimization guide models manifest, geolocation permission predictions, actor safety lists, optimization hints | Google AI and Google-service data | **Off** |
+| Optimization guide models manifest, geolocation and notification permission predictions, actor safety lists, optimization hints | Google AI and Google-service data | **Off** |
 | On-device head suggest, crowd deny, captcha providers, amount extraction regexes | Google services that do nothing here | **Off** |
+| Autofill custom form control scripts (new in 160.0.8195) | Scripts from Google that fill unusual form controls | **Off** |
 | WASM TTS voices, ScreenAI, Translate Kit and language packs | Google's on-device speech synthesis, text recognition and translator | **Off** (Live Caption's own speech component stays, and is fetched only when Live Caption is switched on) |
 | Widevine | Protected video | Owner decision (not built into this build) |
 | Prompt, Summarizer, Writer, Rewriter, Proofreader, Translator, Language Detector, on-device speech install | AI offered to web pages | **Removed**, whatever a command line asks for |

@@ -154,6 +154,7 @@ jobs:
       - run: python3 -B tests/sign_apply_identity_test.py
       - run: python3 -B tests/release_keys_test.py
       - run: python3 -B tests/release_key_history_test.py
+      - run: python3 -B tests/cosign_test.py
       - run: python3 -B tests/ci_triggers_test.py
   ios:
     # Runs only when ios/**, native/** or packages/protocol/** changed, and only for a

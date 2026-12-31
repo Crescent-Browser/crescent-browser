@@ -42,6 +42,7 @@
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/pref_names.h"
 #include "components/pdf/browser/pdf_document_helper.h"
+#include "components/policy/core/common/policy_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/core/session_id.h"
 #include "components/tabs/public/split_tab_data.h"
@@ -118,7 +119,7 @@ SnapshotPageState StateOf(content::WebContents* contents) {
   page.crashed = contents->IsCrashed();
   // As Crescent's captures: the screenshot policy, enterprise screenshot protection on the page, and DevTools policy (a snapshot reads the page
   // through a DevTools session).
-  page.screenshots_disabled = profile->GetPrefs()->GetBoolean(prefs::kDisableScreenshots) ||
+  page.screenshots_disabled = profile->GetPrefs()->GetBoolean(policy::policy_prefs::kDisableScreenshots) ||
                               enterprise_data_protection::IsScreenShareBlocked(contents) || !IsInspectionAllowed(profile, contents);
   return page;
 }

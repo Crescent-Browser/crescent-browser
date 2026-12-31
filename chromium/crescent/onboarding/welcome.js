@@ -2738,7 +2738,7 @@
         : silent ? 'Crescent Cloud isn\u2019t answering.' : setupState === 'hubOffline' ? 'Waiting for Crescent Cloud.' : 'Connecting to Crescent Cloud.';
       $('eyebrow-11').textContent = 'Crescent Cloud \u00b7 another Mac';
       $('client-message').textContent = setupState === 'cloudWaiting'
-        ? 'Open Crescent Browser on a computer that is already on your plan. It lets this Mac in by itself, and your library comes over. There is nothing to approve. If that computer has an older version of Crescent, update it first.'
+        ? `Open Crescent Browser on a computer that is already on your plan. ${result.hostedNumber ? `Check that the window there shows ${result.hostedNumber}, then choose` : 'In the window that opens there, choose'} Allow, and your library comes over. If no window opens, update Crescent on that computer first.`
         : ['cloudError', 'cloudMoved'].includes(setupState) ? result.hostedProblem || 'Crescent Browser couldn\u2019t connect to Crescent Cloud.'
         : answering ? 'Connected to Crescent Cloud.' : silent || setupState === 'hubOffline' ? 'Changes on this Mac wait until Crescent Cloud answers.'
         : 'Crescent Browser is bringing your library to this Mac.';

@@ -324,7 +324,7 @@ index a7fe21b5ff..e2106eb1bd 100644
    // playing or not. However, if there is a `routed_service_` which is playing
    // then we should force the playback state to be playing. We don't generally
 diff --git a/content/browser/media/session/media_session_impl.h b/content/browser/media/session/media_session_impl.h
-index 19df8f3d34..a252259385 100644
+index 041a2be08e..d168da628a 100644
 --- a/content/browser/media/session/media_session_impl.h
 +++ b/content/browser/media/session/media_session_impl.h
 @@ -113,6 +113,19 @@ class MediaSessionImpl : public MediaSession,
@@ -348,7 +348,7 @@ index 19df8f3d34..a252259385 100644
    void WebContentsDestroyed() override;
    void RenderFrameDeleted(RenderFrameHost* rfh) override;
 diff --git a/content/browser/renderer_host/spare_render_process_host_manager_impl.cc b/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
-index f111ed544a..03721306dc 100644
+index 0a3a39a567..8ae52155de 100644
 --- a/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
 +++ b/content/browser/renderer_host/spare_render_process_host_manager_impl.cc
 @@ -33,8 +33,10 @@
@@ -361,13 +361,13 @@ index f111ed544a..03721306dc 100644
 -             base::FEATURE_DISABLED_BY_DEFAULT);
 +             base::FEATURE_ENABLED_BY_DEFAULT);
  
- // If enabled, only the extra RPHs (controlled by the MultipleSpareRPHs
- // experiment) are killed on memory pressure. Does nothing if
+ // Enables killing the spare renderer only under critical memory pressure,
+ // without changing the moderate threshold that blocks creating a new spare.
 diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
-index a698762d21..a7fd838506 100644
+index 73d5f4a226..82d5078d40 100644
 --- a/content/child/runtime_features.cc
 +++ b/content/child/runtime_features.cc
-@@ -620,6 +620,40 @@ void SetRuntimeFeaturesDefaultsAndUpdateFromArgs(
+@@ -624,6 +624,40 @@ void SetRuntimeFeaturesDefaultsAndUpdateFromArgs(
      WebRuntimeFeatures::EnableFeatureFromString(feature, false);
    }
  
@@ -405,14 +405,14 @@ index a698762d21..a7fd838506 100644
 +    WebRuntimeFeatures::EnableFeatureFromString(feature, false);
 +  }
 +
-   if (command_line.HasSwitch(blink::switches::kXSLTEnabledPolicy)) {
-     std::string value =
-         command_line.GetSwitchValueASCII(blink::switches::kXSLTEnabledPolicy);
+   WebRuntimeFeatures::ApplyEnterprisePolicySwitchesFromCommandLine(
+       command_line);
+ 
 diff --git a/content/renderer/render_frame_impl.cc b/content/renderer/render_frame_impl.cc
-index 962eaf0d21..89a6eb3d69 100644
+index 05d01edc80..674f5f41c5 100644
 --- a/content/renderer/render_frame_impl.cc
 +++ b/content/renderer/render_frame_impl.cc
-@@ -4474,6 +4474,16 @@ void RenderFrameImpl::AbortClientNavigationImpl(bool for_new_navigation) {
+@@ -4334,6 +4334,16 @@ void RenderFrameImpl::AbortClientNavigationImpl(bool for_new_navigation) {
  
  void RenderFrameImpl::DidChangeSelection(bool is_empty_selection,
                                           blink::SyncCondition force_sync) {
@@ -450,7 +450,7 @@ index b26224d156..2fcbc6a8c3 100644
    }
  }
 diff --git a/services/network/BUILD.gn b/services/network/BUILD.gn
-index 5d7e00e4c8..2d3440da63 100644
+index 8489783ec6..2ce526f238 100644
 --- a/services/network/BUILD.gn
 +++ b/services/network/BUILD.gn
 @@ -368,6 +368,7 @@ component("network_service") {
@@ -462,7 +462,7 @@ index 5d7e00e4c8..2d3440da63 100644
      "//components/cookie_config",
      "//components/domain_reliability",
 diff --git a/services/network/network_service_network_delegate.cc b/services/network/network_service_network_delegate.cc
-index b04c0f8dff..7cbcd82110 100644
+index 20865a2081..2ddd24e5bf 100644
 --- a/services/network/network_service_network_delegate.cc
 +++ b/services/network/network_service_network_delegate.cc
 @@ -4,6 +4,7 @@
@@ -473,7 +473,7 @@ index b04c0f8dff..7cbcd82110 100644
  #include <algorithm>
  #include <optional>
  #include <string>
-@@ -102,6 +103,20 @@ int NetworkServiceNetworkDelegate::OnBeforeURLRequest(
+@@ -112,6 +113,20 @@ int NetworkServiceNetworkDelegate::OnBeforeURLRequest(
  
    MaybeTruncateReferrer(request, *effective_url);
  
@@ -622,10 +622,10 @@ index 27e9e86396..c051da6b30 100644
    // found match. Returns an empty rectangle if no matches are found.
    ExtractFirstFragmentRect() => (gfx.mojom.Rect bounds);
 diff --git a/third_party/blink/public/web/web_element.h b/third_party/blink/public/web/web_element.h
-index aa7afba997..4ee49240f7 100644
+index da514b31a9..739585942a 100644
 --- a/third_party/blink/public/web/web_element.h
 +++ b/third_party/blink/public/web/web_element.h
-@@ -210,6 +210,15 @@ class BLINK_EXPORT WebElement : public WebNode {
+@@ -211,6 +211,15 @@ class BLINK_EXPORT WebElement : public WebNode {
    // document cannot be rendered.
    SkBitmap ImageContents();
  
@@ -642,7 +642,7 @@ index aa7afba997..4ee49240f7 100644
    // origin-clean.
    bool IsCanvasOriginClean() const;
 diff --git a/third_party/blink/renderer/core/clipboard/data_transfer.cc b/third_party/blink/renderer/core/clipboard/data_transfer.cc
-index a48bf58087..d7ea1d616a 100644
+index 09aaffbde4..6525dc654c 100644
 --- a/third_party/blink/renderer/core/clipboard/data_transfer.cc
 +++ b/third_party/blink/renderer/core/clipboard/data_transfer.cc
 @@ -25,6 +25,7 @@
@@ -653,7 +653,7 @@ index a48bf58087..d7ea1d616a 100644
  #include <cmath>
  #include <memory>
  #include <optional>
-@@ -113,6 +114,16 @@ class NodeImageBuilder {
+@@ -111,6 +112,16 @@ class NodeImageBuilder {
      }
    }
  
@@ -670,7 +670,7 @@ index a48bf58087..d7ea1d616a 100644
    bool CanCreateImage() { return PrepareImage().has_value(); }
  
    std::unique_ptr<DragImage> CreateImage() {
-@@ -236,8 +247,10 @@ class NodeImageBuilder {
+@@ -231,8 +242,10 @@ class NodeImageBuilder {
        // require up to 128 MiB of RGBA storage before PNG encoding. Keep a
        // separate dimension limit for very long, narrow images. These limits
        // bound synchronous clipboard work without cropping the copied image.
@@ -683,7 +683,7 @@ index a48bf58087..d7ea1d616a 100644
        const gfx::SizeF size = ClipboardSize(bounding_box);
        const double width = std::round(size.width());
        const double height = std::round(size.height());
-@@ -254,6 +267,9 @@ class NodeImageBuilder {
+@@ -249,6 +262,9 @@ class NodeImageBuilder {
    LocalFrame* const local_frame_;
    Node* const node_;
    const NodeImagePurpose purpose_;
@@ -693,7 +693,7 @@ index a48bf58087..d7ea1d616a 100644
  #if DCHECK_IS_ON()
    const uint64_t dom_tree_version_;
  #endif
-@@ -613,6 +629,17 @@ std::unique_ptr<DragImage> DataTransfer::NodeImageForClipboard(
+@@ -608,6 +624,17 @@ std::unique_ptr<DragImage> DataTransfer::NodeImageForClipboard(
    return image_node.CreateImage();
  }
  
@@ -732,7 +732,7 @@ index 572eb27757..55b014ba0b 100644
    void Trace(Visitor*) const override;
  
 diff --git a/third_party/blink/renderer/core/exported/web_element.cc b/third_party/blink/renderer/core/exported/web_element.cc
-index 51a380e95c..bd4214cf4e 100644
+index 75c802aeef..378184f9b2 100644
 --- a/third_party/blink/renderer/core/exported/web_element.cc
 +++ b/third_party/blink/renderer/core/exported/web_element.cc
 @@ -31,6 +31,7 @@
@@ -751,7 +751,7 @@ index 51a380e95c..bd4214cf4e 100644
  #include "ui/gfx/geometry/vector2d_f.h"
  
  namespace blink {
-@@ -564,7 +566,26 @@ std::vector<gfx::Rect> WebElement::ClientRectsInWidget() {
+@@ -574,7 +576,26 @@ std::vector<gfx::Rect> WebElement::ClientRectsInWidget() {
    return result;
  }
  
@@ -778,7 +778,7 @@ index 51a380e95c..bd4214cf4e 100644
    Element* element = Unwrap<Element>();
    if (!element) {
      return {};
-@@ -575,8 +596,10 @@ SkBitmap WebElement::ImageContents() {
+@@ -585,8 +606,10 @@ SkBitmap WebElement::ImageContents() {
        element == element->GetDocument().documentElement()) {
      LocalFrame* frame = element->GetDocument().GetFrame();
      if (frame) {
@@ -790,7 +790,7 @@ index 51a380e95c..bd4214cf4e 100644
          return image->Bitmap();
        }
      }
-@@ -589,6 +612,10 @@ SkBitmap WebElement::ImageContents() {
+@@ -599,6 +622,10 @@ SkBitmap WebElement::ImageContents() {
      if (!canvas->OriginClean()) {
        return {};
      }
@@ -801,7 +801,7 @@ index 51a380e95c..bd4214cf4e 100644
      scoped_refptr<StaticBitmapImage> image = canvas->Snapshot(kBackBuffer);
      if (!image) {
        return {};
-@@ -612,6 +639,15 @@ SkBitmap WebElement::ImageContents() {
+@@ -622,6 +649,15 @@ SkBitmap WebElement::ImageContents() {
        const gfx::SizeF image_size = SVGImageForContainer::ConcreteObjectSize(
            *svg_image, view_info, gfx::SizeF(GetClientSize()));
        if (!image_size.IsEmpty()) {
@@ -817,7 +817,7 @@ index 51a380e95c..bd4214cf4e 100644
          svg_image_for_container = SVGImageForContainer::Create(
              *svg_image, image_size, 1, view_info, preferred_color_scheme);
        }
-@@ -619,6 +655,12 @@ SkBitmap WebElement::ImageContents() {
+@@ -629,6 +665,12 @@ SkBitmap WebElement::ImageContents() {
    }
    if (svg_image_for_container) {
      image = svg_image_for_container.get();
@@ -882,10 +882,10 @@ index 0362bf67e2..89804b4457 100644
    void RemoveFragments() override;
    void ExtractTextFragmentsMatches(
 diff --git a/third_party/blink/renderer/core/page/context_menu_controller.cc b/third_party/blink/renderer/core/page/context_menu_controller.cc
-index 5ef4a29318..950092420c 100644
+index a12f095ba4..13eff00bc8 100644
 --- a/third_party/blink/renderer/core/page/context_menu_controller.cc
 +++ b/third_party/blink/renderer/core/page/context_menu_controller.cc
-@@ -101,6 +101,7 @@
+@@ -100,6 +100,7 @@
  #include "third_party/blink/renderer/platform/bindings/script_regexp.h"
  #include "third_party/blink/renderer/platform/exported/wrapped_resource_response.h"
  #include "third_party/blink/renderer/platform/graphics/dom_node_id.h"
@@ -893,7 +893,7 @@ index 5ef4a29318..950092420c 100644
  #include "third_party/blink/renderer/platform/wtf/text/character_visitor.h"
  #include "third_party/blink/renderer/platform/wtf/text/string_view.h"
  #include "ui/base/mojom/menu_source_type.mojom-blink.h"
-@@ -182,6 +183,7 @@ uint32_t EnumToBitmask(enumType outcome) {
+@@ -181,6 +182,7 @@ uint32_t EnumToBitmask(enumType outcome) {
  template <typename AnchorType>
  void PopulateAnchorContextMenuData(AnchorType* anchor,
                                     const QualifiedName& download_attr,
@@ -901,7 +901,7 @@ index 5ef4a29318..950092420c 100644
                                     LocalFrame* selected_frame,
                                     ContextMenuData& data) {
    // Extract suggested filename for same-origin URLs for saving file.
-@@ -196,6 +198,22 @@ void PopulateAnchorContextMenuData(AnchorType* anchor,
+@@ -195,6 +197,22 @@ void PopulateAnchorContextMenuData(AnchorType* anchor,
    if (AnchorElementUtils::HasRel(anchor->GetLinkRelations(),
                                   kRelationNoReferrer)) {
      data.referrer_policy = network::mojom::ReferrerPolicy::kNever;
@@ -924,7 +924,7 @@ index 5ef4a29318..950092420c 100644
    }
    data.link_text = anchor->innerText().Utf8();
  }
-@@ -867,22 +885,30 @@ bool ContextMenuController::ShowContextMenu(
+@@ -855,22 +873,30 @@ bool ContextMenuController::ShowContextMenu(
                                            doc->IsPluginDocument();
    }
    data.referrer_policy = selected_frame->DomWindow()->GetReferrerPolicy();

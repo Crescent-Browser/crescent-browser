@@ -29,7 +29,8 @@ class_name = "SafeBrowsingLedger"
 tag = "v1"
 new_sqlite_classes = ["SafeBrowsingLedger"]
 
-# Lookups that would reach Web Risk, per client address and minute.
+# Requests this location's cache cannot answer, per client and minute (clientNetwork in src/proxy.mjs).
+# How many billed lookups a client gets a day is in src/ledger.mjs (limits).
 [[ratelimits]]
 name = "HASH_LOOKUPS"
 namespace_id = "4101"

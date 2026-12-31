@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/download/BUILD.gn b/chrome/browser/download/BUILD.gn
-index 9e1c648dbf..10ff344169 100644
+index 5a353a9e4b..f3f66c0d92 100644
 --- a/chrome/browser/download/BUILD.gn
 +++ b/chrome/browser/download/BUILD.gn
 @@ -183,6 +183,7 @@ source_set("impl") {
@@ -85,7 +85,7 @@ index a3c565167c..ee0f7d4983 100644
  }
  
 diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
-index cc9f37a..f3551fa 100644
+index 795a94b576..24b48b50c3 100644
 --- a/chrome/browser/download/download_target_determiner.cc
 +++ b/chrome/browser/download/download_target_determiner.cc
 @@ -66,6 +66,8 @@
@@ -97,7 +97,7 @@ index cc9f37a..f3551fa 100644
  #endif
  
  #if BUILDFLAG(IS_WIN)
-@@ -1400,6 +1402,17 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
+@@ -1399,6 +1401,17 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
      return DownloadFileType::NOT_DANGEROUS;
    }
  
@@ -115,7 +115,7 @@ index cc9f37a..f3551fa 100644
    // A danger level of ALLOW_ON_USER_GESTURE is used to label potentially
    // dangerous file types that have a high frequency of legitimate use. We would
    // like to avoid prompting for the legitimate cases as much as possible. To
-@@ -1484,13 +1497,40 @@ base::FilePath DownloadTargetDeterminer::GetCrDownloadPath(
+@@ -1483,13 +1496,40 @@ base::FilePath DownloadTargetDeterminer::GetCrDownloadPath(
  
  bool DownloadTargetDeterminer::ShouldSuppressDangerousFileWarning() const {
  #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
@@ -184,7 +184,7 @@ index 58852a0d70..d56b26d615 100644
           safe_browsing::SafeBrowsingState::NO_SAFE_BROWSING;
  #else
 diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
-index 743054847d..8e9561d15c 100644
+index ca433ca419..d1e1d8c054 100644
 --- a/chrome/browser/extensions/BUILD.gn
 +++ b/chrome/browser/extensions/BUILD.gn
 @@ -493,6 +493,9 @@ source_set("extensions") {
@@ -290,10 +290,10 @@ index 686da41336..5dd00708d7 100644
    if (result.empty()) {
      error_message = "Can't find native messaging host " + host_name;
 diff --git a/chrome/browser/extensions/api/sessions/sessions_api.cc b/chrome/browser/extensions/api/sessions/sessions_api.cc
-index ddce3b3fad..06dd669961 100644
+index 035d81a4a5..c5a8830f75 100644
 --- a/chrome/browser/extensions/api/sessions/sessions_api.cc
 +++ b/chrome/browser/extensions/api/sessions/sessions_api.cc
-@@ -379,6 +379,18 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
+@@ -382,6 +382,18 @@ ExtensionFunction::ResponseAction SessionsGetRecentlyClosedFunction::Run() {
            break;
          }
        }
@@ -313,10 +313,10 @@ index ddce3b3fad..06dd669961 100644
        if (result_.size() < max_results_) {
          result_.push_back(CreateSessionModel(*entry));
 diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
-index bcd2a98dbf..38bde00785 100644
+index c0ca0f2368..32e2a62e78 100644
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc
 +++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
-@@ -44,6 +44,7 @@
+@@ -43,6 +43,7 @@
  #include "chrome/browser/ui/tabs/tab_muted_utils.h"
  #include "chrome/common/pref_names.h"
  #include "chrome/common/webui_url_constants.h"
@@ -324,7 +324,7 @@ index bcd2a98dbf..38bde00785 100644
  #include "components/enterprise/buildflags/buildflags.h"
  #include "components/pref_registry/pref_registry_syncable.h"
  #include "components/safe_browsing/buildflags.h"
-@@ -2150,6 +2151,13 @@ bool TabsRemoveFunction::RemoveTab(int tab_id, std::string* error) {
+@@ -2192,6 +2193,13 @@ bool TabsRemoveFunction::RemoveTab(int tab_id, std::string* error) {
                             /*new_url=*/std::string(), js_callstack());
  #endif
  
@@ -339,7 +339,7 @@ index bcd2a98dbf..38bde00785 100644
    // should wait until WebContentsDestroyed is called before responding.
    web_contents_destroyed_observers_.push_back(
 diff --git a/chrome/browser/extensions/chrome_extension_registrar_delegate.cc b/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
-index 25a48aa9c5..aea432bddc 100644
+index edeed6e3d4..96da4d1fc5 100644
 --- a/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
 +++ b/chrome/browser/extensions/chrome_extension_registrar_delegate.cc
 @@ -3,6 +3,7 @@
@@ -350,7 +350,7 @@ index 25a48aa9c5..aea432bddc 100644
  
  #include <algorithm>
  #include <set>
-@@ -399,6 +400,12 @@ ChromeExtensionRegistrarDelegate::GetDisableReasonsOnInstalled(
+@@ -400,6 +401,12 @@ ChromeExtensionRegistrarDelegate::GetDisableReasonsOnInstalled(
      disable_reasons.erase(disable_reason::DISABLE_UPDATE_REQUIRED_BY_POLICY);
    }
  
@@ -364,7 +364,7 @@ index 25a48aa9c5..aea432bddc 100644
  }
  
 diff --git a/chrome/browser/extensions/component_loader.cc b/chrome/browser/extensions/component_loader.cc
-index e88059b861..eb9b0fbc65 100644
+index 348e6c244c..a7560ecb4c 100644
 --- a/chrome/browser/extensions/component_loader.cc
 +++ b/chrome/browser/extensions/component_loader.cc
 @@ -49,6 +49,7 @@
@@ -375,7 +375,7 @@ index e88059b861..eb9b0fbc65 100644
  #include "content/public/browser/browser_thread.h"
  #include "content/public/common/content_switches.h"
  #include "extensions/browser/extension_file_task_runner.h"
-@@ -586,6 +587,38 @@ void ComponentLoader::AddNewTabPageExtension() {
+@@ -587,6 +588,38 @@ void ComponentLoader::AddNewTabPageExtension() {
  #endif  // BUILDFLAG(ENABLE_WEBUI_NTP)
  }
  
@@ -414,7 +414,7 @@ index e88059b861..eb9b0fbc65 100644
  void ComponentLoader::AddGlicExtension() {
    if (IsApiGlicPrivateEnabled()) {
      Add(IDR_GLIC_EXTENSION_MANIFEST,
-@@ -780,6 +813,12 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+@@ -781,6 +814,12 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
    }
  #endif  // BUILDFLAG(ENABLE_HANGOUT_SERVICES_EXTENSION)
  
@@ -427,7 +427,7 @@ index e88059b861..eb9b0fbc65 100644
    if (should_disable_background_extensions) {
      return;
    }
-@@ -816,10 +855,9 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+@@ -817,10 +856,9 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
  #endif  // BUILDFLAG(IS_CHROMEOS)
    }
  
@@ -479,10 +479,10 @@ index f8fe6693ba..46fcd02c72 100644
        size_t toggle_visibility_index =
            GetIndexOfCommandId(TOGGLE_VISIBILITY).value();
 diff --git a/chrome/browser/glic/public/glic_enabling.cc b/chrome/browser/glic/public/glic_enabling.cc
-index 6437f00c09..a44bec7e52 100644
+index ca12594945..46669df08a 100644
 --- a/chrome/browser/glic/public/glic_enabling.cc
 +++ b/chrome/browser/glic/public/glic_enabling.cc
-@@ -634,7 +634,7 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
+@@ -635,7 +635,7 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
    GlicGlobalEnabling& global_enabling =
        g_browser_process->GetFeatures()->glic_global_enabling();
  
@@ -491,7 +491,7 @@ index 6437f00c09..a44bec7e52 100644
    if (country_override.has_value()) {
      result.allowed_by_country_filter =
          GlicEnabling::IsRetailDemoModeDesktop() ||
-@@ -798,7 +798,8 @@ void GlicEnabling::RecordProfileEnablementMetrics(
+@@ -803,7 +803,8 @@ void GlicEnabling::RecordProfileEnablementMetrics(
  }
  
  bool GlicEnabling::ProfileEnablement::IsProfileEligible() const {
@@ -501,7 +501,7 @@ index 6437f00c09..a44bec7e52 100644
  }
  
  bool GlicEnabling::ProfileEnablement::IsEnabled() const {
-@@ -818,30 +819,12 @@ bool GlicEnabling::ProfileEnablement::IsEnabledAndConsented() const {
+@@ -823,30 +824,12 @@ bool GlicEnabling::ProfileEnablement::IsEnabledAndConsented() const {
  }
  
  bool GlicEnabling::ProfileEnablement::ShouldShowSettingsPage() const {
@@ -535,7 +535,7 @@ index 6437f00c09..a44bec7e52 100644
    return false;
  }
  
-@@ -938,15 +921,8 @@ bool GlicGlobalEnabling::IsOsVersionSupported() {
+@@ -955,15 +938,8 @@ bool GlicGlobalEnabling::IsOsVersionSupported() {
  }
  
  bool GlicGlobalEnabling::IsEnabledByGlobalCriteria() const {
@@ -554,10 +554,10 @@ index 6437f00c09..a44bec7e52 100644
  
  bool GlicEnabling::IsOsVersionSupported() {
 diff --git a/chrome/browser/metrics/BUILD.gn b/chrome/browser/metrics/BUILD.gn
-index a11715558f..c2f8ba92a9 100644
+index a7421153a1..271352339a 100644
 --- a/chrome/browser/metrics/BUILD.gn
 +++ b/chrome/browser/metrics/BUILD.gn
-@@ -273,6 +273,7 @@ source_set("impl") {
+@@ -275,6 +275,7 @@ source_set("impl") {
    public_deps = [ ":metrics" ]
  
    deps = [
@@ -566,21 +566,21 @@ index a11715558f..c2f8ba92a9 100644
      "//chrome/browser:browser_process_platform_part",
      "//chrome/browser:buildflags",
 diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/browser/metrics/chrome_feature_list_creator.cc
-index 5fa35d2db0..83d49bb474 100644
+index 19001ca39d..d53f6b7e46 100644
 --- a/chrome/browser/metrics/chrome_feature_list_creator.cc
 +++ b/chrome/browser/metrics/chrome_feature_list_creator.cc
-@@ -29,6 +29,7 @@
+@@ -22,6 +22,7 @@
+ #include "chrome/browser/prefs/chrome_pref_service_factory.h"
  #include "chrome/common/chrome_paths.h"
- #include "chrome/common/chrome_switches.h"
- #include "chrome/installer/util/initial_preferences.h"
+ #include "chrome/common/crash_keys.h"
 +#include "crescent/file_settings.h"
- #include "components/content_settings/core/common/features.h"
  #include "components/network_time/network_time_tracker.h"
- #include "components/prefs/json_pref_store.h"
-@@ -238,9 +239,12 @@ void ChromeFeatureListCreator::ConvertFlagsToSwitches() {
-   // Also apply command-line switches to local_state_ now so switches added
-   // from about:flags above take effect (including during early Android
-   // startup).
+ #include "components/prefs/pref_registry_simple.h"
+ #include "components/variations/feature_list_creator/feature_list_creator.h"
+@@ -204,9 +205,12 @@ ChromeFeatureListCreator::GetOrCreateMetricsServicesManager() {
+   // about:flags to switches. Apply command-line switches to `local_state_` now
+   // so switches added from about:flags take effect (including during early
+   // Android startup).
 +  // Crescent: settings.toml's browser-wide settings are a layer above Local State's own values (crescent/file_settings.h); this swap is the store they sit in.
    local_state_->UpdateCommandLinePrefStore(
 -      base::MakeRefCounted<ChromeCommandLinePrefStore>(
@@ -589,14 +589,14 @@ index 5fa35d2db0..83d49bb474 100644
 +          base::MakeRefCounted<ChromeCommandLinePrefStore>(
 +              base::CommandLine::ForCurrentProcess()),
 +          local_state_.get()));
- }
  
- void ChromeFeatureListCreator::CreateNetworkTimeTracker() {
+   std::unique_ptr<variations::SeedResponse> initial_seed;
+ // Android does first run in Java instead of native.
 diff --git a/chrome/browser/performance_manager/BUILD.gn b/chrome/browser/performance_manager/BUILD.gn
-index a54dd26bbf..a522a0f159 100644
+index 7a91bf0b70..3e5ab70b6a 100644
 --- a/chrome/browser/performance_manager/BUILD.gn
 +++ b/chrome/browser/performance_manager/BUILD.gn
-@@ -160,6 +160,8 @@ source_set("impl") {
+@@ -156,6 +156,8 @@ source_set("impl") {
    public_deps = [ ":performance_manager" ]
  
    deps = [
@@ -716,10 +716,10 @@ index 2210d1a4ee..08464b93e2 100644
    // that may change so check both here (the check is not expensive).
    if (page_node->HadFormInteraction()) {
 diff --git a/chrome/browser/picture_in_picture/BUILD.gn b/chrome/browser/picture_in_picture/BUILD.gn
-index 04ab831ceb..bc7650742b 100644
+index ba752711d7..212e30613c 100644
 --- a/chrome/browser/picture_in_picture/BUILD.gn
 +++ b/chrome/browser/picture_in_picture/BUILD.gn
-@@ -97,6 +97,7 @@ source_set("impl") {
+@@ -98,6 +98,7 @@ source_set("impl") {
    ]
  
    deps = [
@@ -728,7 +728,7 @@ index 04ab831ceb..bc7650742b 100644
      "//base",
      "//chrome/browser:browser_process",
 diff --git a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
-index 3e5428108c..155a576b91 100644
+index c74e4ade73..ac4a3e9aeb 100644
 --- a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
 +++ b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
 @@ -3,6 +3,7 @@
@@ -739,7 +739,7 @@ index 3e5428108c..155a576b91 100644
  
  #include "base/feature_list.h"
  #include "base/metrics/histogram_functions.h"
-@@ -788,8 +789,12 @@ bool AutoPictureInPictureTabHelper::IsEligibleForAutoPictureInPicture(
+@@ -800,8 +801,12 @@ bool AutoPictureInPictureTabHelper::IsEligibleForAutoPictureInPicture(
  }
  
  bool AutoPictureInPictureTabHelper::MeetsVideoPlaybackConditions() const {
@@ -753,7 +753,7 @@ index 3e5428108c..155a576b91 100644
           !web_contents()->IsBeingVisiblyCaptured();
  }
  
-@@ -847,6 +852,8 @@ bool AutoPictureInPictureTabHelper::MeetsMediaEngagementConditions() const {
+@@ -859,6 +864,8 @@ bool AutoPictureInPictureTabHelper::MeetsMediaEngagementConditions() const {
  }
  
  ContentSetting AutoPictureInPictureTabHelper::GetCurrentContentSetting() const {
@@ -821,7 +821,7 @@ index 3d7b09f0c0..ae5c547b05 100644
    void OnWidgetDestroying(views::Widget* widget) override;
    void OnWidgetVisibilityChanged(views::Widget* widget,
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index e7ccb24e0e..e22279a90b 100644
+index 69141d4c13..4bde4e8011 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
 @@ -57,6 +57,12 @@ source_set("impl") {
@@ -838,7 +838,7 @@ index e7ccb24e0e..e22279a90b 100644
      ":util",
      "//chrome/browser:browser_process",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 48ac8bb501..ed5676ddd6 100644
+index 9a3e612b52..478ca02060 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -3,6 +3,14 @@
@@ -856,7 +856,7 @@ index 48ac8bb501..ed5676ddd6 100644
  
  #include <array>
  #include <optional>
-@@ -1782,6 +1790,23 @@ std::string GetCountry() {
+@@ -1825,6 +1833,23 @@ std::string GetCountry() {
  }
  
  void RegisterLocalState(PrefRegistrySimple* registry) {
@@ -880,7 +880,7 @@ index 48ac8bb501..ed5676ddd6 100644
    // Call outs to individual subsystems that register Local State (browser-wide)
    // prefs en masse. See RegisterProfilePrefs for per-profile prefs. Please
    // keep this list alphabetized.
-@@ -1895,6 +1920,9 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1938,6 +1963,9 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    headless::RegisterPrefs(registry);
    media_router::RegisterLocalStatePrefs(registry);
    performance_manager::user_tuning::prefs::RegisterLocalStatePrefs(registry);
@@ -890,7 +890,7 @@ index 48ac8bb501..ed5676ddd6 100644
    PerformanceInterventionMetricsReporter::RegisterLocalStatePrefs(registry);
    RegisterBrowserPrefs(registry);
    speech::SodaInstaller::RegisterLocalStatePrefs(registry);
-@@ -2112,6 +2140,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -2151,6 +2179,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
                            const std::string& locale) {
    TRACE_EVENT0("browser", "chrome::RegisterProfilePrefs");
@@ -901,7 +901,7 @@ index 48ac8bb501..ed5676ddd6 100644
    // User prefs. Please keep this list alphabetized.
    AccessibilityLabelsService::RegisterProfilePrefs(registry);
    registry->RegisterBooleanPref(prefs::kRendererAccessibilityEnabled, true);
-@@ -2656,6 +2688,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
+@@ -2693,6 +2725,9 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
  #endif  // BUILDFLAG(IS_ANDROID)
  
    registry->RegisterBooleanPref(prefs::kStaticStorageQuotaEnabled, false);
@@ -911,7 +911,7 @@ index 48ac8bb501..ed5676ddd6 100644
  }
  
  void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
-@@ -3143,6 +3178,10 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
+@@ -3193,6 +3228,10 @@ void MigrateObsoleteProfilePrefs(PrefService* profile_prefs,
    CdmPrefServiceHelper::MigrateObsoleteProfilePrefs(profile_prefs);
  #endif  // BUILDFLAG(IS_WIN)
  
@@ -923,7 +923,7 @@ index 48ac8bb501..ed5676ddd6 100644
    // Added 09/2026.
    profile_prefs->ClearPref(kHatsBorealisGamesSurveyCycleEndTs);
 diff --git a/chrome/browser/prefs/chrome_pref_service_factory.cc b/chrome/browser/prefs/chrome_pref_service_factory.cc
-index 92ee1400dc..bd12a91ab5 100644
+index acae8a3714..420d70eb6a 100644
 --- a/chrome/browser/prefs/chrome_pref_service_factory.cc
 +++ b/chrome/browser/prefs/chrome_pref_service_factory.cc
 @@ -3,6 +3,7 @@
@@ -934,7 +934,7 @@ index 92ee1400dc..bd12a91ab5 100644
  
  #include <stddef.h>
  
-@@ -473,6 +474,10 @@ std::unique_ptr<sync_preferences::PrefServiceSyncable> CreateProfilePrefs(
+@@ -500,6 +501,10 @@ std::unique_ptr<sync_preferences::PrefServiceSyncable> CreateProfilePrefs(
      PrepareFactory(&factory, profile_path, policy_service, user_pref_store,
                     std::move(extension_prefs), async, connector);
    }
@@ -970,27 +970,26 @@ index ebf99a645d..f8df54ef25 100644
    // behavior when the restore-on-startup pref is synced.
    if (base::android::device_info::is_desktop() &&
 diff --git a/chrome/browser/profiles/delete_profile_helper.cc b/chrome/browser/profiles/delete_profile_helper.cc
+index 9806328328..23d0370da1 100644
 --- a/chrome/browser/profiles/delete_profile_helper.cc
 +++ b/chrome/browser/profiles/delete_profile_helper.cc
-@@ -110,8 +110,13 @@ void DeleteProfileHelper::MaybeScheduleProfileForDeletion(
-     const base::FilePath& profile_dir,
-     ProfileLoadedCallback callback,
-     ProfileMetrics::ProfileDelete deletion_source) {
-   if (!ScheduleProfileDirectoryForDeletion(profile_dir))
+@@ -268,6 +268,11 @@ void DeleteProfileHelper::MaybeScheduleProfileForDeletion(
+   if (!ScheduleProfileDirectoryForDeletion(profile_dir)) {
      return;
+   }
 +  // Crescent: the person asked for this deletion when it comes from the profile picker or the settings page. Told as soon as the deletion is really scheduled (one that was refused is no deletion,
 +  // and its intent must not stay to be taken for a later one), and before anything else of it happens, so that a deletion nobody asked for (a policy, a failed sign-in) can be told apart from it.
 +  NoteProfileDeletionAsked(profile_dir, deletion_source == ProfileMetrics::DELETE_PROFILE_SETTINGS || deletion_source == ProfileMetrics::DELETE_PROFILE_USER_MANAGER ||
 +                                            deletion_source == ProfileMetrics::DELETE_PROFILE_SETTINGS_SHOW_WARNING ||
 +                                            deletion_source == ProfileMetrics::DELETE_PROFILE_USER_MANAGER_SHOW_WARNING);
  
-   ProfileAttributesStorage& storage =
-       profile_manager_->GetProfileAttributesStorage();
+   RecordDeletedProfileStateIfNeeded(storage, *entry);
+   ProfileMetrics::LogProfileDeleteUser(deletion_source);
 diff --git a/chrome/browser/profiles/nuke_profile_directory_utils.cc b/chrome/browser/profiles/nuke_profile_directory_utils.cc
-index 4e57543269..d862233caf 100644
+index 452c947180..90e72064ce 100644
 --- a/chrome/browser/profiles/nuke_profile_directory_utils.cc
 +++ b/chrome/browser/profiles/nuke_profile_directory_utils.cc
-@@ -56,6 +56,11 @@ enum class ProfileDeletionStage {
+@@ -58,6 +58,11 @@ enum class ProfileDeletionStage {
    MARKED
  };
  
@@ -1002,7 +1001,7 @@ index 4e57543269..d862233caf 100644
  using ProfileDeletionMap = std::map<base::FilePath, ProfileDeletionStage>;
  ProfileDeletionMap& ProfilesToDelete() {
    static base::NoDestructor<ProfileDeletionMap> profiles_to_delete;
-@@ -144,6 +149,9 @@ void CancelProfileDeletion(const base::FilePath& path) {
+@@ -156,6 +161,9 @@ void CancelProfileDeletion(const base::FilePath& path) {
          base::NotFatalUntil::M162);
    ProfilesToDelete().erase(path);
    ProfileMetrics::LogProfileDeleteUser(ProfileMetrics::DELETE_PROFILE_ABORTED);
@@ -1012,7 +1011,7 @@ index 4e57543269..d862233caf 100644
  }
  
  // Schedule a profile for deletion if it isn't already scheduled.
-@@ -153,10 +161,18 @@ bool ScheduleProfileDirectoryForDeletion(const base::FilePath& path) {
+@@ -165,10 +173,18 @@ bool ScheduleProfileDirectoryForDeletion(const base::FilePath& path) {
      return false;
    }
    ProfilesToDelete()[path] = ProfileDeletionStage::SCHEDULING;
@@ -1031,9 +1030,9 @@ index 4e57543269..d862233caf 100644
    CHECK(!ProfilesToDelete().contains(path) ||
              ProfilesToDelete()[path] == ProfileDeletionStage::SCHEDULING,
          base::NotFatalUntil::M162);
-@@ -176,3 +192,13 @@ void MarkProfileDirectoryForDeletion(const base::FilePath& path) {
-     entry->SetIsOmitted(true);
+@@ -191,3 +207,13 @@ void MarkProfileDirectoryForDeletion(const base::FilePath& path) {
    }
+   FlushLocalStateIfNeeded(local_state);
  }
 +
 +void SetProfileDeletionObserver(ProfileDeletionObserver* observer) {
@@ -1046,10 +1045,10 @@ index 4e57543269..d862233caf 100644
 +  }
 +}
 diff --git a/chrome/browser/profiles/nuke_profile_directory_utils.h b/chrome/browser/profiles/nuke_profile_directory_utils.h
-index 3719ad67a5..5b5a4d7ba9 100644
+index c3ecb2dc24..e9c3824cb1 100644
 --- a/chrome/browser/profiles/nuke_profile_directory_utils.h
 +++ b/chrome/browser/profiles/nuke_profile_directory_utils.h
-@@ -34,4 +34,23 @@ bool ScheduleProfileDirectoryForDeletion(const base::FilePath& path);
+@@ -40,4 +40,23 @@ bool ScheduleProfileDirectoryForDeletion(const base::FilePath& path);
  // `NukeDeletedProfilesFromDisk()` is called.
  void MarkProfileDirectoryForDeletion(const base::FilePath& path);
  
@@ -1074,10 +1073,10 @@ index 3719ad67a5..5b5a4d7ba9 100644
 +
  #endif  // CHROME_BROWSER_PROFILES_NUKE_PROFILE_DIRECTORY_UTILS_H_
 diff --git a/chrome/browser/profiles/profiles_state.cc b/chrome/browser/profiles/profiles_state.cc
-index 4924fbbd62..2082973be5 100644
+index a8a67b1dc6..80badd8d66 100644
 --- a/chrome/browser/profiles/profiles_state.cc
 +++ b/chrome/browser/profiles/profiles_state.cc
-@@ -164,8 +164,10 @@ void RegisterPrefs(PrefRegistrySimple* registry) {
+@@ -159,8 +159,10 @@ void RegisterPrefs(PrefRegistrySimple* registry) {
    registry->RegisterBooleanPref(prefs::kBrowserGuestModeEnforced, false);
    registry->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled, true);
    registry->RegisterBooleanPref(prefs::kForceBrowserSignin, false);
@@ -1198,35 +1197,26 @@ index 19048e9..2a6218f 100644
            pref-key="generated.safe_browsing" label="$i18n{safeBrowsingEnhanced}"
            sub-label="$i18n{safeBrowsingEnhancedDescUpdated}"
 diff --git a/chrome/browser/resources/settings/privacy_page/security/security_page.ts b/chrome/browser/resources/settings/privacy_page/security/security_page.ts
-index 37c912b..1bea15b 100644
+index 11223c5f38..4fb354bc58 100644
 --- a/chrome/browser/resources/settings/privacy_page/security/security_page.ts
 +++ b/chrome/browser/resources/settings/privacy_page/security/security_page.ts
-@@ -130,6 +130,8 @@ export class SettingsSecurityPageElement extends
-       enableSecurityKeysSubpage_: {type: Boolean},
-       enableHashPrefixRealTimeLookups_: {type: Boolean},
-       hideExtendedReportingRadioButton_: {type: Boolean},
-+      crescentSafeBrowsingAvailable_: {type: Boolean},
-+      crescentSafeBrowsingProxy_: {type: Boolean},
-       showDisableSafebrowsingDialog_: {type: Boolean},
- 
-       /**
-@@ -170,6 +172,12 @@ export class SettingsSecurityPageElement extends
-   protected accessor enableSecurityKeysSubpage_: boolean =
+@@ -158,6 +158,12 @@ export class SettingsSecurityPageElement extends
+   protected readonly enableSecurityKeysSubpage_: boolean =
        loadTimeData.getBoolean('enableSecurityKeysSubpage');
    protected accessor showDisableSafebrowsingDialog_: boolean = false;
 +  // Crescent: false when this build has no Safe Browsing list source.
-+  protected accessor crescentSafeBrowsingAvailable_: boolean =
++  protected readonly crescentSafeBrowsingAvailable_: boolean =
 +      loadTimeData.getBoolean('crescentSafeBrowsingAvailable');
 +  // Crescent: true when the lists come from Crescent's proxy.
-+  protected accessor crescentSafeBrowsingProxy_: boolean =
++  protected readonly crescentSafeBrowsingProxy_: boolean =
 +      loadTimeData.getBoolean('crescentSafeBrowsingProxy');
-   private accessor enableHashPrefixRealTimeLookups_: boolean =
+   private readonly enableHashPrefixRealTimeLookups_: boolean =
        loadTimeData.getBoolean('enableHashPrefixRealTimeLookups');
    protected accessor httpsFirstModeUncheckedValues_: HttpsFirstModeSetting[] =
-@@ -186,8 +194,9 @@ export class SettingsSecurityPageElement extends
+@@ -174,8 +180,9 @@ export class SettingsSecurityPageElement extends
    private accessor isRouteSecurity_: boolean = true;
    private eventTracker_: EventTracker = new EventTracker();
-   protected accessor hideExtendedReportingRadioButton_: boolean =
+   protected readonly hideExtendedReportingRadioButton_: boolean =
 -      loadTimeData.getBoolean('extendedReportingRemovePrefDependency') &&
 -      loadTimeData.getBoolean('hashPrefixRealTimeLookupsSamplePing');
 +      loadTimeData.getBoolean('crescentSafeBrowsingProxy') ||
@@ -1235,7 +1225,7 @@ index 37c912b..1bea15b 100644
    private accessor safeBrowsingPref_:
        chrome.settingsPrivate.PrefObject<SafeBrowsingSetting>|undefined;
    private accessor httpsFirstModePref_:
-@@ -390,6 +399,9 @@ export class SettingsSecurityPageElement extends
+@@ -378,6 +385,9 @@ export class SettingsSecurityPageElement extends
    }
  
    protected getSafeBrowsingStandardSubLabel_(): string {
@@ -1271,7 +1261,7 @@ index a6146bf..1420359 100644
  
    auto* trigger_manager =
 diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
-index 92f67ab422..acb9fd1ae9 100644
+index 96dee8b409..5fea4a5198 100644
 --- a/chrome/browser/search/search.cc
 +++ b/chrome/browser/search/search.cc
 @@ -4,6 +4,8 @@
@@ -1299,7 +1289,7 @@ index 92f67ab422..acb9fd1ae9 100644
      // Incognito and Guest profiles have their own New Tab.
      // This function may also be called by other off-the-record profiles that
      // can exceptionally open a browser window.
-@@ -483,11 +494,16 @@ bool HandleNewTabURLReverseRewrite(GURL* url,
+@@ -513,11 +524,16 @@ bool HandleNewTabURLReverseRewrite(GURL* url,
      return false;
    }
  
@@ -1319,10 +1309,10 @@ index 92f67ab422..acb9fd1ae9 100644
  
    if (IsInstantNTPURL(*url, profile)) {
 diff --git a/chrome/browser/ui/webui/BUILD.gn b/chrome/browser/ui/webui/BUILD.gn
-index d494db4d1f..eac4d394cf 100644
+index 18acd1f5e5..aed7610d63 100644
 --- a/chrome/browser/ui/webui/BUILD.gn
 +++ b/chrome/browser/ui/webui/BUILD.gn
-@@ -42,6 +42,7 @@ source_set("configs") {
+@@ -44,6 +44,7 @@ source_set("configs") {
    ]
  
    deps = [
@@ -1331,7 +1321,7 @@ index d494db4d1f..eac4d394cf 100644
      ":net_export_ui",
      ":ntp_tiles_internals_ui",
 diff --git a/chrome/browser/ui/webui/chrome_web_ui_configs.cc b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
-index 264349e1fb..292e9d4c55 100644
+index 85d248f624..40685d55e8 100644
 --- a/chrome/browser/ui/webui/chrome_web_ui_configs.cc
 +++ b/chrome/browser/ui/webui/chrome_web_ui_configs.cc
 @@ -4,6 +4,8 @@
@@ -1343,7 +1333,7 @@ index 264349e1fb..292e9d4c55 100644
  #include "build/android_buildflags.h"
  #include "build/branding_buildflags.h"
  #include "build/build_config.h"
-@@ -267,6 +269,9 @@ void RegisterChromeWebUIConfigs() {
+@@ -265,6 +267,9 @@ void RegisterChromeWebUIConfigs() {
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
    auto& map = content::WebUIConfigMap::GetInstance();
@@ -1354,10 +1344,10 @@ index 264349e1fb..292e9d4c55 100644
    map.AddWebUIConfig(std::make_unique<AutofillInternalsUIConfig>());
    map.AddWebUIConfig(std::make_unique<BluetoothInternalsUIConfig>());
 diff --git a/chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.cc b/chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.cc
-index 8ac4d38a2b..20f35a89bb 100644
+index 53312944f6..8432e5d6df 100644
 --- a/chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.cc
 +++ b/chrome/browser/ui/webui/cr_components/searchbox/contextual_searchbox_handler.cc
-@@ -716,7 +716,16 @@ void ContextualSearchboxHandler::UpdateTabListObservation(
+@@ -700,7 +700,16 @@ void ContextualSearchboxHandler::UpdateTabListObservation(
  void ContextualSearchboxHandler::OnTabAdded(TabListInterface& tab_list,
                                              tabs::TabInterface* tab,
                                              int index) {
@@ -1375,7 +1365,7 @@ index 8ac4d38a2b..20f35a89bb 100644
    page_->OnTabStripChanged();
  }
  
-@@ -755,7 +764,11 @@ void ContextualSearchboxHandler::OnActiveTabNavigated() {
+@@ -739,7 +748,11 @@ void ContextualSearchboxHandler::OnActiveTabNavigated() {
  void ContextualSearchboxHandler::OnTabRemoved(TabListInterface& tab_list,
                                                tabs::TabInterface* tab,
                                                TabRemovedReason removed_reason) {
@@ -1389,10 +1379,10 @@ index 8ac4d38a2b..20f35a89bb 100644
  }
  
 diff --git a/chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.cc b/chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.cc
-index 407d8f2a32..939a3aa118 100644
+index 13de3b60ca..d86ec19092 100644
 --- a/chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.cc
 +++ b/chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.cc
-@@ -125,33 +125,9 @@ omnibox::NTPComposeboxConfig GetNTPComposeboxConfig() {
+@@ -148,33 +148,9 @@ omnibox::NTPComposeboxConfig GetNTPComposeboxConfig() {
  
  }  // namespace
  
@@ -1430,10 +1420,10 @@ index 407d8f2a32..939a3aa118 100644
  
  std::unique_ptr<
 diff --git a/chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.cc b/chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.cc
-index 32d583fd89..5f176e447c 100644
+index 6b14122a55..5898b53d62 100644
 --- a/chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.cc
 +++ b/chrome/browser/ui/webui/new_tab_page/core/ntp_load_time_data.cc
-@@ -805,6 +805,11 @@ base::DictValue BuildLoadTimeData(Profile* profile,
+@@ -804,6 +804,11 @@ base::DictValue BuildLoadTimeData(Profile* profile,
                 should_animate_wallpaper_search_button);
    dict.Set("wallpaperSearchButtonHideCondition",
             ntp_features::GetWallpaperSearchButtonHideCondition());
@@ -1446,10 +1436,10 @@ index 32d583fd89..5f176e447c 100644
    return dict;
  }
 diff --git a/chrome/browser/ui/webui/settings/BUILD.gn b/chrome/browser/ui/webui/settings/BUILD.gn
-index 512321d12a..2c637b4552 100644
+index f0596c82d3..da26e115b5 100644
 --- a/chrome/browser/ui/webui/settings/BUILD.gn
 +++ b/chrome/browser/ui/webui/settings/BUILD.gn
-@@ -203,6 +203,9 @@ source_set("impl") {
+@@ -202,6 +202,9 @@ source_set("impl") {
    ]
  
    deps = [
@@ -1460,10 +1450,10 @@ index 512321d12a..2c637b4552 100644
      "//chrome/app:command_ids",
      "//chrome/app:generated_resources",
 diff --git a/chrome/browser/ui/webui/settings/people_handler.cc b/chrome/browser/ui/webui/settings/people_handler.cc
-index 298cf85d96..75ee9aab29 100644
+index 8254f013b7..f008b0c296 100644
 --- a/chrome/browser/ui/webui/settings/people_handler.cc
 +++ b/chrome/browser/ui/webui/settings/people_handler.cc
-@@ -86,6 +86,7 @@
+@@ -88,6 +88,7 @@
  #if !BUILDFLAG(IS_CHROMEOS)
  #include "chrome/browser/ui/sync/sync_passphrase_dialog.h"
  #include "chrome/browser/ui/webui/profile_helper.h"
@@ -1471,7 +1461,7 @@ index 298cf85d96..75ee9aab29 100644
  #endif
  
  #if BUILDFLAG(ENABLE_DICE_SUPPORT)
-@@ -883,6 +884,7 @@ void PeopleHandler::HandleSignout(const base::ListValue& args) {
+@@ -886,6 +887,7 @@ void PeopleHandler::HandleSignout(const base::ListValue& args) {
  void PeopleHandler::HandleTurnOffSync(bool delete_profile,
                                        bool is_clear_primary_account_allowed) {
    base::FilePath profile_path = profile_->GetPath();
@@ -1479,7 +1469,7 @@ index 298cf85d96..75ee9aab29 100644
    bool delete_profile_allowed = signin_util::IsProfileDeletionAllowed(profile_);
    DCHECK(!delete_profile || delete_profile_allowed)
        << "Profile deletion is not allowed!";
-@@ -914,8 +916,8 @@ void PeopleHandler::HandleTurnOffSync(bool delete_profile,
+@@ -917,8 +919,8 @@ void PeopleHandler::HandleTurnOffSync(bool delete_profile,
  
    // CAUTION: |this| may be deleted at this point.
    if (delete_profile && delete_profile_allowed) {
@@ -1516,10 +1506,10 @@ index 8e35b19..d73b36c 100644
                            IsBalancedModeAvailable());
  
 diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-index e404ed2..57e71fa 100644
+index 417b0088bf..c49e64808b 100644
 --- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
 +++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
-@@ -2803,6 +2803,10 @@ void AddPrivacyStrings(content::WebUIDataSource* html_source,
+@@ -2714,6 +2714,10 @@ void AddPrivacyStrings(content::WebUIDataSource* html_source,
         IDS_SETTINGS_SAFEBROWSING_STANDARD_HELP_IMPROVE},
        {"safeBrowsingNone", IDS_SETTINGS_SAFEBROWSING_NONE},
        {"safeBrowsingNoneDesc", IDS_SETTINGS_SAFEBROWSING_NONE_DESC},
@@ -1531,10 +1521,10 @@ index e404ed2..57e71fa 100644
         IDS_SETTINGS_SAFEBROWSING_DISABLE_DIALOG_TITLE},
        {"safeBrowsingDisableDialogDesc",
 diff --git a/chrome/browser/ui/webui/settings/settings_ui.cc b/chrome/browser/ui/webui/settings/settings_ui.cc
-index 2833a021e3..7b1a65dd31 100644
+index 114ac1d7df..432761a394 100644
 --- a/chrome/browser/ui/webui/settings/settings_ui.cc
 +++ b/chrome/browser/ui/webui/settings/settings_ui.cc
-@@ -750,6 +750,17 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
+@@ -803,6 +803,17 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
        "showUniversalOptOutSettings",
        settings_utils::ShouldShowUniversalOptOutSettings(profile));
  
@@ -1553,7 +1543,7 @@ index 2833a021e3..7b1a65dd31 100644
        this, std::vector<ui::ElementIdentifier>{
                  kEnhancedProtectionSettingElementId,
 diff --git a/chrome/browser/ui/webui/settings/site_settings_handler.cc b/chrome/browser/ui/webui/settings/site_settings_handler.cc
-index d34797980b..459b348744 100644
+index c5f7f3bc59..e9ffaf0244 100644
 --- a/chrome/browser/ui/webui/settings/site_settings_handler.cc
 +++ b/chrome/browser/ui/webui/settings/site_settings_handler.cc
 @@ -2,6 +2,7 @@
@@ -1564,7 +1554,7 @@ index d34797980b..459b348744 100644
  #include "chrome/browser/ui/webui/settings/site_settings_handler.h"
  
  #include <algorithm>
-@@ -446,6 +447,26 @@ std::string GetEtldPlusOne(const url::Origin& origin) {
+@@ -448,6 +449,26 @@ std::string GetEtldPlusOne(const url::Origin& origin) {
    return GetEtldPlusOneForHost(origin.host());
  }
  
@@ -1591,7 +1581,7 @@ index d34797980b..459b348744 100644
  // Resolves |origin| to the correct value for its site group if it is a
  // placeholder origin.
  url::Origin ResolveOriginInSiteGroup(const GroupingKey& grouping_key,
-@@ -989,12 +1010,21 @@ void SiteSettingsHandler::HandleClearUnpartitionedUsage(
+@@ -1004,12 +1025,21 @@ void SiteSettingsHandler::HandleClearUnpartitionedUsage(
    if (browsing_data_model_) {
      // The provided origin may be an IWA, or a regular site.
      if (origin.GetURL().SchemeIsHTTPOrHTTPS()) {
@@ -1615,7 +1605,7 @@ index d34797980b..459b348744 100644
    }
  
    // The scheme for some sites detail page is http on
-@@ -2394,22 +2424,14 @@ void SiteSettingsHandler::HandleClearSiteGroupDataAndCookies(
+@@ -2423,22 +2453,14 @@ void SiteSettingsHandler::HandleClearSiteGroupDataAndCookies(
    AllowJavascript();
    // Retrieve all of the origin entries grouped under this group.
    std::vector<url::Origin> affected_origins;
@@ -1640,7 +1630,7 @@ index d34797980b..459b348744 100644
      } else {
        affected_origins.emplace_back(
            // A placeholder origin may have been created, in this case the
-@@ -2430,15 +2452,40 @@ void SiteSettingsHandler::HandleClearSiteGroupDataAndCookies(
+@@ -2459,15 +2481,40 @@ void SiteSettingsHandler::HandleClearSiteGroupDataAndCookies(
    }
  
    if (browsing_data_model_) {
@@ -1686,7 +1676,7 @@ index d34797980b..459b348744 100644
  
    RemoveNonModelData(affected_origins);
 diff --git a/chrome/browser/ui/webui/signin/BUILD.gn b/chrome/browser/ui/webui/signin/BUILD.gn
-index 551d564203..28b23d7992 100644
+index d6c3d588b1..06f89a39d7 100644
 --- a/chrome/browser/ui/webui/signin/BUILD.gn
 +++ b/chrome/browser/ui/webui/signin/BUILD.gn
 @@ -353,6 +353,7 @@ if (!is_chromeos) {
@@ -1698,10 +1688,10 @@ index 551d564203..28b23d7992 100644
        ":signin_ui_error",
        ":signin_utils",
 diff --git a/chrome/browser/ui/webui/signin/profile_picker_handler.cc b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
-index 42c4cb21db..c7ea1abe2b 100644
+index cd2ff17839..ad29a92ca1 100644
 --- a/chrome/browser/ui/webui/signin/profile_picker_handler.cc
 +++ b/chrome/browser/ui/webui/signin/profile_picker_handler.cc
-@@ -50,6 +50,7 @@
+@@ -51,6 +51,7 @@
  #include "chrome/browser/ui/ui_features.h"
  #include "chrome/browser/ui/views/profiles/profile_management_types.h"
  #include "chrome/browser/ui/webui/profile_helper.h"
@@ -1709,17 +1699,18 @@ index 42c4cb21db..c7ea1abe2b 100644
  #include "chrome/browser/ui/webui/signin/signin_error_ui.h"
  #include "chrome/browser/ui/webui/signin/signin_ui_error.h"
  #include "chrome/browser/ui/webui/theme_source.h"
-@@ -753,8 +754,8 @@ void ProfilePickerHandler::HandleRemoveProfile(const base::ListValue& args) {
-   // profile being unloaded and reloaded.
+@@ -802,8 +803,9 @@ void ProfilePickerHandler::HandleRemoveProfile(const base::ListValue& args) {
+   // profile is not unloaded and reloaded while deletion starts.
    std::unique_ptr<ScopedProfileKeepAlive> profile_statistics_keep_alive =
        std::move(profile_statistics_keep_alive_);
 -  webui::DeleteProfileAtPath(*profile_path,
 -                             ProfileMetrics::DELETE_PROFILE_USER_MANAGER);
 +  // Crescent: deleting a Profile is one dialog (the typed name, what goes with it, what happens to its Spaces), whoever asks for it: crescent/profile_delete.h.
 +  crescent::ShowDeleteProfileDialog(web_ui()->GetWebContents()->GetTopLevelNativeWindow(), *profile_path);
-   // Do not use `this` after this point, it may be deleted.
++  // Do not use `this` after this point, it may be deleted.
  }
  
+ namespace {
 diff --git a/chrome/common/chrome_result_codes.h b/chrome/common/chrome_result_codes.h
 index 9b6caf700a..13d4acaafe 100644
 --- a/chrome/common/chrome_result_codes.h
@@ -1747,7 +1738,7 @@ index 9b6caf700a..13d4acaafe 100644
  
  // Returns true if the result code should be treated as a normal exit code i.e.
 diff --git a/chrome/utility/BUILD.gn b/chrome/utility/BUILD.gn
-index e5b851a44d..26f722e1b2 100644
+index d319142b70..2c6ea0e262 100644
 --- a/chrome/utility/BUILD.gn
 +++ b/chrome/utility/BUILD.gn
 @@ -30,6 +30,8 @@ static_library("utility") {
@@ -1814,10 +1805,10 @@ index 4d598f6872..ff19998e0f 100644
  
    const std::string switch_url_source =
 diff --git a/components/contextual_tasks/public/features.cc b/components/contextual_tasks/public/features.cc
-index 5747045126..3c3ef9018f 100644
+index c5d48229f9..8b4e88cc97 100644
 --- a/components/contextual_tasks/public/features.cc
 +++ b/components/contextual_tasks/public/features.cc
-@@ -1328,13 +1328,8 @@ bool IsContextualTasksFormFactorSupported() {
+@@ -1430,13 +1430,8 @@ bool IsContextualTasksFormFactorSupported() {
  }
  
  bool IsContextualTasksUIEnabled() {
@@ -1834,7 +1825,7 @@ index 5747045126..3c3ef9018f 100644
  
  namespace flag_descriptions {
 diff --git a/components/lens/lens_features.cc b/components/lens/lens_features.cc
-index 52a9a47bbc..8b136a8dca 100644
+index 14016a1d8a..04c145ae2b 100644
 --- a/components/lens/lens_features.cc
 +++ b/components/lens/lens_features.cc
 @@ -16,7 +16,8 @@
@@ -1847,7 +1838,7 @@ index 52a9a47bbc..8b136a8dca 100644
  
  BASE_FEATURE(kShowContextualTasksMenuIcon, base::FEATURE_ENABLED_BY_DEFAULT);
  
-@@ -651,7 +652,9 @@ bool GetShouldIssueProcessPrewarmingForLens() {
+@@ -584,7 +585,9 @@ bool GetShouldIssueProcessPrewarmingForLens() {
  }
  
  bool IsLensOverlayEnabled() {
@@ -1930,10 +1921,10 @@ index 10db068710..cbd9e58270 100644
        "//base",
        "//build:branding_buildflags",
 diff --git a/components/performance_manager/BUILD.gn b/components/performance_manager/BUILD.gn
-index 50ba1c997b..93fae9f595 100644
+index 0509f78889..4b817ee799 100644
 --- a/components/performance_manager/BUILD.gn
 +++ b/components/performance_manager/BUILD.gn
-@@ -316,6 +316,7 @@ static_library("performance_manager") {
+@@ -313,6 +313,7 @@ static_library("performance_manager") {
    ]
  
    deps = [
@@ -2199,7 +2190,7 @@ index 28a3cac375..2b161147e8 100644
    }
  
 diff --git a/tools/metrics/histograms/metadata/stability/enums.xml b/tools/metrics/histograms/metadata/stability/enums.xml
-index 202abb66b4..82f8535915 100644
+index f7af53d238..a24f3273fa 100644
 --- a/tools/metrics/histograms/metadata/stability/enums.xml
 +++ b/tools/metrics/histograms/metadata/stability/enums.xml
 @@ -1468,6 +1468,10 @@ Called by update_debug_scenarios.py.-->
@@ -2214,10 +2205,10 @@ index 202abb66b4..82f8535915 100644
    <int value="1285" label="ERROR_DELAY_LOAD_FAILED"/>
    <int value="1717" label="RPC_S_UNKNOWN_IF"/>
 diff --git a/chrome/common/chrome_isolated_world_ids.h b/chrome/common/chrome_isolated_world_ids.h
-index a095f3c9f5..3c6e1e2b7d 100644
+index d158c41755..2539a1dfe6 100644
 --- a/chrome/common/chrome_isolated_world_ids.h
 +++ b/chrome/common/chrome_isolated_world_ids.h
-@@ -25,6 +25,9 @@ enum ChromeIsolatedWorldIDs {
+@@ -22,6 +22,9 @@ enum ChromeIsolatedWorldIDs {
    // Isolated world ID for Chrome Actor.
    ISOLATED_WORLD_ID_ACTOR,
  
@@ -2228,25 +2219,25 @@ index a095f3c9f5..3c6e1e2b7d 100644
    // Isolated world ID for AppleScript.
    ISOLATED_WORLD_ID_APPLESCRIPT,
 diff --git a/chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java b/chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java
-index de075fe..28ed66a 100644
+index 428b33ae5c..1540a8ae2b 100644
 --- a/chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java
 +++ b/chrome/android/java/src/org/chromium/chrome/browser/common/ChromeIsolatedWorldIds.java
-@@ -25,6 +25,7 @@ import java.lang.annotation.RetentionPolicy;
+@@ -24,6 +24,7 @@ import java.lang.annotation.RetentionPolicy;
+     ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_INDIGO,
      ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_CHROME_INTERNAL,
-     ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_AUTOFILL_CUSTOM_FORM_CONTROLS,
      ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_ACTOR,
 +    ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_CRESCENT_BOOSTS,
      ChromeIsolatedWorldIds.ISOLATED_WORLD_UNUSED_MAC,
      ChromeIsolatedWorldIds.ISOLATED_WORLD_ID_UNUSED_EXTENSIONS
  })
-@@ -37,7 +38,8 @@ public @interface ChromeIsolatedWorldIds {
-     int ISOLATED_WORLD_ID_AUTOFILL_CUSTOM_FORM_CONTROLS =
-             IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 4;
-     int ISOLATED_WORLD_ID_ACTOR = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 5;
--    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 6;
--    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 7;
-+    int ISOLATED_WORLD_ID_CRESCENT_BOOSTS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 6;
-+    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 7;
-+    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 8;
+@@ -34,7 +35,8 @@ public @interface ChromeIsolatedWorldIds {
+     int ISOLATED_WORLD_ID_INDIGO = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 2;
+     int ISOLATED_WORLD_ID_CHROME_INTERNAL = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 3;
+     int ISOLATED_WORLD_ID_ACTOR = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 4;
+-    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 5;
+-    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 6;
++    int ISOLATED_WORLD_ID_CRESCENT_BOOSTS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 5;
++    int ISOLATED_WORLD_UNUSED_MAC = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 6;
++    int ISOLATED_WORLD_ID_UNUSED_EXTENSIONS = IsolatedWorldIds.ISOLATED_WORLD_ID_CONTENT_END + 7;
  }
  // LINT.ThenChange(//chrome/common/chrome_isolated_world_ids.h)
