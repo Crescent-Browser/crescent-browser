@@ -1012,7 +1012,8 @@ groups.gotab = async () => {
   await stop('media-one');
   // A pin in a shut folder.
   await b.click('Media three'); await playOn(b, 'media-three'); await b.click('Today'); await pause(800);
-  await uia.ask({do: 'invoke', window: await b.windowOf('A'), name: (await b.find(e => e.label.startsWith('Collapse folder: Music'), 'the folder')).label});
+  // (A folder's row says whether it is open (folder_views.cc: SetIsExpanded), so UI Automation offers it no press, only "expand and collapse": it is clicked, as a person shuts it.)
+  await uia.ask({do: 'mouse', what: 'click', window: await b.windowOf('A'), name: (await b.find(e => e.label.startsWith('Collapse folder: Music'), 'the folder')).label});
   await pause(1500);
   await goes('a pin in a shut folder', 'media-three', async () => {
     const parts = await b.parts();
