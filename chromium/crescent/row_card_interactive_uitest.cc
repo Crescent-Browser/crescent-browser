@@ -192,6 +192,7 @@ IN_PROC_BROWSER_TEST_F(RowCardTest, TheButtonOfAPinClosesItsPageThenRemovesThePi
     EXPECT_NE(model()->active_index(), 0);
     EXPECT_TRUE(Soon([&] { return PinPageTitle(model()->GetTabAtIndex(0)->GetContents()) == name; })) << PinPageTitle(model()->GetTabAtIndex(0)->GetContents());
     MoveTo(PageBounds().CenterPoint());  // ("−" that turns into "×" under the pointer waits for it to leave)
+    Pause(base::Seconds(1));  // (two presses at one place within half a second are a double click, whose second press takes no pin away)
     press(PinRowButtonName(PinRowButton::kRemove));
     EXPECT_TRUE(Soon([&] { return model()->count() == count - 1 && !model()->GetTabAtIndex(0)->IsPinned(); }));
     MoveTo(PageBounds().CenterPoint());
