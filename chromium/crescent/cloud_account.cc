@@ -38,7 +38,7 @@
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "crescent/phone_sync.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/join_prompt.h"
 #endif
 #include "components/os_crypt/async/common/encryptor.h"
@@ -515,7 +515,7 @@ CloudAccount::CloudAccount(Profile* profile)
 }
 
 CloudAccount::~CloudAccount() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   ForgetJoinQuestions();
 #endif
   LiveAccounts().erase(this);

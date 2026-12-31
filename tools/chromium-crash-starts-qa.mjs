@@ -428,6 +428,7 @@ const CASES = [
     await pause(2500);
     // At the start every Profile's window shows, one on the other: each key is pressed in a window that is named. Delta has no
     // page of its own open, which tells its window.
+    let silent = 0;
     const inWindow = letter => until(async () => {
       const targets = await person.targets(), own = t => t.url.startsWith(origin) && t.url.slice(origin.length);
       const others = new Set(targets.filter(t => /^[abc]/.test(own(t))).map(t => t.browserContextId));
@@ -435,6 +436,12 @@ const CASES = [
       const pages = targets.filter(t => t.browserContextId === contexts[0].browserContextId);
       const seen = await Promise.all(pages.map(t => letter !== 'd' && /-pin$/.test(t.url) ? null : person.evaluate(t, 'document.visibilityState')));  // (an unloaded pin takes no keys)
       person.sawLast = JSON.stringify({profiles: targets.map(t => `${t.browserContextId.slice(0, 4)} ${t.url}`), of: letter, seen});
+      // A page that never answers: does it answer a session of its own, and what does the browser say of it?
+      if (seen.every(state => !state) && ++silent % 5 === 0) person.sawLast += await Promise.all(pages.map(async t => {
+        const ask = async (method, params, session) => Promise.race([person.cdp.send(method, params, session).then(JSON.stringify, error => 'error ' + error.message), pause(3000).then(() => 'no answer')]);
+        const attached = await ask('Target.attachToTarget', {targetId: t.targetId, flatten: true}), session = /"sessionId":"([^"]+)"/.exec(attached)?.[1];
+        return ` ${t.url}: ${session ? await ask('Runtime.evaluate', {expression: 'document.visibilityState + document.readyState + location.href', returnByValue: true}, session) : attached}; ${await ask('Target.getTargetInfo', {targetId: t.targetId})}`;
+      }));
       return pages[seen.indexOf('visible')];
     }, () => `no page shows in the window of ${letter}: ${person.sawLast}`);
     const move = async (from, to) => {  // (again if the key was lost: no other window shows)
