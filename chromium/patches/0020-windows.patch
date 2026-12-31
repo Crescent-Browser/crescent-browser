@@ -838,20 +838,21 @@ index 515e31ba90..863e61291e 100644
                              browser_view_->GetLocationBar()->Bounds().bottom();
    }
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 9d3c7200f4..63ef9db059 100644
+index 9d3c7200f4..e23f007d49 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -765,6 +765,9 @@ source_set("browser_view") {
+@@ -765,6 +765,10 @@ source_set("browser_view") {
      sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
      frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
    }
 +  if (is_win) {
 +    sources += [ "//crescent/input_state_win.cc", "//crescent/quick_window_hotkey_win.cc" ]
++    libs = [ "comctl32.lib" ]  # (row_rename.cc: SetWindowSubclass)
 +  }
    # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
    # (crescent/updater, docs/plans/in-app-updater.md).
    sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
-@@ -1112,16 +1115,25 @@ source_set("browser_view") {
+@@ -1112,16 +1116,25 @@ source_set("browser_view") {
        "//chromeos/ui/wm",
      ]
    }
@@ -882,7 +883,7 @@ index 9d3c7200f4..63ef9db059 100644
        ":immersive_mode_overlay_views_mac",
        "//chrome/browser:app_controller_mac",
        "//chrome/browser/ui/cocoa",
-@@ -1134,6 +1146,7 @@ source_set("browser_view") {
+@@ -1134,6 +1147,7 @@ source_set("browser_view") {
    if (is_win) {
      deps += [
        "//chrome/browser/taskbar",
@@ -890,7 +891,7 @@ index 9d3c7200f4..63ef9db059 100644
        "//chrome/browser/win:jumplist",
        "//ui/native_theme",
      ]
-@@ -3227,6 +3240,7 @@ source_set("browser_view_tabbed_layout_impl") {
+@@ -3227,6 +3241,7 @@ source_set("browser_view_tabbed_layout_impl") {
    deps = [
      "//crescent:page_bar_public",
      "//crescent:onboarding_public",
