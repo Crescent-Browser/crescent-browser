@@ -242,6 +242,20 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, ARowLeavesForAWindowOfItsOwn) {
   EXPECT_NE(page, model()->GetWebContentsAt(0));
 }
 
+// The browser ended here: halfway through, a page's visibility changes, and whether a page may be unloaded asked for the split view that the strip had just let go of (residency.cc).
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, ASplitViewLeavesForAWindowOfItsOwn) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  browser()->GetWindow()->SetBounds({20, 20, 900, 700});
+  model()->ActivateTabAt(1);
+  model()->AddToNewSplit({2}, split_tabs::SplitTabVisualData(), split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  ASSERT_TRUE(model()->GetTabAtIndex(1)->IsSplit());
+  RunTestSequence(PressRow(1), MoveBy({0, -14}), WaitForDrag(true), MoveOutTo(base::BindLambdaForTesting([this] { return window_bounds().bottom_center() + gfx::Vector2d(0, 60); })),
+                  PollState(kReady, [] { return GlobalBrowserCollection::GetInstance()->GetSize() == 2u; }), WaitForState(kReady, true), StopObservingState(kReady), ReleaseMouse(), WaitForDrag(false));
+  EXPECT_EQ(window_bounds(), before_);
+  EXPECT_EQ(model()->count(), 1);
+}
+
 // F11: the window stays full screen while its only row is dragged over the sidebar, and leaves it when the row leaves the sidebar, as a window's only tab does in Chromium.
 IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheOnlyRowMovesInFullScreen) {
   ui_test_utils::ToggleFullscreenModeAndWait(browser());
