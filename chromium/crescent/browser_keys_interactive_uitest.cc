@@ -391,7 +391,7 @@ IN_PROC_BROWSER_TEST_F(PinTitleTest, PRE_ARestartKeepsTheTitleToo) {
   MakePin();
   LoseTheConnection();
   ExpectOwnTitle();
-  SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsers();  // (written anew with the title the tab has now)
+  SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsersForTesting();  // (written anew with the title the tab has now)
 }
 IN_PROC_BROWSER_TEST_F(PinTitleTest, ARestartKeepsTheTitleToo) {
   ASSERT_TRUE(Soon([&] { return model()->count() > 0 && model()->IsTabPinned(0); }));
@@ -413,7 +413,7 @@ IN_PROC_BROWSER_TEST_F(PinTitleTest, PRE_ATitleNeverKnownIsNotTheHostAfterAResta
   ASSERT_TRUE(Soon([&] { return model()->GetActiveTab()->IsPinned(); }));
   EXPECT_EQ(Sent(), "");
   EXPECT_EQ(Kept(), "");
-  SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsers();
+  SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsersForTesting();
 }
 IN_PROC_BROWSER_TEST_F(PinTitleTest, ATitleNeverKnownIsNotTheHostAfterARestart) {
   ASSERT_TRUE(Soon([&] { return model()->count() > 0 && model()->IsTabPinned(0); }));
