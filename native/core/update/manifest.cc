@@ -293,12 +293,13 @@ std::optional<std::vector<PinnedKey>> ParsePinnedKeys(std::string_view text) {
     const Value &id = *entry.Get("keyId"), &material = *entry.Get("publicKey"), &status = *entry.Get("status");
     PinnedKey key;
     if (!id.is_string() || !ValidKeyId(id.string) || !material.is_string() || !DecodeBase64(material.string, &key.public_key)) return std::nullopt;
-    if (!status.is_string() || (status.string != "active" && status.string != "retired")) return std::nullopt;
+    if (!status.is_string() || (status.string != "active" && status.string != "required" && status.string != "retired")) return std::nullopt;
     for (const PinnedKey& other : keys) {
       if (other.key_id == id.string || other.public_key == key.public_key) return std::nullopt;
     }
     key.key_id = id.string;
-    key.active = status.string == "active";
+    key.required = status.string == "required";
+    key.active = key.required || status.string == "active";
     (key.active ? active : retired)++;
     keys.push_back(std::move(key));
   }
@@ -312,6 +313,7 @@ std::vector<PinnedKey> BuiltInKeys() {
     PinnedKey key;
     key.key_id = text.key_id;
     key.active = text.active;
+    key.required = text.required;
     if (DecodeBase64(text.public_key, &key.public_key)) keys.push_back(std::move(key));
   }
   return keys;
@@ -345,10 +347,12 @@ Verdict Read(std::string_view envelope, const std::vector<PinnedKey>& keys, cons
   const std::string message = CanonicalManifest(manifest);
   std::string trusted;
   bool retired = false;
+  std::set<std::string> signers;
   for (const Signature& signature : signatures) {
     const auto key = std::find_if(keys.begin(), keys.end(), [&](const PinnedKey& k) { return k.key_id == signature.key_id; });
     if (key == keys.end()) continue;  // a key this browser does not pin (a newer one, say) neither helps nor hurts
     if (!ed25519 || !ed25519(message, signature.bytes, key->public_key)) return Refuse(Result::kBadSignature, signature.key_id);
+    signers.insert(signature.key_id);
     if (!key->active) {
       retired = true;
     } else if (trusted.empty()) {
@@ -356,6 +360,10 @@ Verdict Read(std::string_view envelope, const std::vector<PinnedKey>& keys, cons
     }
   }
   if (trusted.empty()) return Refuse(retired ? Result::kRetiredKey : Result::kUntrustedKey, "no signature by an active pinned key");
+  // A required key is kept away from where releases are built, so whoever controls the build alone cannot update anybody.
+  for (const PinnedKey& key : keys) {
+    if (key.required && !signers.contains(key.key_id)) return Refuse(Result::kUntrustedKey, "not signed by the required key " + key.key_id);
+  }
   Verdict verdict;
   verdict.result = Result::kAccept;
   verdict.manifest = std::move(manifest);

@@ -38,8 +38,9 @@ Built:
   `accountSetup` takes `cloud`, `downloadKit` and `showKit`, and answers `cloudReady`, `cloudWaiting`, `cloudError`, `cloudMoved`,
   `connected` or `hubOffline`, with `hosted`, `hostedFounder`, `hostedProblem` and `personalHub`.
 - The first computer makes the vault and syncs at once. Its Recovery Kit is never asked for: Settings > Account offers it ("Save a Recovery
-  Kit (optional)"). Another computer of the account is let in by any computer already on the plan, by itself, while the plan has room
-  (owner decision, 2026-12-19; the library stays end-to-end encrypted, so one of those computers has to be on with Crescent open).
+  Kit (optional)"). Another computer of the account is let in by any computer already on the plan, while the plan has room: a window
+  opens there with a number, the waiting computer shows the same one, and the person chooses Allow (2026-12-29; from 2026-12-19 until
+  then nobody was asked). The library stays end-to-end encrypted, so one of those computers has to be on with Crescent open.
 - An account with a Personal Hub is not sent to pay: the Cloud cards say "To move your Personal Hub here, open Settings › Account on your Hub" and have no button.
 - `localNetworkStatus` probes with Network.framework: it browses for Crescent's own Bonjour service (`_crescent-hub._tcp`, already
   in the app's `NSBonjourServices`) off the main thread. A browser that becomes ready is `allowed`; DNS service error
@@ -258,7 +259,7 @@ they are. `setNotifications`, `setOpenAtLogin`, `copyKit` and `saveKit` are no l
 
 The page stays on step 15, sends `accountSetup('cloud')` and shows the progress while the vault is made; after a failure it says why and
 offers "Try again". `cloudReady` moves on to Import. When the account turns out to have a vault already, this Mac is a second computer
-and goes to step 11, which says that a computer already on the plan lets it in by itself.
+and goes to step 11, which says to choose Allow on a computer already on the plan, and shows the number that computer shows.
 
 ## Prices and plans
 

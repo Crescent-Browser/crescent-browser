@@ -70,7 +70,7 @@ bool IsFavList(const std::string& key) {
 // A Profile the plan may change: one with a normal window open that can use Spaces, not being restored. Its windows, the most recently used first.
 struct Place {
   raw_ptr<Profile> profile = nullptr;
-  std::vector<BrowserWindowInterface*> windows;
+  std::vector<raw_ptr<BrowserWindowInterface>> windows;
 };
 
 // `excluded_folders`: the folders that hold a Hub Profile's id and are neither linked nor Hub-owned (mac_sync_policy.h: the invariant) are not in the map, so that nothing the Hub says is applied to

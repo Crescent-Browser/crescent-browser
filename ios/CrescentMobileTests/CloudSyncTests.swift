@@ -1008,7 +1008,7 @@ final class CloudStatusTests: XCTestCase {
         var status = SyncStatus.make(shown)
         XCTAssertEqual(status.id, "cloudWaiting")
         XCTAssertEqual(status.title, "Waiting for your Mac")
-        XCTAssertTrue(status.detail?.contains("lets this iPhone in by itself, with nothing to approve") ?? false, status.detail ?? "")
+        XCTAssertTrue(status.detail?.contains("choose Allow in the window that opens there") ?? false, status.detail ?? "")
         XCTAssertEqual(status.actions, [.cancelJoin])
 
         let cases: [(CloudJoin.Status, String, [SyncStatus.Action])] = [

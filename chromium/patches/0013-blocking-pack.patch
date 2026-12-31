@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
-index d5fe056738..7b06fe0328 100644
+index bcdcf3bc03..e0e4d78a08 100644
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
-@@ -131,6 +131,7 @@
+@@ -134,6 +134,7 @@
  #include "content/public/browser/web_ui_controller_factory.h"
  #include "content/public/common/content_features.h"
  #include "content/public/common/content_switches.h"
@@ -10,7 +10,7 @@ index d5fe056738..7b06fe0328 100644
  #include "crescent/config_service.h"
  #include "crescent/updater/updater_service.h"
  #include "media/audio/audio_manager.h"
-@@ -1849,6 +1850,9 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+@@ -1859,6 +1860,9 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
  #if BUILDFLAG(IS_MAC)
    // Crescent: the in-app updater (crescent/updater/updater_service.h): a check a little after launch and every day, in the release only.
    crescent::updater::UpdaterService::Start(user_data_dir_);
@@ -20,7 +20,7 @@ index d5fe056738..7b06fe0328 100644
  #endif
  
  #if BUILDFLAG(IS_WIN)
-@@ -2314,6 +2318,7 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+@@ -2328,6 +2332,7 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
    // finishes whole).
    crescent::ConfigService::StopBrowserService();
  #if BUILDFLAG(IS_MAC)
@@ -29,7 +29,7 @@ index d5fe056738..7b06fe0328 100644
  #endif
  
 diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
-index 8e9561d15c..9e3d4a1b73 100644
+index d1e1d8c054..5ea78aa975 100644
 --- a/chrome/browser/extensions/BUILD.gn
 +++ b/chrome/browser/extensions/BUILD.gn
 @@ -357,6 +357,10 @@ source_set("extensions") {
@@ -112,10 +112,10 @@ index 07ddb9203e..8bfb07563c 100644
      if (registry_->blocked_extensions().Contains(id)) {
        return true;
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
-index 042afd1703..bd95870b5c 100644
+index be10612ca8..6a772aeece 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
 +++ b/chrome/browser/ui/toolbar/BUILD.gn
-@@ -269,6 +269,7 @@ source_set("impl") {
+@@ -270,6 +270,7 @@ source_set("impl") {
      ]
  
      deps += [

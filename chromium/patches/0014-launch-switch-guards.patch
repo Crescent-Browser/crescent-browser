@@ -1,0 +1,84 @@
+diff --git a/chrome/browser/browser_process_impl.cc b/chrome/browser/browser_process_impl.cc
+index 6e7068454c..c42e51833a 100644
+--- a/chrome/browser/browser_process_impl.cc
++++ b/chrome/browser/browser_process_impl.cc
+@@ -1697,9 +1697,12 @@ void BrowserProcessImpl::PreMainMessageLoopRun() {
+ 
+ #if BUILDFLAG(IS_MAC)
+   if (base::FeatureList::IsEnabled(features::kUseKeychainKeyProvider)) {
+-    if (!base::FeatureList::IsEnabled(
+-            features::kKeychainKeyProviderUserDataDirProtection) ||
+-        chrome::IsUsingDefaultDataDirectory().value_or(false)) {
++    // Crescent: the separate key is not behind
++    // kKeychainKeyProviderUserDataDirProtection. A --disable-features switch
++    // would open a copy of the default folder with the real key, in a folder
++    // where remote debugging is allowed. crescent/keychain_retry.cc makes its
++    // providers by the same rule.
++    if (chrome::IsUsingDefaultDataDirectory().value_or(false)) {
+       providers.emplace_back(
+           /*precedence=*/10u,
+           std::make_unique<os_crypt_async::KeychainKeyProvider>());
+diff --git a/chrome/browser/devtools/remote_debugging_server.cc b/chrome/browser/devtools/remote_debugging_server.cc
+index 084c1427a6..b57aed4023 100644
+--- a/chrome/browser/devtools/remote_debugging_server.cc
++++ b/chrome/browser/devtools/remote_debugging_server.cc
+@@ -48,8 +48,13 @@ namespace {
+ bool g_tethering_enabled = false;
+ 
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
++// Crescent: on in every build, as in Google Chrome. The default data folder is
++// the one whose cookies and passwords open, so --remote-debugging-port and
++// --remote-debugging-pipe are refused there. In a folder named with
++// --user-data-dir they work, and nothing sealed in the default one opens
++// (browser_process_impl.cc).
+ bool g_enable_default_user_data_dir_check_for_chromium_branding_for_testing =
+-    false;
++    true;
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+ 
+ const uint16_t kMinTetheringPort = 9333;
+diff --git a/chrome/browser/extensions/extension_service.cc b/chrome/browser/extensions/extension_service.cc
+index 10fe5fdef1..5f6b90c7bf 100644
+--- a/chrome/browser/extensions/extension_service.cc
++++ b/chrome/browser/extensions/extension_service.cc
+@@ -63,6 +63,7 @@
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/ui/webui/extensions/extension_icon_source.h"
+ #include "chrome/common/buildflags.h"
++#include "chrome/common/chrome_paths_internal.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/common/extensions/extension_constants.h"
+ #include "chrome/common/pref_names.h"
+@@ -421,6 +422,17 @@ void ExtensionService::LoadExtensionsFromCommandLineFlag(
+     return;
+   }
+ 
++  // Crescent: Google Chrome ignores both switches. Here they load nothing into
++  // the default data folder, where a program could otherwise put an extension
++  // next to a person's signed-in sessions, and still work for a test in a
++  // folder of its own (--user-data-dir). It is not a base::Feature, because
++  // whoever writes the command line can turn those off.
++  if (chrome::IsUsingDefaultDataDirectory().value_or(true)) {
++    LOG(WARNING) << "--" << switch_name
++                 << " needs its own --user-data-dir, ignoring.";
++    return;
++  }
++
+   // Check that --load-extension is allowed.
+   if (switch_name == switches::kLoadExtension) {
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
+diff --git a/extensions/common/extension_features.cc b/extensions/common/extension_features.cc
+index 1ff8349ab6..19c52f221f 100644
+--- a/extensions/common/extension_features.cc
++++ b/extensions/common/extension_features.cc
+@@ -255,8 +255,8 @@ BASE_FEATURE(kDisableDisableExtensionsExceptCommandLineSwitch,
+ BASE_FEATURE(kDisableExtensionsOnChromeUrlsSwitch,
+ // TODO (crbug.com/426554244): Determine if this switch should be
+ // removed for desktop-android builds as well.
+-#if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS) && \
+-    !BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
++// Crescent: --extensions-on-chrome-urls is off here too, as in Google Chrome.
++#if !BUILDFLAG(IS_CHROMEOS) && !BUILDFLAG(ENABLE_DESKTOP_ANDROID_EXTENSIONS)
+              base::FEATURE_ENABLED_BY_DEFAULT
+ #else
+              base::FEATURE_DISABLED_BY_DEFAULT
