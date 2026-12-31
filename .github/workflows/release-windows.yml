@@ -24,7 +24,16 @@ on:
       build:
         type: string
         required: true
+      machines:
+        type: string
+        default: default
   workflow_dispatch:
+    inputs:
+      machines:
+        description: Where Chromium is compiled. default follows the BUILD_MACHINES repository variable.
+        default: default
+        type: choice
+        options: [default, github, blacksmith]
 permissions:
   contents: read
 jobs:
@@ -33,7 +42,7 @@ jobs:
     uses: ./.github/workflows/release-chromium.yml
     with:
       platform: windows
-      runner: ${{ vars.RELEASE_RUNNER_WINDOWS || 'windows-2025' }}
+      runner: ${{ (inputs.machines != 'default' && inputs.machines || vars.BUILD_MACHINES) == 'blacksmith' && 'blacksmith-32vcpu-windows-2025' || vars.RELEASE_RUNNER_WINDOWS || 'windows-2025' }}
       commit: ${{ inputs.commit || github.sha }}
       release: ${{ inputs.tag != '' }}
       version: ${{ inputs.version }}

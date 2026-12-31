@@ -46,6 +46,11 @@ on:
         description: The first macOS release. There is no published update manifest for the build number to be higher than.
         default: false
         type: boolean
+      machines:
+        description: Where Chromium is compiled. default follows the BUILD_MACHINES repository variable.
+        default: default
+        type: choice
+        options: [default, github, blacksmith]
   push:
     tags:
       - 'android-v*'
@@ -90,6 +95,7 @@ jobs:
     # job of it reads one.
     secrets: inherit
     with:
+      machines: ${{ inputs.machines }}
       tag: ${{ inputs.tag }}
       commit: ${{ needs.source.outputs.commit }}
       version: ${{ needs.source.outputs.version }}
@@ -105,6 +111,7 @@ jobs:
     # job of it reads one.
     secrets: inherit
     with:
+      machines: ${{ inputs.machines }}
       tag: ${{ inputs.tag }}
       commit: ${{ needs.source.outputs.commit }}
       version: ${{ needs.source.outputs.version }}
@@ -119,6 +126,7 @@ jobs:
     # job of it reads one.
     secrets: inherit
     with:
+      machines: ${{ inputs.machines }}
       tag: ${{ inputs.tag }}
       commit: ${{ needs.source.outputs.commit }}
       version: ${{ needs.source.outputs.version }}
