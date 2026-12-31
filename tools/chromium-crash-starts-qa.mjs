@@ -450,6 +450,18 @@ const CASES = [
         await pause(1500);
       }
     };
+    if (WINDOWS) {
+      // One Profile's windows show after a start there, those of the one used last; Delta's page is asked for, which brings its window.
+      const shows = await Promise.all((await person.targets()).filter(t => !/-pin$/.test(t.url)).map(async t => [t, await person.evaluate(t, 'document.visibilityState')]));
+      const profiles = new Set(shows.filter(([, state]) => state === 'visible').map(([t]) => t.browserContextId));
+      person.note = `${profiles.size} of ${new Set(shows.map(([t]) => t.browserContextId)).size} Profiles show after the start`;
+      const others = new Set(shows.filter(([t]) => /^[abc]/.test(t.url.startsWith(origin) ? t.url.slice(origin.length) : '')).map(([t]) => t.browserContextId));
+      for (const t of await person.targets()) if (/[abc]\d?-pin$/.test(t.url)) others.add(t.browserContextId);
+      const delta = shows.find(([t]) => !others.has(t.browserContextId));
+      assert.ok(delta, 'Delta has no window: ' + JSON.stringify(shows.map(([t, state]) => `${t.url} ${state}`)));
+      await person.cdp.send('Target.activateTarget', {targetId: delta[0].targetId});
+      await pause(800);
+    }
     await person.cdp.send('Target.activateTarget', {targetId: (await inWindow('d')).targetId});
     await pause(800);
     await move('d', 3);
