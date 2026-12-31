@@ -144,10 +144,12 @@ class SidebarInteractiveTest : public VerticalTabsInteractiveTestMixin<Interacti
     return Steps(ReleaseMouse(), WaitForDrag(false), PollState(kDropped, done), WaitForState(kDropped, true), StopObservingState(kDropped));
   }
   // From here on the way a person has it. (Before this the rows' places are read, which an animation moves.)
-  auto WithAnimations() {
-    return Do([this] {
-      no_animation_.reset();
-      no_animation_ = gfx::AnimationTestApi::SetRichAnimationRenderMode(gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  auto WithAnimations() { return SetAnimations(gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED); }
+  auto WithoutAnimations() { return SetAnimations(gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED); }
+  auto SetAnimations(gfx::Animation::RichAnimationRenderMode mode) {
+    return Do([this, mode] {
+      animations_.reset();
+      animations_ = gfx::AnimationTestApi::SetRichAnimationRenderMode(mode);
     });
   }
   auto WindowHasNotMoved() {
@@ -159,7 +161,7 @@ class SidebarInteractiveTest : public VerticalTabsInteractiveTestMixin<Interacti
 
   gfx::Point pressed_;
   gfx::Rect before_;
-  gfx::AnimationTestApi::RenderModeResetter no_animation_ = gfx::AnimationTestApi::SetRichAnimationRenderMode(gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED);
+  gfx::AnimationTestApi::RenderModeResetter animations_ = gfx::AnimationTestApi::SetRichAnimationRenderMode(gfx::Animation::RichAnimationRenderMode::FORCE_DISABLED);
 };
 
 }  // namespace crescent

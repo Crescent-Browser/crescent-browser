@@ -3,6 +3,11 @@
 // meanwhile. The rules themselves are in the smokes (sidebar_policy_smoke); this is for what only a window shows: that a row's drag moves the row and not the window, and where a drop puts it.
 #include "crescent/sidebar_interactive_test.h"
 
+#include <set>
+
+#include "base/strings/stringprintf.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "crescent/keyboard_parity.h"
 #include "crescent/sidebar_commands.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "ui/views/controls/scroll_view.h"
@@ -154,6 +159,29 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, AQuickDragAmongThePins) {
   RunTestSequence(PressRow(2), WithAnimations(), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(1).CenterPoint(); })), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(1).top_center() + gfx::Vector2d(0, 2); })),
                   WaitForDrag(true), WindowHasNotMoved(), DropAndWaitFor(base::BindLambdaForTesting([this, page] { return model()->IsTabPinned(model()->GetIndexOfWebContents(page)); })), WindowHasNotMoved());
   EXPECT_FALSE(IsFavorite(page));
+}
+
+// Every row flicked onto every other: a Favorite, a pin, a tab group, a split view and tabs of their own, wherever the drops before have put them. Nothing is lost, and the window stays one.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, QuickDragsOfEveryRowOntoEveryOther) {
+  constexpr int kTabs = 8;
+  for (int i = 1; i < kTabs; ++i) AddTab(base::StringPrintf("data:text/html,<title>tab %d</title>", i));
+  std::set<content::WebContents*> pages;
+  for (int i = 0; i < kTabs; ++i) pages.insert(model()->GetWebContentsAt(i));
+  ASSERT_TRUE(MakeFavorite(browser(), model()->GetTabAtIndex(0)));
+  model()->SetTabPinned(1, true);
+  model()->AddToNewGroup({2, 3});
+  model()->ActivateTabAt(4);
+  model()->AddToNewSplit({5}, split_tabs::SplitTabVisualData(), split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  for (int from = 0; from < kTabs; ++from) {
+    for (int to = 0; to < kTabs; ++to) {
+      if (from == to) continue;
+      SCOPED_TRACE(base::StringPrintf("row %d onto row %d", from, to));
+      RunTestSequence(PressRow(from), WithAnimations(), MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint(); })),
+                      MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint() + gfx::Vector2d(0, 3); })), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved(), WithoutAnimations());
+      ASSERT_EQ(model()->count(), kTabs);
+      for (content::WebContents* page : pages) ASSERT_NE(model()->GetIndexOfWebContents(page), TabStripModel::kNoTab);
+    }
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(SidebarDragTest, TodaysRowsChangePlaces) {
