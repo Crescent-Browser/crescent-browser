@@ -121,6 +121,40 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, ARowGoesToThePins) {
   EXPECT_FALSE(IsFavorite(page));
 }
 
+// Within the first moment of a drag Chromium moves the rows it holds together, counting on the list under the pointer to have them already. Crescent's rows stay in their own list until the drop, so a quick
+// drag into another list (a tab group, the pins) asked it for a row it did not have, and the browser ended. No wait for the drag here: the pointer is over the other list before that moment is over.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, AQuickDragOverATabGroup) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  content::WebContents* const page = model()->GetWebContentsAt(2);
+  model()->AddToNewGroup({0, 1});
+  RunTestSequence(PressRow(2), MoveBy({0, -14}), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(1).CenterPoint(); })), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(0).CenterPoint(); })),
+                  WaitForDrag(true), WindowHasNotMoved(), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved());
+  EXPECT_EQ(model()->count(), 3);
+  EXPECT_NE(model()->GetIndexOfWebContents(page), TabStripModel::kNoTab);
+}
+
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, AQuickDragOutOfATabGroup) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  content::WebContents* const page = model()->GetWebContentsAt(0);
+  model()->AddToNewGroup({0, 1});
+  RunTestSequence(PressRow(0), MoveBy({0, 14}), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(2).CenterPoint(); })), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(2).bottom_center() + gfx::Vector2d(0, 6); })),
+                  WaitForDrag(true), WindowHasNotMoved(), DropAndWaitFor(base::BindLambdaForTesting([this, page] { return model()->GetIndexOfWebContents(page) == 2; })), WindowHasNotMoved());
+  EXPECT_EQ(model()->GetTabGroupForTab(2), std::nullopt);
+}
+
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, AQuickDragAmongThePins) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  model()->SetTabPinned(0, true);
+  model()->SetTabPinned(1, true);
+  content::WebContents* const page = model()->GetWebContentsAt(2);
+  RunTestSequence(PressRow(2), MoveBy({0, -14}), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(1).CenterPoint(); })), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(1).top_center() + gfx::Vector2d(0, 2); })),
+                  WaitForDrag(true), WindowHasNotMoved(), DropAndWaitFor(base::BindLambdaForTesting([this, page] { return model()->IsTabPinned(model()->GetIndexOfWebContents(page)); })), WindowHasNotMoved());
+  EXPECT_FALSE(IsFavorite(page));
+}
+
 IN_PROC_BROWSER_TEST_F(SidebarDragTest, TodaysRowsChangePlaces) {
   AddTab("data:text/html,<title>second</title>");
   AddTab("data:text/html,<title>third</title>");
