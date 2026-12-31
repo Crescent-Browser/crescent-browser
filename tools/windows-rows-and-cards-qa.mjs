@@ -637,9 +637,26 @@ groups.spacemenu = async () => {
   await tried('the icon of a Space the window does not show', () => uia.ask({do: 'rightclick', window: main, name: other.label, role: 'Button'}),
     async () => soon('… the window went to that Space', async () => await space(b) === 'Work' || await space(b)));
   await toSpace(b, 'Home');
+  // On a card the Spaces page stays where it is (space_menu.cc: NewTabOnSpacesPage returns before the menu's own action), and the window goes to the card's Space behind it (library_views.cc NewTabOfCard:
+  // SwitchSpace(…, /*blank=*/true), then StayOnSpacesPage, which leaves the page of the same window alone). The sidebar, and its "Space: …", is seen after "Back to Browser".
+  const onPage = async () => (await b.parts()).some(e => e.role === 'Button' && e.label === 'Back to Browser');
+  const onCard = () => b.press('Space options: Work', 'Button');
   await spacesPage(b);
-  await tried('a card of the Spaces page', () => b.press('Space options: Work', 'Button'),
-    async () => soon('… asked on a card of another Space, the window shows it', async () => (await b.parts()).some(e => e.label === 'Space: Work') || (await b.parts()).filter(e => e.label.startsWith('Space: ')).map(e => e.label)));
+  await tried('a card of the Spaces page', onCard, async () => soon('… asked on a card, the Spaces page stays', async () => await onPage() || (await b.parts()).map(e => e.label).filter(Boolean)));
+  await leaveSpacesPage(b);
+  await soon('… and the window is in the card’s Space behind it', async () => await space(b) === 'Work' || await space(b));
+  // A page chosen there lands in the card's Space.
+  await toSpace(b, 'Home');
+  await spacesPage(b);
+  await b.dismissMenus();
+  await onCard();
+  await b.choose('New Tab');
+  await typeAddress(b, await until(() => barField(b), 'no dialog', 8000), 'http://carded.test/');
+  await b.ready('carded');
+  if (await onPage()) await leaveSpacesPage(b);
+  await soon('a page chosen from a card’s "New Tab" is in that Space', async () => await space(b) === 'Work' && (await b.names()).includes('Carded') || {space: await space(b), rows: await b.names()});
+  await toSpace(b, 'Home');
+  check('… and not in the Space the window showed before', !(await b.names()).includes('Carded') || await b.names());
 };
 
 // ================================================ #216: folders named in their row, a card's own names ================================================
