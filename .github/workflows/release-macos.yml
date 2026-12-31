@@ -25,10 +25,19 @@ on:
       build:
         type: string
         required: true
+      machines:
+        type: string
+        default: default
       first_release:
         type: boolean
         default: false
   workflow_dispatch:
+    inputs:
+      machines:
+        description: Where Chromium is compiled. default follows the BUILD_MACHINES repository variable.
+        default: default
+        type: choice
+        options: [default, github, blacksmith]
 permissions:
   contents: read
 jobs:
@@ -38,7 +47,7 @@ jobs:
     with:
       platform: macos
       # Xcode 27 (the macOS 27 SDK the pinned Chromium was built with) is only on GitHub's xcode-27 images.
-      runner: ${{ vars.RELEASE_RUNNER_MACOS || 'xcode-27-xlarge' }}
+      runner: ${{ (inputs.machines != 'default' && inputs.machines || vars.BUILD_MACHINES) == 'blacksmith' && 'blacksmith-12vcpu-macos-27' || vars.RELEASE_RUNNER_MACOS || 'xcode-27-xlarge' }}
       commit: ${{ inputs.commit || github.sha }}
       release: ${{ inputs.tag != '' }}
       version: ${{ inputs.version }}
