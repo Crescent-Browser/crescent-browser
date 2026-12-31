@@ -118,8 +118,12 @@ ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab) {
                   contents->GetVisibility() == content::Visibility::VISIBLE;
   if (const auto split = tab->GetSplit(); split && tab->GetBrowserWindowInterface()) {
     auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
-    if (auto* data = model->GetSplitData(*split)) {
-      for (auto* pane : data->ListTabs()) facts.visible_split_pane |= pane->IsActivated();
+    // A split view that is just being taken out of the strip (dragged into a window of its own) is not in it any more, and its pages still say which one they are in. This is asked then too: a page's
+    // visibility changes in the middle of it. They are on their way somewhere, so they count as shown.
+    if (!model->ContainsSplit(*split)) {
+      facts.visible_split_pane = true;
+    } else {
+      for (auto* pane : model->GetSplitData(*split)->ListTabs()) facts.visible_split_pane |= pane->IsActivated();
     }
   }
   facts.playing_media = Sounds(contents);
