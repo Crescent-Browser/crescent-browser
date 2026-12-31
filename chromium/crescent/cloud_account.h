@@ -206,7 +206,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   }
   // Somebody at this computer asks for a look ("Check now", "Check again"): a Mac that was turned away may then ask to join once more.
   void AskToJoinAgain() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (hosted_refusal_ == kJoinTurnedAway) hosted_refusal_.clear();
 #endif
   }
