@@ -177,6 +177,9 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, QuickDragsOfEveryRowOntoEveryOther) {
     for (int to = 0; to < kTabs; ++to) {
       if (from == to) continue;
       SCOPED_TRACE(base::StringPrintf("row %d onto row %d", from, to));
+      std::string places;
+      for (int i = 0; i < kTabs; ++i) places += " " + RowBounds(i).ToString() + (model()->IsTabPinned(i) ? "p" : "") + (model()->GetTabAtIndex(i)->IsSplit() ? "s" : "") + (model()->GetTabGroupForTab(i) ? "g" : "");
+      LOG(ERROR) << "row " << from << " onto row " << to << ", window " << window_bounds().ToString() << ":" << places;
       RunTestSequence(PressRow(from), WithAnimations(), MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint(); })),
                       MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint() + gfx::Vector2d(0, 3); })), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved(), WithoutAnimations());
       ASSERT_EQ(model()->count(), kTabs);
