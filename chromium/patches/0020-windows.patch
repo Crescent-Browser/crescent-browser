@@ -1901,6 +1901,23 @@ index 432dd10978..d77c9fe2aa 100644
    if (use_ozone) {
      deps += [ "//ui/ozone" ]
    }
+diff --git a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
+index 2db858a279..630c4c6420 100644
+--- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
++++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
+@@ -319,6 +319,12 @@ void DraggedTabsContainer::InitializeDragStartAnimation(
+ 
+   const auto* source_dragged_view = drag_handler.GetDraggedViewForAttachedView(
+       controller.GetSessionData().source_view_drag_data()->attached_view);
++  // Crescent: a drag by the line leaves its rows in their own list until the
++  // drop, so a list it only passes over (a tab group, say) has none of them to
++  // move together.
++  if (!dragging_views_.contains(source_dragged_view)) {
++    return;
++  }
+ 
+   const auto source_view_target_position = GetDraggingViewPositionForBounds(
+       source_dragged_view, dragged_bounds_in_container,
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 index 6f28b7f1a9..aba1fe00b7 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
