@@ -68,7 +68,7 @@ const moveFile = at('first-pc-move.txt'), moveTrace = moveFile + '.trace';
 first.switches = ['--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', '--crescent-phone-sync-qa', '--crescent-phone-sync-qa-secrets', '--crescent-phone-sync-qa-edits',
   '--crescent-phone-sync-qa-state', '--crescent-join-prompt-qa=allow', '--crescent-hosted-move-qa=' + moveFile];
 // (--crescent-hub-move-qa: a test run's computer may then follow a Hub that listens on 127.0.0.1)
-for (const pc of [second, third]) pc.switches = ['--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', '--crescent-hub-move-qa=' + at(pc.name + '-hub-move.txt')];
+for (const pc of [second, third]) pc.switches = ['--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', '--crescent-join-prompt-qa=allow', '--crescent-hub-move-qa=' + at(pc.name + '-hub-move.txt')];
 
 const switches = pc => [
   '--user-data-dir=' + pc.data, '--use-mock-keychain', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
