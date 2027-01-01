@@ -16,6 +16,11 @@
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/replica.h"
 
+// The values here name only the members a case is about. GCC (Linux) warns about the others, which keep their defaults; Clang and MSVC do not.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
+
 using namespace crescent::sync;
 
 namespace {
