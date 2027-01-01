@@ -98,6 +98,9 @@ class RecordingClock {
 
 // A bit over one turn of a 60 Hz screen: what a page drew reaches the screen within it.
 inline constexpr base::TimeDelta kRecordingToScreen = base::Milliseconds(20);
+// The same for a page that looked as it did before its private fields were covered. A page that had nothing more to draw says so before its last picture is on the screen, and here a picture
+// too early shows what must not be seen.
+inline constexpr base::TimeDelta kRecordingCoverToScreen = base::Milliseconds(150);
 // No press waits longer.
 inline constexpr base::TimeDelta kRecordingLongestHold = base::Milliseconds(300);
 

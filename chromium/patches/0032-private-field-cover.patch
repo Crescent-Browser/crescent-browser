@@ -42,6 +42,40 @@ index 3a6b092..4c90063 100644
      host_->render_view_host()->GetDelegate()->SetWebPreferences(
          *request->original_web_prefs);
    }
+diff --git a/content/browser/renderer_host/render_view_host_impl.cc b/content/browser/renderer_host/render_view_host_impl.cc
+index 6bb3743..68e4f64 100644
+--- a/content/browser/renderer_host/render_view_host_impl.cc
++++ b/content/browser/renderer_host/render_view_host_impl.cc
+@@ -70,6 +70,7 @@
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/content_browser_client.h"
+ #include "content/public/browser/context_menu_params.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_widget_host_iterator.h"
+ #include "content/public/browser/storage_partition.h"
+@@ -698,6 +699,10 @@ void RenderViewHostImpl::LeaveBackForwardCache(
+     frame_tree_->RegisterRenderViewHost(render_view_host_map_id_, this);
+   }
+   is_in_back_forward_cache_ = false;
++  // Crescent: a film's cover may have come or gone while the page was away.
++  if (GetCrescentFilmHooks().has_filmed) {
++    SendWebPreferencesToRenderer();
++  }
+   page_lifecycle_state_manager_->SetIsInBackForwardCache(
+       is_in_back_forward_cache_, std::move(page_restore_params));
+ }
+@@ -711,6 +716,10 @@ void RenderViewHostImpl::ActivatePrerenderedPage(
+   // can't do that until the linked bug is fixed, or else we can reach
+   // DidActivateForPrerendering() outside of a Mojo message dispatch which
+   // breaks the DCHECK for releasing Mojo Capability Control.
++  // Crescent: a film's cover may have come or gone since the page was made.
++  if (GetCrescentFilmHooks().has_filmed) {
++    SendWebPreferencesToRenderer();
++  }
+   page_broadcast_->ActivatePrerenderedPage(
+       std::move(prerender_page_activation_params), std::move(callback));
+ }
 diff --git a/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc b/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc
 index b8b95e4..961d0b5 100644
 --- a/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc

@@ -16,7 +16,8 @@ Pictures go from the compositor to the hardware encoder in the same graphics mem
 ## What is kept out
 
 - What is in passwords, card fields, one-time codes and fields the page shows as dots is not painted while a recording runs, in any page of any window. Covering only the filmed page would be too late for a page that comes into the film already drawn.
-- A page that was open at the start is held out of the pictures until it has drawn again, so what it showed before is not in the first one. Going back to a page that was kept as it was left does the same.
+- A page that was open at the start is held out of the pictures until it has drawn again, so what it showed before is not in the first one. Going back to a page that was kept as it was left does the same. A frame that the page does not show cannot draw, so the page waits again when that frame is shown.
+- "It has drawn" can come a little before the picture is on the screen. The recorder allows 150 ms for that, which is the one place where the cover rests on a time.
 - The list never has what was typed, an address or a page's title. It has where and when something was pressed, and the names of Enter, Tab and Escape.
 - A tool's screenshots and its highlights of elements do not show in the film.
 

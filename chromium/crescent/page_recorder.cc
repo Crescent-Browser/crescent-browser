@@ -44,6 +44,7 @@
 #include "content/public/browser/crescent_film_hooks.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client_channel.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host.h"
@@ -131,16 +132,27 @@ class OpenedBefore : public content::WebContentsObserver {
 
   void DidFinishNavigation(content::NavigationHandle* moved) override {
     if (!moved->HasCommitted() || !moved->IsInPrimaryMainFrame() || !(moved->IsServedFromBackForwardCache() || moved->IsPrerenderedPageActivation())) return;
-    web_contents()->SetWebPreferences(web_contents()->GetOrCreateWebPreferences());
+    WaitAgain();
+  }
+  void WaitAgain() {
     waits_ = true;
     ++turn;
     asked = drawn = base::TimeTicks();
+    hidden.clear();
   }
   void Clear() { waits_ = false; }
+  // A frame that was not shown could not draw then, and is shown now.
+  bool HiddenIsShown() const {
+    return std::ranges::any_of(hidden, [](const content::GlobalRenderFrameHostId& id) {
+      content::RenderFrameHost* const frame = content::RenderFrameHost::FromID(id);
+      return frame && frame->IsRenderFrameLive() && frame->GetView() && frame->GetView()->IsShowing();
+    });
+  }
 
   int turn = 0;  // an answer from before the last move says nothing
   base::TimeTicks asked;
   base::TimeTicks drawn;
+  std::vector<content::GlobalRenderFrameHostId> hidden;
 
  private:
   bool waits_ = true;
@@ -329,6 +341,8 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     freeze_until_ = freeze_all_until_ = last_plain_key_ = base::TimeTicks();
     look_again_ = false;
     before_.clear();
+    waited_.clear();
+    not_before_ = base::TimeTicks();
     pictures_ = dropped_ = frozen_ = uncovered_pictures_ = actions_ = held_ = gave_up_ = 0;
     held_longest_ = held_total_ = base::TimeDelta();
     marks_ = base::ListValue();
@@ -357,7 +371,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     hooks.on_accessibility_action = base::BindRepeating(&Impl::OnAccessibility, base::Unretained(this));
     hooks.on_tool_command = base::BindRepeating(&Impl::OnToolCommand, base::Unretained(this));
     // No page that is open now is in a picture before it has drawn without what its private fields hold, whenever it comes into the film.
-    for (content::WebContents* open : content::UpdateWebPreferencesForFilm()) before_.push_back(std::make_unique<OpenedBefore>(open));
+    for (content::WebContents* open : content::UpdateWebPreferencesForFilm()) {
+      if (cover_) before_.push_back(std::make_unique<OpenedBefore>(open));
+    }
     KeepDrawing();
     first_picture_.Start(FROM_HERE, kRecordingFirstPicture, base::BindOnce(&Impl::GiveUp, base::Unretained(this), "no_picture"));
     OpenFilm(take);
@@ -638,18 +654,27 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   // True while a page in the film may still look as it did before the cover. A page that was hidden then draws only once it is shown, and until it has, its old picture is on the screen.
   bool WaitsForCover(base::TimeTicks taken) {
     std::erase_if(before_, [](const auto& one) { return !one->page(); });
-    bool waits = false;
-    for (content::WebContents* one : PagesInFilm()) {
+    const std::vector<content::WebContents*> pages = PagesInFilm();
+    // A page that left the film while it still waited may be in a picture that is under way.
+    if (std::ranges::any_of(waited_, [&](const content::WebContents* one) { return !std::ranges::contains(pages, one); })) not_before_ = base::TimeTicks::Now() + kRecordingCoverToScreen;
+    waited_.clear();
+    bool waits = taken < not_before_;
+    for (content::WebContents* one : pages) {
       auto found = std::ranges::find(before_, one, [](const auto& entry) { return entry->page(); });
-      if (found == before_.end() || !(*found)->waits()) continue;
+      if (found == before_.end()) continue;
       OpenedBefore& old = **found;
-      if (!old.drawn.is_null() && taken >= old.drawn + kRecordingToScreen) {
+      if (old.HiddenIsShown()) old.WaitAgain();
+      if (!old.waits()) continue;
+      if (!old.drawn.is_null() && taken >= old.drawn + kRecordingCoverToScreen) {
         old.Clear();
         continue;
       }
       waits = true;
+      waited_.push_back(one);
       if (!old.drawn.is_null() || (!old.asked.is_null() && base::TimeTicks::Now() - old.asked < kAskAgain)) continue;
       old.asked = base::TimeTicks::Now();
+      old.hidden.clear();
+      DrawingFrames(one, &old.hidden);
       AfterTold(one, base::BindOnce(
                          [](base::WeakPtr<Impl> self, base::WeakPtr<content::WebContents> page, int turn) {
                            if (!self || !page) return;
@@ -665,6 +690,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     // Never from one Profile into another, nor into a private window.
     if (page_now == page() || page_now->GetBrowserContext()->UniqueId() != context_) return;
     if (page_now->GetPrimaryMainFrame()->GetRenderWidgetHost() == nullptr) return;
+    WaitsForCover(base::TimeTicks::Now());  // what leaves now is in pictures that are under way
     page_watch_ = std::make_unique<PageWatch>(this, page_now);
     gone_ = false;
     if (BrowserWindowInterface* const there = WindowOf(page_now)) window_ = there->GetWeakPtr();
@@ -801,11 +827,18 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
 
   // --- Waiting for the page ---
 
-  // The frames of `page` that each draw for themselves: the main one, and those from other sites.
-  static std::vector<content::RenderFrameHost*> DrawingFrames(content::WebContents* page) {
+  // The frames of `page` that each draw for themselves: the main one, and those from other sites. One that the page does not show never draws, nor does what is in it; those go to `hidden`.
+  static std::vector<content::RenderFrameHost*> DrawingFrames(content::WebContents* page, std::vector<content::GlobalRenderFrameHostId>* hidden = nullptr) {
     std::vector<content::RenderFrameHost*> frames;
-    page->GetPrimaryMainFrame()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
-      if (frame->IsRenderFrameLive() && (!frame->GetParent() || frame->GetParent()->GetRenderWidgetHost() != frame->GetRenderWidgetHost())) frames.push_back(frame);
+    page->GetPrimaryMainFrame()->ForEachRenderFrameHostWithAction([&](content::RenderFrameHost* frame) {
+      using Next = content::RenderFrameHost::FrameIterationAction;
+      if (!frame->IsRenderFrameLive() || (frame->GetParent() && frame->GetParent()->GetRenderWidgetHost() == frame->GetRenderWidgetHost())) return Next::kContinue;
+      if (frame->GetParent() && (!frame->GetView() || !frame->GetView()->IsShowing())) {
+        if (hidden) hidden->push_back(frame->GetGlobalId());
+        return Next::kSkipChildren;
+      }
+      frames.push_back(frame);
+      return Next::kContinue;
     });
     return frames;
   }
@@ -1134,6 +1167,8 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   viz::SubtreeCaptureId area_id_;
   viz::FrameSinkId aimed_;
   std::vector<std::unique_ptr<OpenedBefore>> before_;
+  std::vector<raw_ptr<content::WebContents, DisableDanglingPtrDetection>> waited_;  // compared only
+  base::TimeTicks not_before_;
   raw_ptr<content::WebContents, DisableDanglingPtrDetection> shown_ = nullptr;      // compared only
   raw_ptr<content::WebContents, DisableDanglingPtrDetection> peek_seen_ = nullptr;  // compared only
   std::vector<std::pair<base::WeakPtr<content::WebContents>, base::ScopedClosureRunner>> awake_;

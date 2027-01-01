@@ -318,7 +318,7 @@ does not produce this file.
 `0032-private-field-cover.patch` is made against the stack through `0031`. While a film is being made, passwords, card fields and one-time codes are painted as a plain bar, in every page, frame and open window. What they hold never gets to the pictures, so nothing has to be blurred later.
 
 - `core/paint/crescent_private_cover.*`: which fields, and which pages are covered. `text_fragment_painter.cc` leaves the text out, `box_fragment_painter.cc` paints the bar, `caret_display_item_client.cc` leaves the caret out (it would give the length away). `html_input_element.cc` and `html_form_control_element.cc` have a field drawn again when it becomes private later.
-- A web preference, `cover_private_fields`, carries it to every renderer: set in `chrome_content_browser_client.cc`, read in `web_view_impl.cc`. `page_handler.cc` puts a page's preferences back after a screenshot, but not this one, which may have changed meanwhile.
+- A web preference, `cover_private_fields`, carries it to every renderer: set in `chrome_content_browser_client.cc`, read in `web_view_impl.cc`. `page_handler.cc` puts a page's preferences back after a screenshot, but not this one, which may have changed meanwhile. `render_view_host_impl.cc` tells a page that comes back, or was made ready beforehand, what it did not hear while it was away.
 
 ## Windows (0090 and 0091)
 

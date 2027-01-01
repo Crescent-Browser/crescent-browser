@@ -84,10 +84,10 @@ index ff9bdd1..c049efa 100644
      "devtools/devtools_stream_blob.cc",
 diff --git b/content/browser/crescent_film_hooks.cc b/content/browser/crescent_film_hooks.cc
 new file mode 100644
-index 0000000..bfaf701
+index 0000000..ffc9a81
 --- /dev/null
 +++ b/content/browser/crescent_film_hooks.cc
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,47 @@
 +// Copyright 2027 Crescent Authors. MIT License.
 +#include "content/public/browser/crescent_film_hooks.h"
 +
@@ -110,6 +110,7 @@ index 0000000..bfaf701
 +}
 +
 +std::vector<WebContents*> UpdateWebPreferencesForFilm() {
++  GetCrescentFilmHooks().has_filmed = true;
 +  std::vector<WebContents*> open;
 +  for (WebContentsImpl* contents : WebContentsImpl::GetAllWebContents()) {
 +    // Only this one: a tool may have changed others for a screenshot.
@@ -288,10 +289,10 @@ index d4c4e8f..2b3ccbd 100644
      "devtools_agent_host_client.h",
 diff --git b/content/public/browser/crescent_film_hooks.h b/content/public/browser/crescent_film_hooks.h
 new file mode 100644
-index 0000000..c589a6b
+index 0000000..82c5bc9
 --- /dev/null
 +++ b/content/public/browser/crescent_film_hooks.h
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,74 @@
 +// Copyright 2027 Crescent Authors. MIT License.
 +// What the recorder (crescent/page_recorder.h) needs to hear from content while a
 +// film is being made. Every callback is null, and costs one check, otherwise.
@@ -328,6 +329,9 @@ index 0000000..c589a6b
 +  // Pages leave out what private fields hold; UpdateWebPreferencesForFilm()
 +  // tells the open ones.
 +  bool cover_private_fields = false;
++  // A film has been made since the browser started. A page that was kept for
++  // going back, or made ready beforehand, did not hear of the cover then.
++  bool has_filmed = false;
 +
 +  // Each event a page's widget gets, in every frame, whatever sent it.
 +  base::RepeatingCallback<void(RenderWidgetHost*, const blink::WebInputEvent&)>
