@@ -309,7 +309,7 @@ does not produce this file.
 
 - `content/public/browser/crescent_film_hooks.h` and its `.cc`: the hooks, and which page a widget draws for.
 - `devtools_session.*`: every debugging protocol command may be held back before anything handles it, so a tool's press waits for the page to be in the film.
-- `render_widget_host_impl.cc`: every input event a page's widget gets. `render_frame_host_impl.cc`: presses and focus asked for through accessibility, which are no input events.
+- `render_widget_host_impl.cc`: every input event a page's widget gets. `render_frame_host_impl.cc`: what is asked for through accessibility, which is no input event.
 - `chrome_devtools_manager_delegate.cc`: a Peek's page is a page to tools from the moment it exists, so a tool that waits for the page its click opens finds it.
 - `chrome/browser/ui/views/frame/`: compiles the recorder on macOS and, in builds that are not official ones, looks for the orders of a test (`page_recorder_orders.h`).
 
@@ -317,8 +317,8 @@ does not produce this file.
 
 `0032-private-field-cover.patch` is made against the stack through `0031`. While a film is being made, passwords, card fields and one-time codes are painted as a plain bar, in every page, frame and open window. What they hold never gets to the pictures, so nothing has to be blurred later.
 
-- `core/paint/crescent_private_cover.*`: which fields, and which pages are covered. `text_fragment_painter.cc` leaves the text out, `box_fragment_painter.cc` paints the bar, `caret_display_item_client.cc` leaves the caret out (it would give the length away).
-- A web preference, `cover_private_fields`, carries it to every renderer: set in `chrome_content_browser_client.cc`, read in `web_view_impl.cc`.
+- `core/paint/crescent_private_cover.*`: which fields, and which pages are covered. `text_fragment_painter.cc` leaves the text out, `box_fragment_painter.cc` paints the bar, `caret_display_item_client.cc` leaves the caret out (it would give the length away). `html_input_element.cc` and `html_form_control_element.cc` have a field drawn again when it becomes private later.
+- A web preference, `cover_private_fields`, carries it to every renderer: set in `chrome_content_browser_client.cc`, read in `web_view_impl.cc`. `page_handler.cc` puts a page's preferences back after a screenshot, but not this one, which may have changed meanwhile.
 
 ## Windows (0090 and 0091)
 

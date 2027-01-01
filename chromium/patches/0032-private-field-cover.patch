@@ -20,6 +20,28 @@ index 4c50bc2..6bbddd2 100644
    const bool is_initial_webui =
        waap::IsForInitialWebUI(main_frame_site.GetSecurityPrincipal());
    if (is_initial_webui) {
+diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
+index 3a6b092..4c90063 100644
+--- a/content/browser/devtools/protocol/page_handler.cc
++++ b/content/browser/devtools/protocol/page_handler.cc
+@@ -56,6 +56,7 @@
+ #include "content/browser/web_contents/web_contents_view.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_thread.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/file_select_listener.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+@@ -2211,6 +2212,9 @@ void PageHandler::ScreenshotCaptured(
+   }
+ 
+   if (request->original_web_prefs) {
++    // Crescent: a film may have begun or ended since these were read.
++    request->original_web_prefs->cover_private_fields =
++        GetCrescentFilmHooks().cover_private_fields;
+     host_->render_view_host()->GetDelegate()->SetWebPreferences(
+         *request->original_web_prefs);
+   }
 diff --git a/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc b/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc
 index b8b95e4..961d0b5 100644
 --- a/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc
@@ -74,7 +96,7 @@ index 245140e..f3998f7 100644
    bool enable_scroll_animator;
    bool prefers_reduced_motion;
 diff --git a/third_party/blink/renderer/core/editing/caret_display_item_client.cc b/third_party/blink/renderer/core/editing/caret_display_item_client.cc
-index 3afebb0..84499d0 100644
+index 3afebb0..c54b47b 100644
 --- a/third_party/blink/renderer/core/editing/caret_display_item_client.cc
 +++ b/third_party/blink/renderer/core/editing/caret_display_item_client.cc
 @@ -37,6 +37,7 @@
@@ -85,13 +107,17 @@ index 3afebb0..84499d0 100644
  #include "third_party/blink/renderer/core/paint/object_paint_invalidator.h"
  #include "third_party/blink/renderer/core/paint/paint_auto_dark_mode.h"
  #include "third_party/blink/renderer/core/paint/paint_info.h"
-@@ -450,6 +451,11 @@ void CaretDisplayItemClient::PaintCaret(
+@@ -450,6 +451,15 @@ void CaretDisplayItemClient::PaintCaret(
      GraphicsContext& context,
      const PhysicalOffset& paint_offset,
      DisplayItem::Type display_item_type) const {
 +  // Crescent: in a film, a caret over a private field's bar would give away how
 +  // long the text is.
-+  if (layout_block_ && IsPrivateBarWhileFilmed(layout_block_->GetNode())) {
++  const LayoutObject* box = layout_block_;
++  while (box && !box->GetNode()) {
++    box = box->Parent();  // the lines of a text area are in a box of their own
++  }
++  if (box && IsPrivateBarWhileFilmed(box->GetNode())) {
 +    return;
 +  }
    PhysicalRect drawing_rect = local_rect_;
@@ -118,8 +144,58 @@ index b197d6d..9afd85c 100644
    settings->SetShouldPrintBackgrounds(prefs.should_print_backgrounds);
    settings->SetShouldClearDocumentBackground(
        prefs.should_clear_document_background);
+diff --git a/third_party/blink/renderer/core/html/forms/html_form_control_element.cc b/third_party/blink/renderer/core/html/forms/html_form_control_element.cc
+index 372e45b..a22a2f1 100644
+--- a/third_party/blink/renderer/core/html/forms/html_form_control_element.cc
++++ b/third_party/blink/renderer/core/html/forms/html_form_control_element.cc
+@@ -57,6 +57,7 @@
+ #include "third_party/blink/renderer/core/layout/layout_object.h"
+ #include "third_party/blink/renderer/core/page/chrome_client.h"
+ #include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
+ #include "third_party/blink/renderer/core/script_tools/model_context.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+ #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+@@ -212,6 +213,9 @@ void HTMLFormControlElement::ParseAttribute(
+     HTMLElement::ParseAttribute(params);
+     UseCounter::Count(GetDocument(), WebFeature::kAutoFocusAttribute);
+   } else {
++    if (name == html_names::kAutocompleteAttr) {
++      PrivateFieldMayHaveChanged(*this);
++    }
+     HTMLElement::ParseAttribute(params);
+   }
+ }
+diff --git a/third_party/blink/renderer/core/html/forms/html_input_element.cc b/third_party/blink/renderer/core/html/forms/html_input_element.cc
+index 58c8afc..cd238f5 100644
+--- a/third_party/blink/renderer/core/html/forms/html_input_element.cc
++++ b/third_party/blink/renderer/core/html/forms/html_input_element.cc
+@@ -97,6 +97,7 @@
+ #include "third_party/blink/renderer/core/page/chrome_client.h"
+ #include "third_party/blink/renderer/core/page/focus_controller.h"
+ #include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
+ #include "third_party/blink/renderer/core/scroll/scroll_into_view_util.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_messages.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+@@ -918,6 +919,7 @@ void HTMLInputElement::ParseAttribute(
+       else
+         autocomplete_ = kOn;
+     }
++    PrivateFieldMayHaveChanged(*this);
+   } else if (name == html_names::kTypeAttr) {
+     if (params.reason != AttributeModificationReason::kByParser &&
+         params.old_value != value) {
+@@ -1184,6 +1186,7 @@ void HTMLInputElement::UpdateHasBeenPasswordField(
+   }
+ 
+   has_been_password_field_ = new_value;
++  PrivateFieldMayHaveChanged(*this);
+   UpdatePasswordTracking();
+ }
+ 
 diff --git a/third_party/blink/renderer/core/paint/box_fragment_painter.cc b/third_party/blink/renderer/core/paint/box_fragment_painter.cc
-index 8e50774..25fed8f 100644
+index 8e50774..6039160 100644
 --- a/third_party/blink/renderer/core/paint/box_fragment_painter.cc
 +++ b/third_party/blink/renderer/core/paint/box_fragment_painter.cc
 @@ -2,6 +2,7 @@
@@ -150,6 +226,17 @@ index 8e50774..25fed8f 100644
      }
      // We're done. We don't bother painting any children.
      if (paint_phase == PaintPhase::kSelfBlockBackgroundOnly) {
+@@ -2158,6 +2172,10 @@ void BoxFragmentPainter::PaintBackplate(InlineCursor* line_boxes,
+                                         const PhysicalOffset& paint_offset) {
+   if (paint_info.phase != PaintPhase::kForcedColorsModeBackplate)
+     return;
++  // Crescent: a backplate is as wide as the text, which a film leaves out.
++  if (IsPrivateTextWhileFilmed(GetPhysicalFragment().GetNode())) {
++    return;
++  }
+ 
+   // Only paint backplates behind text when forced-color-adjust is auto and the
+   // element is visible.
 diff --git a/third_party/blink/renderer/core/paint/build.gni b/third_party/blink/renderer/core/paint/build.gni
 index e588756..cfd7590 100644
 --- a/third_party/blink/renderer/core/paint/build.gni
@@ -165,22 +252,26 @@ index e588756..cfd7590 100644
    "box_paint_invalidator.cc",
 diff --git b/third_party/blink/renderer/core/paint/crescent_private_cover.cc b/third_party/blink/renderer/core/paint/crescent_private_cover.cc
 new file mode 100644
-index 0000000..1bb5567
+index 0000000..9325e5a
 --- /dev/null
 +++ b/third_party/blink/renderer/core/paint/crescent_private_cover.cc
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,145 @@
 +// Copyright 2027 Crescent Authors. MIT License.
 +#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
 +
 +#include "base/no_destructor.h"
 +#include "third_party/blink/renderer/core/dom/document.h"
++#include "third_party/blink/renderer/core/dom/flat_tree_traversal.h"
 +#include "third_party/blink/renderer/core/dom/node.h"
 +#include "third_party/blink/renderer/core/html/forms/html_input_element.h"
 +#include "third_party/blink/renderer/core/html/forms/html_select_element.h"
 +#include "third_party/blink/renderer/core/html/forms/text_control_element.h"
 +#include "third_party/blink/renderer/core/html/forms/text_control_inner_elements.h"
++#include "third_party/blink/renderer/core/html/shadow/shadow_element_names.h"
 +#include "third_party/blink/renderer/core/html_names.h"
++#include "third_party/blink/renderer/core/layout/layout_object.h"
 +#include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/renderer/core/style/computed_style.h"
 +#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
 +#include "third_party/blink/renderer/platform/heap/persistent.h"
 +#include "third_party/blink/renderer/platform/wtf/text/string_view.h"
@@ -198,21 +289,37 @@ index 0000000..1bb5567
 +
 +bool Covering(const Node* node) {
 +  return node && !CoveredPages().empty() &&
-+         CoveredPages().Contains(node->GetDocument().GetPage());
++         CoveredPages().Contains(node->GetDocument().GetPage()) &&
++         !node->GetDocument().Printing();
 +}
 +
-+// The form control whose own (user agent) shadow tree `node` is in.
-+const Element* ControlOf(const Node* node) {
-+  const Element* host = node->OwnerShadowHost();
-+  return host && (IsA<TextControlElement>(host) || IsA<HTMLSelectElement>(host))
-+             ? host
-+             : nullptr;
++// The form control that `node` shows something of: the one whose own (user
++// agent) shadow tree it is in, or the select around an option, which the page
++// may lay out itself.
++const Element* ControlOf(const Node& node) {
++  if (const auto* text = DynamicTo<TextControlElement>(node.OwnerShadowHost())) {
++    return text;
++  }
++  for (const ContainerNode* around = FlatTreeTraversal::Parent(node); around;
++       around = FlatTreeTraversal::Parent(*around)) {
++    if (const auto* select = DynamicTo<HTMLSelectElement>(around)) {
++      return select;
++    }
++  }
++  return nullptr;
 +}
 +
 +bool IsPrivate(const Element& control) {
 +  if (const auto* input = DynamicTo<HTMLInputElement>(control);
-+      input && (input->FormControlType() == mojom::blink::FormControlType::kInputPassword ||
++      input && (input->FormControlType() ==
++                    mojom::blink::FormControlType::kInputPassword ||
 +                input->HasBeenPasswordField())) {
++    return true;
++  }
++  // Shown as dots by the page's own style: the page says it is secret.
++  if (const ComputedStyle* style = control.GetComputedStyle();
++      style && IsA<TextControlElement>(control) &&
++      style->TextSecurity() != ETextSecurity::kNone) {
 +    return true;
 +  }
 +  const AtomicString& hint =
@@ -240,16 +347,30 @@ index 0000000..1bb5567
 +  page.InvalidatePaint();
 +}
 +
++void PrivateFieldMayHaveChanged(const Element& field) {
++  if (!Covering(&field)) {
++    return;
++  }
++  if (LayoutObject* const box = field.GetLayoutObject()) {
++    box->SetSubtreeShouldDoFullPaintInvalidation();
++  }
++}
++
 +bool IsPrivateTextWhileFilmed(const Node* node) {
 +  if (!Covering(node)) {
 +    return false;
 +  }
-+  const Element* control = ControlOf(node);
++  const Element* control = ControlOf(*node);
 +  if (!control || !IsPrivate(*control)) {
 +    return false;
 +  }
 +  const auto* text = DynamicTo<TextControlElement>(control);
 +  if (!text) {
++    return true;
++  }
++  // A month or a date has no editor, only parts.
++  if (const auto* input = DynamicTo<HTMLInputElement>(text);
++      input && !input->IsTextField()) {
 +    return true;
 +  }
 +  // A placeholder may show, unless it is a preview of what autofill would write.
@@ -258,34 +379,41 @@ index 0000000..1bb5567
 +}
 +
 +bool IsPrivateBarWhileFilmed(const Node* node) {
-+  if (!Covering(node)) {
++  const auto* box = DynamicTo<Element>(node);
++  if (!box || !Covering(box)) {
 +    return false;
 +  }
-+  const Element* control = ControlOf(node);
-+  if (!control || !IsPrivate(*control)) {
-+    return false;
++  const Element* host = box->OwnerShadowHost();
++  if (const auto* text = DynamicTo<TextControlElement>(host)) {
++    if (!IsPrivate(*text)) {
++      return false;
++    }
++    if (const Element* editor = text->InnerEditorElement()) {
++      return box == editor && (!text->InnerEditorValue().empty() ||
++                               !text->SuggestedValue().empty());
++    }
++    return box->GetIdAttribute() == shadow_element_names::kIdDateTimeEdit &&
++           !text->Value().empty();
 +  }
-+  if (const auto* text = DynamicTo<TextControlElement>(control)) {
-+    return node == text->InnerEditorElement() &&
-+           (!text->InnerEditorValue().empty() ||
-+            !text->SuggestedValue().empty());
-+  }
-+  return node == &To<HTMLSelectElement>(control)->InnerElement();
++  const auto* select = DynamicTo<HTMLSelectElement>(host);
++  return select && select->UsesMenuList() && IsPrivate(*select) &&
++         box == &select->InnerElement();
 +}
 +
 +}  // namespace blink
 diff --git b/third_party/blink/renderer/core/paint/crescent_private_cover.h b/third_party/blink/renderer/core/paint/crescent_private_cover.h
 new file mode 100644
-index 0000000..75eec33
+index 0000000..6b85ed3
 --- /dev/null
 +++ b/third_party/blink/renderer/core/paint/crescent_private_cover.h
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,33 @@
 +// Copyright 2027 Crescent Authors. MIT License.
 +#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_PRIVATE_COVER_H_
 +#define THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_PRIVATE_COVER_H_
 +
 +namespace blink {
 +
++class Element;
 +class Node;
 +class Page;
 +
@@ -294,13 +422,18 @@ index 0000000..75eec33
 +// binding compile again.
 +void CoverPrivateFieldsWhileFilmed(Page&, bool cover);
 +
-+// While a film is being made, the text of
-+// passwords, card fields and one-time codes is not painted at all, in any frame
-+// or shadow root. True for a node whose text must be left out.
++// What makes a field private has changed: has it drawn again, if its page is
++// covered.
++void PrivateFieldMayHaveChanged(const Element& field);
++
++// While a film is being made, the text of passwords, card fields and one-time
++// codes is not painted at all, in any frame or shadow root. True for a node
++// whose text must be left out. Never true while printing.
 +bool IsPrivateTextWhileFilmed(const Node*);
 +
 +// True for the box that gets a plain bar instead: the editor inside a private
-+// field that holds something. The bar fills the box, so it says nothing about
++// field that holds something. A list or menu whose options the page lays out
++// itself has no such box, and only loses its text. The bar fills the box, so it says nothing about
 +// the length.
 +bool IsPrivateBarWhileFilmed(const Node*);
 +
