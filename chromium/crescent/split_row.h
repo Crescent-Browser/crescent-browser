@@ -174,6 +174,11 @@ inline bool PinRowButtonDrawn(PinRowButton button, bool activated, bool hovered_
   if (button == PinRowButton::kNone || collapsed) return false;
   return hovered_or_focused || (button == PinRowButton::kUnload && activated);
 }
+// How strong the circle under a row's "−" or "×" is while the pointer is on it, over a row whose icons are `ink` (ARGB). Light icons stand on a dark row, where a faint circle is not seen.
+inline float RowButtonHoverOpacity(uint32_t ink) {
+  const uint32_t light = (2126 * ((ink >> 16) & 0xFF) + 7152 * ((ink >> 8) & 0xFF) + 722 * (ink & 0xFF)) / 10000;
+  return light >= 128 ? 0.30f : 0.18f;
+}
 // A press by pointer acts on the first click of a run only: the later clicks of a double click would otherwise
 // archive the pin the first one unloaded ("−" turns into "×" under the pointer), or the next row that moved up under
 // it. A key, or assistive technology, is no click and always acts.

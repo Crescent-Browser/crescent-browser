@@ -106,7 +106,10 @@
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
+#include "cc/paint/paint_flags.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "ui/gfx/canvas.h"
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/sessions/core/tab_restore_service.h"
 #include "components/sessions/core/tab_restore_service_observer.h"
@@ -833,9 +836,30 @@ std::vector<ArchiveRecord> ArchiveRecords(BrowserWindowInterface* browser) {
 }
 
 namespace {
+// Archived Tabs puts a page back without leaving the list: its tab goes to the end of its Space's Today, and the Space and the page in front stay. What opens a page all the same (a
+// saved tab group, which opens with its first page in front) is undone by this, when it goes.
+class FrontStays {
+ public:
+  explicit FrontStays(BrowserWindowInterface* window) : window_(window->GetWeakPtr()) {
+    if (tabs::TabInterface* front = window->GetTabStripModel()->GetActiveTab()) front_ = front->GetWeakPtr();
+  }
+  ~FrontStays() {
+    if (!window_) return;
+    TabStripModel* model = window_->GetTabStripModel();
+    if (front_ && model->GetActiveTab() != front_.get())
+      if (const int at = model->GetIndexOfTab(front_.get()); at != TabStripModel::kNoTab) model->ActivateTabAt(at);
+    if (window_) RefreshSpaces(window_.get());
+  }
+
+ private:
+  const base::WeakPtr<BrowserWindowInterface> window_;
+  base::WeakPtr<tabs::TabInterface> front_;
+};
+
 // The record's page, in its Space, as a new tab; the record goes (the page is
-// open now, and closing it archives it again).
-void RestoreImportedArchive(base::WeakPtr<BrowserWindowInterface> window, std::string id) {
+// open now, and closing it archives it again). `in_front`: the Library closes and
+// the page is shown (Reopen Closed Tab); else the list stays (FrontStays).
+void RestoreImportedArchive(base::WeakPtr<BrowserWindowInterface> window, std::string id, bool in_front) {
   if (!window || !CanUseArchive(window.get())) return;
   auto* prefs = window->GetProfile()->GetPrefs();
   const auto* preference = prefs->FindPreference(kImportedArchivePref);
@@ -848,14 +872,23 @@ void RestoreImportedArchive(base::WeakPtr<BrowserWindowInterface> window, std::s
       OpenArchiveIdentities(window->GetProfile()).tabs.contains(record.id)) {
     return;
   }
-  if (ActiveSpace(window.get()) != record.space && !SwitchSpace(window.get(), record.space)) return;
-  if (!window) return;
-  CloseLibrary(window.get());
+  std::optional<FrontStays> front;
+  if (in_front) {
+    if (ActiveSpace(window.get()) != record.space && !SwitchSpace(window.get(), record.space)) return;
+    if (!window) return;
+    CloseLibrary(window.get());
+  } else {
+    front.emplace(window.get());
+  }
   // Before navigating: navigation observers can replace the Profile's prefs.
   RemoveArchiveRecord(records, record.id);
   prefs->SetList(kImportedArchivePref, ArchiveListToValue(records));
   NavigateParams params(window.get(), GURL(record.url), ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.disposition = in_front ? WindowOpenDisposition::kNewForegroundTab : WindowOpenDisposition::kNewBackgroundTab;
+  if (!in_front) {
+    params.tabstrip_index = window->GetTabStripModel()->count();
+    params.tabstrip_add_types = AddTabTypes::ADD_FORCE_INDEX;
+  }
   Navigate(&params);
   if (!params.navigated_or_inserted_contents) {
     // Nothing opened: the record goes back, not lost (from whatever the list is now).
@@ -868,6 +901,7 @@ void RestoreImportedArchive(base::WeakPtr<BrowserWindowInterface> window, std::s
   if (!window) return;
   RestoreStash(params.navigated_or_inserted_contents.get(),
                {{kArchiveTabIdentityKey, record.id}, {kSpaceIDKey, record.space}});
+  SetTabSpace(params.navigated_or_inserted_contents.get(), record.space);
   NoteTabTakenBack(params.navigated_or_inserted_contents.get());
   RefreshSpaces(window.get());
 }
@@ -881,10 +915,8 @@ void RestoreArchived(base::WeakPtr<BrowserWindowInterface> window, std::string s
     if (!IsRestorableArchiveEntry(*entry, kSpaceIDKey, space, open.tabs, open.groups, ArchiveBackingGroups(window.get(), *entry))) return;
     const auto& registry = window->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref);
     if (!HasSpaceID(registry, space)) return;
-    if (ActiveSpace(window.get()) != space && !SwitchSpace(window.get(), space)) return;
-    CloseLibrary(window.get());
-    service->RestoreEntryById(context, id, WindowOpenDisposition::kNewForegroundTab);
-    if (window) RefreshSpaces(window.get());
+    const FrontStays front(window.get());
+    service->RestoreEntryById(context, id, WindowOpenDisposition::kNewBackgroundTab);
     return;
   }
 }
@@ -893,18 +925,13 @@ void RestoreArchived(base::WeakPtr<BrowserWindowInterface> window, std::string s
 // the history would put a second copy in it. Opening marks it as back, with the
 // others the group holds.
 void OpenGroupHolding(BrowserWindowInterface* window, const sessions::tab_restore::Tab& page, const std::string& space) {
-  const GURL url = page.navigations[page.normalized_navigation_index()].virtual_url();
   const auto group = tab_groups::SavedTabGroupUtils::OpenSavedTabGroup(window, *page.saved_group_id,
                                                                        tab_groups::OpeningSource::kOpenedFromTabRestore);
   TabStripModel* model = window->GetTabStripModel();
   if (!group || !model->group_model()->ContainsTabGroup(*group)) return;
-  int shown = -1;
   for (int i : model->group_model()->GetTabGroup(*group)->ListTabs().ToIntVector()) {
-    content::WebContents* contents = model->GetWebContentsAt(i);
-    SetTabSpace(contents, space);
-    if (shown < 0 && contents->GetVisibleURL() == url) shown = i;
+    SetTabSpace(model->GetWebContentsAt(i), space);
   }
-  if (shown >= 0) model->ActivateTabAt(shown);
 }
 // One page of an entry, brought back alone: the others stay in the entry (a
 // split view's still a split view while more than one is left).
@@ -922,8 +949,7 @@ void RestoreArchivedPage(base::WeakPtr<BrowserWindowInterface> window, std::stri
     if (found == pages.end()) return;
     const auto& registry = window->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref);
     if (!HasSpaceID(registry, space)) return;
-    if (ActiveSpace(window.get()) != space && !SwitchSpace(window.get(), space)) return;
-    CloseLibrary(window.get());
+    const FrontStays front(window.get());
     bool held = false;
     if (const auto& saved = (*found)->saved_group_id) {
       const auto group = backing.find(*saved);
@@ -933,9 +959,8 @@ void RestoreArchivedPage(base::WeakPtr<BrowserWindowInterface> window, std::stri
     if (held) {
       OpenGroupHolding(window.get(), **found, space);
     } else {
-      service->RestoreEntryById(context, page, WindowOpenDisposition::kNewForegroundTab);
+      service->RestoreEntryById(context, page, WindowOpenDisposition::kNewBackgroundTab);
     }
-    if (window) RefreshSpaces(window.get());
     return;
   }
 }
@@ -1158,20 +1183,16 @@ std::vector<std::string> OpenPagesHere(base::WeakPtr<BrowserWindowInterface> win
   for (const GURL& url : urls) {
     if (!window) break;
     NavigateParams params(window.get(), url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    params.disposition = WindowOpenDisposition::kNewBackgroundTab;
+    params.tabstrip_index = window->GetTabStripModel()->count();
+    params.tabstrip_add_types = AddTabTypes::ADD_FORCE_INDEX;
     Navigate(&params);
     if (!params.navigated_or_inserted_contents || !window) break;
     const std::string identity = base::Uuid::GenerateRandomV4().AsLowercaseString();
     RestoreStash(params.navigated_or_inserted_contents.get(), {{kArchiveTabIdentityKey, identity}, {kSpaceIDKey, space}});
     opened.push_back(identity);
   }
-  if (window && visual && opened.size() > 1 && opened.size() == urls.size()) {
-    MakeSplitAgain(window.get(), opened, 0, *visual);
-    if (window) {
-      TabStripModel* model = window->GetTabStripModel();
-      if (tabs::TabInterface* first = TabWithIdentity(model, opened.front())) model->ActivateTabAt(model->GetIndexOfTab(first));
-    }
-  }
+  if (window && visual && opened.size() > 1 && opened.size() == urls.size()) MakeSplitAgain(window.get(), opened, 0, *visual);
   return opened;
 }
 // An entry (or an imported page's record, `record_id`) of the Archive of the Profile at `path`, which has no Spaces, comes back in `window`: its page or split view opens in the Space the window shows, and it leaves that Archive.
@@ -1190,15 +1211,12 @@ void RestoreFromNotUsedProfile(base::WeakPtr<BrowserWindowInterface> window, bas
     const auto found = std::ranges::find(records, record_id, &ArchiveRecord::id);
     if (found == records.end() || found->space != archived_in || !OpenableArchivedAddress(GURL(found->url))) return;
     const ArchiveRecord record = *found;
-    CloseLibrary(window.get());
-    if (!window) return;
+    const FrontStays front(window.get());
     RemoveArchiveRecord(records, record.id);  // before navigating: observers can replace the prefs
     prefs->SetList(kImportedArchivePref, ArchiveListToValue(records));
     if (OpenPagesHere(window, {WithoutUserInfo(GURL(record.url))}, here, std::nullopt).empty()) {  // (no user name or password crosses to another Profile)
       if (auto* now = LoadedProfileAt(path)) now->GetPrefs()->SetList(kImportedArchivePref, ArchiveListToValue(MergeArchive(ParseArchiveList(&now->GetPrefs()->GetList(kImportedArchivePref)), {record})));
-      return;
     }
-    if (window) RefreshSpaces(window.get());
     return;
   }
   auto* service = TabRestoreServiceFactory::GetForProfile(other);
@@ -1217,56 +1235,136 @@ void RestoreFromNotUsedProfile(base::WeakPtr<BrowserWindowInterface> window, bas
     if (urls.empty()) return;
     std::optional<split_tabs::SplitTabVisualData> visual;
     if (entry->type == sessions::tab_restore::SPLIT) visual = static_cast<const sessions::tab_restore::Split&>(*entry).visual_data;
-    CloseLibrary(window.get());
-    if (!window) return;
+    const FrontStays front(window.get());
     const size_t opened = OpenPagesHere(window, urls, here, visual).size();
     // Gone from that Archive only when every page of it came back here (the entry is read again: opening a page can change the history).
     if (opened == urls.size()) service->RemoveEntryById(entry_id);
-    if (window) RefreshSpaces(window.get());
     return;
   }
 }
-class ArchiveEntryButton : public LibraryTextButton {
- METADATA_HEADER(ArchiveEntryButton, LibraryTextButton)
+// The button at the right end of an archived page's row that puts the page back. It is drawn only while the row is pointed at or has the keyboard, and is there for the keyboard and
+// a screen reader all the time.
+class ArchiveRestoreButton : public views::ImageButton {
+  METADATA_HEADER(ArchiveRestoreButton, views::ImageButton)
  public:
- ArchiveEntryButton(Profile* profile, base::RepeatingClosure callback, std::u16string title, const GURL& url,
-                    bool indented, const std::u16string& elsewhere = std::u16string())
-  : LibraryTextButton(std::move(callback),u"") {
-  label()->SetVisible(false); image_container_view()->SetVisible(false);
-  SetBorder(views::CreateEmptyBorder(gfx::Insets()));
-  SetMinSize(gfx::Size(0,56));
-  // A split view's pages stand under its row.
-  auto* layout=SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal,
-      gfx::Insets::TLBR(8,indented?34:10,8,10),12));
-  layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-  icon_=AddChildView(std::make_unique<views::ImageView>());
-  icon_->SetImage(ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon,kColorToolbarButtonIcon,20));
-  icon_->SetPreferredSize(gfx::Size(24,24));
-  auto* labels=AddChildView(std::make_unique<views::View>());
-  labels->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,gfx::Insets(),3));
-  layout->SetFlexForView(labels,1);
-  auto* heading=labels->AddChildView(std::make_unique<views::Label>(title));
-  heading->SetFontList(gfx::FontList().DeriveWithSizeDelta(2));
-  heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);heading->SetSubpixelRenderingEnabled(false);
-  heading->SetEnabledColor(kColorToolbarButtonIcon);
-  // Shown without a user name or password (crescent/url_display.h): the address under the row, its tooltip. The favicon is asked of the page's own address.
-  const GURL shown=WithoutUserInfo(url);
-  auto detail=shown.spec();const auto prefix=detail.find("://");if(prefix!=std::string::npos) detail.erase(0,prefix+3);
-  // `elsewhere`: that another computer had to do with it (crescent/archive_elsewhere.h), before the address.
-  auto* subtitle=labels->AddChildView(std::make_unique<views::Label>((elsewhere.empty()?std::u16string():elsewhere+u" · ")+base::UTF8ToUTF16(detail)));
-  subtitle->SetHorizontalAlignment(gfx::ALIGN_LEFT);subtitle->SetSubpixelRenderingEnabled(false);
-  subtitle->SetEnabledColor(kColorToolbarButtonIcon);
-  GetViewAccessibility().SetName(u"Restore: "+title);SetTooltipText(base::UTF8ToUTF16(shown.spec()));
-  if(auto* service=FaviconServiceFactory::GetForProfile(profile,ServiceAccessType::EXPLICIT_ACCESS))
-   service->GetFaviconImageForPageURL(url,base::BindOnce([](base::WeakPtr<ArchiveEntryButton> row,const favicon_base::FaviconImageResult& result) {
-    if(row && !result.image.IsEmpty()) row->icon_->SetImage(ui::ImageModel::FromImage(result.image));
-   },weak_.GetWeakPtr()),&tasks_);
- }
+  ArchiveRestoreButton(PressedCallback press, base::RepeatingClosure changed) : views::ImageButton(std::move(press)), changed_(std::move(changed)) {
+    const auto icon = ui::ImageModel::FromVectorIcon(vector_icons::kUndoOldIcon, kColorToolbarButtonIcon, 18);
+    SetImageModel(STATE_NORMAL, icon);
+    SetImageHorizontalAlignment(ALIGN_CENTER);
+    SetImageVerticalAlignment(ALIGN_MIDDLE);
+    SetPreferredSize(gfx::Size(32, 32));
+    SetFocusBehavior(views::PlatformStyle::kDefaultFocusBehavior);
+  }
+  void SetDrawn(bool drawn) {
+    if (drawn_ == drawn) return;
+    drawn_ = drawn;
+    SchedulePaint();
+  }
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    if (!drawn_) return;
+    const bool pressed = GetState() == STATE_PRESSED;
+    if (pressed || GetState() == STATE_HOVERED || HasFocus()) {
+      cc::PaintFlags disc;
+      disc.setAntiAlias(true);
+      disc.setColor(SkColorSetA(GetColorProvider()->GetColor(kColorToolbarButtonIcon), pressed ? 76 : 48));
+      canvas->DrawCircle(gfx::PointF(GetLocalBounds().CenterPoint()), std::min(width(), height()) / 2.f, disc);
+    }
+    views::ImageButton::PaintButtonContents(canvas);
+  }
+  void StateChanged(ButtonState old_state) override {
+    views::ImageButton::StateChanged(old_state);
+    SchedulePaint();
+  }
+  void OnFocus() override {
+    views::ImageButton::OnFocus();
+    changed_.Run();
+  }
+  void OnBlur() override {
+    views::ImageButton::OnBlur();
+    changed_.Run();
+  }
+
  private:
- raw_ptr<views::ImageView> icon_;base::CancelableTaskTracker tasks_;
- base::WeakPtrFactory<ArchiveEntryButton> weak_{this};
+  bool drawn_ = false;
+  const base::RepeatingClosure changed_;
 };
-BEGIN_METADATA(ArchiveEntryButton)
+BEGIN_METADATA(ArchiveRestoreButton)
+END_METADATA
+
+// One archived page. The row itself does nothing when it is clicked: only its button puts the page back, and the list stays for the next one.
+class ArchiveEntryRow : public views::View {
+  METADATA_HEADER(ArchiveEntryRow, views::View)
+ public:
+  // `into`: the name of the Space the page goes back to.
+  ArchiveEntryRow(Profile* profile, base::RepeatingClosure restore, const std::u16string& title, const GURL& url, bool indented, const std::u16string& into,
+                  const std::u16string& elsewhere = std::u16string()) {
+    // Entered and left as a whole: the icon, the texts and the button are parts of it, and the highlight stays while the pointer goes from one to the next.
+    SetNotifyEnterExitOnChild(true);
+    // A split view's pages stand under its row.
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(8, indented ? 34 : 10, 8, 10), 12));
+    layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+    layout->set_minimum_cross_axis_size(40);
+    icon_ = AddChildView(std::make_unique<views::ImageView>());
+    icon_->SetImage(ui::ImageModel::FromVectorIcon(vector_icons::kGlobeIcon, kColorToolbarButtonIcon, 20));
+    icon_->SetPreferredSize(gfx::Size(24, 24));
+    icon_->SetCanProcessEventsWithinSubtree(false);
+    auto* labels = AddChildView(std::make_unique<views::View>());
+    labels->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 3));
+    labels->SetCanProcessEventsWithinSubtree(false);
+    layout->SetFlexForView(labels, 1);
+    auto* heading = labels->AddChildView(std::make_unique<views::Label>(title));
+    heading->SetFontList(gfx::FontList().DeriveWithSizeDelta(2));
+    heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    heading->SetSubpixelRenderingEnabled(false);
+    heading->SetEnabledColor(kColorToolbarButtonIcon);
+    // Shown without a user name or password (crescent/url_display.h): the address under the row, its tooltip. The favicon is asked of the page's own address.
+    const GURL shown = WithoutUserInfo(url);
+    std::string detail = shown.spec();
+    if (const auto prefix = detail.find("://"); prefix != std::string::npos) detail.erase(0, prefix + 3);
+    // `elsewhere`: that another computer had to do with it (crescent/archive_elsewhere.h), before the address.
+    auto* subtitle = labels->AddChildView(std::make_unique<views::Label>((elsewhere.empty() ? std::u16string() : elsewhere + u" · ") + base::UTF8ToUTF16(detail)));
+    subtitle->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    subtitle->SetSubpixelRenderingEnabled(false);
+    subtitle->SetEnabledColor(kColorToolbarButtonIcon);
+    restore_ = AddChildView(std::make_unique<ArchiveRestoreButton>(std::move(restore), base::BindRepeating(&ArchiveEntryRow::Update, base::Unretained(this))));
+    restore_->SetTooltipText(into.empty() ? std::u16string(u"Restore") : u"Restore to " + into);
+    restore_->GetViewAccessibility().SetName(u"Restore: " + title);
+    SetTooltipText(base::UTF8ToUTF16(shown.spec()));
+    GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
+    GetViewAccessibility().SetName(title);
+    if (auto* service = FaviconServiceFactory::GetForProfile(profile, ServiceAccessType::EXPLICIT_ACCESS))
+      service->GetFaviconImageForPageURL(url, base::BindOnce([](base::WeakPtr<ArchiveEntryRow> row, const favicon_base::FaviconImageResult& result) {
+        if (row && !result.image.IsEmpty()) row->icon_->SetImage(ui::ImageModel::FromImage(result.image));
+      }, weak_.GetWeakPtr()), &tasks_);
+  }
+  ArchiveRestoreButton* restore() { return restore_; }
+  void OnMouseEntered(const ui::MouseEvent&) override { Point(true); }
+  void OnMouseMoved(const ui::MouseEvent&) override { Point(true); }
+  void OnMouseExited(const ui::MouseEvent&) override { Point(false); }
+  void OnThemeChanged() override {
+    views::View::OnThemeChanged();
+    Update();
+  }
+
+ private:
+  void Point(bool pointed) {
+    if (pointed_ == pointed) return;
+    pointed_ = pointed;
+    Update();
+  }
+  void Update() {
+    const bool lit = pointed_ || restore_->HasFocus();
+    restore_->SetDrawn(lit);
+    if (!GetColorProvider()) return;
+    SetBackground(lit ? views::CreateRoundedRectBackground(SkColorSetA(GetColorProvider()->GetColor(kColorToolbarButtonIcon), 32), 10) : nullptr);
+  }
+  bool pointed_ = false;
+  raw_ptr<views::ImageView> icon_;
+  raw_ptr<ArchiveRestoreButton> restore_;
+  base::CancelableTaskTracker tasks_;
+  base::WeakPtrFactory<ArchiveEntryRow> weak_{this};
+};
+BEGIN_METADATA(ArchiveEntryRow)
 END_METADATA
 class ArchiveView;
 // The Archived Tabs views alive now: a Library page that is built again in place (the page you are on, chosen again) makes
@@ -1576,6 +1674,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
   void Rebuild() {
     queued_ = false;
     RefreshSpaceChips();
+    const std::optional<size_t> keyboard = RowWithKeyboard();
     rows_->RemoveAllChildViews();
     total_shown_ = 0;
     std::vector<Row> items;
@@ -1677,13 +1776,13 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
           heading->SetSubpixelRenderingEnabled(false);
           previous_day = day;
         }
-        auto* button = rows_->AddChildView(std::make_unique<ArchiveEntryButton>(window_->GetProfile(),
+        auto* line = rows_->AddChildView(std::make_unique<ArchiveEntryRow>(window_->GetProfile(),
             !row.imported_id.empty()
                 ? base::BindRepeating(&ArchiveView::RestoreImported, weak_.GetWeakPtr(), row.imported_id)
             : row.page.is_valid()
                 ? base::BindRepeating(&ArchiveView::RestorePage, weak_.GetWeakPtr(), row.space, row.session, row.page)
                 : base::BindRepeating(&ArchiveView::Restore, weak_.GetWeakPtr(), row.space, row.session),
-            row.title, row.url, row.indented, row.elsewhere));
+            row.title, row.url, row.indented, SpaceName(row.space), row.elsewhere));
         std::u16string description = row.reason == ArchiveReason::kAutomatic ? u"Auto-Closed" :
                   row.reason == ArchiveReason::kManual ? u"Manually Closed" : u"Earlier record";
         if (row.split) description = u"Split view · " + description;
@@ -1692,7 +1791,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
         else if (!row.elsewhere.empty()) description = row.elsewhere;
         // Kept in the same list as pages an import brought, so only a record no Quick Window made is said to be imported.
         else if (!row.imported_id.empty()) description += u" · Imported";
-        button->GetViewAccessibility().SetDescription(description);
+        line->restore()->GetViewAccessibility().SetDescription(description);
       }
     }
     // A Profile with no Spaces has no Space or Quick Window to choose by: its section is listed while no "Where" chip is on.
@@ -1711,6 +1810,39 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
       empty->SetSubpixelRenderingEnabled(false);
     }
     InvalidateLayout();
+    // The next row takes the place of one that was put back: it has the keyboard, and the pointer that rests there is on it without being moved.
+    if (keyboard) FocusRow(*keyboard);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<ArchiveView> view) {
+      if (!view || !view->GetWidget()) return;
+      view->GetWidget()->LayoutRootViewIfNecessary();
+      view->GetWidget()->SynthesizeMouseMoveEvent();
+    }, weak_.GetWeakPtr()));
+  }
+  // Which of the pages' rows, counted from the top, has the keyboard.
+  std::optional<size_t> RowWithKeyboard() const {
+    size_t at = 0;
+    for (views::View* child : rows_->children()) {
+      auto* row = views::AsViewClass<ArchiveEntryRow>(child);
+      if (!row) continue;
+      if (row->restore()->HasFocus()) return at;
+      ++at;
+    }
+    return std::nullopt;
+  }
+  void FocusRow(size_t at) {
+    ArchiveEntryRow* last = nullptr;
+    for (views::View* child : rows_->children()) {
+      auto* row = views::AsViewClass<ArchiveEntryRow>(child);
+      if (!row) continue;
+      last = row;
+      if (at-- == 0) break;
+    }
+    if (last) last->restore()->RequestFocus();
+    else search_->RequestFocus();
+  }
+  std::u16string SpaceName(const std::string& id) const {
+    const auto chip = std::ranges::find(space_chips_, id, &SpaceChip::id);
+    return chip == space_chips_.end() ? std::u16string() : chip->name;
   }
   // What the Archive of a Profile with no Spaces holds, under "From <Profile>": its closed pages and split views, and the pages an import left in it, newest first, as the search and "how was it closed" choices select them.
   void AddNotUsedSection(const NotUsedArchive& other) {
@@ -1777,14 +1909,14 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
     heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     heading->SetSubpixelRenderingEnabled(false);
     for (const Row& row : items) {
-      auto* button = rows_->AddChildView(std::make_unique<ArchiveEntryButton>(window_->GetProfile(),
+      auto* line = rows_->AddChildView(std::make_unique<ArchiveEntryRow>(window_->GetProfile(),
           !row.imported_id.empty() ? base::BindRepeating(&ArchiveView::RestoreFromOther, weak_.GetWeakPtr(), row.other, SessionID::InvalidValue(), row.imported_id)
                                    : base::BindRepeating(&ArchiveView::RestoreFromOther, weak_.GetWeakPtr(), row.other, row.session, std::string()),
-          row.title, row.url, /*indented=*/false));
+          row.title, row.url, /*indented=*/false, SpaceName(ActiveSpace(window_.get()))));
       std::u16string description = row.reason == ArchiveReason::kAutomatic ? u"Auto-Closed" : row.reason == ArchiveReason::kManual ? u"Manually Closed" : u"Earlier record";
       if (row.split) description = u"Split view · " + description;
       if (row.quick) description += u" · Quick Window";
-      button->GetViewAccessibility().SetDescription(description + u" · From " + name + u" · opens here without that Profile's site data");
+      line->restore()->GetViewAccessibility().SetDescription(description + u" · From " + name + u" · opens here without that Profile's site data");
     }
   }
   void RestoreFromOther(base::FilePath path, SessionID entry, std::string record) {
@@ -1793,7 +1925,7 @@ class ArchiveView : public views::View, public sessions::TabRestoreServiceObserv
   }
   void RestoreImported(std::string id) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-        base::BindOnce(&RestoreImportedArchive, window_, id));
+        base::BindOnce(&RestoreImportedArchive, window_, id, /*in_front=*/false));
   }
   void Restore(std::string space, SessionID id) {
     // Revalidate by stable ID after the button callback has returned.
@@ -1887,7 +2019,7 @@ bool ReopenClosedHere(BrowserWindowInterface* browser) {
     if (window) RefreshSpaces(window.get());
     return true;
   }
-  if (imported) RestoreImportedArchive(window, imported->id);
+  if (imported) RestoreImportedArchive(window, imported->id, /*in_front=*/true);
   // Nothing of this Space's is left: nothing happens.
   return true;
 }
