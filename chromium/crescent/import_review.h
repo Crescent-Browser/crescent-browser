@@ -126,5 +126,8 @@ bool ImportLeftOutChanged(const base::DictValue& stored, const base::DictValue& 
 // A Profile's issues as sentences, one per kind with its count, in a fixed
 // order. Issues other notes already cover (encrypted files) are left out.
 std::vector<std::string> ImportLeftOutSentences(const base::ListValue& issues);
+// Whether some of the source's files weren't read because the running browser
+// held them (Windows): quitting it and reading again brings more.
+bool ImportSourceHeldFiles(const base::ListValue& issues);
 
 }  // namespace crescent
