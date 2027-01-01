@@ -243,6 +243,21 @@ class ReleaseGate(unittest.TestCase):
         self.assertEqual(self.inspect()['tag'], self.tag)
         with patch.dict(os.environ, {'MACOS_TEAM_ID': ''}), self.assertRaises(ValueError):
             verify.verify_platform(self.root, self.data, 'macos')
+    def test_an_unsigned_windows_installer_passes_only_when_it_is_asked_for(self):
+        data = {'targets': {'windows-x64': {'file': 'Crescent-Browser-v0.1.0-windows-x64.exe', 'sha256': ''}}}
+        with patch.dict(os.environ, {'WINDOWS_SIGNER_SHA256': ''}), patch.object(verify.subprocess, 'run') as run, \
+                patch('builtins.print'):
+            with self.assertRaisesRegex(ValueError, 'WINDOWS_SIGNER_SHA256'):
+                verify.verify_platform(self.root, data, 'windows')
+            run.assert_not_called()
+            verify.verify_platform(self.root, data, 'windows', unsigned_windows=True)
+        self.assertIn("-ne 'NotSigned'", run.call_args.args[0][-1])  # a broken or foreign signature is no unsigned installer
+        self.assertTrue(run.call_args.kwargs['check'])
+    def test_only_the_windows_check_takes_the_unsigned_choice(self):
+        result = subprocess.run([sys.executable, str(ROOT / 'tools/release/verify.py'), str(self.root), '--tag', self.tag, '--commit', self.commit,
+                                 '--platform', 'macos', '--first-release', '--unsigned-windows'], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--unsigned-windows is for --platform windows', result.stderr)
     def test_the_release_app_needs_the_release_names_and_data_folder(self):
         release = dict(verify.PRODUCTION_NAMES)
         self.assertEqual(release, {'CrProductDirName': 'Crescent', 'CFBundleName': 'Crescent',

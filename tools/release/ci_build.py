@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -106,6 +107,52 @@ LINUX_OPTIONAL = ('libEGL.so', 'libGLESv2.so', 'libvk_swiftshader.so', 'vk_swift
 LINUX_ICON = 'chrome/app/theme/chromium/product_logo_256.png'
 # The release version, next to the program: what macOS has in its Info.plist (the browser's post-update hook compares it).
 LINUX_VERSION_FILE = 'crescent-version'
+
+# The Windows SDK the pinned Chromium asks for (SDK_VERSION in build/vs_toolchain.py), which GitHub's image does not have: Microsoft's own
+# installer, by its SHA-256 (also in winget as Microsoft.WindowsSDK.10.0.28000). It fetches the parts it installs itself and checks their signatures.
+WINDOWS_SDK = {
+    'version': '10.0.28000.0',
+    'url': 'https://download.microsoft.com/download/1212c40d-4d67-46b9-a835-3dd8e9bbfcc4/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/winsdksetup.exe',
+    'sha256': '4ba2dc07efb5e4804b37c3cf115bdec0d11aa2afd178004dcf8501ccaf74c6d3',
+}
+WINDOWS_KITS = Path(r'C:\Program Files (x86)\Windows Kits\10')
+WINDOWS_SDK_FILES = ('Include/{version}/um/Windows.h', 'Lib/{version}/um/x64/kernel32.lib', 'bin/{version}/x64/rc.exe', 'Debuggers/x64/dbghelp.dll')
+
+# What makes a Windows build a release. Patch 0020 gives every build the development names and class IDs; only a release gets these, as
+# only a release gets the production bundle identifier on macOS. They are permanent: an installed Crescent finds its data
+# (%LOCALAPPDATA%\Crescent\User Data), its shortcuts and its registry entries by them (docs/identifiers.md).
+# - For the person's account only: the class IDs of the elevation and tracing services are still Chromium's own, and only an install for
+#   the whole computer registers them.
+# - Not to be made the default browser yet: the program is called chrome.exe, and Windows registers a browser by that name.
+WINDOWS_VERSION_FILE = 'crescent-version'
+WINDOWS_RELEASE_IDENTITY = {
+    'chrome/install_static/chromium_install_modes.h': (
+        ('kProductPathName[] = L"Crescent Dev";', 'kProductPathName[] = L"Crescent";'),
+        ('.base_app_name = L"Crescent Dev",', '.base_app_name = L"Crescent",'),
+        ('L"CrescentBrowser.Dev"', 'L"CrescentBrowser.Crescent"'),
+        ('L"CrescDevHTM"', 'L"CrescentHTM"'),
+        ('L"Crescent Dev HTML Document"', 'L"Crescent HTML Document"'),
+        ('.direct_launch_url_scheme = "crescent-dev",', '.direct_launch_url_scheme = "crescent",'),
+        ('L"CrescDevPDF"', 'L"CrescentPDF"'),
+        ('L"Crescent Dev PDF Document"', 'L"Crescent PDF Document"'),
+        ('L"{A406DFD3-145F-415E-8472-C5F0F4EC2D05}"', 'L"{AA58E5D5-FE9E-4EA2-9E7B-F51CE95B8EEE}"'),
+        ('0xEA2757CB,', '0xA3D4BA97,'),
+        ('0xE549,', '0x25BC,'),
+        ('0x48CC,', '0x4571,'),
+        ('{0x9F, 0x99, 0xDC, 0x58, 0xDF, 0x43, 0xBE,', '{0xA7, 0x5D, 0x9B, 0xF4, 0x3B, 0x4E, 0xA3,'),
+        ('0x13}},  // Toast Activator CLSID.', '0xD8}},  // Toast Activator CLSID.'),
+        ('.supports_system_level = true,', '.supports_system_level = false,'),
+        ('L"S-1-15-2-663587598-3206889671-1926397124-919317384-"', 'L"S-1-15-2-1866758423-816038013-1543285081-2950929644-"'),
+        ('L"126468344-"', 'L"3620330861-"'),
+        ('L"4206305677-"', 'L"767361426-"'),
+    ),
+    'chrome/installer/setup/uninstall.cc': (('L"CrescDevExt"', 'L"CrescentExt"'),),
+    'chrome/browser/default_browser/default_browser_manager.cc': (('u"CrescDevHTM"', 'u"CrescentHTM"'),),
+    'components/policy/tools/generate_policy_source.py': (("Policies\\\\\\\\Crescent Dev'", "Policies\\\\\\\\Crescent'"),),
+    # The release version, beside chrome.dll in the folder of the version (BrowserVersion() in config_service.cc).
+    'chrome/installer/mini_installer/chrome.release': (
+        ('chrome.dll: %(VersionDir)s\\\n', 'chrome.dll: %(VersionDir)s\\\n' + WINDOWS_VERSION_FILE + ': %(VersionDir)s\\\n'),),
+}
 
 # Preinstalled software a Chromium build does not use, removed to make room. Missing paths are skipped.
 CLEANUP = {
@@ -223,6 +270,43 @@ def app_plist_text(text, release):
         raise BuildError(f'{APP_PLIST} must set CrProductDirName once, to {DEVELOPMENT_DATA_DIRECTORY} (patch 0002); found {found}.')
     wanted = DATA_DIRECTORY if release else TEST_DATA_DIRECTORY
     return entry.sub(lambda match: match.group(1) + wanted + match.group(3), text)
+
+
+def windows_identity_text(name, text):
+    """A source file of WINDOWS_RELEASE_IDENTITY, patched with the development names, with a release's. Each is there exactly once:
+    a name that moved upstream stops the release instead of staying a development one."""
+    for development, release in WINDOWS_RELEASE_IDENTITY[name]:
+        if text.count(development) != 1:
+            raise BuildError(f'{name} must hold {development!r} once (patch 0020); found {text.count(development)}.')
+        text = text.replace(development, release)
+    return text
+
+
+def missing_sdk_files(kits, version):
+    return [name for name in (item.format(version=version) for item in WINDOWS_SDK_FILES) if not (Path(kits) / name).is_file()]
+
+
+def ensure_windows_sdk(source, kits=WINDOWS_KITS):
+    """Install the SDK the pinned Chromium names, unless the machine has it, with the debugging tools the build copies files from."""
+    toolchain = (Path(source) / 'build/vs_toolchain.py').read_text(encoding='utf-8')
+    wanted = re.search(r"^SDK_VERSION = '([0-9.]+)'$", toolchain, re.M)
+    if not wanted or wanted.group(1) != WINDOWS_SDK['version']:
+        raise BuildError(f'build/vs_toolchain.py asks for Windows SDK {wanted.group(1) if wanted else "?"}, and ci_build.py installs '
+                         f'{WINDOWS_SDK["version"]}: update WINDOWS_SDK.')
+    version = WINDOWS_SDK['version']
+    if not missing_sdk_files(kits, version):
+        log(f'Windows SDK {version} is there.')
+        return
+    installer = CACHE / 'winsdksetup.exe'
+    urllib.request.urlretrieve(WINDOWS_SDK['url'], installer)
+    found = file_digest(installer, 'sha256')
+    if found != WINDOWS_SDK['sha256']:
+        raise BuildError(f'The Windows SDK installer has SHA-256 {found}, not the pinned one.')
+    log(f'Installing Windows SDK {version}.')
+    code = subprocess.run([str(installer), '/features', '+', '/quiet', '/norestart', '/ceip', 'off'], timeout=3600).returncode
+    missing = missing_sdk_files(kits, version)
+    if code not in (0, 3010) or missing:  # 3010: done, a restart is asked for
+        raise BuildError(f'The Windows SDK installer ended with {code}; missing: {", ".join(missing) or "nothing"}.')
 
 
 def state_manifest(name, stage, release, args_text, revision, commit):
@@ -796,6 +880,8 @@ def command_unpack_state(args):
 def command_prepare(args):
     require_runner(args.platform)
     env = build_env(args.platform)
+    if args.platform == 'windows':
+        ensure_windows_sdk(SOURCE)
     run([sys.executable, ROOT / 'tools/stage-chromium.py'], env=env)
     run([sys.executable, ROOT / 'tools/apply-chromium-patches.py'], env=env)
     if args.platform == 'macos':
@@ -804,6 +890,17 @@ def command_prepare(args):
         plist = SOURCE / APP_PLIST
         plist.write_text(app_plist_text(plist.read_text(encoding='utf-8'), args.release), encoding='utf-8')
     out = SOURCE / OUT_NAME
+    if args.platform == 'windows' and args.release:
+        check_app_version(args.version or '')
+        for name in WINDOWS_RELEASE_IDENTITY:
+            file = SOURCE / name
+            file.write_bytes(windows_identity_text(name, file.read_bytes().decode('utf-8').replace('\r\n', '\n')).encode('utf-8'))
+        version_file = out / WINDOWS_VERSION_FILE
+        if not version_file.exists():
+            out.mkdir(parents=True, exist_ok=True)
+            version_file.write_bytes(args.version.encode())
+        elif version_file.read_text(encoding='utf-8') != args.version:
+            raise BuildError('The restored output folder was built for another version; start the release again.')
     text = release_args(args.platform, args.release)
     settings = out / 'args.gn'
     if settings.exists():
@@ -963,7 +1060,7 @@ def main(argv=None):
         if platform:
             sub.add_argument('--platform', required=True, choices=sorted(PLATFORMS))
         if release:
-            sub.add_argument('--release', action='store_true', help='the production identity (macOS)')
+            sub.add_argument('--release', action='store_true', help='the production identity (macOS and Windows)')
         return sub
 
     command('args', release=True)
@@ -975,7 +1072,8 @@ def main(argv=None):
         sub = command(name, release=True)
         sub.add_argument('--stage', type=int, required=True)
         sub.add_argument('--file', required=True)
-    command('prepare', release=True)
+    sub = command('prepare', release=True)
+    sub.add_argument('--version', default='', help='the release version (Windows: written beside the program, into the installer)')
     sub = command('build')
     sub.add_argument('--stop-at', type=float, required=True, help='seconds since the epoch')
     sub.add_argument('--last', action='store_true', help='fail when the build is not done (the last stage)')

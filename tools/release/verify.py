@@ -248,7 +248,7 @@ def production_name_problems(info):
             if info.get(key) != wanted]
 
 
-def verify_platform(directory, data, platform):
+def verify_platform(directory, data, platform, unsigned_windows=False):
     for target, item in data['targets'].items():
         if CONTRACT['targets'][target]['os'] != platform:
             continue
@@ -287,6 +287,11 @@ def verify_platform(directory, data, platform):
                         raise ValueError('Incorrect macOS architecture.')
                 finally:
                     run('hdiutil', 'detach', str(mount))
+        elif platform == 'windows' and unsigned_windows:
+            # Said by the person who starts the release (release.yml, windows_unsigned). Unsigned is NotSigned: a broken signature or one by somebody else is refused.
+            script = "$s=Get-AuthenticodeSignature -LiteralPath $env:INSTALLER_PATH; if($s.Status -ne 'NotSigned'){throw ('The installer was to be unsigned, but its signature is ' + $s.Status)}"
+            subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-Command', script], env={**os.environ, 'INSTALLER_PATH': str(path)}, check=True)
+            print('::warning::The Windows installer is not signed, as asked for. Windows warns the people who open it.')
         elif platform == 'windows':
             signer = required('WINDOWS_SIGNER_SHA256').upper()
             if not re.fullmatch(r'[A-F0-9]{64}', signer):
@@ -311,10 +316,13 @@ if __name__ == '__main__':
     parser.add_argument('--commit', required=True)
     parser.add_argument('--platform', choices=['macos', 'windows', 'linux'])
     parser.add_argument('--update-keys', type=Path, help='pinned update-manifest public keys (default: release/update-signing-keys.json)')
+    parser.add_argument('--unsigned-windows', action='store_true', help='the Windows installer carries no signature, and that is meant')
     number = parser.add_mutually_exclusive_group()
     number.add_argument('--previous-manifest', type=Path, help='the last published release\'s update manifest for this target (previous_manifest.py): the new build must be higher')
     number.add_argument('--first-release', action='store_true', help='the target\'s first release: there is no earlier build to be higher than')
     args = parser.parse_args()
+    if args.unsigned_windows and args.platform != 'windows':
+        parser.error('--unsigned-windows is for --platform windows')
     if args.platform == 'macos' and not (args.previous_manifest or args.first_release):
         parser.error('--platform macos needs --previous-manifest or --first-release: the build number must be above the last release\'s')
     try:
@@ -323,7 +331,7 @@ if __name__ == '__main__':
             manifests = verify_update_manifests(args.directory, data, args.update_keys, previous=args.previous_manifest)
             print('Verified update manifest signatures and installer hashes: ' + ', '.join(p.name for p in manifests))
         if args.platform:
-            verify_platform(args.directory, data, args.platform)
-        print('Verified installer inputs' + (' and ' + args.platform + ' signatures' if args.platform else ''))
+            verify_platform(args.directory, data, args.platform, args.unsigned_windows)
+        print('Verified installer inputs' + (' and that the Windows installer is unsigned' if args.unsigned_windows else ' and ' + args.platform + ' signatures' if args.platform else ''))
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

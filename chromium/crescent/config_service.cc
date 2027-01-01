@@ -591,7 +591,7 @@ bool IsProblem(const config::FileStatus& status) {
 }
 
 // Crescent's own version, for post-update: on macOS the app's CFBundleShortVersionString (a release sets its own there, over the engine's); on Linux and
-// Windows the release version that the release tools write next to the program. A build without that file has none, and runs no post-update.
+// Windows the release version that the release tools write next to the program (on Windows next to chrome.dll: an update replaces that folder as a whole). A build without that file has none, and runs no post-update.
 std::string BrowserVersion() {
 #if BUILDFLAG(IS_MAC)
   CFTypeRef value = CFBundleGetValueForInfoDictionaryKey(CFBundleGetMainBundle(), CFSTR("CFBundleShortVersionString"));
@@ -601,7 +601,12 @@ std::string BrowserVersion() {
   std::string text;
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
   base::FilePath folder;
-  if (!base::PathService::Get(base::DIR_EXE, &folder) || !base::ReadFileToStringWithMaxSize(folder.AppendASCII("crescent-version"), &text, 64)) {
+#if BUILDFLAG(IS_WIN)
+  constexpr int kFolder = base::DIR_MODULE;
+#else
+  constexpr int kFolder = base::DIR_EXE;
+#endif
+  if (!base::PathService::Get(kFolder, &folder) || !base::ReadFileToStringWithMaxSize(folder.AppendASCII("crescent-version"), &text, 64)) {
     return std::string();
   }
 #endif

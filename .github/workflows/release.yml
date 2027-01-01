@@ -38,6 +38,10 @@ on:
         description: Platforms to build, comma-separated. The draft is made only when every one of them succeeds.
         default: macos,windows,linux
         type: string
+      windows_unsigned:
+        description: Ship the Windows installer without a signature (there is no certificate yet). Windows warns people who open it.
+        default: false
+        type: boolean
       draft:
         description: Create the draft GitHub Release (off builds, signs and verifies only)
         default: true
@@ -116,6 +120,7 @@ jobs:
       commit: ${{ needs.source.outputs.commit }}
       version: ${{ needs.source.outputs.version }}
       build: ${{ needs.source.outputs.build }}
+      unsigned: ${{ inputs.windows_unsigned }}
 
   linux:
     name: Linux
@@ -228,6 +233,7 @@ jobs:
           TARGET_PLATFORM: ${{ matrix.platform }}
           MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
           WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          WINDOWS_UNSIGNED: ${{ inputs.windows_unsigned }}
           FIRST_RELEASE: ${{ inputs.first_release }}
         shell: bash
         run: |
@@ -236,6 +242,7 @@ jobs:
             flags=(--previous-manifest "$RUNNER_TEMP/previous.update.json")
             if [[ "$FIRST_RELEASE" == true ]]; then flags=(--first-release); fi
           fi
+          if [[ "$TARGET_PLATFORM" == windows && "$WINDOWS_UNSIGNED" == true ]]; then flags=(--unsigned-windows); fi
           python tools/release/verify.py release-input --tag "$RELEASE_TAG" --commit "$SOURCE_COMMIT" \
             --platform "$TARGET_PLATFORM" "${flags[@]}"
 
@@ -270,6 +277,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
           SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+          WINDOWS_UNSIGNED: ${{ inputs.windows_unsigned }}
         run: python3 tools/release/publish.py
 
   # Reserved tag families (ios-v* has its own workflow, release-ios.yml). Each job only says that nothing is built or released here.

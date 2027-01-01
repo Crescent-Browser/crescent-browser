@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -112,6 +113,139 @@ class Branding(unittest.TestCase):
     def test_the_patch_still_sets_the_development_identity(self):
         patch_text = (ROOT / 'chromium/patches/0002-macos-crescent-brand-and-data-directory.patch').read_text()
         self.assertIn('+MAC_BUNDLE_ID=' + ci_build.DEVELOPMENT_ID + '\n', patch_text)
+
+
+class WindowsReleaseIdentity(unittest.TestCase):
+    """Patch 0020 gives every Windows build the development names; only a release gets the release's, which are permanent."""
+    PATCH = (ROOT / 'chromium/patches/0020-windows.patch').read_text(encoding='utf-8')
+    MODES = 'chrome/install_static/chromium_install_modes.h'
+
+    def patched(self, name):
+        """The lines of `name` after patch 0020, as far as the patch shows them (chrome.release is Chromium's own)."""
+        if name.endswith('chrome.release'):
+            return 'chrome.dll: %(VersionDir)s\\\nchrome_elf.dll: %(VersionDir)s\\\n'
+        section = self.PATCH.split(f'+++ b/{name}\n', 1)[1].split('\ndiff --git ', 1)[0]
+        lines = ''.join(line[1:] + '\n' for line in section.splitlines() if line[:1] in ('+', ' '))
+        return lines + ('        .supports_system_level = true,\n' if '.supports_system_level' not in lines and name == self.MODES else '')
+
+    def test_every_name_of_the_patch_is_a_release_name_afterwards(self):
+        for name in ci_build.WINDOWS_RELEASE_IDENTITY:
+            with self.subTest(file=name):
+                text = ci_build.windows_identity_text(name, self.patched(name))
+                self.assertNotRegex(text, r'Crescent Dev|CrescDev|crescent-dev|CrescentBrowser\.Dev')
+        modes = ci_build.windows_identity_text(self.MODES, self.patched(self.MODES))
+        self.assertIn('kProductPathName[] = L"Crescent";', modes)
+        self.assertIn('.supports_system_level = false,', modes)
+        self.assertRegex(modes, r'supports_set_as_default_browser =\s+false')  # the program is still called chrome.exe
+
+    def test_no_development_name_of_the_patch_is_left_out(self):
+        for name in re.findall(r'(?m)^\+\+\+ b/(.+)$', self.PATCH):
+            if name not in ci_build.WINDOWS_RELEASE_IDENTITY:
+                with self.subTest(file=name):
+                    added = '\n'.join(line for line in self.patched(name).splitlines())
+                    self.assertNotRegex(added, r'L?"Crescent Dev|CrescDev|"crescent-dev"|CrescentBrowser\.Dev')
+
+    def test_prog_ids_stay_within_the_limit(self):
+        for pair in ci_build.WINDOWS_RELEASE_IDENTITY[self.MODES]:
+            if 'HTM"' in pair[1] or 'PDF"' in pair[1]:
+                self.assertLessEqual(len(pair[1].strip('L"')), 11)
+
+    def test_a_name_that_moved_stops_the_release(self):
+        text = self.patched(self.MODES)
+        for changed in (text.replace('L"CrescDevHTM"', 'L"Other"'), text + text):
+            with self.subTest(), self.assertRaisesRegex(ci_build.BuildError, 'patch 0020'):
+                ci_build.windows_identity_text(self.MODES, changed)
+
+    def prepare(self, source, release, version):
+        for name in ci_build.WINDOWS_RELEASE_IDENTITY:
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            (source / name).write_bytes(self.patched(name).encode())
+        with patch.object(ci_build, 'SOURCE', source), patch.object(ci_build, 'require_runner'), \
+                patch.object(ci_build, 'build_env', return_value={}), patch.object(ci_build, 'run'), \
+                patch.object(ci_build, 'ensure_windows_sdk'), patch.object(ci_build, 'missing_pgo_profiles', return_value=[]), \
+                patch.object(ci_build, 'normalize_times', return_value=0), patch('sys.stdout', new_callable=io.StringIO):
+            ci_build.command_prepare(argparse.Namespace(platform='windows', release=release, version=version))
+        return source / ci_build.OUT_NAME / ci_build.WINDOWS_VERSION_FILE
+
+    def test_prepare_names_a_release_and_writes_its_version_once(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / 'src'
+            file = self.prepare(source, True, '0.2.1')
+            self.assertEqual(file.read_bytes(), b'0.2.1')
+            self.assertIn('L"CrescentHTM"', (source / self.MODES).read_text())
+            self.assertIn('crescent-version: %(VersionDir)s', (source / 'chrome/installer/mini_installer/chrome.release').read_text())
+            os.utime(file, (1, 1))
+            self.prepare(source, True, '0.2.1')  # a later stage: the file keeps its time, or the installer would be packed again
+            self.assertEqual(file.stat().st_mtime, 1)
+            with self.assertRaisesRegex(ci_build.BuildError, 'another version'):
+                self.prepare(source, True, '0.2.2')
+
+    def test_a_test_build_keeps_the_development_names_and_has_no_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / 'src'
+            self.assertFalse(self.prepare(source, False, '').exists())
+            self.assertIn('L"CrescDevHTM"', (source / self.MODES).read_text())
+
+    def test_a_release_without_a_version_is_refused(self):
+        with tempfile.TemporaryDirectory() as temp, self.assertRaises(ci_build.BuildError):
+            self.prepare(Path(temp) / 'src', True, '')
+
+    def test_the_stage_hands_the_version_to_prepare_and_the_browser_reads_it_beside_its_library(self):
+        action = (ROOT / '.github/actions/chromium-stage/action.yml').read_text(encoding='utf-8')
+        step = action[:action.index('ci_build.py prepare')].rsplit('- name:', 1)[1]
+        self.assertIn('VERSION: ${{ inputs.version }}', step)
+        self.assertIn('flags+=(--version "$VERSION")', step)
+        reader = (ROOT / 'chromium/crescent/config_service.cc').read_text(encoding='utf-8')
+        self.assertIn('#if BUILDFLAG(IS_WIN)\n  constexpr int kFolder = base::DIR_MODULE;\n', reader)
+
+
+class WindowsSdk(unittest.TestCase):
+    """GitHub's image lacks the SDK the pinned Chromium names; the build installs Microsoft's, by its digest."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / 'build').mkdir()
+        self.toolchain('10.0.28000.0')
+
+    def toolchain(self, version):
+        (self.root / 'build/vs_toolchain.py').write_text(f"TOOLCHAIN_HASH = 'x'\nSDK_VERSION = '{version}'\n")
+
+    def install(self, *_, **__):
+        for name in ci_build.WINDOWS_SDK_FILES:
+            file = self.root / 'kits' / name.format(version=ci_build.WINDOWS_SDK['version'])
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+        return SimpleNamespace(returncode=3010)
+
+    def ensure(self, run, digest=ci_build.WINDOWS_SDK['sha256']):
+        with patch.object(ci_build.urllib.request, 'urlretrieve') as fetch, patch.object(ci_build, 'file_digest', return_value=digest), \
+                patch.object(ci_build.subprocess, 'run', side_effect=run) as started, patch('sys.stdout', new_callable=io.StringIO):
+            try:
+                ci_build.ensure_windows_sdk(self.root, self.root / 'kits')
+            finally:
+                self.fetched, self.started = fetch.call_count, started.call_count
+
+    def test_it_is_installed_once(self):
+        self.ensure(self.install)
+        self.assertEqual((self.fetched, self.started), (1, 1))
+        self.ensure(self.install)
+        self.assertEqual((self.fetched, self.started), (0, 0))
+
+    def test_another_file_is_not_run(self):
+        with self.assertRaisesRegex(ci_build.BuildError, 'not the pinned one'):
+            self.ensure(self.install, digest='0' * 64)
+        self.assertEqual(self.started, 0)
+
+    def test_an_installation_that_left_files_out_is_an_error(self):
+        with self.assertRaisesRegex(ci_build.BuildError, 'missing: Include'):
+            self.ensure(lambda *_, **__: SimpleNamespace(returncode=0))
+
+    def test_a_new_chromium_that_asks_for_another_sdk_is_said(self):
+        self.toolchain('10.0.30000.0')
+        with self.assertRaisesRegex(ci_build.BuildError, 'update WINDOWS_SDK'):
+            self.ensure(self.install)
+        self.assertEqual(self.fetched, 0)
 
 
 class DataDirectory(unittest.TestCase):

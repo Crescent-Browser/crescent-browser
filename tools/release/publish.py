@@ -52,6 +52,25 @@ def check_build_numbers(directory, data, keys, fetch=previous_manifest.fetch):
     return checked
 
 
+UNSIGNED_WINDOWS = """**Windows: this installer is not signed.** Windows shows "Windows protected your PC" when you open it. Compare its SHA-256 with `SHA256SUMS.txt` below,
+then choose More info and Run anyway. Crescent for Windows does not update itself yet: install the next version over this one. It cannot be made the default browser yet."""
+
+
+def release_notes(version, commit, targets, unsigned_windows=False):
+    """The draft's first text. It calls an installer signed only when it is."""
+    windows = any(target.startswith('windows-') for target in targets)
+    if unsigned_windows and not windows:
+        raise SystemExit('windows_unsigned was asked for, but there is no Windows installer.')
+    signed = [target for target in targets if not (unsigned_windows and target.startswith('windows-'))]
+    lines = ['Crescent Browser ' + version]
+    if signed:
+        lines.append('Production-signed installers verified by the release workflow' + (': ' + ', '.join(sorted(signed)) if unsigned_windows else '') +
+                     '. Review and approve release notes before publishing.')
+    if unsigned_windows:
+        lines.append(UNSIGNED_WINDOWS)
+    return '\n\n'.join([*lines, 'Source commit: `' + commit + '`']) + '\n'
+
+
 def main():
     directory = Path('release-input'); tag = os.environ['RELEASE_TAG']; commit = os.environ['SOURCE_COMMIT']
     if os.environ['GH_REPO'] != CONTRACT['repository']:
@@ -74,7 +93,7 @@ def main():
     checksums = directory / 'SHA256SUMS.txt'
     checksums.write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n' for p in paths))
     manifest = directory / 'release.json'; manifest.write_text(json.dumps(data, indent=2) + '\n')
-    notes = directory / 'release-notes.md'; notes.write_text('Crescent Browser ' + version + '\n\nProduction-signed installers verified by the release workflow. Review and approve release notes before publishing.\n\nSource commit: `' + commit + '`\n')
+    notes = directory / 'release-notes.md'; notes.write_text(release_notes(version, commit, data['targets'], os.environ.get('WINDOWS_UNSIGNED') == 'true'), encoding='utf-8')
     subprocess.run(['gh', 'release', 'create', tag, *map(str, paths), str(checksums), str(manifest), '--repo', CONTRACT['repository'], '--verify-tag', '--draft', '--title', 'Crescent Browser ' + version, '--notes-file', str(notes)], check=True)
     keys = update_manifest.load_keys(UPDATE_KEYS)
     waiting = sorted({key for m in manifests for key in update_manifest.missing_signers(
