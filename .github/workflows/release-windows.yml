@@ -5,7 +5,8 @@ name: Release build (Windows)
 # Called by release.yml for a release: the official build, its installer signed with Authenticode and staged as the
 # artifact installer-windows-x64. It never makes a GitHub Release itself; release.yml does that once, from every platform.
 # Signing needs a code-signing certificate, which Crescent does not have yet: until it is added to the browser-release
-# environment, a release that includes Windows stops here, before anything is published.
+# environment, a release that includes Windows stops here, before anything is published, unless the person who starts it
+# chose to ship the Windows installer unsigned (windows_unsigned in release.yml). Once there is a certificate, that is refused.
 #
 # Run on its own ("Run workflow", any branch), it makes an unsigned test build of that branch, uploaded as
 # chromium-build-windows. No secret is used and nothing is released.
@@ -24,6 +25,9 @@ on:
       build:
         type: string
         required: true
+      unsigned:
+        type: boolean
+        default: false
       machines:
         type: string
         default: default
@@ -74,7 +78,18 @@ jobs:
         run: |
           python tools/release/assemble.py check-build --target windows-x64 --product-dir build-product --tag "$TAG" \
             --commit "$COMMIT"
+      - name: Leave the installer unsigned
+        if: inputs.unsigned
+        shell: pwsh
+        env:
+          HAS_CERTIFICATE: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 != '' }}
+        run: |
+          if ($env:HAS_CERTIFICATE -eq 'true') { throw 'There is a signing certificate: start the release without windows_unsigned.' }
+          $signature = Get-AuthenticodeSignature -LiteralPath build-product\mini_installer.exe
+          if ($signature.Status -ne 'NotSigned') { throw "The installer was to be unsigned, but its signature is $($signature.Status)." }
+          Write-Output '::warning::The Windows installer is not signed, as asked for.'
       - name: Sign the installer
+        if: ${{ !inputs.unsigned }}
         shell: pwsh
         env:
           PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}

@@ -619,5 +619,24 @@ class Workflow(unittest.TestCase):
         self.assertEqual(sorted(build_release.make_dmg.ARCHES), ['arm64', 'universal', 'x64'])  # what the example lists
 
 
+class DraftNotes(unittest.TestCase):
+    """The draft's first text calls an installer signed only when it is."""
+    def test_signed_installers(self):
+        notes = publish.release_notes('v0.2.0', 'a' * 40, {'macos-arm64': {}, 'windows-x64': {}})
+        self.assertIn('Production-signed installers verified', notes)
+        self.assertNotIn('not signed', notes)
+
+    def test_an_unsigned_windows_installer_is_said_and_not_counted_as_signed(self):
+        notes = publish.release_notes('v0.2.0', 'a' * 40, {'macos-arm64': {}, 'windows-x64': {}}, unsigned_windows=True)
+        self.assertIn('release workflow: macos-arm64.', notes)
+        self.assertIn('**Windows: this installer is not signed.**', notes)
+        alone = publish.release_notes('v0.2.0', 'a' * 40, {'windows-x64': {}}, unsigned_windows=True)
+        self.assertNotIn('Production-signed', alone)
+
+    def test_the_choice_needs_a_windows_installer(self):
+        with self.assertRaises(SystemExit):
+            publish.release_notes('v0.2.0', 'a' * 40, {'macos-arm64': {}}, unsigned_windows=True)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -180,6 +180,31 @@ class Platforms(unittest.TestCase):
             self.assertNotIn('secrets.', job)
 
 
+class UnsignedWindows(unittest.TestCase):
+    """Without a certificate the Windows installer ships unsigned only when the person who starts the release says so."""
+    def test_the_choice_is_off_by_default_and_reaches_every_step_that_checks(self):
+        source = text(WORKFLOWS / 'release.yml')
+        choice = re.search(r'(?m)^      windows_unsigned:\n((?:        .*\n)*)', section(source, 'on')).group(1)
+        self.assertIn('default: false', choice)
+        found = jobs(source)
+        self.assertIn('unsigned: ${{ inputs.windows_unsigned }}', found['windows'])
+        for name in ('signatures', 'draft'):
+            self.assertIn('WINDOWS_UNSIGNED: ${{ inputs.windows_unsigned }}', found[name])
+        self.assertIn('if [[ "$TARGET_PLATFORM" == windows && "$WINDOWS_UNSIGNED" == true ]]; then flags=(--unsigned-windows); fi', found['signatures'])
+        for name in ('macos', 'linux'):
+            self.assertNotIn('unsigned', found[name])
+
+    def test_the_installer_is_signed_or_checked_to_be_unsigned(self):
+        package = jobs(text(PLATFORM_WORKFLOWS['windows']))['package']
+        unsigned = package.split('- name: Leave the installer unsigned', 1)[1].split('- name:', 1)[0]
+        self.assertIn('if: inputs.unsigned\n', unsigned)
+        self.assertIn("HAS_CERTIFICATE: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 != '' }}", unsigned)
+        self.assertIn('start the release without windows_unsigned', unsigned)
+        self.assertIn("-ne 'NotSigned'", unsigned)
+        signed = package.split('- name: Sign the installer', 1)[1].split('- name:', 1)[0]
+        self.assertIn('if: ${{ !inputs.unsigned }}\n', signed)
+
+
 class BuildRecordIsChecked(unittest.TestCase):
     def test_windows_and_linux_check_the_build_before_signing_and_stage_with_its_record(self):
         for name, first_use in (('windows', 'signtool'), ('linux', 'make_appimage.py')):

@@ -85,8 +85,10 @@ runs:
       env:
         PLATFORM: ${{ inputs.platform }}
         RELEASE: ${{ inputs.release }}
+        VERSION: ${{ inputs.version }}
       run: |
         flags=(); [[ "$RELEASE" == true ]] && flags=(--release)
+        [[ -n "$VERSION" ]] && flags+=(--version "$VERSION")
         python tools/release/ci_build.py prepare --platform "$PLATFORM" "${flags[@]}"
     - name: Build
       id: build

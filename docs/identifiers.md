@@ -42,7 +42,8 @@ com.crescentbrowser.<platform>[.<variant-or-extension>]
 | Android | `com.crescentbrowser.android` (`applicationId`) | Not created yet. Debug or internal variants are an `applicationIdSuffix` such as `.dev`, never another root. |
 | Crescent Cloud sign-in (web client) | `com.crescentbrowser.accounts` (Apple Services ID) | Planned, not registered. See "Sign in with Apple for Crescent Cloud". |
 | Windows development build | Name and data folder `Crescent Dev` (`%LOCALAPPDATA%\Crescent Dev\User Data`), AppUserModelID `CrescentBrowser.Dev`, ProgIDs `CrescDevHTM` and `CrescDevPDF`, link scheme `crescent-dev`, policies under `SOFTWARE\Policies\Crescent Dev`. It cannot be made the default browser: Windows registers a browser by its program's name, `chrome.exe`, so it would take Chrome's entry | `chrome/install_static/chromium_install_modes.h` and `components/policy/tools/generate_policy_source.py` in `chromium/patches/0020-windows.patch` |
-| Linux, Windows release | Not decided | See "Not decided yet". |
+| Windows release | Name and data folder `Crescent` (`%LOCALAPPDATA%\Crescent\User Data`), AppUserModelID `CrescentBrowser.Crescent`, ProgIDs `CrescentHTM` and `CrescentPDF`, link scheme `crescent` (not registered), policies under `SOFTWARE\Policies\Crescent`, class IDs and sandbox SID prefix of its own. For one account only, and not to be made the default browser while the program is called `chrome.exe`. **Permanent once published** | `WINDOWS_RELEASE_IDENTITY` in `tools/release/ci_build.py` |
+| Linux | Not decided | See "Not decided yet". |
 
 **Registered in the Apple developer portal on 2026-11-24** (team `RKS6P2346W`): App ID `com.crescentbrowser.ios`
 (explicit, App Groups enabled) and App Group `group.com.crescentbrowser.ios`. **Not registered**:
@@ -182,10 +183,10 @@ What it changes for the iOS app, once Crescent Cloud sign-in is added to it:
 
 ## Not decided yet
 
-- **Linux and Windows identifiers.** Nothing is published. When it is, Flatpak should be `com.crescentbrowser.<name>` in lowercase
+- **Linux identifiers, and the Windows package names.** When they are published, Flatpak should be `com.crescentbrowser.<name>` in lowercase
   (rule 4; Flathub accepts it), which needs the verification token hosted on `crescentbrowser.com`; Windows needs a winget `Publisher.Package` and an
-  MSIX `Name`. Decide them with the owner then, and add rows above. A Windows release also needs its own product folder, AppUserModelID,
-  ProgIDs (11 characters or fewer) and class IDs in `chromium_install_modes.h`, and a program name of its own instead of `chrome.exe`: a development build must never share the release's (issue #103).
+  MSIX `Name`. Decide them with the owner then, and add rows above. A Windows release still needs a program name of its own
+  instead of `chrome.exe` before it can be the default browser, and class IDs of its own for the elevation and tracing services before it can be installed for the whole computer (issue #103).
 - **Android `applicationId`** is chosen but not reserved; it becomes permanent at the first Play upload.
 - **`apple-app-site-association` and `assetlinks.json`** are not hosted on `crescentbrowser.com` yet. They are needed for
   passkeys and app links, not for the browser to ship.
