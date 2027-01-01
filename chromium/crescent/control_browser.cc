@@ -616,7 +616,12 @@ control::Json RecordStateJson(const base::DictValue& answer) {
 
 // start, pause, resume, mark, cancel, restart and status.
 void AnswerRecord(RecordReply done, base::DictValue answer) {
-  if (std::optional<control::Error> failed = RecordFailed(answer)) return std::move(done).Run(std::move(failed), control::Json());
+  if (std::optional<control::Error> failed = RecordFailed(answer)) {
+    const base::DictValue* const before = answer.FindDict("stopped");
+    const std::string* const id = before ? before->FindString("id") : nullptr;
+    if (id) failed->message += " What was filmed before is kept: " + *id + ".";
+    return std::move(done).Run(std::move(failed), control::Json());
+  }
   control::Json data = RecordStateJson(answer);
   // A restart ended one: it is in the list, and this is its id.
   if (const base::DictValue* const stopped = answer.FindDict("stopped")) {

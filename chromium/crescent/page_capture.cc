@@ -680,6 +680,8 @@ void FullPageCapture::Finish(PortraitCard capture) {
 
 }  // namespace
 
+bool IsCaptureBlocked(content::WebContents* contents) { return contents && CaptureBlocked(contents); }
+
 bool CanCaptureContents(content::WebContents* contents) {
   if (!contents || contents->IsCrashed() || !contents->GetRenderWidgetHostView() || CaptureBlocked(contents))
     return false;

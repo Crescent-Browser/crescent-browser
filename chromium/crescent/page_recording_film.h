@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/time/time.h"
@@ -34,6 +35,18 @@ class RecordingFilm {
   // Ends the film at `end` and closes the file. Called once; `closed` runs on this sequence, with false when the writer says it failed.
   virtual void Close(base::TimeDelta end, base::OnceCallback<void(bool)> closed) = 0;
   virtual const std::string& problem() const = 0;
+};
+
+// A file of sound beside the film (page_recording_sound.h): AAC, written in pieces too. Sound is as RecordingMix gives it. Blocks; any one sequence.
+class RecordingSoundFile {
+ public:
+  virtual ~RecordingSoundFile() = default;
+  // Null when the file cannot be made. Nothing may be at `path`.
+  static std::unique_ptr<RecordingSoundFile> Open(const base::FilePath& path);
+  // One after another from the beginning of the film, silence too: a file whose first sound comes later begins with that sound.
+  virtual bool Add(base::span<const float> sound) = 0;
+  // False when what was written cannot be used.
+  virtual bool Close() = 0;
 };
 
 // What is in a film's file, read back from the disk.

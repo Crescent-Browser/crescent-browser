@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/record_page.h"
 #include "crescent/subtle_scroll.h"
 #include "crescent/content_blocking_site.h"
 #include "crescent/command_bar.h"
@@ -332,7 +333,7 @@ constexpr int kModeShowAction = -2158;
 constexpr int kModeRowAction = -2159;
 
 // Windows has no File menu to hold the last five (sidebar_commands.h, kAppMenuNewCommands), so the bar lists them too.
-constexpr size_t kActionCount = BUILDFLAG(IS_WIN) ? 21 : 16;
+constexpr size_t kActionCount = BUILDFLAG(IS_WIN) ? 22 : 17;
 
 const std::array<ActionSpec, kActionCount>& Actions() {
   static const std::array<ActionSpec, kActionCount> actions{{
@@ -358,6 +359,9 @@ const std::array<ActionSpec, kActionCount>& Actions() {
       // Hide a part of the page for good (crescent/superboost_zap.h); the row's title is "Stop Zapping" while picking.
       {kZapSuperBoostCommand, u"Zap an Element", config::CommandBarWordsOf("superboost.zap"),
        &kBoltIcon, false, false},
+      // Films the window's pages (crescent/record_page.h); the row's title is "Stop Recording" while something is recorded.
+      {kRecordPageCommand, u"Record Page", config::CommandBarWordsOf("capture.record_page"),
+       &vector_icons::kVideocamIcon, false, false},
       {kTakeSnapshotCommand, u"Take Snapshot", config::CommandBarWordsOf("snapshot.take"),
        &kScreenshotRegionIcon, false, false},
       {kOpenLivePageCommand, u"Open Live Page", config::CommandBarWordsOf("snapshot.open_live_page"),
@@ -1998,6 +2002,7 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
     row.title = spec.command == kToggleSiteBlockingCommand ? SiteBlockingCommandName(browser)
                 : spec.command == kToggleSuperBoostCommand  ? SuperBoostCommandName(browser)
                 : spec.command == kZapSuperBoostCommand && IsSuperBoostZapping(browser) ? u"Stop Zapping"
+                : spec.command == kRecordPageCommand ? RecordPageCommandName()
                                                             : std::u16string(spec.name);
     if (over && !over->title.empty()) row.title = MenuShownName(over, row.title);
     row.detail = u"Action";
@@ -2196,6 +2201,9 @@ size_t CommandBar::AppendMenuRows(std::string_view group, std::u16string_view qu
       if (spec != Actions().end() && spec->command == kZapSuperBoostCommand && IsSuperBoostZapping(browser) && listed.node->title.empty() &&
           !MenuOverride(&menus, listed.node->command)) {
         row.title = u"Stop Zapping";
+      }
+      if (spec != Actions().end() && spec->command == kRecordPageCommand && listed.node->title.empty() && !MenuOverride(&menus, listed.node->command)) {
+        row.title = RecordPageCommandName();
       }
       row.detail = spec != Actions().end() ? u"Action" : u"Command";
       row.hint = ShortcutText(browser, target->command, target->left);
@@ -2730,6 +2738,8 @@ std::string CommandBar::IdentityOf(const Row& row) const {
     does = base::UTF16ToUTF8(SuperBoostCommandName(browser_.get()));
   } else if (row.command == kZapSuperBoostCommand) {
     does = IsSuperBoostZapping(browser_.get()) ? "stop" : "start";
+  } else if (row.command == kRecordPageCommand) {
+    does = base::UTF16ToUTF8(RecordPageCommandName());
   }
   return BarRowIdentity({kind, base::NumberToString(row.command), row.left ? "left" : "", row.user_id, base::UTF16ToUTF8(row.user_text), row.runnable ? "runs" : "",
                          row.provider_value, row.provider_label, does});

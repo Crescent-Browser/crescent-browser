@@ -14,6 +14,7 @@
 * [SuperBoost](superboost.md): your own CSS and scripts for a site, in a folder of the config folder, applied to the site's pages as you save it.
 * [Mods](mods.md): small extensions of your own with a side panel, a sidebar line or a start page. Off until you turn them on.
 * [Your own pages](pages.md): feeds, a calendar, prices and your scripts on one screen, and which page a new tab opens: the start page.
+* [Record a page](recording.md): a video of what you do with your pages, with zoom, clicks, sound and a background. macOS so far.
 * [The Archive](archive.md): archived tabs are kept for 60 days, what that does and does not remove, and the saved pages that go with them.
 * [Keyboard shortcuts](keybindings.md): the names of Crescent's commands, their default keys and your own `keybindings.toml`.
 * [Code that comes from elsewhere](code-from-elsewhere.md): where a mod, SuperBoost or script from another place waits, what you are shown before you approve it, and what approving does.

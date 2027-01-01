@@ -5290,6 +5290,14 @@ void RecordingsOfAThrowawaySession() {
   Check(Has(line, "\"ok\":true") && world.host.shown == 0, "nobody is asked: " + line);
   Check(world.host.records.size() == 1 && world.host.records[0].profile_dir == world.host.places[0] && !world.host.records[0].live.empty(), "its own page, in its own place");
   ReplyBytes(caller, PageRequest("record.stop", Json::MakeObject(), std::string(), "own"));
+  // Closing the session ends its film: what shows next is the person's.
+  line = ReplyBytes(caller, PageRequest("open", args, std::string(), "brief"));
+  line = ReplyBytes(caller, PageRequest("record.start", Json::MakeObject(), std::string(), "brief"));
+  const int ended = world.host.film_stops;
+  Check(Has(line, "\"ok\":true") && world.host.filming, "another one films: " + line);
+  line = ReplyBytes(caller, PageRequest("close", Json::MakeObject(), std::string(), "brief"));
+  Check(!world.host.filming && world.host.film_stops == ended + 1, "its film ends with it: " + line);
+  world.host.records.pop_back();
   // It ends with its window. The script does not hear of it, and asks once more.
   const std::string place = world.host.places[0];
   world.host.browsing[place].windows.clear();

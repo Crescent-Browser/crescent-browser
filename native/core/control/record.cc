@@ -113,6 +113,7 @@ Error RecordError(std::string_view why, std::string_view problem) {
       {"already_finishing", ErrorCode::kBusy, "Another video is being made. Ask again when it is done."},
       {"no_recording", ErrorCode::kNotFound, "No recording of a script's is there for that."},
       {"no_window", ErrorCode::kNoWindow, "There is no page to film. Open a window in Crescent, or a page in the session."},
+      {"capture_blocked", ErrorCode::kNotForScripts, "No picture may be taken of this page: a policy or your organisation says so."},
       {"disk_low", ErrorCode::kLimitReached, "The disk is too full for a recording."},
       {"film_failed", ErrorCode::kInternal, "The film does not open. Nothing can be made of it."},
       {"no_picture", ErrorCode::kTimeout, "The page gave no picture in time. Nothing was kept."},

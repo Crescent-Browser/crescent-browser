@@ -16,6 +16,9 @@ namespace crescent {
 // while a full-page capture runs on it).
 bool CanCapturePage(BrowserWindowInterface* browser);
 
+// A page that no picture may be taken of: by DisableScreenshots, or by enterprise screenshot protection.
+bool IsCaptureBlocked(content::WebContents* contents);
+
 // The same question of one tab's page, on show or not: a script's
 // `crescent screenshot` asks it (crescent/control_browser.cc).
 bool CanCaptureContents(content::WebContents* contents);

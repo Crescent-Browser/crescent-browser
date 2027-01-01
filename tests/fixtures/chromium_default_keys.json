@@ -317,6 +317,7 @@
     ["IDC_SHARING_HUB_SCREENSHOT", ""],
     ["kCopyFullPageCaptureCommand", ""],
     ["kCapturePortraitCommand", ""],
+    ["kRecordPageCommand", ""],
     ["IDC_SAVE_PAGE", ""],
     ["IDC_PRINT", ""],
     ["IDC_BASIC_PRINT", ""],

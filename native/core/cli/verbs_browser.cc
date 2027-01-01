@@ -1176,6 +1176,16 @@ std::optional<std::string> CopyVideo(const std::string& from, const PicturePlace
     if (context.before_change) context.before_change(path);
     const fs::Folder folder = fs::Folder::Open(own, &opened, &error);
     if (folder.ok()) error = folder.MoveEntryTo("video.mp4", place.folder, place.name);
+    // A disk from another system may not know how to rename without replacing. The name is taken first then, as an empty file of our own.
+    if (error == ENOTSUP || error == EINVAL || error == ENOSYS) {
+      const int held_name = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+      error = held_name < 0 ? errno : 0;
+      if (held_name >= 0) close(held_name);
+      if (error == 0 && rename(part.c_str(), path.c_str()) != 0) {
+        error = errno;
+        unlink(path.c_str());
+      }
+    }
   }
   unlink(part.c_str());
   rmdir(own.c_str());

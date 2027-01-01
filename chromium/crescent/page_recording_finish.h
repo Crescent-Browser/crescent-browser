@@ -34,6 +34,7 @@ struct RecordingLook {
 struct RecordingFinishRequest {
   base::FilePath film;
   base::FilePath list;
+  base::FilePath sound;  // of the film, if there is a file there; it goes along with the film where that runs
   base::FilePath to;  // replaced when it is there
   RecordingEditOptions edit;
   RecordingLook look;
@@ -47,6 +48,7 @@ struct RecordingFinished {
   int zooms = 0;
   int presses = 0;
   int captions = 0;
+  bool sound = false;
 };
 
 // Blocks, for about an eighth of the video's length, longer when the film is large. `go_on` hears how far it is, 0 to 1, and ends the work with false: "cancelled". What was there before then

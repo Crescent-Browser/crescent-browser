@@ -299,6 +299,20 @@ double RecordingEdit::FilmTime(double at) const {
   return piece.hold ? piece.from : piece.from + std::clamp(at - piece.out, 0.0, piece.length);
 }
 
+std::vector<RecordingEdit::Stretch> RecordingEdit::Stretches() const {
+  std::vector<Stretch> all;
+  for (const Piece& piece : pieces_) {
+    if (piece.hold || piece.length <= 0) continue;
+    // Pieces that go on where the last one ended, in the film and in the video, are one: a seam may be heard.
+    if (!all.empty() && std::abs(all.back().from + all.back().length - piece.from) < 1e-6 && std::abs(all.back().out + all.back().length - piece.out) < 1e-6) {
+      all.back().length += piece.length;
+    } else {
+      all.push_back({piece.from, piece.length, piece.out});
+    }
+  }
+  return all;
+}
+
 double RecordingEdit::OutOf(double t) const {
   double at = 0;
   for (const Piece& piece : pieces_) {

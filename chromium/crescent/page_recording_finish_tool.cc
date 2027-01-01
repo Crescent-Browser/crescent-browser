@@ -18,6 +18,7 @@ int main(int argc, char** argv) {
   request.film = base::FilePath(words[0]).AppendASCII("film.mp4");
   request.list = base::FilePath(words[0]).AppendASCII("events.jsonl");
   request.to = base::FilePath(words[1]);
+  request.sound = base::FilePath(words[0]).AppendASCII("sound.m4a");  // there may be none
   for (size_t i = 2; i < words.size(); ++i) {
     const std::string_view word = words[i];
     if (word.starts_with("background=")) request.look.background = crescent::RecordingBackgroundFrom(word.substr(11)).value_or(crescent::RecordingBackground::kNone);

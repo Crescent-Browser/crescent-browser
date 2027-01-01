@@ -7,6 +7,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/no_destructor.h"
+#include "crescent/record_page.h"
 
 namespace crescent {
 namespace {
@@ -34,16 +35,19 @@ PageRecordingService* PageRecordingService::Get() { return OfBrowser().get(); }
 
 void PageRecordingService::StartForBrowser(const base::FilePath& user_data_dir) {
   if (!OfBrowser() && !user_data_dir.empty()) OfBrowser() = std::make_unique<PageRecordingService>(user_data_dir.AppendASCII("Page Recordings"));
+  StartRecordPageForBrowser();
 }
 
-void PageRecordingService::StopForBrowser() { OfBrowser().reset(); }
+void PageRecordingService::StopForBrowser() {
+  StopRecordPageForBrowser();
+  OfBrowser().reset();
+}
 
 std::string PageRecordingService::NameOf(Owner who) { return who == Owner::kScript ? "script" : "person"; }
 
 void PageRecordingService::Start(Owner who, RecordingOptions options, Reply reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (running()) return std::move(reply).Run(base::DictValue().Set("error", "already_recording"));
-  owner_ = who;
   options.by = NameOf(who);
   recorder_.Start(std::move(options), std::move(reply));
 }
@@ -80,14 +84,25 @@ void PageRecordingService::Stop(Owner who, std::optional<Video> video, Reply rep
 
 void PageRecordingService::Stopped(std::optional<Video> video, Reply reply, base::DictValue receipt) {
   if (!video || !receipt.FindBool("verified").value_or(false)) return std::move(reply).Run(std::move(receipt));
-  if (recorder_.Status().Find("finishing")) {
-    waiting_.push_back(base::BindOnce(&PageRecordingService::MakeVideo, weak_.GetWeakPtr(), std::move(*video), std::move(reply), std::move(receipt)));
-    return;
-  }
-  MakeVideo(std::move(*video), std::move(reply), std::move(receipt));
+  MakeVideo(std::move(*video), std::move(receipt), std::move(reply));
 }
 
-void PageRecordingService::MakeVideo(Video video, Reply reply, base::DictValue receipt) {
+void PageRecordingService::MakeVideo(Video video, base::DictValue receipt, Reply reply) {
+  if (!recorder_.Status().Find("finishing")) return MakeNow(std::move(video), std::move(reply), std::move(receipt));
+  waiting_.push_back(base::BindOnce(&PageRecordingService::MakeNow, weak_.GetWeakPtr(), std::move(video), std::move(reply), std::move(receipt)));
+}
+
+void PageRecordingService::Listen(bool pages, bool microphone) {
+  if (recorder_.by() == NameOf(Owner::kPerson)) recorder_.Listen(pages, microphone);
+}
+
+double PageRecordingService::made() const {
+  const base::DictValue status = recorder_.Status();
+  const base::DictValue* const finishing = status.FindDict("finishing");
+  return finishing ? finishing->FindDouble("part").value_or(0) : 0;
+}
+
+void PageRecordingService::MakeNow(Video video, Reply reply, base::DictValue receipt) {
   const std::string id = *receipt.FindString("id");
   recorder_.Finish(std::string(), id, video.edit, std::move(video.look), base::BindOnce(&PageRecordingService::VideoMade, weak_.GetWeakPtr(), std::move(reply), std::move(receipt)));
 }
@@ -106,7 +121,7 @@ std::optional<PageRecordingService::Running> PageRecordingService::running() con
   const base::DictValue status = recorder_.Status();
   const std::string state = *status.FindString("state");
   if (state == "idle") return std::nullopt;
-  return Running{owner_, state == "starting", state == "paused", state == "finishing", base::Milliseconds(status.FindDouble("durationMs").value_or(0))};
+  return Running{recorder_.by() == NameOf(Owner::kScript) ? Owner::kScript : Owner::kPerson, state == "starting", state == "paused", state == "finishing", base::Milliseconds(status.FindDouble("durationMs").value_or(0))};
 }
 
 base::CallbackListSubscription PageRecordingService::AddChanged(base::RepeatingClosure changed) { return changed_.Add(std::move(changed)); }

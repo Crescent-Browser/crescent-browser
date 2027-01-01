@@ -34,6 +34,7 @@
 #include "crescent/onboarding.h"
 #include "crescent/peek.h"
 #include "crescent/quick_window.h"
+#include "crescent/record_page.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/link_copy.h"
 #include "crescent/live_row_policy.h"
@@ -218,6 +219,8 @@ bool CanRunKeyboardParityCommand(BrowserWindowInterface* browser,
       return CanToggleSuperBoost(browser);
     case kZapSuperBoostCommand:
       return CanZapSuperBoost(browser);
+    case kRecordPageCommand:
+      return CanRecordPage(browser);
     case kNewLittleCrescentWindowCommand:
       // As the global hotkey does: a Quick Window on the Start Page, for this window's Profile (not a Private one).
       return browser->GetProfile() && !browser->GetProfile()->IsOffTheRecord() && CanOpenQuickWindow(browser->GetProfile());
@@ -320,6 +323,9 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command) {
       return;
     case kZapSuperBoostCommand:
       ToggleSuperBoostZap(browser);
+      return;
+    case kRecordPageCommand:
+      ToggleRecordPage(browser);
       return;
     case kNewLittleCrescentWindowCommand:
       OpenQuickWindowFromHotkey(browser->GetProfile());

@@ -66,19 +66,85 @@ index e5351f6..258d9c8 100644
  
    std::string extension_name;
    std::string extension_type;
+diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
+index aef877f..bfab253 100644
+--- a/chrome/browser/prefs/BUILD.gn
++++ b/chrome/browser/prefs/BUILD.gn
+@@ -59,6 +59,7 @@ source_set("impl") {
+   deps = [
+     "//crescent:config_service",
+     "//crescent:content_blocking_prefs",
++    "//crescent:record_page_prefs",
+     "//crescent:workspace_prefs",
+     "//crescent:shortcut_prefs",
+     "//crescent:sidebar_commands",
+diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
+index 663c077..f76ae1c 100644
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -7,6 +7,7 @@
+ #include "crescent/workspace_prefs.h"
+ #include "crescent/keychain_namespace.h"
+ #include "crescent/memory_defaults.h"
++#include "crescent/record_page_prefs.h"
+ #include "crescent/settings_shortcuts.h"
+ #include "crescent/space_row_order_policy.h"
+ #include "crescent/tabs_left_tip_policy.h"
+@@ -1840,6 +1841,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+   crescent::RegisterBlockingLocalStatePrefs(registry);
+   // Crescent: the in-app updater's salt, dismissed version and installed build (crescent/updater/updater_prefs.h).
+   crescent::updater::RegisterUpdaterLocalStatePrefs(registry);
++#if BUILDFLAG(IS_MAC)
++  // Crescent: what the person chose last for their recordings (crescent/record_page_prefs.h).
++  crescent::RegisterRecordPagePrefs(registry);
++#endif
+   // Crescent: the keychain item's backup record (crescent/keychain_namespace.h).
+   registry->RegisterStringPref(crescent::keychain::kRecordPref, std::string());
+   registry->RegisterDictionaryPref(crescent::kShortcutOverrides);
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index b31706b..f85816a 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -187,6 +187,9 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+                   .command_id(crescent::kCopyFullPageCaptureCommand),
+               Item(IDS_SAVE_PAGE_MAC)
+                   .command_id(crescent::kCapturePortraitCommand),
++              // Crescent: films this window's pages (crescent/record_page.h).
++              Item(IDS_SAVE_PAGE_MAC)
++                  .command_id(crescent::kRecordPageCommand),
+               Item(IDS_SAVE_PAGE_MAC)
+                   .command_id(IDC_SAVE_PAGE),
+               Item(IDS_PRINT)
+@@ -217,6 +220,7 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+       {IDC_SHARING_HUB_SCREENSHOT, @"Capture\u2026"},
+       {crescent::kCopyFullPageCaptureCommand, @"Capture Full Page"},
+       {crescent::kCapturePortraitCommand, @"Capture in Portrait Mode"},
++      {crescent::kRecordPageCommand, @"Record Page"},
+       {IDC_SAVE_PAGE, @"Save Page As\u2026"},
+   };
+   for (const auto& entry : kCrescentFileTitles) {
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 9efe29f..a8ec6f8 100644
+index 9efe29f..372c75a 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -765,6 +765,7 @@ source_set("browser_view") {
    sources += [ "//crescent/download_rules.cc", "//crescent/download_rules.h" ]
    if (is_mac) {
      sources += [ "//crescent/download_rules_mac.h", "//crescent/download_rules_mac.mm" ]
-+    sources += [ "//crescent/page_recorder.cc", "//crescent/page_recorder.h", "//crescent/page_recorder_input.h", "//crescent/page_recorder_input_mac.mm", "//crescent/page_recorder_orders.cc", "//crescent/page_recorder_orders.h", "//crescent/page_recording_service.cc", "//crescent/page_recording_service.h" ]
++    sources += [ "//crescent/page_recorder.cc", "//crescent/page_recorder.h", "//crescent/page_recorder_input.h", "//crescent/page_recorder_input_mac.mm", "//crescent/page_recorder_orders.cc", "//crescent/page_recorder_orders.h", "//crescent/page_recording_service.cc", "//crescent/page_recording_service.h", "//crescent/page_recording_sound.cc", "//crescent/page_recording_sound.h", "//crescent/record_page_indicator.h", "//crescent/record_page_indicator_mac.mm" ]
    }
    if (is_mac) {
      sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
-@@ -1138,6 +1139,14 @@ source_set("browser_view") {
+@@ -781,6 +782,8 @@ source_set("browser_view") {
+     sources += [ "//crescent/code_trust_prompt.cc", "//crescent/control_browser.cc", "//crescent/control_prompt.cc", "//crescent/page_devtools_client.cc" ]
+     sources += [ "//crescent/script_contexts.cc" ]  # the browser contexts of scripts' throwaway sessions
+   }
++  # Crescent: Record Page (crescent/record_page.h) and the sidebar footer's row while something is recorded (crescent/record_row.h).
++  sources += [ "//crescent/record_page.cc", "//crescent/record_page.h", "//crescent/record_page_prefs.h", "//crescent/record_row.cc", "//crescent/record_row.h" ]
+   # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
+   sources += [ "//crescent/script_row.cc" ]
+   # Crescent: the widget lines of the sidebar (crescent/sidebar_widgets.h).
+@@ -1138,6 +1141,18 @@ source_set("browser_view") {
    deps += [ "//crescent:key_trigger_hooks", "//crescent:key_triggers" ]
    if (is_mac) {
      deps += [ "//chrome/browser/lifetime:termination_notification", "//crescent:key_sequences_mac" ]
@@ -86,7 +152,11 @@ index 9efe29f..a8ec6f8 100644
 +    deps += [
 +      "//components/viz/host",
 +      "//crescent:page_recording",
++      "//chrome/browser/permissions/system",
 +      "//media/capture/mojom:video_capture",
++      "//media/mojo/mojom",
++      "//services/audio/public/cpp",
++      "//ui/menus",
 +      "//services/viz/privileged/mojom/compositing",
 +      "//third_party/inspector_protocol:crdtp",
 +    ]
@@ -115,6 +185,29 @@ index deaecee..68c83e7 100644
    if (auto* manager = InitialWebUIWindowMetricsManager::From(browser_.get())) {
      manager->OnBrowserWindowCreated();
    }
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index e6f8f97..33ca1a5 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -8,6 +8,7 @@
+ #include "crescent/now_playing.h"
+ #include "crescent/prism_views.h"
+ #include "crescent/profile_handoff.h"
++#include "crescent/record_row.h"
+ #include "crescent/script_row.h"
+ #include "crescent/sidebar_commands.h"
+ #include "crescent/sidebar_list_scroll.h"
+@@ -318,6 +319,10 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   content_area_view_->AddChildView(crescent::CreateScriptRow())
+       ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
+                                                           region_horizontal_padding));
++  // Crescent: what is being recorded, with Stop, only while something is (crescent/record_row.h).
++  content_area_view_->AddChildView(crescent::CreateRecordRow())
++      ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
++                                                          region_horizontal_padding));
+   content_area_view_->AddChildView(crescent::CreateSidebarFolderActions(browser_view->browser()));
+ 
+   // Views that go into the content area above
 diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
 index ff9bdd1..c049efa 100644
 --- a/content/browser/BUILD.gn

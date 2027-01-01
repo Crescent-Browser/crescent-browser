@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <set>
@@ -27,6 +28,7 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/system/sys_info.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "crescent/page_recording_mix.h"
 #include "crescent/page_recording_policy.h"
 
 namespace crescent {
@@ -310,10 +312,10 @@ Stage SetStage(const RecordingLook& look, const gfx::Size& film, const Colour& t
   return stage;
 }
 
-AVAssetTrack* VideoOf(AVURLAsset* asset) {
+AVAssetTrack* TrackOf(AVURLAsset* asset, AVMediaType kind) {
   __block AVAssetTrack* track = nil;
   dispatch_semaphore_t loaded = dispatch_semaphore_create(0);
-  [asset loadTracksWithMediaType:AVMediaTypeVideo
+  [asset loadTracksWithMediaType:kind
                completionHandler:^(NSArray<AVAssetTrack*>* tracks, NSError* error) {
                  track = tracks.firstObject;
                  dispatch_semaphore_signal(loaded);
@@ -412,6 +414,96 @@ class Comparison {
   std::map<int, std::vector<uint8_t>> grids_;
 };
 
+// The film's sound, laid along the video: where the film is held or something was left out there is none, or it jumps with the picture.
+class Sound {
+ public:
+  Sound(const base::FilePath& file, const std::vector<RecordingEdit::Stretch>& stretches, double length) {
+    if (file.empty() || !base::PathExists(file)) return;
+    AVURLAsset* asset = [AVURLAsset URLAssetWithURL:base::apple::FilePathToNSURL(file) options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+    AVAssetTrack* track = TrackOf(asset, AVMediaTypeAudio);
+    if (!track) return;
+    const double has = CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange));
+    AVMutableComposition* laid = [AVMutableComposition composition];
+    AVMutableCompositionTrack* along = [laid addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
+    bool any = false;
+    for (const RecordingEdit::Stretch& one : stretches) {
+      const double lasts = std::min({one.length, has - one.from, length - one.out});
+      if (lasts <= 0) continue;
+      const CMTime at = Time(one.out), end = CMTimeRangeGetEnd(along.timeRange);
+      if (CMTIME_IS_NUMERIC(end) && CMTimeCompare(end, at) < 0) [along insertEmptyTimeRange:CMTimeRangeFromTimeToTime(end, at)];
+      NSError* error = nil;
+      if (![along insertTimeRange:CMTimeRangeMake(Time(one.from), Time(lasts)) ofTrack:track atTime:at error:&error]) {
+        LOG(ERROR) << "Page recording: the sound is left out: " << base::SysNSStringToUTF8(error.description);
+        return;
+      }
+      any = true;
+    }
+    if (!any) return;
+    AVAssetReader* reader = [AVAssetReader assetReaderWithAsset:laid error:nil];
+    AVAssetReaderAudioMixOutput* output = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:@[ along ]
+                                                                                                  audioSettings:@{
+                                                                                                    AVFormatIDKey : @(kAudioFormatLinearPCM),
+                                                                                                    AVSampleRateKey : @(kRecordingSoundRate),
+                                                                                                    AVNumberOfChannelsKey : @(kRecordingSoundChannels),
+                                                                                                    AVLinearPCMBitDepthKey : @16,
+                                                                                                    AVLinearPCMIsFloatKey : @NO,
+                                                                                                    AVLinearPCMIsBigEndianKey : @NO,
+                                                                                                    AVLinearPCMIsNonInterleaved : @NO,
+                                                                                                  }];
+    if (!reader || ![reader canAddOutput:output]) return;
+    [reader addOutput:output];
+    if (![reader startReading]) return;
+    reader_ = reader;
+    output_ = output;
+    input_ = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio
+                                                outputSettings:@{
+                                                  AVFormatIDKey : @(kAudioFormatMPEG4AAC),
+                                                  AVSampleRateKey : @(kRecordingSoundRate),
+                                                  AVNumberOfChannelsKey : @(kRecordingSoundChannels),
+                                                  AVEncoderBitRateKey : @160000,
+                                                }];
+  }
+  Sound(const Sound&) = delete;
+  Sound& operator=(const Sound&) = delete;
+  ~Sound() { [reader_ cancelReading]; }
+
+  // Null when there is none.
+  AVAssetWriterInput* input() const { return input_; }
+
+  // Gives the writer what sounds before `until`, as far as it takes it. False when there is no more.
+  bool Give(double until) {
+    while (input_ && !ended_) {
+      @autoreleasepool {
+        if (!next_) {
+          next_.reset([output_ copyNextSampleBuffer]);
+          if (!next_) {
+            ended_ = true;
+            [input_ markAsFinished];
+            break;
+          }
+        }
+        if (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next_.get())) > until || !input_.readyForMoreMediaData) return true;
+        [input_ appendSampleBuffer:next_.get()];  // the writer says at the end what went wrong
+        next_.reset();
+      }
+    }
+    return false;
+  }
+
+ private:
+  static CMTime Time(double at) { return CMTimeMake(std::llround(at * kRecordingSoundRate), kRecordingSoundRate); }
+
+  AVAssetReader* __strong reader_ = nil;
+  AVAssetReaderAudioMixOutput* __strong output_ = nil;
+  AVAssetWriterInput* __strong input_ = nil;
+  ScopedCFTypeRef<CMSampleBufferRef> next_;
+  bool ended_ = false;
+};
+// The writer lays sound and pictures beside each other: it waits for the one that is behind.
+constexpr double kSoundAhead = 1;
+// The film is written in pieces of two seconds.
+constexpr double kLastPiece = 2.5;
+
 RecordingFinished Problem(std::string why, NSError* error = nil) {
   if (error) LOG(ERROR) << "Page recording: " << base::SysNSStringToUTF8(error.description);
   RecordingFinished none;
@@ -444,7 +536,7 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     std::string list;
     base::ReadFileToStringWithMaxSize(request.list, &list, kListLargest);  // without it the film is only made larger
     AVURLAsset* asset = [AVURLAsset URLAssetWithURL:base::apple::FilePathToNSURL(request.film) options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
-    AVAssetTrack* track = VideoOf(asset);
+    AVAssetTrack* track = TrackOf(asset, AVMediaTypeVideo);
     if (!track) return Problem("the film does not open");
 
     std::vector<double> times;
@@ -465,6 +557,8 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     }
     if (times.empty()) return Problem("the film is empty");
     std::ranges::sort(times);
+    // The last picture is said to last as long as the one before it. The film may end sooner.
+    if (const double ends = CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)); std::isfinite(ends) && ends > times.back()) length = std::min(length, ends);
     length = std::min(length, kRecordingFinishedLongest);
 
     std::optional<Pictures> first_look(std::in_place, asset, track, /*decoded=*/true);
@@ -535,6 +629,9 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
                                      (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
                                    }];
     [writer addInput:input];
+    Sound sound(request.sound, edit.Stretches(), edit.pictures() / kRecordingFinishedRate);
+    const bool sounds = sound.input() && [writer canAddInput:sound.input()];
+    if (sounds) [writer addInput:sound.input()];
     if (![writer startWriting]) return Problem("the video cannot be written", writer.error);
     [writer startSessionAtSourceTime:kCMTimeZero];
     auto give_up = [&](RecordingFinished why) {
@@ -552,6 +649,7 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
 
     Pictures film(asset, track, /*decoded=*/true);
     int number = -1, shown = -1;
+    bool broken = false;
     ScopedCFTypeRef<CMSampleBufferRef> now, next = film.Next();
     const CGRect whole = CGRectMake(0, 0, width, height);
     // What a picture is made of. The same as the last one: no new picture is needed.
@@ -568,13 +666,17 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     for (int i = 0; i < edit.pictures(); ++i) {
       @autoreleasepool {
         const double at = i / kRecordingFinishedRate, in_film = edit.FilmTime(at);
+        if (sounds) sound.Give(at + kSoundAhead);
         while (next && (!now || CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next.get())) <= in_film + 1e-6)) {
           @autoreleasepool {
             now = std::move(next);
             shown = ++number;
             next = film.Next();
+            // A film that was cut off may miss its last piece. One that stops playing before that is broken, and the video would stand still from there on.
+            broken = !next && times.back() - times[static_cast<size_t>(number)] > kLastPiece;
           }
         }
+        if (broken) return give_up(Problem("the film does not play"));
         CVPixelBufferRef picture = now ? CMSampleBufferGetImageBuffer(now.get()) : nullptr;
         // One that was cut off may not play to its end: what came last stays.
         if (!picture) return give_up(Problem("the film does not play"));
@@ -650,6 +752,8 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
         [drawing render:[image imageByCroppingToRect:whole] toCVPixelBuffer:drawn.get() bounds:whole colorSpace:nullptr];
         const base::TimeTicks asked = base::TimeTicks::Now();
         while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+          // As much as it takes: it may want more sound than is due before it goes on with pictures, and both would wait for ever.
+          if (sounds) sound.Give(std::numeric_limits<double>::infinity());
           [NSThread sleepForTimeInterval:0.0005];
           if (base::TimeTicks::Now() - asked > kEncoderLongest) return give_up(Problem("the encoder does not go on"));
         }
@@ -659,8 +763,12 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
       // What else is written on this disk, a recording that runs too, needs some of it.
       if (const std::optional<int64_t> free = i % 120 == 0 ? base::SysInfo::AmountOfFreeDiskSpace(making.DirName()) : std::nullopt; free && *free < kRecordingDiskToGoOn) return give_up(Problem("disk_low"));
     }
-    [writer endSessionAtSourceTime:CMTimeMake(int64_t{edit.pictures()} * 10, 600)];
     [input markAsFinished];
+    for (const base::TimeTicks asked = base::TimeTicks::Now(); sounds && sound.Give(std::numeric_limits<double>::infinity()) && writer.status == AVAssetWriterStatusWriting;) {
+      [NSThread sleepForTimeInterval:0.0005];
+      if (base::TimeTicks::Now() - asked > kEncoderLongest) return give_up(Problem("the encoder does not go on"));
+    }
+    [writer endSessionAtSourceTime:CMTimeMake(int64_t{edit.pictures()} * 10, 600)];
     dispatch_semaphore_t closed = dispatch_semaphore_create(0);
     [writer finishWritingWithCompletionHandler:^{
       dispatch_semaphore_signal(closed);
@@ -683,6 +791,7 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     done.zooms = edit.zooms();
     done.presses = static_cast<int>(edit.presses().size());
     done.captions = static_cast<int>(edit.captions().size());
+    done.sound = sounds;
     return done;
   }
 }

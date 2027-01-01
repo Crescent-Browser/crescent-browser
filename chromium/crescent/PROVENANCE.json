@@ -1944,6 +1944,12 @@
     "page_recording_finish_tool.cc": {
       "provenance": "crescent"
     },
+    "page_recording_mix.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_mix.h": {
+      "provenance": "crescent"
+    },
     "page_recording_policy.h": {
       "provenance": "crescent"
     },
@@ -1954,6 +1960,12 @@
       "provenance": "crescent"
     },
     "page_recording_smoke.mm": {
+      "provenance": "crescent"
+    },
+    "page_recording_sound.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_sound.h": {
       "provenance": "crescent"
     },
     "page_recording_store.cc": {
@@ -2227,6 +2239,27 @@
       "provenance": "crescent"
     },
     "read_regular_file.h": {
+      "provenance": "crescent"
+    },
+    "record_page.cc": {
+      "provenance": "crescent"
+    },
+    "record_page.h": {
+      "provenance": "crescent"
+    },
+    "record_page_indicator.h": {
+      "provenance": "crescent"
+    },
+    "record_page_indicator_mac.mm": {
+      "provenance": "crescent"
+    },
+    "record_page_prefs.h": {
+      "provenance": "crescent"
+    },
+    "record_row.cc": {
+      "provenance": "crescent"
+    },
+    "record_row.h": {
       "provenance": "crescent"
     },
     "recovery_kit_file.h": {

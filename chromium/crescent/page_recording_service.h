@@ -62,22 +62,27 @@ class PageRecordingService {
   // The receipt, and with `video` also "finished", as Finish answers. It waits for another video that is being made. When the video fails, the receipt has "videoError" and the film is kept.
   void Stop(Owner who, std::optional<Video> video, Reply reply);
   void Finish(Owner who, const std::string& id, Video video, Reply reply);
+  // The video of a receipt, as Stop() makes it.
+  void MakeVideo(Video video, base::DictValue receipt, Reply reply);
+  // What the person's recording that runs hears from now on.
+  void Listen(bool pages, bool microphone);
 
   // For what shows it. `changed` runs when a recording starts, pauses, goes on and ends.
   std::optional<Running> running() const;
+  // How much of the video that is being made is done, from 0 to 1.
+  double made() const;
   base::CallbackListSubscription AddChanged(base::RepeatingClosure changed);
 
  private:
   static std::string NameOf(Owner who);
   // Whether `who` may touch the recording that runs, or else the one that ran last.
-  bool MayTouch(Owner who) const { return who == Owner::kPerson || owner_ == who; }
+  bool MayTouch(Owner who) const { return who == Owner::kPerson || recorder_.by() == NameOf(who); }
   void Stopped(std::optional<Video> video, Reply reply, base::DictValue receipt);
-  void MakeVideo(Video video, Reply reply, base::DictValue receipt);
+  void MakeNow(Video video, Reply reply, base::DictValue receipt);
   void VideoMade(Reply reply, base::DictValue receipt, base::DictValue answer);
   void Changed();
 
   PageRecorder recorder_;
-  Owner owner_ = Owner::kPerson;
   std::vector<base::OnceClosure> waiting_;  // videos to make once the one that is being made is done
   base::RepeatingClosureList changed_;
   base::OneShotTimer tidy_;

@@ -73,6 +73,12 @@ class RecordingEdit {
   double length() const { return length_out_; }
   int pictures() const { return static_cast<int>(views_.size()); }
   double FilmTime(double at) const;
+  // The stretches in which the film runs, in order: what belongs to it, its sound, goes where they are. Between them it stands still, or something was left out.
+  struct Stretch {
+    double from, length;  // in the film
+    double out;           // where it begins in the video
+  };
+  std::vector<Stretch> Stretches() const;
   std::optional<gfx::PointF> CursorAt(double at) const;
   std::optional<Carried> CarriedAt(double at) const;
   // The part of the film that fills the picture. By number, as each view comes from the one before.

@@ -1206,6 +1206,11 @@ void ControlDispatcher::EndSessions(const std::vector<std::string>& holders) {
   bool asks_gone = false;
   for (const std::string& holder : holders) {
     runs_.SessionEnded(holder);
+    // A film that began in it would go on with whatever page shows next, and that is the person's.
+    if (!film_session_.empty() && film_session_ == holder) {
+      host_->StopScriptFilm();
+      film_session_.clear();
+    }
     // What still waits for the stored grants would be planned again once they are read, and make the session anew.
     for (auto at = loading_.begin(); at != loading_.end();) {
       if (at->second.about != holder) {

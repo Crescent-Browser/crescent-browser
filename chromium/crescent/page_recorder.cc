@@ -53,9 +53,11 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "crescent/page_capture.h"
 #include "crescent/page_recorder_input.h"
 #include "crescent/page_recording_film.h"
 #include "crescent/page_recording_policy.h"
+#include "crescent/page_recording_sound.h"
 #include "crescent/page_recording_store.h"
 #include "crescent/peek.h"
 #include "media/capture/mojom/video_capture_buffer.mojom.h"
@@ -83,6 +85,7 @@ constexpr base::TimeDelta kListWritten = base::Milliseconds(250);
 constexpr base::TimeDelta kLookAround = base::Milliseconds(50);
 constexpr base::TimeDelta kLookAtDisk = base::Seconds(5);
 constexpr base::TimeDelta kTidy = base::Hours(24);
+constexpr char kSoundFile[] = "sound.m4a";
 // A page that has not answered by then is asked again whether it has drawn.
 constexpr base::TimeDelta kAskAgain = base::Seconds(1);
 // At most one line for plain keys in this time: one for each would give away how long a password is, and the rhythm it is typed in.
@@ -197,6 +200,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     }
     if (window && !first) first = window->GetTabStripModel()->GetActiveWebContents();
     if (!window || !first) return std::move(reply).Run(Problem("no_window"));
+    if (IsCaptureBlocked(first)) return std::move(reply).Run(Problem("capture_blocked"));
 
     g_recording = true;
     options_ = options;
@@ -234,6 +238,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (state_ == RecordingState::kRecording) {
       Become(RecordingState::kPaused);
       clock_.Pause(base::TimeTicks::Now());
+      if (sound_) sound_->Pause(base::TimeTicks::Now());
       capturer_->Stop();
       Note("pause");
       awake_.clear();
@@ -245,12 +250,19 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   base::DictValue Resume() {
     if (state_ == RecordingState::kPaused) {
       clock_.Resume(base::TimeTicks::Now());
+      if (sound_) sound_->Resume(base::TimeTicks::Now());
       Become(RecordingState::kRecording);
       Note("resume");
       KeepDrawing();
       Capture();
     }
     return state_ == RecordingState::kRecording ? Status() : Problem("no_recording");
+  }
+
+  void Listen(bool pages, bool microphone) {
+    if (!sound_ || state_ == RecordingState::kIdle || state_ == RecordingState::kFinishing) return;
+    sound_->Listen(pages, microphone);
+    if (state_ != RecordingState::kPaused) KeepDrawing();
   }
 
   base::DictValue Mark(const std::string& name) {
@@ -355,11 +367,15 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     RecordingOptions again = options_;
     again.window = window_;
     again.page = follows_tool_ && page() ? page()->GetWeakPtr() : base::WeakPtr<content::WebContents>();
+    // All takes together are no longer than the first may have been: that is what was asked for, and allowed.
+    again.longest = std::max(longest_ - clock_.At(base::TimeTicks::Now()), base::Seconds(1));
     Stop(base::BindOnce(
         [](base::WeakPtr<Impl> self, RecordingOptions options, Reply after, base::DictValue receipt) {
           if (!self) return;
           // Stopped once more meanwhile: that one meant it.
-          if (!self->restarts_) return std::move(after).Run(Problem("cancelled"));
+          if (!self->restarts_) return std::move(after).Run(Problem("cancelled").Set("stopped", std::move(receipt)));
+          // Start() would look for a window by itself. Here it may only be the one that was filmed.
+          if (!options.window || (options.follow_tool && !options.page)) return std::move(after).Run(Problem("no_window").Set("stopped", std::move(receipt)));
           self->Start(std::move(options), base::BindOnce([](Reply last, base::DictValue first, base::DictValue started) { std::move(last).Run(std::move(started).Set("stopped", std::move(first))); },
                                                          std::move(after), std::move(receipt)));
         },
@@ -368,6 +384,12 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   }
 
   void SetChanged(base::RepeatingClosure changed) { changed_ = std::move(changed); }
+
+  std::string by() const {
+    if (state_ != RecordingState::kIdle) return options_.by;
+    const std::string* const last = last_receipt_ ? last_receipt_->FindString("by") : nullptr;
+    return last ? *last : std::string();
+  }
 
   // --- The filmed page ---
 
@@ -407,7 +429,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       Tell();
       return std::move(reply).Run(Problem("cancelled").Set("id", found.first));
     }
-    RecordingFinishRequest request{found.second.AppendASCII("film.mp4"), found.second.AppendASCII("events.jsonl"), found.second.AppendASCII("finished.mp4"), edit, std::move(look)};
+    RecordingFinishRequest request{found.second.AppendASCII("film.mp4"), found.second.AppendASCII("events.jsonl"), found.second.Append(kSoundFile), found.second.AppendASCII("finished.mp4"), edit, std::move(look)};
     const std::string background(RecordingBackgroundName(request.look.background));
     // Quitting does not wait for it; the film and the list are still there.
     base::ThreadPool::PostTaskAndReplyWithResult(
@@ -441,6 +463,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     finished.Set("zooms", made.zooms);
     finished.Set("presses", made.presses);
     finished.Set("captions", made.captions);
+    finished.Set("sound", made.sound);
     finished.Set("tookMs", (base::TimeTicks::Now() - asked).InMillisecondsF());
     if (const std::string* last = last_receipt_ ? last_receipt_->FindString("id") : nullptr; last && *last == id) last_receipt_->Set("finished", finished.Clone());
     files_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&PageRecordingStore::NoteFinished, base::Unretained(store_.get()), id, finished.Clone()),
@@ -503,6 +526,10 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     // No page that is open now is in a picture before it has drawn without what its private fields hold, whenever it comes into the film.
     for (content::WebContents* open : content::UpdateWebPreferencesForFilm()) {
       if (cover_) before_.push_back(std::make_unique<OpenedBefore>(open));
+    }
+    if (options_.sound) {
+      sound_ = std::make_unique<RecordingSound>(folder_.Append(kSoundFile));
+      sound_->Listen(options_.pages_sound, options_.microphone);
     }
     KeepDrawing();
     first_picture_.Start(FROM_HERE, kRecordingFirstPicture, base::BindOnce(&Impl::GiveUp, base::Unretained(this), "no_picture"));
@@ -611,6 +638,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     } else {
       RemoveFolder(std::move(gone)).Run();
     }
+    sound_.reset();  // it has written nothing yet
     Become(RecordingState::kFinishing);
   }
 
@@ -660,6 +688,13 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     receipt.Set("coversPrivateFields", cover_);
     Unhook();
     WriteList();
+    if (!sound_) return CloseFilm(end, std::move(receipt), false);
+    sound_->End(now, base::BindOnce(&Impl::CloseFilm, weak_.GetWeakPtr(), end, std::move(receipt)));
+  }
+
+  void CloseFilm(base::TimeDelta end, base::DictValue receipt, bool heard) {
+    sound_.reset();
+    receipt.Set("sound", heard);
     film_->Close(end, base::BindOnce(&Impl::Closed, weak_.GetWeakPtr(), std::move(receipt)));
   }
 
@@ -706,7 +741,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     g_recording = false;
     folder_.clear();
     last_receipt_ = receipt.Clone();
+    const auto ended = std::exchange(options_.ended, {});
     for (Reply& reply : std::exchange(stopped_replies_, {})) std::move(reply).Run(receipt.Clone());
+    if (ended) ended.Run(std::move(receipt));
   }
 
   // --- What is filmed ---
@@ -780,6 +817,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       if (std::ranges::contains(awake_, one, [](const auto& kept) { return kept.first.get(); })) continue;
       awake_.emplace_back(one->GetWeakPtr(), one->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false, /*stay_awake=*/true, /*is_activity=*/false));
     }
+    if (sound_) sound_->SetPages(pages);
   }
 
   // True while a page in the film may still look as it did before the cover. A page that was hidden then draws only once it is shown, and until it has, its old picture is on the screen.
@@ -900,6 +938,13 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       look_again_ = true;
       return;
     }
+    // A page that no picture may be taken of: the film stands still while it shows, and goes on after it.
+    if (std::ranges::any_of(PagesInFilm(), &IsCaptureBlocked)) {
+      ++frozen_;
+      look_again_ = true;
+      freeze_all_until_ = base::TimeTicks::Now() + kRecordingCoverToScreen;
+      return;
+    }
     if (WaitsForCover(taken)) {
       ++uncovered_pictures_;
       look_again_ = true;
@@ -926,6 +971,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (state_ == RecordingState::kStarting) {
       if (added != RecordingFilm::Added::kYes) return capturer_->RequestRefreshFrame();
       clock_.Start(taken);
+      if (sound_) sound_->Begin(taken);
       started_at_ = base::Time::Now() - (base::TimeTicks::Now() - taken);
       Began();  // may end the recording
       if (state_ != RecordingState::kRecording) return;
@@ -1310,6 +1356,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
 
   std::unique_ptr<viz::ClientFrameSinkVideoCapturer> capturer_;
   std::unique_ptr<RecordingFilm> film_;
+  std::unique_ptr<RecordingSound> sound_;
   RecordingClock clock_;
   base::Time asked_at_;
   base::Time started_at_;
@@ -1353,6 +1400,9 @@ base::DictValue PageRecorder::Pause() {
 base::DictValue PageRecorder::Resume() {
   return impl_->Resume();
 }
+void PageRecorder::Listen(bool pages, bool microphone) {
+  impl_->Listen(pages, microphone);
+}
 base::DictValue PageRecorder::Mark(const std::string& name) {
   return impl_->Mark(name);
 }
@@ -1376,6 +1426,9 @@ base::DictValue PageRecorder::CancelFinish() {
 }
 base::DictValue PageRecorder::Status() const {
   return impl_->Status();
+}
+std::string PageRecorder::by() const {
+  return impl_->by();
 }
 void PageRecorder::List(const std::string& by, Reply reply) {
   impl_->List(by, std::move(reply));

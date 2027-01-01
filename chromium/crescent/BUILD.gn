@@ -1721,7 +1721,7 @@ if (!is_win) {
 # Page recordings without a browser: the rules, the files, and the film. The recorder itself is compiled with the browser window.
 if (is_mac) {
   source_set("page_recording") {
-    sources = [ "page_recording_edit.cc", "page_recording_edit.h", "page_recording_film.h", "page_recording_film_mac.mm", "page_recording_finish.h", "page_recording_finish_mac.mm", "page_recording_policy.h", "page_recording_store.cc", "page_recording_store.h" ]
+    sources = [ "page_recording_edit.cc", "page_recording_edit.h", "page_recording_film.h", "page_recording_film_mac.mm", "page_recording_finish.h", "page_recording_finish_mac.mm", "page_recording_mix.cc", "page_recording_mix.h", "page_recording_policy.h", "page_recording_store.cc", "page_recording_store.h" ]
     public_deps = [ "//base", "//ui/gfx/geometry" ]
     deps = [ "//ui/gfx:memory_buffer" ]
     frameworks = [ "AVFoundation.framework", "CoreGraphics.framework", "CoreImage.framework", "CoreMedia.framework", "CoreText.framework", "CoreVideo.framework", "Foundation.framework", "IOSurface.framework" ]
@@ -1737,7 +1737,7 @@ if (is_mac) {
     testonly = true
     sources = [ "page_recording_smoke.mm" ]
     deps = [ ":page_recording", "//base", "//base/test:test_support", "//ui/gfx:memory_buffer" ]
-    frameworks = [ "CoreVideo.framework", "IOSurface.framework" ]
+    frameworks = [ "AVFoundation.framework", "CoreMedia.framework", "CoreVideo.framework", "IOSurface.framework" ]
   }
 }
 # The service: one per browser, files read off the UI thread, a watcher, config-status.json, the write path.
@@ -2377,6 +2377,11 @@ source_set("script_marks") {
 # Where the browser starts and stops it (crescent/control_browser.cc, compiled into chrome/browser/ui/views/frame by patch 0013).
 source_set("control_browser_public") {
   public = [ "control_browser.h" ]
+}
+# What the person chose last for their recordings (crescent/record_page_prefs.h).
+source_set("record_page_prefs") {
+  public = [ "record_page_prefs.h" ]
+  public_deps = [ "//components/prefs" ]
 }
 # Where the browser starts and stops the page recorder (crescent/page_recording_service.cc, compiled into chrome/browser/ui/views/frame by patch 0031).
 if (is_mac) {

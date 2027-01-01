@@ -36,6 +36,11 @@ struct RecordingOptions {
   base::WeakPtr<content::WebContents> page;
   base::WeakPtr<BrowserWindowInterface> window;
   base::TimeDelta longest;  // zero: the usual
+  bool sound = false;        // whether there may be any in the film, now or later (Listen)
+  bool pages_sound = false;
+  bool microphone = false;  // who asks has seen to it that the system lets Crescent use one
+  // The receipt, whatever ended it, also when it was stopped or cancelled. Not for a start that came to nothing.
+  base::RepeatingCallback<void(base::DictValue)> ended;
   std::string by;           // who it belongs to, kept in the receipt: List and Finish can be asked for one owner's only
   bool cover_private_fields = true;  // only a test of the cover says false
 };
@@ -54,18 +59,21 @@ class PageRecorder {
   // Runs, in a task of its own, after the state changed, and when a video is done.
   void SetChanged(base::RepeatingClosure changed);
 
-  // Answers when the first picture is in the film, which is when every page it shows has drawn without what its private fields hold. "already_recording" (with the "id" of the one that runs), "no_window", "disk_low", "encoder_failed", "no_picture", "cannot_write", "cancelled".
+  // Answers when the first picture is in the film, which is when every page it shows has drawn without what its private fields hold. "already_recording" (with the "id" of the one that runs), "no_window", "capture_blocked" (the page may not be pictured), "disk_low", "encoder_failed", "no_picture", "cannot_write", "cancelled".
   void Start(RecordingOptions options, Reply reply);
   // Both answer with the status; asked twice, nothing changes. "no_recording".
   base::DictValue Pause();
   base::DictValue Resume();
+  // What is heard from now on, in a recording that was started with `sound`.
+  void Listen(bool pages, bool microphone);
   // A name for this moment. "no_recording", "too_many_marks".
   base::DictValue Mark(const std::string& name);
   // Answers with the receipt once the file was opened again and looked at. Asked again, the same receipt. "no_recording" when nothing was recorded in this run.
   void Stop(Reply reply);
   // Stops and deletes: {"state": "cancelled"}. So is a start that was not answered yet, by Stop too. "no_recording".
   void Cancel(Reply reply);
-  // Ends the recording that runs and starts another like it, from where the film is now: answers as Start does, with the receipt of the first under "stopped". "no_recording".
+  // Ends the recording that runs and starts another like it, from where the film is now: answers as Start does, with the receipt of the first under "stopped", also when the second did not start. Both
+  // together are no longer than the first might have been. "no_recording", and "no_window" when what was filmed is gone.
   void Restart(Reply reply);
   // Makes the finished video of a recording that ended; of the newest when `id` is empty. Only one of `by`'s, unless that is empty. Answers when it is there, with "id" and "finished". Asked again it is made anew, also in another look.
   // One at a time, and a recording may run meanwhile. "already_finishing" (with the "id"), "no_recording", "disk_low", "finish_failed" with the "problem", "cancelled".
@@ -73,6 +81,8 @@ class PageRecorder {
   // Asks that to end: {"state": "cancelling"}. What it answers is the last word, "cancelled" unless it was done already. An earlier video then stays. "no_recording" when none is being made.
   base::DictValue CancelFinish();
   base::DictValue Status() const;
+  // Whose the recording is that runs, or else the last one of this run; empty when there is none.
+  std::string by() const;
   // What is in the folder, newest first, also from earlier runs: {"recordings": [...]}. Only `by`'s, unless that is empty.
   void List(const std::string& by, Reply reply);
 

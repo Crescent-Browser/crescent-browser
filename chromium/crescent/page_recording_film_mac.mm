@@ -17,6 +17,8 @@
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/bind_post_task.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "base/time/time.h"
+#include "crescent/page_recording_mix.h"
 #include "ui/gfx/gpu_memory_buffer_handle.h"
 
 // Runs a block when the picture it hangs on is let go: the encoder is done with the surface, so the capturer may draw into it again.
@@ -135,7 +137,96 @@ class MacFilm : public RecordingFilm {
   std::string problem_;
 };
 
+constexpr int kSoundBits = 160000;
+constexpr base::TimeDelta kSoundWriterLongest = base::Seconds(10);
+
+class MacSoundFile : public RecordingSoundFile {
+ public:
+  bool Start(const base::FilePath& path) {
+    NSError* error = nil;
+    writer_ = [[AVAssetWriter alloc] initWithURL:base::apple::FilePathToNSURL(path) fileType:AVFileTypeAppleM4A error:&error];
+    if (!writer_) return Failed(error);
+    writer_.movieFragmentInterval = CMTimeMake(2, 1);
+    input_ = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio
+                                                outputSettings:@{
+                                                  AVFormatIDKey : @(kAudioFormatMPEG4AAC),
+                                                  AVSampleRateKey : @(kRecordingSoundRate),
+                                                  AVNumberOfChannelsKey : @(kRecordingSoundChannels),
+                                                  AVEncoderBitRateKey : @(kSoundBits),
+                                                }];
+    input_.expectsMediaDataInRealTime = YES;
+    if (![writer_ canAddInput:input_]) return Failed(nil);
+    [writer_ addInput:input_];
+    AudioStreamBasicDescription description = {};
+    description.mSampleRate = kRecordingSoundRate;
+    description.mFormatID = kAudioFormatLinearPCM;
+    description.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+    description.mBytesPerPacket = description.mBytesPerFrame = sizeof(float) * kRecordingSoundChannels;
+    description.mFramesPerPacket = 1;
+    description.mChannelsPerFrame = kRecordingSoundChannels;
+    description.mBitsPerChannel = 32;
+    if (CMAudioFormatDescriptionCreate(kCFAllocatorDefault, &description, 0, nullptr, 0, nullptr, nullptr, format_.InitializeInto()) != noErr) return Failed(nil);
+    if (![writer_ startWriting]) return Failed(writer_.error);
+    [writer_ startSessionAtSourceTime:kCMTimeZero];
+    return true;
+  }
+
+  bool Add(base::span<const float> sound) override {
+    const size_t samples = sound.size() / kRecordingSoundChannels;
+    if (samples == 0) return true;
+    @autoreleasepool {
+      base::apple::ScopedCFTypeRef<CMBlockBufferRef> block;
+      const size_t bytes = samples * kRecordingSoundChannels * sizeof(float);
+      if (CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, nullptr, bytes, kCFAllocatorDefault, nullptr, 0, bytes, kCMBlockBufferAssureMemoryNowFlag, block.InitializeInto()) != noErr ||
+          CMBlockBufferReplaceDataBytes(sound.data(), block.get(), 0, bytes) != noErr) {
+        return false;
+      }
+      base::apple::ScopedCFTypeRef<CMSampleBufferRef> piece;
+      if (CMAudioSampleBufferCreateReadyWithPacketDescriptions(kCFAllocatorDefault, block.get(), format_.get(), static_cast<CMItemCount>(samples), CMTimeMake(at_, kRecordingSoundRate), nullptr,
+                                                               piece.InitializeInto()) != noErr) {
+        return false;
+      }
+      const base::TimeTicks asked = base::TimeTicks::Now();
+      while (!input_.readyForMoreMediaData && writer_.status == AVAssetWriterStatusWriting) {
+        if (base::TimeTicks::Now() - asked > kSoundWriterLongest) return Failed(nil);
+        [NSThread sleepForTimeInterval:0.002];
+      }
+      if (![input_ appendSampleBuffer:piece.get()]) return Failed(writer_.error);
+    }
+    at_ += static_cast<int64_t>(samples);
+    return true;
+  }
+
+  bool Close() override {
+    if (writer_.status != AVAssetWriterStatusWriting) return false;
+    [input_ markAsFinished];
+    dispatch_semaphore_t closed = dispatch_semaphore_create(0);
+    [writer_ finishWritingWithCompletionHandler:^{
+      dispatch_semaphore_signal(closed);
+    }];
+    if (dispatch_semaphore_wait(closed, dispatch_time(DISPATCH_TIME_NOW, 20 * int64_t{NSEC_PER_SEC})) != 0) return false;
+    return writer_.status == AVAssetWriterStatusCompleted;
+  }
+
+ private:
+  bool Failed(NSError* error) {
+    LOG(ERROR) << "Page recording: the sound is not written: " << (error ? base::SysNSStringToUTF8(error.description) : "no such encoder");
+    return false;
+  }
+
+  AVAssetWriter* __strong writer_;
+  AVAssetWriterInput* __strong input_;
+  base::apple::ScopedCFTypeRef<CMAudioFormatDescriptionRef> format_;
+  int64_t at_ = 0;
+};
+
 }  // namespace
+
+std::unique_ptr<RecordingSoundFile> RecordingSoundFile::Open(const base::FilePath& path) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::WILL_BLOCK);
+  auto file = std::make_unique<MacSoundFile>();
+  return file->Start(path) ? std::move(file) : nullptr;
+}
 
 std::unique_ptr<RecordingFilm> RecordingFilm::Open(const base::FilePath& path, const gfx::Size& size, std::string& problem) {
   auto film = std::make_unique<MacFilm>();

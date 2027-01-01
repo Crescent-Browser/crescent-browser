@@ -54,6 +54,8 @@ inline constexpr int kToggleSiteBlockingCommand = 2183;
 inline constexpr int kToggleSuperBoostCommand = 2184;
 // Zap: hide a part of the page for good (crescent/superboost_zap.h). Starts picking mode on the page, or ends it. No default key.
 inline constexpr int kZapSuperBoostCommand = 2185;
+// Record Page (crescent/record_page.h): films this window's pages, or ends the recording that runs. No default key.
+inline constexpr int kRecordPageCommand = 2186;
 // What keybindings.toml can bind that has no command number of its own (issue #282): the registry's actions, and one number for each entry of commands.jsonc the
 // file names (crescent/settings_shortcuts.h, FileKeymap::targets). Their keys run through the same command path as the parity commands. The names end in "Id":
 // they are not commands of the registry.
@@ -73,7 +75,7 @@ inline bool IsKeybindingTargetId(int command) {
 }
 inline bool IsKeyboardParityCommand(int command) {
   return (command >= kCommandBarCommand && command <= kToggleFavoriteCommand) || command == kViewAllSnoozedCommand ||
-         command == kToggleSiteBlockingCommand || command == kToggleSuperBoostCommand || command == kZapSuperBoostCommand || IsKeybindingTargetId(command);
+         command == kToggleSiteBlockingCommand || command == kToggleSuperBoostCommand || command == kZapSuperBoostCommand || command == kRecordPageCommand || IsKeybindingTargetId(command);
 }
 // Copy URL and Copy URL as Markdown: they copy in every kind of window, a web app's too.
 inline bool IsCopyLinkCommand(int command) {

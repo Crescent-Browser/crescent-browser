@@ -1,11 +1,14 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Page recordings without a browser: the clock, the limits and the rule for when a press goes on; real films of made-up pictures, one of them copied away in the middle as a crash would leave
 // it; and the store with real files. The recorder in a running browser is checked by research tools that drive a test copy through --crescent-page-recorder-orders.
+#import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurface.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -28,6 +31,7 @@
 #include "crescent/page_recording_edit.h"
 #include "crescent/page_recording_film.h"
 #include "crescent/page_recording_finish.h"
+#include "crescent/page_recording_mix.h"
 #include "crescent/page_recording_policy.h"
 #include "crescent/page_recording_store.h"
 #include "ui/gfx/gpu_memory_buffer_handle.h"
@@ -304,6 +308,147 @@ void Finished(const base::FilePath& folder) {
   Check(!RecordingBackgroundFrom("/etc/passwd"), "no other background");
 }
 
+std::vector<float> Steady(float loud, base::TimeDelta lasts) { return std::vector<float>(static_cast<size_t>(lasts.InMilliseconds()) * kRecordingSoundRate / 1000 * kRecordingSoundChannels, loud); }
+// The loudest in the 10 ms after `ms`.
+float Loudest(const std::vector<float>& sound, int ms) {
+  float most = 0;
+  for (size_t i = static_cast<size_t>(ms) * 96; i < static_cast<size_t>(ms + 10) * 96 && i < sound.size(); ++i) most = std::max(most, std::abs(sound[i]));
+  return most;
+}
+bool Near(float a, float b) { return std::abs(a - b) < 0.001f; }
+
+void Mixes() {
+  auto mix = base::MakeRefCounted<RecordingMix>(At(0));
+  mix->Add(1, At(0.5), Steady(0.1f, base::Milliseconds(1000)));
+  Check(mix->Take(At(1)).empty(), "nothing before the film begins");
+  mix->Begin(At(1));
+  mix->Add(2, At(1.2), Steady(0.2f, base::Milliseconds(100)));
+  const std::vector<float> first = mix->Take(At(2));
+  Check(first.size() == 96000, "a second is a second: " + std::to_string(first.size()));
+  Check(Near(Loudest(first, 0), 0.1f) && Near(Loudest(first, 250), 0.3f) && Near(Loudest(first, 400), 0.1f) && Loudest(first, 510) == 0, "each sounds when it was heard, together where both do, and then it is still");
+  // A card whose clock is a little off: no seam, no step.
+  auto drift = base::MakeRefCounted<RecordingMix>(At(0));
+  drift->Begin(At(0));
+  for (int n = 0; n < 100; ++n) drift->Add(1, At(n * 0.0101), Steady(0.1f, base::Milliseconds(10)));
+  const std::vector<float> even = drift->Take(At(1));
+  Check(std::ranges::all_of(base::span(even).first(even.size() / 2), [](float one) { return Near(one, 0.1f); }), "pieces that nearly meet do meet");
+  drift->Add(1, At(3), Steady(0.1f, base::Milliseconds(10)));
+  const std::vector<float> later = drift->Take(At(3.1));
+  Check(Loudest(later, 1000) == 0 && Near(Loudest(later, 2000), 0.1f), "after a break it is where it was heard");
+  // A pause.
+  mix->Pause(At(2.5));
+  mix->Pause(At(2.7));
+  mix->Add(1, At(2), Steady(0.1f, base::Milliseconds(500)));
+  mix->Add(1, At(2.5), Steady(0.7f, base::Milliseconds(1000)));
+  const std::vector<float> before = mix->Take(At(3));
+  Check(before.size() == 48000 && Near(Loudest(before, 480), 0.1f) && mix->Take(At(3.2)).empty(), "a pause ends it: " + std::to_string(before.size()));
+  mix->Resume(At(3.5));
+  mix->Add(1, At(3.5), Steady(0.05f, base::Milliseconds(500)));
+  const std::vector<float> after = mix->Take(At(4));
+  Check(after.size() == 48000 && Near(Loudest(after, 0), 0.05f) && Near(Loudest(after, 480), 0.05f), "what was said meanwhile is not in it");
+  // Too much at once.
+  mix->Add(1, At(4), Steady(0.9f, base::Milliseconds(100)));
+  mix->Add(2, At(4), Steady(0.9f, base::Milliseconds(100)));
+  const float both = Loudest(mix->Take(At(4.1)), 50);
+  Check(both > 0.9f && both <= 1, "two loud ones are not cut: " + std::to_string(both));
+  mix->Forget(1);
+  mix->Add(3, At(4.1), Steady(0.1f, base::Seconds(20)));
+  Check(mix->Take(At(4.2)).size() == 9600, "what nobody took in time is let go");
+}
+
+// A tone of one second from each of `from`, in a film of sound.
+void WriteTones(const base::FilePath& file, const std::vector<int>& from, int seconds) {
+  std::vector<float> sound(static_cast<size_t>(seconds) * 96000, 0.f);
+  for (int second : from) {
+    for (size_t i = 0; i < 48000; ++i) sound[(static_cast<size_t>(second) * 48000 + i) * 2] = sound[(static_cast<size_t>(second) * 48000 + i) * 2 + 1] = 0.5f * static_cast<float>(std::sin(i * 0.0576));
+  }
+  std::unique_ptr<RecordingSoundFile> out = RecordingSoundFile::Open(file);
+  Check(!!out, "a file of sound");
+  if (!out) return;
+  bool good = true;
+  for (size_t at = 0; at < sound.size(); at += 24000) good = out->Add(base::span(sound).subspan(at, std::min<size_t>(24000, sound.size() - at))) && good;
+  Check(good && out->Close(), "it is written");
+}
+
+// What a video sounds like, 10 ms by 10 ms; empty without sound.
+std::vector<float> Hear(const base::FilePath& video) {
+  AVURLAsset* asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:@(video.value().c_str())] options:nil];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  AVAssetTrack* track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+#pragma clang diagnostic pop
+  std::vector<float> all;
+  if (!track) return all;
+  AVAssetReader* reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+  AVAssetReaderAudioMixOutput* output = [AVAssetReaderAudioMixOutput
+      assetReaderAudioMixOutputWithAudioTracks:@[ track ]
+                                 audioSettings:@{AVFormatIDKey : @(kAudioFormatLinearPCM), AVSampleRateKey : @48000, AVNumberOfChannelsKey : @2, AVLinearPCMBitDepthKey : @32, AVLinearPCMIsFloatKey : @YES, AVLinearPCMIsBigEndianKey : @NO, AVLinearPCMIsNonInterleaved : @NO}];
+  [reader addOutput:output];
+  [reader startReading];
+  while (true) {
+    base::apple::ScopedCFTypeRef<CMSampleBufferRef> next([output copyNextSampleBuffer]);
+    if (!next) break;
+    const size_t at = static_cast<size_t>(std::llround(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next.get())) * 48000)) * 2;
+    CMBlockBufferRef block = CMSampleBufferGetDataBuffer(next.get());
+    const size_t bytes = CMBlockBufferGetDataLength(block);
+    if (all.size() < at + bytes / 4) all.resize(at + bytes / 4, 0.f);
+    CMBlockBufferCopyDataBytes(block, 0, bytes, base::span(all).subspan(at).data());
+  }
+  return all;
+}
+
+void Sounds(const base::FilePath& folder) {
+  // A still film of 60 seconds with three pictures: the sound may not wait for more of them.
+  RecordingFinishRequest request;
+  request.film = folder.AppendASCII("still.mp4");
+  request.list = folder.AppendASCII("still.jsonl");
+  request.sound = folder.AppendASCII("still.m4a");
+  request.to = folder.AppendASCII("heard.mp4");
+  std::string problem;
+  std::unique_ptr<RecordingFilm> film = RecordingFilm::Open(request.film, gfx::Size(640, 480), problem);
+  if (!film) return Check(false, "a still film: " + problem);
+  int let_go = 0;
+  for (int n = 0; n < 3; ++n) AddWhenReady(*film, Picture(gfx::Size(640, 480), n), n * base::Seconds(25), let_go);
+  Check(CloseFilm(*film, base::Seconds(60)), "it closes");
+  base::WriteFile(request.list, "{\"k\":\"down\",\"t\":2,\"x\":100,\"y\":100,\"via\":\"person\"}\n{\"k\":\"down\",\"t\":41,\"x\":300,\"y\":100,\"via\":\"person\"}\n");
+  WriteTones(request.sound, {2, 40, 58}, 60);
+  const auto go_on = base::BindRepeating([](double) { return true; });
+  const RecordingFinished made = FinishRecording(request, go_on);
+  Check(made.problem.empty() && made.sound, "a video with sound: " + made.problem);
+  Check((made.length - base::Seconds(60)).magnitude() < base::Milliseconds(40), "a last picture does not last longer than the film: " + std::to_string(made.length.InSecondsF()));
+  const std::vector<float> heard = Hear(request.to);
+  for (int second : {2, 40, 58}) {
+    Check(Loudest(heard, second * 1000 - 60) < 0.02f && Loudest(heard, second * 1000 + 40) > 0.4f && Loudest(heard, second * 1000 + 960) > 0.4f && Loudest(heard, second * 1000 + 1060) < 0.02f,
+          "a tone is where it was in the film: " + std::to_string(second));
+  }
+  {
+    // The writer takes pictures and sound by turns, and may not be left waiting for the one while it is offered the other. That hung about once in twenty.
+    RecordingFinishRequest again = request;
+    again.film = folder.AppendASCII("moves.mp4");
+    again.to = folder.AppendASCII("again.mp4");
+    std::unique_ptr<RecordingFilm> moves = RecordingFilm::Open(again.film, gfx::Size(640, 480), problem);
+    if (!moves) return Check(false, "a film that moves late: " + problem);
+    for (int n = 0; n < 50; ++n) AddWhenReady(*moves, Picture(gfx::Size(640, 480), n), n == 0 ? base::TimeDelta() : base::Seconds(4) + n * base::Milliseconds(40), let_go);
+    Check(CloseFilm(*moves, base::Seconds(7)), "it closes too");
+    int good = 0;
+    for (int n = 0; n < 60; ++n) good += FinishRecording(again, go_on).sound;
+    Check(good == 60, "its video is made every time: " + std::to_string(good));
+  }
+  // Waits left out take the sound with them.
+  request.edit.cut_waits = true;
+  const RecordingFinished shorter = FinishRecording(request, go_on);
+  Check(shorter.problem.empty() && shorter.sound && shorter.length < base::Seconds(30), "a shorter one: " + std::to_string(shorter.length.InSecondsF()));
+  const std::vector<float> less = Hear(request.to);
+  // What is said at the second press is still heard there, and the silence between is gone.
+  Check(std::ranges::any_of(less, [](float one) { return one > 0.4f; }), "what was heard at the presses is in it");
+  Check(static_cast<double>(less.size()) / 96000 < shorter.length.InSecondsF() + 0.1, "its sound is no longer than it");
+  request.sound = folder.AppendASCII("none.m4a");
+  Check(!FinishRecording(request, go_on).sound && Hear(request.to).empty(), "without a file there is none");
+  base::WriteFile(request.sound, "no sound at all");
+  const RecordingFinished odd = FinishRecording(request, go_on);
+  Check(odd.problem.empty() && !odd.sound, "one that does not open is left out, and the video is made");
+}
+
 void Store(const base::FilePath& root, const base::FilePath& playable) {
   const base::FilePath folder = root.AppendASCII("Page Recordings");
   const base::Time now = base::Time::Now();
@@ -444,6 +589,8 @@ int main(int argc, char** argv) {
     crescent::Films(folder.GetPath(), cut_off);
     crescent::Edits();
     crescent::Finished(folder.GetPath());
+    crescent::Mixes();
+    crescent::Sounds(folder.GetPath());
     crescent::Store(folder.GetPath(), cut_off);
   }
   std::cout << "page recording: " << crescent::g_checks << " checks, " << crescent::g_failures << " failures" << std::endl;
