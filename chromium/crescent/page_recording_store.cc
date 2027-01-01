@@ -78,7 +78,9 @@ bool PageRecordingStore::WriteState(const base::FilePath& folder, std::string_vi
 
 bool PageRecordingStore::Finish(std::string_view id, base::Time started, base::Time now, base::DictValue receipt) {
   const base::FilePath folder = FolderOf(id);
-  return !folder.empty() && base::DirectoryExists(folder) && WriteState(folder, id, "done", started, now, std::move(receipt));
+  const std::string* said = receipt.FindString("state");
+  const std::string state = said ? *said : "done";
+  return !folder.empty() && base::DirectoryExists(folder) && WriteState(folder, id, state, started, now, std::move(receipt));
 }
 
 bool PageRecordingStore::Remove(std::string_view id) {
@@ -119,28 +121,31 @@ std::vector<StoredRecording> PageRecordingStore::List() const {
   return found;
 }
 
-std::vector<std::string> PageRecordingStore::Recover(base::Time now, const LookAtFilm& look) {
+std::vector<std::string> PageRecordingStore::Recover(base::Time now, const LookAtFilm& look, std::string_view running) {
   std::vector<std::string> kept;
   // Cut off between the folder and its state: nothing was filmed yet.
   base::FileEnumerator folders(folder_, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
   for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
     const std::string id = folder.BaseName().MaybeAsASCII();
-    if (IsRecordingId(id) && !base::IsLink(folder) && !base::PathExists(folder.Append(kState)) && !base::PathExists(folder.Append(kFilm))) Remove(id);
+    if (IsRecordingId(id) && id != running && !base::IsLink(folder) && !base::PathExists(folder.Append(kState)) && !base::PathExists(folder.Append(kFilm))) Remove(id);
   }
   for (StoredRecording& one : List()) {
+    if (one.id == running) continue;
     if (one.state == "recording") {
-      const std::optional<RecordingFilmFacts> film = look.Run(one.folder.Append(kFilm));
-      if (!film || !film->length.is_positive()) {
+      if (base::GetFileSize(one.folder.Append(kFilm)).value_or(0) == 0) {
         Remove(one.id);
         continue;
       }
+      const std::optional<RecordingFilmFacts> film = look.Run(one.folder.Append(kFilm));
       base::DictValue receipt;
       receipt.Set("reason", RecordingEndName(RecordingEnd::kStoppedWorking));
-      receipt.Set("durationMs", static_cast<double>(film->length.InMilliseconds()));
-      receipt.Set("bytes", static_cast<double>(film->bytes));
-      receipt.Set("width", film->size.width());
-      receipt.Set("height", film->size.height());
-      receipt.Set("verified", true);
+      receipt.Set("verified", film.has_value());
+      if (film) {
+        receipt.Set("durationMs", film->length.InMillisecondsF());
+        receipt.Set("bytes", static_cast<double>(film->bytes));
+        receipt.Set("width", film->size.width());
+        receipt.Set("height", film->size.height());
+      }
       if (WriteState(one.folder, one.id, "unfinished", one.started, now, std::move(receipt))) kept.push_back(one.id);
       continue;
     }

@@ -144,7 +144,9 @@ std::unique_ptr<RecordingFilm> RecordingFilm::Open(const base::FilePath& path, c
   return nullptr;
 }
 
-std::optional<RecordingFilmFacts> ReadRecordingFilm(const base::FilePath& path) {
+namespace {
+
+std::optional<RecordingFilmFacts> Read(const base::FilePath& path, bool every_picture) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::WILL_BLOCK);
   RecordingFilmFacts facts;
   const std::optional<int64_t> bytes = base::GetFileSize(path);
@@ -185,6 +187,7 @@ std::optional<RecordingFilmFacts> ReadRecordingFilm(const base::FilePath& path) 
     const bool decodes = first && CMSampleBufferGetImageBuffer(first.get());
     [look cancelReading];
     if (!decodes) return std::nullopt;
+    if (!every_picture) return facts;
 
     // All of them, counted and not decoded.
     AVAssetReader* count = [AVAssetReader assetReaderWithAsset:asset error:nil];
@@ -201,6 +204,16 @@ std::optional<RecordingFilmFacts> ReadRecordingFilm(const base::FilePath& path) 
     if (count.status != AVAssetReaderStatusCompleted) return std::nullopt;
   }
   return facts;
+}
+
+}  // namespace
+
+std::optional<RecordingFilmFacts> ReadRecordingFilm(const base::FilePath& path) {
+  return Read(path, /*every_picture=*/true);
+}
+
+std::optional<RecordingFilmFacts> LookAtRecordingFilm(const base::FilePath& path) {
+  return Read(path, /*every_picture=*/false);
 }
 
 uint32_t RecordingPictureSurface(const gfx::GpuMemoryBufferHandle& picture) {

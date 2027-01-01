@@ -84,10 +84,10 @@ index ff9bdd1..c049efa 100644
      "devtools/devtools_stream_blob.cc",
 diff --git b/content/browser/crescent_film_hooks.cc b/content/browser/crescent_film_hooks.cc
 new file mode 100644
-index 0000000..492b2a1
+index 0000000..bfaf701
 --- /dev/null
 +++ b/content/browser/crescent_film_hooks.cc
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,46 @@
 +// Copyright 2027 Crescent Authors. MIT License.
 +#include "content/public/browser/crescent_film_hooks.h"
 +
@@ -95,6 +95,7 @@ index 0000000..492b2a1
 +#include "content/browser/renderer_host/render_widget_host_delegate.h"
 +#include "content/browser/renderer_host/render_widget_host_impl.h"
 +#include "content/browser/web_contents/web_contents_impl.h"
++#include "third_party/blink/public/common/web_preferences/web_preferences.h"
 +
 +namespace content {
 +
@@ -108,10 +109,17 @@ index 0000000..492b2a1
 +  return *hooks;
 +}
 +
-+void UpdateWebPreferencesForFilm() {
++std::vector<WebContents*> UpdateWebPreferencesForFilm() {
++  std::vector<WebContents*> open;
 +  for (WebContentsImpl* contents : WebContentsImpl::GetAllWebContents()) {
-+    contents->OnWebPreferencesChanged();
++    // Only this one: a tool may have changed others for a screenshot.
++    blink::web_pref::WebPreferences prefs =
++        contents->GetOrCreateWebPreferences();
++    prefs.cover_private_fields = GetCrescentFilmHooks().cover_private_fields;
++    contents->SetWebPreferences(prefs);
++    open.push_back(contents);
 +  }
++  return open;
 +}
 +
 +WebContents* GetWebContentsOfWidget(RenderWidgetHost* widget) {
@@ -181,7 +189,7 @@ index 1c2cf8b..47d27b4 100644
    void HandleCommandInternal(crdtp::Dispatchable dispatchable,
                               base::span<const uint8_t> message);
 diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
-index d3b89b6..58cde03 100644
+index d3b89b6..a3c3aed 100644
 --- a/content/browser/renderer_host/render_frame_host_impl.cc
 +++ b/content/browser/renderer_host/render_frame_host_impl.cc
 @@ -197,6 +197,7 @@
@@ -192,34 +200,51 @@ index d3b89b6..58cde03 100644
  #include "content/public/browser/active_url_message_filter.h"
  #include "content/public/browser/browser_context.h"
  #include "content/public/browser/browser_task_traits.h"
-@@ -4197,6 +4198,33 @@ void RenderFrameHostImpl::AccessibilityPerformAction(
+@@ -4197,6 +4198,50 @@ void RenderFrameHostImpl::AccessibilityPerformAction(
      }
    }
  
 +  // Crescent: a press through accessibility is no input event, so a film hears
-+  // of it here, and may hold it until the page has drawn.
-+  const bool press =
-+      action_data.action == ax::mojom::Action::kDoDefault ||
-+      action_data.action == ax::mojom::Action::kShowContextMenu;
-+  if (const auto& film = GetCrescentFilmHooks().on_accessibility_action;
-+      film && (press || action_data.action == ax::mojom::Action::kFocus ||
-+               action_data.action == ax::mojom::Action::kSetValue)) {
++  // of it here, and may hold it until the page has drawn. Whatever comes after
++  // it waits behind it.
++  if (const auto& film = GetCrescentFilmHooks().on_accessibility_action) {
++    std::string_view kind;
++    switch (action_data.action) {
++      case ax::mojom::Action::kDoDefault:
++      case ax::mojom::Action::kShowContextMenu:
++        kind = "press";
++        break;
++      case ax::mojom::Action::kFocus:
++        kind = "focus";
++        break;
++      case ax::mojom::Action::kSetValue:
++        kind = "value";
++        break;
++      default:
++        break;
++    }
 +    gfx::Rect box;
-+    if (auto* manager = browser_accessibility_manager()) {
++    if (auto* manager = kind.empty() ? nullptr : browser_accessibility_manager()) {
 +      if (auto* node = manager->GetFromID(action_data.target_node_id)) {
 +        box = node->GetBoundsRect(ui::AXCoordinateSystem::kRootFrame,
 +                                  ui::AXClippingBehavior::kClipped);
 +      }
 +    }
-+    film.Run(WebContents::FromRenderFrameHost(this), box, press,
-+             base::BindOnce(
-+                 [](base::WeakPtr<RenderFrameHostImpl> frame,
-+                    ui::AXActionData data) {
-+                   if (frame && frame->render_accessibility_) {
-+                     frame->render_accessibility_->PerformAction(data);
-+                   }
-+                 },
-+                 weak_ptr_factory_.GetWeakPtr(), action_data));
++    film.Run(
++        WebContents::FromRenderFrameHost(this), box, kind,
++        base::BindOnce(
++            [](base::WeakPtr<RenderFrameHostImpl> frame,
++               ui::AXActionData data) {
++              // What was asked above may have changed while it waited.
++              if (frame &&
++                  !frame->IsInactiveAndDisallowActivation(
++                      DisallowActivationReasonId::kAXPerformAction) &&
++                  frame->render_accessibility_ &&
++                  !frame->delegate()->ShouldIgnoreInputEvents()) {
++                frame->render_accessibility_->PerformAction(data);
++              }
++            },
++            weak_ptr_factory_.GetWeakPtr(), action_data));
 +    return;
 +  }
 +
@@ -263,10 +288,10 @@ index d4c4e8f..2b3ccbd 100644
      "devtools_agent_host_client.h",
 diff --git b/content/public/browser/crescent_film_hooks.h b/content/public/browser/crescent_film_hooks.h
 new file mode 100644
-index 0000000..27d55d9
+index 0000000..c589a6b
 --- /dev/null
 +++ b/content/public/browser/crescent_film_hooks.h
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,71 @@
 +// Copyright 2027 Crescent Authors. MIT License.
 +// What the recorder (crescent/page_recorder.h) needs to hear from content while a
 +// film is being made. Every callback is null, and costs one check, otherwise.
@@ -274,6 +299,9 @@ index 0000000..27d55d9
 +#define CONTENT_PUBLIC_BROWSER_CRESCENT_FILM_HOOKS_H_
 +
 +#include <stdint.h>
++
++#include <string_view>
++#include <vector>
 +
 +#include "base/containers/span.h"
 +#include "base/functional/callback.h"
@@ -305,10 +333,14 @@ index 0000000..27d55d9
 +  base::RepeatingCallback<void(RenderWidgetHost*, const blink::WebInputEvent&)>
 +      on_input;
 +
-+  // A press or a focus asked for through accessibility, which is no input
-+  // event. `go` passes it on. The box is the element's, in the page's view.
-+  base::RepeatingCallback<
-+      void(WebContents*, const gfx::Rect&, bool is_press, base::OnceClosure go)>
++  // An action asked for through accessibility, which is no input event. `go`
++  // passes it on. `kind` is "press", "focus" or "value", or empty for the
++  // others, which only keep their place in the order. The box is the element's,
++  // in the page's view.
++  base::RepeatingCallback<void(WebContents*,
++                               const gfx::Rect& box,
++                               std::string_view kind,
++                               base::OnceClosure go)>
 +      on_accessibility_action;
 +
 +  // A debugging protocol command, before anything handles it. `go` passes it on.
@@ -319,7 +351,8 @@ index 0000000..27d55d9
 +};
 +
 +CONTENT_EXPORT CrescentFilmHooks& GetCrescentFilmHooks();
-+CONTENT_EXPORT void UpdateWebPreferencesForFilm();
++// Answers with every page that is open.
++CONTENT_EXPORT std::vector<WebContents*> UpdateWebPreferencesForFilm();
 +// The page a widget draws for, its frames from other sites too.
 +CONTENT_EXPORT WebContents* GetWebContentsOfWidget(RenderWidgetHost*);
 +

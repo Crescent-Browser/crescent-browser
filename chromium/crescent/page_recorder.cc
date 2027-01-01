@@ -37,12 +37,14 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
+#include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/viz/host/client_frame_sink_video_capturer.h"
 #include "components/viz/host/host_frame_sink_manager.h"
 #include "content/public/browser/crescent_film_hooks.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client_channel.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -58,6 +60,7 @@
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
+#include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/inspector_protocol/crdtp/dispatch.h"
 #include "third_party/inspector_protocol/crdtp/json.h"
 #include "third_party/inspector_protocol/crdtp/protocol_core.h"
@@ -76,6 +79,14 @@ constexpr int kPicturesASecond = 30;
 constexpr base::TimeDelta kListWritten = base::Milliseconds(250);
 constexpr base::TimeDelta kLookAround = base::Milliseconds(50);
 constexpr base::TimeDelta kLookAtDisk = base::Seconds(5);
+constexpr base::TimeDelta kTidy = base::Hours(24);
+// A page that has not answered by then is asked again whether it has drawn.
+constexpr base::TimeDelta kAskAgain = base::Seconds(1);
+// At most one line for plain keys in this time: one for each would give away how long a password is, and the rhythm it is typed in.
+constexpr base::TimeDelta kKeysApart = base::Seconds(1);
+
+// The hooks in content are for one recording.
+bool g_recording = false;
 
 base::DictValue Problem(std::string_view error) {
   return base::DictValue().Set("error", error);
@@ -109,25 +120,62 @@ class PageWatch : public content::WebContentsObserver {
   raw_ptr<Owner> owner_;
 };
 
+// A page that was open before its private fields were covered. It may look as it did then until it has drawn again. Going back to a page kept as it was left, or on to one made ready beforehand,
+// brings another such page.
+class OpenedBefore : public content::WebContentsObserver {
+ public:
+  explicit OpenedBefore(content::WebContents* page) : content::WebContentsObserver(page) {}
+
+  content::WebContents* page() const { return web_contents(); }
+  bool waits() const { return waits_; }
+
+  void DidFinishNavigation(content::NavigationHandle* moved) override {
+    if (!moved->HasCommitted() || !moved->IsInPrimaryMainFrame() || !(moved->IsServedFromBackForwardCache() || moved->IsPrerenderedPageActivation())) return;
+    web_contents()->SetWebPreferences(web_contents()->GetOrCreateWebPreferences());
+    waits_ = true;
+    ++turn;
+    asked = drawn = base::TimeTicks();
+  }
+  void Clear() { waits_ = false; }
+
+  int turn = 0;  // an answer from before the last move says nothing
+  base::TimeTicks asked;
+  base::TimeTicks drawn;
+
+ private:
+  bool waits_ = true;
+};
+
 }  // namespace
 
 class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public PageWatch::Owner {
  public:
-  explicit Impl(base::FilePath folder) : store_(new PageRecordingStore(std::move(folder)), base::OnTaskRunnerDeleter(files_)) {}
+  explicit Impl(base::FilePath folder) : store_(new PageRecordingStore(std::move(folder)), base::OnTaskRunnerDeleter(files_)) {
+    // A browser may run for weeks. What is a week old goes also when nobody records.
+    tidy_.Start(FROM_HERE, kTidy, base::BindRepeating(&Impl::List, base::Unretained(this), base::BindRepeating([](base::DictValue) {})));
+  }
   ~Impl() override {
-    if (state_ != RecordingState::kIdle) Unhook();
+    if (state_ == RecordingState::kIdle) return;
+    // Nothing may be held again by what goes on now. The film is not closed: the next start finds it.
+    state_ = RecordingState::kFinishing;
+    Unhook();
+    g_recording = false;
   }
 
   // --- What is asked ---
 
   void Start(RecordingOptions options, Reply reply) {
     if (state_ != RecordingState::kIdle) return std::move(reply).Run(Problem("already_recording").Set("id", id_));
+    if (g_recording) return std::move(reply).Run(Problem("already_recording"));
     content::WebContents* first = options.page.get();
     BrowserWindowInterface* window = options.window.get();
-    if (!window) {
+    if (first) {
+      BrowserWindowInterface* const has_it = WindowOf(first);
+      if (window && window != has_it) return std::move(reply).Run(Problem("no_window"));
+      window = has_it;
+    } else if (!window) {
       ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* one) {
-        if (one->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) return true;
-        if (first ? one->GetTabStripModel()->GetIndexOfWebContents(first) == TabStripModel::kNoTab : one->GetProfile()->IsOffTheRecord()) return true;
+        if (one->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL || one->GetProfile()->IsOffTheRecord()) return true;
         window = one;
         return false;
       });
@@ -135,6 +183,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (window && !first) first = window->GetTabStripModel()->GetActiveWebContents();
     if (!window || !first) return std::move(reply).Run(Problem("no_window"));
 
+    g_recording = true;
     state_ = RecordingState::kStarting;
     ++take_number_;
     follows_tool_ = options.follow_tool;
@@ -149,8 +198,8 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     asked_at_ = base::Time::Now();
     files_->PostTaskAndReplyWithResult(FROM_HERE,
                                        base::BindOnce(
-                                           [](PageRecordingStore* store, std::string id, base::Time now, bool recover) {
-                                             if (recover) store->Recover(now, base::BindRepeating(&ReadRecordingFilm));
+                                           [](PageRecordingStore* store, std::string id, base::Time now) {
+                                             store->Recover(now, base::BindRepeating(&LookAtRecordingFilm));
                                              std::pair<base::FilePath, const char*> made(base::FilePath(), nullptr);
                                              const int64_t free = store->FreeBytes();
                                              if (free >= 0 && free < kRecordingDiskToStart) {
@@ -161,7 +210,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
                                              if (made.first.empty()) made.second = "cannot_write";
                                              return made;
                                            },
-                                           store_.get(), id_, asked_at_, !std::exchange(recovered_, true)),
+                                           store_.get(), id_, asked_at_),
                                        base::BindOnce(&Impl::Made, weak_.GetWeakPtr(), take_number_));
   }
 
@@ -171,6 +220,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       clock_.Pause(base::TimeTicks::Now());
       capturer_->Stop();
       Note("pause");
+      awake_.clear();
       LetGo();
     }
     return state_ == RecordingState::kPaused ? Status() : Problem("no_recording");
@@ -181,6 +231,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       clock_.Resume(base::TimeTicks::Now());
       state_ = RecordingState::kRecording;
       Note("resume");
+      KeepDrawing();
       Capture();
     }
     return state_ == RecordingState::kRecording ? Status() : Problem("no_recording");
@@ -199,7 +250,10 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   void Stop(Reply reply) {
     if (state_ == RecordingState::kIdle) return std::move(reply).Run(last_receipt_ ? last_receipt_->Clone() : Problem("no_recording"));
     stopped_replies_.push_back(std::move(reply));
-    if (state_ == RecordingState::kStarting) return GiveUp("cancelled");
+    if (state_ == RecordingState::kStarting) {
+      start_cancelled_ = true;
+      return GiveUp("cancelled");
+    }
     End(RecordingEnd::kRequested);
   }
 
@@ -231,8 +285,8 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   void List(Reply reply) {
     files_->PostTaskAndReplyWithResult(FROM_HERE,
                                        base::BindOnce(
-                                           [](PageRecordingStore* store, bool recover) {
-                                             if (recover) store->Recover(base::Time::Now(), base::BindRepeating(&ReadRecordingFilm));
+                                           [](PageRecordingStore* store, std::string running) {
+                                             store->Recover(base::Time::Now(), base::BindRepeating(&LookAtRecordingFilm), running);
                                              base::ListValue all;
                                              for (StoredRecording& one : store->List()) {
                                                all.Append(base::DictValue()
@@ -243,7 +297,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
                                              }
                                              return base::DictValue().Set("recordings", std::move(all));
                                            },
-                                           store_.get(), !std::exchange(recovered_, true)),
+                                           store_.get(), Running()),
                                        std::move(reply));
   }
 
@@ -272,8 +326,10 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     content_rect_ = gfx::Rect();
     aimed_ = viz::FrameSinkId();
     last_surface_ = 0;
-    freeze_until_ = base::TimeTicks();
-    pictures_ = dropped_ = frozen_ = actions_ = held_ = gave_up_ = 0;
+    freeze_until_ = freeze_all_until_ = last_plain_key_ = base::TimeTicks();
+    look_again_ = false;
+    before_.clear();
+    pictures_ = dropped_ = frozen_ = uncovered_pictures_ = actions_ = held_ = gave_up_ = 0;
     held_longest_ = held_total_ = base::TimeDelta();
     marks_ = base::ListValue();
     pages_ = base::ListValue();
@@ -300,15 +356,14 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     hooks.on_input = base::BindRepeating(&Impl::OnInput, base::Unretained(this));
     hooks.on_accessibility_action = base::BindRepeating(&Impl::OnAccessibility, base::Unretained(this));
     hooks.on_tool_command = base::BindRepeating(&Impl::OnToolCommand, base::Unretained(this));
-    content::UpdateWebPreferencesForFilm();
-    KeepDrawing(page());
-    // Nothing is filmed before every frame has drawn without what its private fields hold.
-    AfterDrawn(page(), base::BindOnce(&Impl::OpenFilm, weak_.GetWeakPtr(), take));
+    // No page that is open now is in a picture before it has drawn without what its private fields hold, whenever it comes into the film.
+    for (content::WebContents* open : content::UpdateWebPreferencesForFilm()) before_.push_back(std::make_unique<OpenedBefore>(open));
+    KeepDrawing();
     first_picture_.Start(FROM_HERE, kRecordingFirstPicture, base::BindOnce(&Impl::GiveUp, base::Unretained(this), "no_picture"));
+    OpenFilm(take);
   }
 
   void OpenFilm(int take) {
-    if (take != take_number_ || state_ != RecordingState::kStarting) return;
     if (!page() || !page()->GetRenderWidgetHostView() || !Area() || !Area()->GetWidget()) return GiveUp("no_window");
     const gfx::Size view = follows_tool_ ? page()->GetRenderWidgetHostView()->GetViewBounds().size() : Area()->size();
     size_ = gfx::ScaleToRoundedSize(view, page()->GetRenderWidgetHostView()->GetDeviceScaleFactor());
@@ -393,6 +448,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     hooks.on_tool_command.Reset();
     content::UpdateWebPreferencesForFilm();
     awake_.clear();
+    before_.clear();
     page_watch_.reset();
     LetGo();
   }
@@ -424,9 +480,12 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     film_.reset();
     folder_.clear();
     state_ = RecordingState::kIdle;
+    g_recording = false;
+    const std::string id = id_;
     auto stopped = std::exchange(stopped_replies_, {});
     if (started_reply_) std::move(started_reply_).Run(std::move(answer));
-    for (Reply& reply : stopped) std::move(reply).Run(Problem("no_recording"));
+    const bool cancelled = std::exchange(start_cancelled_, false);
+    for (Reply& reply : stopped) std::move(reply).Run(cancelled ? base::DictValue().Set("state", "cancelled").Set("id", id) : Problem("no_recording"));
   }
 
   void End(RecordingEnd why) {
@@ -460,26 +519,32 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   void Closed(base::DictValue receipt, bool good) {
     if (!good && !film_->problem().empty()) receipt.Set("problem", film_->problem());
     film_.reset();
+    if (throw_away_) return Verified(std::move(receipt), std::nullopt);
+    // Reading a long film takes a while. Quitting does not wait for it: the next start looks at the film then.
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+                                                 base::BindOnce(&ReadRecordingFilm, folder_.AppendASCII("film.mp4")), base::BindOnce(&Impl::Verified, weak_.GetWeakPtr(), std::move(receipt)));
+  }
+
+  void Verified(base::DictValue receipt, std::optional<RecordingFilmFacts> facts) {
+    receipt.Set("verified", facts.has_value());
+    receipt.Set("state", facts ? "done" : "failed");
+    if (facts) {
+      receipt.Set("durationMs", facts->length.InMillisecondsF());
+      receipt.Set("bytes", static_cast<double>(facts->bytes));
+      receipt.Set("width", facts->size.width());
+      receipt.Set("height", facts->size.height());
+    }
     files_->PostTaskAndReplyWithResult(FROM_HERE,
                                        base::BindOnce(
-                                           [](PageRecordingStore* store, std::string id, base::FilePath path, base::Time started, bool throw_away, base::DictValue done) {
+                                           [](PageRecordingStore* store, std::string id, base::Time started, bool throw_away, base::DictValue done) {
                                              if (throw_away) {
                                                store->Remove(id);
                                                return base::DictValue().Set("id", id).Set("state", "cancelled");
                                              }
-                                             const std::optional<RecordingFilmFacts> facts = ReadRecordingFilm(path);
-                                             done.Set("verified", facts.has_value());
-                                             done.Set("state", facts ? "done" : "failed");
-                                             if (facts) {
-                                               done.Set("durationMs", facts->length.InMillisecondsF());
-                                               done.Set("bytes", static_cast<double>(facts->bytes));
-                                               done.Set("width", facts->size.width());
-                                               done.Set("height", facts->size.height());
-                                             }
                                              if (!store->Finish(id, started, base::Time::Now(), done.Clone())) done.Set("problem", "the receipt could not be written");
                                              return done;
                                            },
-                                           store_.get(), id_, folder_.AppendASCII("film.mp4"), asked_at_, throw_away_, std::move(receipt)),
+                                           store_.get(), id_, asked_at_, throw_away_, std::move(receipt)),
                                        base::BindOnce(&Impl::Finished, weak_.GetWeakPtr()));
   }
 
@@ -491,6 +556,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       receipt = base::DictValue().Set("id", id_).Set("state", "cancelled");
     }
     state_ = RecordingState::kIdle;
+    g_recording = false;
     folder_.clear();
     last_receipt_ = receipt.Clone();
     for (Reply& reply : std::exchange(stopped_replies_, {})) std::move(reply).Run(receipt.Clone());
@@ -519,12 +585,80 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     capturer_->ChangeTarget(target);
   }
 
-  // Keeps a page drawing while it is filmed, in front or not.
-  void KeepDrawing(content::WebContents* page_now) {
-    if (!page_now) return;
-    for (auto& [kept, hold] : awake_)
-      if (kept.get() == page_now) return;
-    awake_.emplace_back(page_now->GetWeakPtr(), page_now->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false, /*stay_awake=*/true, /*is_activity=*/false));
+  static bool Has(BrowserWindowInterface* window, content::WebContents* wanted) {
+    TabStripModel* const model = window->GetTabStripModel();
+    for (int i = 0; i < model->count(); ++i) {
+      tabs::TabInterface* const tab = model->GetTabAtIndex(i);
+      if (tab->GetContents() == wanted || PeekPageOf(tab) == wanted) return true;
+    }
+    return false;
+  }
+
+  // The window a page is in, as a tab or as a Peek.
+  static BrowserWindowInterface* WindowOf(content::WebContents* wanted) {
+    BrowserWindowInterface* found = nullptr;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* one) {
+      if (Has(one, wanted)) found = one;
+      return !found;
+    });
+    return found;
+  }
+
+  // The pages a picture can show now.
+  std::vector<content::WebContents*> PagesInFilm() const {
+    std::vector<content::WebContents*> pages;
+    if (follows_tool_) {
+      if (page()) pages.push_back(page());
+      return pages;
+    }
+    TabStripModel* const model = window_ ? window_->GetTabStripModel() : nullptr;
+    tabs::TabInterface* const active = model ? model->GetActiveTab() : nullptr;
+    if (!active) return pages;
+    std::vector<tabs::TabInterface*> shown = {active};
+    if (const auto split = active->GetSplit()) {
+      if (const split_tabs::SplitTabData* both = model->GetSplitData(*split)) shown = both->ListTabs();
+    }
+    for (tabs::TabInterface* tab : shown) {
+      pages.push_back(tab->GetContents());
+      if (content::WebContents* over = PeekPageOf(tab)) pages.push_back(over);
+    }
+    return pages;
+  }
+
+  // Keeps the pages in the film drawing, in front or not, and lets go of those that have left it.
+  void KeepDrawing() {
+    const std::vector<content::WebContents*> pages = PagesInFilm();
+    std::erase_if(awake_, [&](const auto& kept) { return !kept.first || !std::ranges::contains(pages, kept.first.get()); });
+    for (content::WebContents* one : pages) {
+      if (std::ranges::contains(awake_, one, [](const auto& kept) { return kept.first.get(); })) continue;
+      awake_.emplace_back(one->GetWeakPtr(), one->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false, /*stay_awake=*/true, /*is_activity=*/false));
+    }
+  }
+
+  // True while a page in the film may still look as it did before the cover. A page that was hidden then draws only once it is shown, and until it has, its old picture is on the screen.
+  bool WaitsForCover(base::TimeTicks taken) {
+    std::erase_if(before_, [](const auto& one) { return !one->page(); });
+    bool waits = false;
+    for (content::WebContents* one : PagesInFilm()) {
+      auto found = std::ranges::find(before_, one, [](const auto& entry) { return entry->page(); });
+      if (found == before_.end() || !(*found)->waits()) continue;
+      OpenedBefore& old = **found;
+      if (!old.drawn.is_null() && taken >= old.drawn + kRecordingToScreen) {
+        old.Clear();
+        continue;
+      }
+      waits = true;
+      if (!old.drawn.is_null() || (!old.asked.is_null() && base::TimeTicks::Now() - old.asked < kAskAgain)) continue;
+      old.asked = base::TimeTicks::Now();
+      AfterTold(one, base::BindOnce(
+                         [](base::WeakPtr<Impl> self, base::WeakPtr<content::WebContents> page, int turn) {
+                           if (!self || !page) return;
+                           auto it = std::ranges::find(self->before_, page.get(), [](const auto& entry) { return entry->page(); });
+                           if (it != self->before_.end() && (*it)->turn == turn) (*it)->drawn = base::TimeTicks::Now();
+                         },
+                         weak_.GetWeakPtr(), one->GetWeakPtr(), old.turn));
+    }
+    return waits;
   }
 
   void Follow(content::WebContents* page_now, const char* why) {
@@ -533,24 +667,33 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (page_now->GetPrimaryMainFrame()->GetRenderWidgetHost() == nullptr) return;
     page_watch_ = std::make_unique<PageWatch>(this, page_now);
     gone_ = false;
-    KeepDrawing(page_now);
+    if (BrowserWindowInterface* const there = WindowOf(page_now)) window_ = there->GetWeakPtr();
+    if (state_ != RecordingState::kPaused) KeepDrawing();
     Aim();
     NotePage(why);
     if (capturer_ && state_ == RecordingState::kRecording) capturer_->RequestRefreshFrame();
   }
 
   void LookAround() {
-    if (state_ == RecordingState::kStarting) return;
     const base::TimeTicks now = base::TimeTicks::Now();
+    // A still page sends no other picture by itself after one that was held back.
+    if (look_again_ && capturer_ && state_ != RecordingState::kPaused && !WaitsForCover(now) && now > freeze_all_until_) {
+      look_again_ = false;
+      capturer_->RequestRefreshFrame();
+    }
+    if (state_ == RecordingState::kStarting) return;
+    // A page a tool opened in a window of its own may outlive the window the film began in.
+    if (follows_tool_ && page() && (!window_ || !Has(window_.get(), page()))) {
+      if (BrowserWindowInterface* const there = WindowOf(page())) window_ = there->GetWeakPtr();
+    }
     if (!window_) return End(RecordingEnd::kWindowClosed);
     if (clock_.At(now) >= longest_) return End(RecordingEnd::kLongest);
     if (clock_.ThisPause(now) >= kRecordingLongestPause) return End(RecordingEnd::kPausedTooLong);
+    if (state_ == RecordingState::kRecording) KeepDrawing();
     tabs::TabInterface* active = window_->GetTabStripModel()->GetActiveTab();
     content::WebContents* peek = active ? PeekPageOf(active) : nullptr;
     content::WebContents* shown = peek ? peek : active ? active->GetContents() : nullptr;
     if (!follows_tool_) {
-      KeepDrawing(active ? active->GetContents() : nullptr);
-      KeepDrawing(peek);
       if (shown && shown != shown_) {
         const bool first = !shown_;
         shown_ = shown;
@@ -595,6 +738,16 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       ++frozen_;
       return;
     }
+    if (base::TimeTicks::Now() < freeze_all_until_) {
+      ++frozen_;
+      look_again_ = true;
+      return;
+    }
+    if (WaitsForCover(taken)) {
+      ++uncovered_pictures_;
+      look_again_ = true;
+      return;
+    }
     if (!data->is_gpu_memory_buffer_handle()) {
       problem_ = "the pictures are not in surfaces";
       return Broken();
@@ -620,6 +773,11 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       Began();  // may end the recording
       if (state_ != RecordingState::kRecording) return;
     }
+    // A picture the encoder had no room for is not in the film: nothing goes on for it.
+    if (added != RecordingFilm::Added::kYes) {
+      if (!waits_.empty()) capturer_->RequestRefreshFrame();
+      return;
+    }
     // One at a time: what goes on may make another wait, or end the film.
     while (true) {
       auto due = std::ranges::find_if(waits_, [&](const Wait& wait) { return RecordingPictureShows(taken, wait.drawn, again); });
@@ -643,22 +801,34 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
 
   // --- Waiting for the page ---
 
-  // Runs `go` once every frame of `page` has drawn what it has now, or after the longest wait.
-  void AfterDrawn(content::WebContents* page, base::OnceClosure go) {
-    auto shared = std::make_shared<base::OnceClosure>(std::move(go));
-    auto once = base::BindRepeating(
-        [](std::shared_ptr<base::OnceClosure> go) {
-          if (*go) std::move(*go).Run();
-        },
-        shared);
+  // The frames of `page` that each draw for themselves: the main one, and those from other sites.
+  static std::vector<content::RenderFrameHost*> DrawingFrames(content::WebContents* page) {
     std::vector<content::RenderFrameHost*> frames;
     page->GetPrimaryMainFrame()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
       if (frame->IsRenderFrameLive() && (!frame->GetParent() || frame->GetParent()->GetRenderWidgetHost() != frame->GetRenderWidgetHost())) frames.push_back(frame);
     });
-    base::RepeatingClosure each = base::BarrierClosure(frames.size(), once);
+    return frames;
+  }
+
+  // Runs `go` once every frame of `page` has drawn with the preferences it was sent last. Being told to draw takes another way to the page than they do, and may overtake them; a question to
+  // the frame does not.
+  void AfterTold(content::WebContents* page, base::OnceClosure go) {
+    const std::vector<content::RenderFrameHost*> frames = DrawingFrames(page);
+    base::RepeatingClosure each = base::BarrierClosure(
+        frames.size(), base::BindOnce(
+                           [](base::WeakPtr<Impl> self, base::WeakPtr<content::WebContents> told, base::OnceClosure then) {
+                             if (self && told) self->AfterDrawn(told.get(), std::move(then));
+                           },
+                           weak_.GetWeakPtr(), page->GetWeakPtr(), std::move(go)));
+    for (content::RenderFrameHost* frame : frames) frame->GetCanonicalUrl(base::BindOnce([](base::RepeatingClosure each, const std::optional<GURL>&) { each.Run(); }, each));
+  }
+
+  // Runs `go` once every frame of `page` has drawn what it has now. That may be never.
+  void AfterDrawn(content::WebContents* page, base::OnceClosure go) {
+    const std::vector<content::RenderFrameHost*> frames = DrawingFrames(page);
+    base::RepeatingClosure each = base::BarrierClosure(frames.size(), std::move(go));
     for (content::RenderFrameHost* frame : frames)
       frame->InsertVisualStateCallback(base::BindOnce([](base::RepeatingClosure each, bool) { each.Run(); }, each));
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, once, kRecordingLongestHold);
   }
 
   struct Wait {
@@ -667,9 +837,10 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     base::OnceClosure go;
   };
 
-  // Runs `go` once the film has a picture of `page_now` as it is now.
-  void HoldForPicture(content::WebContents* page_now, base::OnceClosure go) {
+  // Runs `go` once the film has a picture of `page_now` as it is now, and no later than the longest hold after it `came`: what stood in a line behind another has waited already.
+  void HoldForPicture(content::WebContents* page_now, base::TimeTicks came, base::OnceClosure go) {
     if (state_ != RecordingState::kRecording || !page_now) return std::move(go).Run();
+    const base::TimeDelta left = came + kRecordingLongestHold - base::TimeTicks::Now();
     const int number = ++wait_number_;
     waits_.push_back({number, base::TimeTicks(),
                       base::BindOnce(
@@ -680,9 +851,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
                             self->held_longest_ = std::max(self->held_longest_, took);
                             std::move(after).Run();
                           },
-                          base::Unretained(this), base::TimeTicks::Now(), std::move(go))});
+                          base::Unretained(this), came, std::move(go))});
     AfterDrawn(page_now, base::BindOnce(&Impl::Drawn, weak_.GetWeakPtr(), number));
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&Impl::GiveUpWaiting, weak_.GetWeakPtr(), number), kRecordingLongestHold);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&Impl::GiveUpWaiting, weak_.GetWeakPtr(), number), std::max(left, base::TimeDelta()));
   }
 
   std::vector<Wait>::iterator WaitOf(int number) {
@@ -722,15 +893,16 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   struct Command {
     base::WeakPtr<content::WebContents> page;
     bool hold;
+    base::TimeTicks came;
     base::OnceClosure go;
   };
 
   void OnToolCommand(content::DevToolsAgentHostClientChannel* channel, base::span<const uint8_t> message, base::OnceClosure go) {
-    Command command{nullptr, false, std::move(go)};
+    Command command{nullptr, false, base::TimeTicks::Now(), std::move(go)};
     const std::string_view bytes = base::as_string_view(message);
     const bool input = bytes.find("Input.") != std::string_view::npos;
     const bool shot = bytes.find("Page.captureScreenshot") != std::string_view::npos;
-    const bool marks = bytes.find("Overlay.highlight") != std::string_view::npos;
+    const bool marks = bytes.find("Overlay.highlight") != std::string_view::npos || bytes.find("DOM.highlight") != std::string_view::npos;
     if (input || shot || marks || bytes.find("Page.navigate") != std::string_view::npos) {
       std::string json;
       crdtp::json::ConvertCBORToJSON(crdtp::SpanFrom(message), &json);
@@ -741,8 +913,12 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
         content::WebContents* page_of_tool = channel->GetAgentHost()->GetWebContents();
         const bool acts = method->starts_with("Input.") || *method == "Page.navigate";
         if (acts && follows_tool_ && page_of_tool) Follow(page_of_tool, "a tool works here");
-        if (*method == "Page.captureScreenshot" && InFilm(page_of_tool)) freeze_until_ = base::TimeTicks::Now() + kScreenshotLasts;
-        if (method->starts_with("Overlay.highlight")) {
+        if (*method == "Page.captureScreenshot" && InFilm(page_of_tool)) {
+          freeze_until_ = base::TimeTicks::Now() + kScreenshotLasts;
+          // In a film of the window the pictures keep their size when the page in it changes for a moment.
+          if (!follows_tool_ && (read->FindDictByDottedPath("params.clip") || read->FindBoolByDottedPath("params.captureBeyondViewport").value_or(false))) freeze_all_until_ = freeze_until_;
+        }
+        if ((method->starts_with("Overlay.highlight") || method->starts_with("DOM.highlight")) && state_ == RecordingState::kRecording && InFilm(page_of_tool)) {
           // A tool's marks on the page stay out of the film: answered, not drawn.
           channel->DispatchProtocolMessageToClient(crdtp::CreateResponse(read->FindInt("id").value_or(0), nullptr)->Serialize());
           return;
@@ -771,7 +947,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       Command& next = it->second.front();
       if (next.hold) {
         next.hold = false;
-        HoldForPicture(next.page.get(), base::BindOnce(&Impl::RunLine, base::Unretained(this), channel));
+        HoldForPicture(next.page.get(), next.came, base::BindOnce(&Impl::RunLine, base::Unretained(this), channel));
         return;
       }
       base::OnceClosure go = std::move(next.go);
@@ -783,42 +959,60 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (it != lines_.end()) lines_.erase(it);
   }
 
-  void OnAccessibility(content::WebContents* page_of_tool, const gfx::Rect& box, bool press, base::OnceClosure go) {
-    if (follows_tool_ && page_of_tool && press) Follow(page_of_tool, "a tool works here");
-    if (!InFilm(page_of_tool)) {
+  struct Accessible {
+    base::WeakPtr<content::WebContents> page;
+    gfx::Rect box;
+    std::string_view kind;
+    bool hold;
+    base::TimeTicks came;
+    base::OnceClosure go;
+  };
+
+  // `kind` is "press", "focus" or "value", or empty for anything else, which is only kept in its place behind what waits.
+  void OnAccessibility(content::WebContents* page_of_tool, const gfx::Rect& box, std::string_view kind, base::OnceClosure go) {
+    if (follows_tool_ && page_of_tool && kind == "press") Follow(page_of_tool, "a tool works here");
+    const bool hold = !kind.empty() && InFilm(page_of_tool);
+    accessible_.push_back({page_of_tool ? page_of_tool->GetWeakPtr() : nullptr, box, kind, hold, base::TimeTicks::Now(), std::move(go)});
+    if (accessible_.size() == 1) RunAccessible();
+  }
+
+  void RunAccessible() {
+    while (!accessible_.empty()) {
+      Accessible& next = accessible_.front();
+      if (next.hold) {
+        next.hold = false;
+        HoldForPicture(next.page.get(), next.came, base::BindOnce(&Impl::NoteAndRunAccessible, base::Unretained(this)));
+        return;
+      }
+      base::OnceClosure go = std::move(next.go);
       std::move(go).Run();
-      return;
+      accessible_.pop_front();
     }
-    HoldForPicture(page_of_tool, base::BindOnce(
-                                     [](Impl* self, base::WeakPtr<content::WebContents> acted, gfx::Rect box, bool press, base::OnceClosure go) {
-                                       if (acted) {
-                                         base::DictValue note;
-                                         self->Place(note, acted.get(), gfx::PointF(box.CenterPoint()));
-                                         const gfx::RectF at = self->InPicture(acted.get(), gfx::RectF(box));
-                                         note.Set("r", base::ListValue().Append(at.x()).Append(at.y()).Append(at.width()).Append(at.height()));
-                                         note.Set("via", "accessibility");
-                                         ++self->actions_;
-                                         self->Note(press ? "press" : "focus", std::move(note));
-                                       }
-                                       std::move(go).Run();
-                                     },
-                                     base::Unretained(this), page_of_tool->GetWeakPtr(), box, press, std::move(go)));
+  }
+
+  void NoteAndRunAccessible() {
+    const Accessible& next = accessible_.front();
+    if (next.page && state_ == RecordingState::kRecording) {
+      base::DictValue note;
+      Place(note, next.page.get(), gfx::PointF(next.box.CenterPoint()));
+      const gfx::RectF at = InPicture(next.page.get(), gfx::RectF(next.box));
+      note.Set("r", base::ListValue().Append(at.x()).Append(at.y()).Append(at.width()).Append(at.height()));
+      note.Set("via", "accessibility");
+      ++actions_;
+      Note(next.kind, std::move(note));
+    }
+    RunAccessible();
   }
 
   // --- The list of what was done ---
 
-  bool InFilm(content::WebContents* page_now) {
-    if (!page_now) return false;
-    if (follows_tool_) return page_now == page();
-    if (!window_) return false;
-    TabStripModel* model = window_->GetTabStripModel();
-    if (model->GetIndexOfWebContents(page_now) != TabStripModel::kNoTab) return page_now->GetVisibility() != content::Visibility::HIDDEN;
-    return model->GetActiveTab() && PeekPageOf(model->GetActiveTab()) == page_now;
-  }
+  bool InFilm(content::WebContents* page_now) const { return page_now && std::ranges::contains(PagesInFilm(), page_now); }
 
   // A box in a page's view, in the film's pixels.
   gfx::RectF InPicture(content::WebContents* page_now, gfx::RectF box) {
     gfx::Size view;
+    // No view: its process is gone.
+    if (!page_now->GetRenderWidgetHostView()) return box;
     if (follows_tool_) {
       view = page_now->GetRenderWidgetHostView()->GetViewBounds().size();
     } else if (Area()) {
@@ -861,11 +1055,16 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       Place(note, from, widget->GetView()->TransformPointToRootCoordSpaceF(mouse.PositionInWidget()));
       if (type == Type::kMouseDown) note.Set("clicks", mouse.ClickCount());
     } else if (type == Type::kRawKeyDown || type == Type::kKeyDown) {
-      // Only that a key was pressed: what was typed is nobody's business.
+      // Only that something is being typed: what, and how much, is nobody's business.
       const int code = static_cast<const blink::WebKeyboardEvent&>(event).windows_key_code;
       if (code == 13) note.Set("name", "Enter");
       if (code == 9) note.Set("name", "Tab");
       if (code == 27) note.Set("name", "Escape");
+      if (!note.contains("name")) {
+        const base::TimeTicks now = base::TimeTicks::Now();
+        if (now - last_plain_key_ < kKeysApart) return;
+        last_plain_key_ = now;
+      }
     }
     if (event.GetModifiers() & blink::WebInputEvent::kFromDebugger) {
       note.Set("via", "debugging protocol");
@@ -899,7 +1098,11 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     files_->PostTask(FROM_HERE, base::BindOnce([](PageRecordingStore* store, std::string id, std::string lines) { store->AddEvents(id, lines); }, store_.get(), id_, std::exchange(list_, {})));
   }
 
-  base::DictValue Frames() const { return base::DictValue().Set("written", pictures_).Set("dropped", dropped_).Set("heldBackForScreenshots", frozen_); }
+  base::DictValue Frames() const {
+    return base::DictValue().Set("written", pictures_).Set("dropped", dropped_).Set("heldBackForScreenshots", frozen_).Set("heldBackForCover", uncovered_pictures_);
+  }
+
+  std::string Running() const { return state_ == RecordingState::kIdle ? std::string() : id_; }
   base::DictValue Waits() const {
     return base::DictValue().Set("count", held_).Set("totalMs", held_total_.InMillisecondsF()).Set("longestMs", held_longest_.InMillisecondsF()).Set("gaveUp", gave_up_);
   }
@@ -908,7 +1111,6 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   const scoped_refptr<base::SequencedTaskRunner> files_ =
       base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN});
   const std::unique_ptr<PageRecordingStore, base::OnTaskRunnerDeleter> store_;
-  bool recovered_ = false;
 
   RecordingState state_ = RecordingState::kIdle;
   int take_number_ = 0;
@@ -917,6 +1119,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   bool follows_tool_ = false;
   bool cover_ = true;
   bool throw_away_ = false;
+  bool start_cancelled_ = false;
   base::TimeDelta longest_;
   Reply started_reply_;
   std::vector<Reply> stopped_replies_;
@@ -930,6 +1133,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   bool made_layer_ = false;
   viz::SubtreeCaptureId area_id_;
   viz::FrameSinkId aimed_;
+  std::vector<std::unique_ptr<OpenedBefore>> before_;
   raw_ptr<content::WebContents, DisableDanglingPtrDetection> shown_ = nullptr;      // compared only
   raw_ptr<content::WebContents, DisableDanglingPtrDetection> peek_seen_ = nullptr;  // compared only
   std::vector<std::pair<base::WeakPtr<content::WebContents>, base::ScopedClosureRunner>> awake_;
@@ -942,9 +1146,12 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   gfx::Size size_;
   gfx::Size source_size_;
   gfx::Rect content_rect_;
-  base::TimeTicks freeze_until_;
+  base::TimeTicks freeze_until_;      // pictures of another size
+  base::TimeTicks freeze_all_until_;  // all pictures
+  bool look_again_ = false;
+  base::TimeTicks last_plain_key_;
   uint32_t last_surface_ = 0;
-  int pictures_ = 0, dropped_ = 0, frozen_ = 0, actions_ = 0, held_ = 0, gave_up_ = 0;
+  int pictures_ = 0, dropped_ = 0, frozen_ = 0, uncovered_pictures_ = 0, actions_ = 0, held_ = 0, gave_up_ = 0;
   base::TimeDelta held_longest_, held_total_;
   base::ListValue marks_, pages_;
   std::string list_;
@@ -954,11 +1161,13 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   // By the address of a tool's session, which is compared and called only from its own command.
   std::map<content::DevToolsAgentHostClientChannel*, std::deque<Command>> lines_;
   bool last_was_key_ = false;
+  std::deque<Accessible> accessible_;
 
   base::OneShotTimer first_picture_;
   base::OneShotTimer write_list_;
   base::RepeatingTimer look_around_;
   base::RepeatingTimer look_at_disk_;
+  base::RepeatingTimer tidy_;
   base::WeakPtrFactory<Impl> weak_{this};
 };
 

@@ -45,6 +45,8 @@ struct RecordingFilmFacts {
 };
 // Nothing when the file does not open, or its first picture does not decode. Blocks.
 std::optional<RecordingFilmFacts> ReadRecordingFilm(const base::FilePath& path);
+// The same without going through the whole film: `pictures` stays 0. For a film that was cut off, whose end may be in pieces.
+std::optional<RecordingFilmFacts> LookAtRecordingFilm(const base::FilePath& path);
 
 // The surface a picture is in, to tell a picture that was sent again from a new one. 0: in none.
 uint32_t RecordingPictureSurface(const gfx::GpuMemoryBufferHandle& picture);

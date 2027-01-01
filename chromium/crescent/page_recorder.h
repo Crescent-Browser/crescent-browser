@@ -48,7 +48,7 @@ class PageRecorder {
   PageRecorder& operator=(const PageRecorder&) = delete;
   ~PageRecorder();
 
-  // Answers when the first picture is in the film. "already_recording" (with the "id" of the one that runs), "no_window", "disk_low", "encoder_failed", "no_picture", "cannot_write", "cancelled".
+  // Answers when the first picture is in the film, which is when every page it shows has drawn without what its private fields hold. "already_recording" (with the "id" of the one that runs), "no_window", "disk_low", "encoder_failed", "no_picture", "cannot_write", "cancelled".
   void Start(RecordingOptions options, Reply reply);
   // Both answer with the status; asked twice, nothing changes. "no_recording".
   base::DictValue Pause();
@@ -57,7 +57,7 @@ class PageRecorder {
   base::DictValue Mark(const std::string& name);
   // Answers with the receipt once the file was opened again and looked at. Asked again, the same receipt. "no_recording" when nothing was recorded in this run.
   void Stop(Reply reply);
-  // Stops and deletes. "no_recording".
+  // Stops and deletes: {"state": "cancelled"}. So is a start that was not answered yet, by Stop too. "no_recording".
   void Cancel(Reply reply);
   // Stop, then Start: answers as Start does, with the receipt of the first under "stopped".
   void Restart(RecordingOptions options, Reply reply);

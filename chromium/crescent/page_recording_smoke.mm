@@ -170,7 +170,7 @@ void Store(const base::FilePath& root, const base::FilePath& playable) {
   const auto look = base::BindRepeating(
       [](int* count, const base::FilePath& path) {
         ++*count;
-        return ReadRecordingFilm(path);
+        return LookAtRecordingFilm(path);
       },
       &looks);
   PageRecordingStore store(folder);
@@ -213,17 +213,43 @@ void Store(const base::FilePath& root, const base::FilePath& playable) {
   looks = 0;
   const std::vector<std::string> kept = PageRecordingStore(folder).Recover(now, look);
   Check(kept == std::vector<std::string>{kTwo}, "the one that plays is kept, however long ago it was cut off");
-  Check(looks == 2, "finished ones are not opened again");
+  Check(looks == 1, "finished ones are not opened again, nor is an empty file");
   all = store.List();
   Check(all.size() == 2 && all[0].id == kOne && all[1].id == kTwo && all[1].state == "unfinished", "the newest first, and the old one is gone");
   const std::string* why = all.size() == 2 ? all[1].receipt.FindString("reason") : nullptr;
   Check(why && *why == "crescent_stopped" && all[1].receipt.FindDouble("durationMs").value_or(0) > 4000, "it says why, and how long it is");
+  Check(all.size() == 2 && all[1].receipt.FindBool("verified") == true, "and that it plays");
   Check(!base::PathExists(folder.AppendASCII(kThree)) && !base::PathExists(folder.AppendASCII("r00000000000000aa")) && !base::PathExists(folder.AppendASCII(kOld)), "what has nothing in it is gone");
   Check(base::PathExists(folder.AppendASCII("My films")) && base::PathExists(theirs.AppendASCII("keep.txt")) && base::IsLink(folder.AppendASCII("r00000000000000bb")), "what is not ours is left alone, also behind a link");
   Check(store.Recover(now + base::Days(6), look).empty() && store.List().size() == 2, "six days later both are there");
   Check(store.Recover(now - base::Days(400), look).empty() && store.List().size() == 2, "and when the clock was set back");
   store.Recover(now + base::Days(8), look);
   Check(store.List().empty(), "after a week nobody came for them");
+
+  // Cut off in the middle of writing: kept, whatever there is of it. One that runs now is left alone.
+  std::string whole;
+  Check(base::ReadFileToString(playable, &whole) && whole.size() > 2000, "the film's bytes");
+  int plays = 0;
+  const std::vector<size_t> cuts = {whole.size() - 1, whole.size() - 700, whole.size() * 3 / 4, whole.size() / 2, whole.size() / 3, 900};
+  for (size_t n = 0; n < cuts.size(); ++n) {
+    const std::string id = "r00000000000001" + std::string(1, '0') + std::string(1, static_cast<char>('0' + n));
+    base::WriteFile(store.Make(id, now).AppendASCII("film.mp4"), std::string_view(whole).substr(0, cuts[n]));
+  }
+  store.Make("r0000000000000200", now);
+  Check(store.Recover(now, look, "r0000000000000200").size() == cuts.size(), "every cut film is kept");
+  for (const StoredRecording& kept_one : store.List()) {
+    if (kept_one.id == "r0000000000000200") {
+      Check(kept_one.state == "recording", "the running one still runs");
+    } else {
+      Check(kept_one.state == "unfinished", "unfinished: " + kept_one.id);
+      plays += kept_one.receipt.FindBool("verified").value_or(false);
+    }
+  }
+  Check(plays >= 3, "most of them play: " + std::to_string(plays));
+  for (const StoredRecording& kept_one : store.List()) store.Remove(kept_one.id);
+  store.Make(kOne, now);
+  Check(store.Finish(kOne, now, now, base::DictValue().Set("state", "failed")) && store.List()[0].state == "failed", "a film that did not open is not called done");
+  store.Remove(kOne);
 
   // A state file that somebody broke: not listed, not deleted.
   const base::FilePath broken = store.Make(kOne, now);

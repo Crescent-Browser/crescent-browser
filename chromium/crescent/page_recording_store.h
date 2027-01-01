@@ -49,13 +49,14 @@ class PageRecordingStore {
   base::FilePath Make(std::string_view id, base::Time started);
   base::FilePath FolderOf(std::string_view id) const;  // empty for what is no id
   bool AddEvents(std::string_view id, std::string_view lines);
-  // The film is closed. Written whole or not at all.
+  // The film is closed. The state is the receipt's own, or "done". Written whole or not at all.
   bool Finish(std::string_view id, base::Time started, base::Time now, base::DictValue receipt);
   bool Remove(std::string_view id);
   // Newest first. A folder that is no recording is not listed and not touched.
   std::vector<StoredRecording> List() const;
-  // Once, before the first recording of a run: what was cut off is kept if it plays, and what has been finished for longer than kRecordingKept goes. Answers with the ids that became "unfinished".
-  std::vector<std::string> Recover(base::Time now, const LookAtFilm& look);
+  // What was cut off becomes "unfinished", also when it does not open: only what has nothing in it goes. What ended longer than kRecordingKept ago goes too. `running` is left alone.
+  // Answers with the ids that became "unfinished".
+  std::vector<std::string> Recover(base::Time now, const LookAtFilm& look, std::string_view running = {});
   // Of the disk the folder is on; -1 when that is not known.
   int64_t FreeBytes() const;
 

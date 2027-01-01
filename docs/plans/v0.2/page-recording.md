@@ -15,15 +15,16 @@ Pictures go from the compositor to the hardware encoder in the same graphics mem
 
 ## What is kept out
 
-- What is in passwords, card fields and one-time codes is not painted while a recording runs, in any page of any window. Covering only the filmed page would be too late for a page that comes into the film already drawn.
+- What is in passwords, card fields, one-time codes and fields the page shows as dots is not painted while a recording runs, in any page of any window. Covering only the filmed page would be too late for a page that comes into the film already drawn.
+- A page that was open at the start is held out of the pictures until it has drawn again, so what it showed before is not in the first one. Going back to a page that was kept as it was left does the same.
 - The list never has what was typed, an address or a page's title. It has where and when something was pressed, and the names of Enter, Tab and Escape.
 - A tool's screenshots and its highlights of elements do not show in the film.
 
-Known gap: a number that a page shows as plain text, or a field that says nothing about what it is for, is filmed.
+Known gaps, all filmed as they are: a number that a page shows as plain text, a field that says nothing about what it is for (the boxes of a code after the first one often do not), editable page content, canvas and PDF fields. In a list of several rows the chosen row can be seen, without its text. In a text area the bar is as tall as the text.
 
 ## Presses wait for the film
 
-Tools press within a millisecond of finding a button, often before the page has reached the screen. While a recording runs, a press waits until the film has a picture of the page as it is, never longer than 300 ms. Commands of one tool stay in order.
+Tools press within a millisecond of finding a button, often before the page has reached the screen. While a recording runs, a press waits until the film has a picture of the page as it is, never longer than 300 ms. Commands of one tool stay in order, and so do actions asked for through accessibility.
 
 A picture on a new surface that was taken after the page drew counts. The compositor may also send its last picture again under a new time; that one counts only when it was asked for at least 20 ms after the page drew.
 
@@ -37,7 +38,7 @@ One recording at a time. Every answer is an object with `state`, or with `error`
 | pause, resume | the status. Twice is the same as once. A pause leaves no gap |
 | mark | names this moment |
 | stop | the receipt, after the file was opened again and a picture was decoded. Asked again, the same receipt |
-| cancel | stops and deletes |
+| cancel | stops and deletes. A start that is cancelled or stopped before its first picture answers with `cancelled` |
 | restart | stop, then start; the first receipt is under `stopped` |
 | status, list | what runs, and what is kept, also from earlier runs |
 
@@ -45,7 +46,7 @@ The receipt says why the recording ended (`requested`, `max_length`, `paused_too
 
 ## Files
 
-`<folder>/<id>/` has `film.mp4`, `events.jsonl` and `recording.json`, for this person only. The film is written in parts of two seconds: after a crash or a quit in the middle it plays, and the next start lists it as `unfinished`. A recording is deleted seven days after it ended.
+`<folder>/<id>/` has `film.mp4`, `events.jsonl` and `recording.json`, for this person only. The film is written in parts of two seconds: after a crash or a quit in the middle it plays, and the next start lists it as `unfinished`. One that cannot be read is kept too and says `verified: false`; only an empty one is removed. A recording is deleted seven days after it ended.
 
 It ends by itself after 10 minutes unless another length was asked for (60 at most), below 512 MB of free space (2 GB are needed to start), and after an hour of pause.
 
