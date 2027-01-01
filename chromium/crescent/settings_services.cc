@@ -445,7 +445,7 @@ void ResumeLibraryMoves(Profile* profile) {
   if (!profile->IsOffTheRecord()) crescent::plan_end::PlanEnd::Get()->WindowOpened(profile);
 }
 #endif
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 // When a Profile's last window closes, what was changed in it is sent now (docs/plans/all-profiles-sync.md, step 2). Only a close makes this: nothing more is done while the browser is quiet.
 class LastWindowWatch : public BrowserCollectionObserver {
  public:
@@ -457,7 +457,9 @@ class LastWindowWatch : public BrowserCollectionObserver {
   }
   // A Profile that was loaded with no window has one now (crescent/blocking_pack.h).
   void OnBrowserCreated(BrowserWindowInterface* browser) override {
+#if BUILDFLAG(IS_MAC)
     if (browser && browser->GetProfile()) crescent::ReleaseBlockingPackFor(browser->GetProfile()->GetPath());
+#endif
   }
   void OnBrowserClosed(BrowserWindowInterface* browser) override {
     Profile* profile = browser ? browser->GetProfile() : nullptr;
@@ -492,6 +494,8 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
 #if BUILDFLAG(IS_MAC)
   // Every kind of window and a private one too: a plan that ended covers them all, from the first window of a start.
   ResumeLibraryMoves(browser->GetProfile());
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // Sync starts with the browser: the Profile the account is signed in on is loaded now, whichever Profile this window is of (crescent/cloud_account_policy.h: AccountProfileFolder).
   cloud::CloudAccount::StartAtLaunch();
   LastWindowWatch::Start();

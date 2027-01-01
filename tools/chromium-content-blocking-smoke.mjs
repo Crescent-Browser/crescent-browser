@@ -435,7 +435,7 @@ try {
       const sw = await worker(browser);
       await waitFor(async () => (await dynamicCount(sw)) === EXPECTED_RULES, {timeout: 60000, what: 'our rules'});
       const dir = join(work, 'heavy');
-      await H.run('python3', ['-I', join(root, 'research/content-blocking/dnr-measurement/make_extension.py'), dir, '--name', 'heavy',
+      await H.run(process.env.PYTHON || 'python3', ['-I', join(root, 'research/content-blocking/dnr-measurement/make_extension.py'), dir, '--name', 'heavy',
         ...Array.from({length: 34}, (_, i) => ['--ruleset', `list${i + 1}:10000${i < 8 ? '' : ':off'}`]).flat()]);
       const {id} = await H.loadUnpacked(browser, dir);
       const page = await H.extensionPage(browser, id);

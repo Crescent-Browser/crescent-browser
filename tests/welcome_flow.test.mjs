@@ -72,6 +72,134 @@ test('a browser without sync leaves out the account and Hub steps: Welcome start
   assert.deepEqual(asked, [], 'the account service was asked');
 });
 
+// A Windows computer that may join a library and not host one (sync_client::MayJoin without phone_sync::PhoneSyncAvailable).
+const PC = {server: {syncAvailable: false, joinAvailable: true}, platform: 'Win32'};
+
+test('a PC that can only join: it signs in first, page 2 offers only this computer and says where a Hub comes from, and no step that makes one is shown', async () => {
+  const signedOut = await load({accountSetup: account({lookup: {state: 'guest'}})}, PC);
+  assert.equal(signedOut.step, 1);
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}})}, PC);
+  assert.equal(page.step, 9);
+  assert.ok(!page.$('use-choices').hidden && page.$('use-devices').hidden && page.$('devices-panel').hidden);
+  assert.equal(page.$('use-local').querySelector('.use-title').textContent, 'Just this PC');
+  assert.match(page.$('hub-status').textContent, /Set it up on a Mac first, then sign in to the same account here/);
+  for (const step of [10, 13, 15]) {
+    page.window.crescentWelcome.show(step);
+    await page.settle();
+    assert.notEqual(page.step, step, `step ${step} makes a Hub or a Cloud library`);
+  }
+});
+
+test('a PC needs no account: “Use just this PC” on page 1 goes past Import, which has nothing to offer yet, to Appearance and claims nothing', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'guest'}})}, PC);
+  assert.ok(page.visible('setup-local'));
+  page.click('setup-local');
+  await page.settle();
+  assert.equal(page.step, 5);
+  assert.ok(page.visible('look-back'));
+  assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] !== 'lookup'), []);
+  // A Mac shows the step in any case, and so does a PC once it can import.
+  const importing = await load({accountSetup: account({lookup: {state: 'guest'}})}, {...PC, server: {...PC.server, importAvailable: true}});
+  importing.click('setup-local');
+  await importing.settle();
+  assert.equal(importing.step, 2);
+});
+
+test('only a signed-out PC is offered that: not a Mac, and not once there is an account to answer for', async () => {
+  const mac = await load({accountSetup: account({lookup: {state: 'guest'}})});
+  assert.ok(!mac.visible('setup-local'));
+  const offline = await load({accountSetup: account({lookup: {state: 'unavailable'}})}, PC);
+  assert.ok(!offline.visible('setup-local'));
+});
+
+test('a PC the account can’t link to its Hub asks for the pairing code, sends it once, and says when it did not work', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'pairingCode', joined: false}, pairCode: {state: 'connecting', joined: false}})}, PC);
+  page.mutated();  // (what the script has written since the page was read is worded as it arrives)
+  assert.equal(page.step, 11);
+  assert.equal(page.$('title-11').textContent, 'Connect this PC to your Hub.');
+  assert.match(page.$('client-message').textContent, /can’t connect this PC to your Hub through your account yet\. Paste a pairing code/);
+  assert.ok(page.visible('pair-code') && page.visible('client-signout'));
+  assert.ok(!page.visible('client-retry') && !page.visible('client-network'));
+  page.$('pair-code-text').value = '  crescent-pair://v2?d=abc  ';
+  page.$('pair-code').dispatchEvent(new Event('submit', {cancelable: true}));
+  await page.settle();
+  assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] === 'pairCode').map(m => m.args.slice(0, 2)), [['pairCode', 'crescent-pair://v2?d=abc']]);
+  assert.equal(page.$('pair-code-text').value, '', 'the code is kept in the page');
+  assert.ok(!page.visible('pair-code'));
+  // The Hub did not take it.
+  page.answer('accountSetup', account({lookup: {state: 'pairingCode', joined: false, codeRefused: true}}));
+  await page.advance(5100);
+  page.mutated();
+  assert.ok(page.visible('pair-code'));
+  assert.match(page.$('client-message').textContent, /That code didn’t connect this PC/);
+});
+
+test('a PC that joins reads "PC" for itself and "computer" for one that may be either; nobody else sees a change', async () => {
+  const lookup = {accountSetup: account({lookup: {state: 'guest'}})};
+  const pc = await load(lookup, PC);
+  pc.mutated();  // (what the script has written since the page was read)
+  const shown = () => pc.document.body.textContent;
+  assert.ok(!/\b[Tt]his Mac\b|Hub Mac|other Mac|host Mac|\bMacs\b/.test(shown()), shown().match(/.{40}(this Mac|Hub Mac|other Mac|host Mac|Macs).{20}/i)?.[0]);
+  assert.match(pc.$('client-per-mac-note').textContent, /Privacy and computer settings are saved on each computer/);
+  assert.match(pc.$('pull-status').textContent, /Connecting to your Hub computer…/);
+  // What the script writes later goes through the same words.
+  const {window} = pc;
+  for (const source of [js, readFileSync(join(onboardingDir, 'pull.js'), 'utf8')]) {
+    const code = source.replace(/(^|\s)\/\/ .*$/gm, '');  // (not the comments)
+    for (const [, literal] of code.matchAll(/['`]((?:[^'`\\\n]|\\.)*\bMacs?\b(?:[^'`\\\n]|\\.)*)['`]/g)) {
+      const left = window.CrescentPcWords(literal).match(/\bMacs?\b/);
+      // (What a PC that hosts nothing is told of a Mac, element ids, and a sentence built from parts.)
+      if (left) assert.match(literal, /Sign in with|on a Mac first|a Mac, then|mac-|^Mac$|^\} Mac to sync/, literal);
+    }
+  }
+  // (the one sentence built from parts, as it reads)
+  assert.equal(window.CrescentPcWords('Update Crescent Browser on your first Mac to sync this Mac.'), 'Update Crescent Browser on your first computer to sync this PC.');
+  for (const [name, options] of [['a PC that cannot join', {server: {syncAvailable: false}, platform: 'Win32'}], ['a Mac', {server: {joinAvailable: true}}]]) {
+    const other = await load(lookup, options);
+    other.mutated();
+    assert.match(other.$('client-per-mac-note').textContent, /Privacy and Mac settings are saved on each Mac/, name);
+  }
+});
+
+// A Windows computer as it ships: it hosts its own Hub or joins one, and is sold no Crescent Cloud plan.
+const HOSTING_PC = {server: {syncAvailable: true, joinAvailable: true, cloudPlansSold: false}, platform: 'Win32'};
+
+test('a PC hosts too: page 2 offers Self-host alone, continuing claims the Hub, and the words are the PC’s', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}, claim: {state: 'starting'}})}, HOSTING_PC);
+  assert.equal(page.step, 9);
+  await openDevices(page);
+  assert.ok(page.visible('devices-panel'));
+  page.mutated();
+  for (const count of [2, 50]) {
+    await slide(page, count);
+    assert.deepEqual(shownCards(page), ['free'], `${count} devices`);
+    assert.ok(page.$('plan-limit').hidden, `${count} devices: nothing about plans that are not sold`);
+  }
+  page.mutated();
+  const free = page.$('plan-cards').children.find(c => c.dataset.planCard === 'free');
+  assert.equal(free.querySelector('.plan-card-text').textContent, 'Syncs your devices from this PC, over Wi‑Fi or your VPN.');
+  free.querySelector('[data-plan-go]').click();
+  await page.settle();
+  assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] !== 'lookup').map(m => m.args[0]), ['claim']);
+  assert.equal(page.step, 13);
+});
+
+test('a PC that hosts is still usable without an account, and names no Keychain when its Hub does not start', async () => {
+  const signedOut = await load({accountSetup: account({lookup: {state: 'guest'}})}, HOSTING_PC);
+  assert.equal(signedOut.step, 1);
+  assert.ok(signedOut.visible('setup-local'));
+  const failed = {state: 'hostError', hubError: 'SECRETS_UNAVAILABLE', canReleaseStart: true};
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}, claim: {state: 'starting'}})}, HOSTING_PC);
+  await openDevices(page);
+  page.$('plan-cards').children.find(c => c.dataset.planCard === 'free').querySelector('[data-plan-go]').click();
+  await page.settle();
+  page.answer('accountSetup', account({lookup: failed, retryStart: failed}));
+  await page.advance(1100);
+  page.mutated();
+  assert.equal(page.$('hub-start-note').textContent, 'Windows didn’t let Crescent protect the sync keys just now. Choose Try again. If it keeps happening, restart this PC.');
+  assert.equal(page.$('hub-start-local').textContent.trim(), 'Use just this PC');
+});
+
 test('when the account service cannot be reached, page 1 says so and offers Check again', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'unavailable'}})});
   assert.equal(page.step, 1);
@@ -895,6 +1023,19 @@ const KIT_DOWNLOADED = {state: 'kitDownloaded', kitFile: 'Crescent Recovery Kit.
 const KIT_CONFIRMED = {state: 'host', recoveryKitSaved: true, recoveryKitAvailable: true, canRelease: false};
 const UNDO = 'I changed my mind — just use this Mac (no sync)';
 const actionsSent = page => page.messages('accountSetup').map(m => m.args[0]);
+test('reopened after the kit was saved: a PC goes on to Appearance, a Mac to Import, and Appearance on its own has no Back', async () => {
+  const pc = await load({accountSetup: account({lookup: KIT_CONFIRMED})}, HOSTING_PC);
+  assert.equal(pc.step, 5);
+  assert.ok(pc.visible('look-back'));
+  const mac = await load({accountSetup: account({lookup: KIT_CONFIRMED})});
+  assert.equal(mac.step, 2);
+  for (const options of [{hash: '#look'}, {...HOSTING_PC, hash: '#look'}]) {
+    const look = await load({accountSetup: account({lookup: {state: 'choose'}})}, options);
+    assert.equal(look.step, 5);
+    assert.ok(look.$('look-back').hidden);
+  }
+});
+
 // The Mac claims its Hub and lands on the Recovery Kit step; from then on every look at the account says the Hub is held.
 async function atKit(replies = {}) {
   const page = await load({accountSetup: account({lookup: {state: 'choose'}, claim: KIT_REPLY})});

@@ -5,6 +5,7 @@
 #include "crescent/space_menu.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "crescent/space_card_footer_policy.h"
 #include "crescent/keyboard_parity.h"
 #include "crescent/sidebar_row_drop.h"
@@ -1275,8 +1276,14 @@ void ShowDeleteSpaceDialog(BrowserWindowInterface* browser, const std::string& i
   dialog->SetAccessibleTitle(DeleteSpaceTitle(name));
   dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk) | static_cast<int>(ui::mojom::DialogButton::kCancel));
   // The keys the buttons answer to, as Arc shows them (Return is Delete, Escape is Cancel: the dialog's own defaults).
+#if BUILDFLAG(IS_MAC)
   dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Delete   ↩");
   dialog->SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Cancel   esc");
+#else
+  // (named as the keys of a PC are, shortcut_tooltip_policy.h)
+  dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Delete   Enter");
+  dialog->SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Cancel   Esc");
+#endif
   dialog->SetButtonStyle(ui::mojom::DialogButton::kOk, ui::ButtonStyle::kProminent);
   dialog->SetShowCloseButton(false);
   auto* view = dialog->SetContentsView(std::make_unique<DeleteSpaceView>(browser->GetWeakPtr(), id, name, spaces, std::move(labels), std::move(names), ImportedPinsBeingMade(profile)));
@@ -1607,8 +1614,7 @@ std::optional<SpaceTabSpec> CarriedPin(tabs::TabInterface* tab) {
   SpaceTabSpec spec;
   spec.identity = TabArchiveIdentity(contents);
   spec.url = DisplaySpec(url);
-  // (One that has gone on to another page shows that page's title: its copy opens at the pin's own address, and is called what that is called.)
-  spec.title = base::UTF16ToUTF8(OwnTitle(contents));
+  spec.title = PinPageTitle(contents);  // (one that has gone on to another page shows that page's title: its copy opens at the pin's own address, and is called what that is called)
   spec.pinned = true;
   spec.name = PinName(contents);
   spec.emoji = PinEmoji(contents);
@@ -2376,7 +2382,7 @@ Captured CaptureSpace(Profile* source, const std::string& space_id) {
       // What another Profile is given never has a user name or password (crescent/url_display.h).
       spec.url = DisplaySpec(url);
       spec.pinned = tab->IsPinned();
-      spec.title = base::UTF16ToUTF8(spec.pinned ? OwnTitle(contents) : contents->GetTitle());
+      spec.title = spec.pinned ? PinPageTitle(contents) : base::UTF16ToUTF8(contents->GetTitle());
       if (spec.pinned && !pins.insert(spec.identity).second) continue;
       // The page's name and emoji go with it, pinned or in Today.
       spec.name = PinName(contents);

@@ -22,7 +22,10 @@
 #include "base/memory/weak_ptr.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "base/i18n/rtl.h"
 #include "base/no_destructor.h"
+#include "base/scoped_observation.h"
+#include "base/strings/escape.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
@@ -48,7 +51,10 @@
 #include "components/split_tabs/split_tab_visual_data.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_interface.h"
+#include "components/url_formatter/url_formatter.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -194,7 +200,7 @@ Collected CollectPins(BrowserWindowInterface* source) {
     spec.url = url.spec();
     // A pin that has navigated away shows another page's title; its copy has
     // the one of its own page.
-    spec.title = base::UTF16ToUTF8(OwnTitle(contents));
+    spec.title = PinPageTitle(contents);
     spec.folder = TabFolder(contents);
     spec.name = PinName(contents);
     spec.emoji = PinEmoji(contents);
@@ -291,6 +297,18 @@ std::vector<RetainedPin>& CarriedPins(Profile* profile) {
   const auto [it, first] = carried->try_emplace(profile->GetPath());
   if (first && profile->GetPrefs()->FindPreference(kKeptPinsPref)) it->second = DecodeKeptPins(profile->GetPrefs()->GetList(kKeptPinsPref));
   return it->second;
+}
+
+// The title the Profile keeps for the pin `identity` with the page `url`, also from before the browser started; "" when it keeps none.
+std::string KeptTitle(Profile* profile, const std::string& identity, const GURL& url) {
+  if (profile->IsOffTheRecord() || identity.empty()) return std::string();
+  if (const auto it = Snapshots().find(profile->GetPath()); it != Snapshots().end()) {
+    const auto spec = it->second.specs.find(identity);
+    if (spec != it->second.specs.end() && !spec->second.title.empty() && GURL(spec->second.url) == url) return spec->second.title;
+  }
+  for (const RetainedPin& pin : CarriedPins(profile))
+    if (pin.identity == identity && GURL(pin.url) == url) return pin.title;
+  return std::string();
 }
 
 // The pins removed from each Profile (SnapshotRemove) since its preferences were last written, by Profile directory: the marker each will have (docs/plans/removals-without-questions.md, 7.1).
@@ -1229,7 +1247,7 @@ void FlushNotes() {
       if (note.kind == PinChangeKind::kPinnedHere && source && facts.pinned) RecordPinInImport(source);
     }
     if (truth.pinned) {
-      SnapshotUpsert(profile, truth, source ? base::UTF16ToUTF8(OwnTitle(source)) : std::string());
+      SnapshotUpsert(profile, truth, source ? PinPageTitle(source) : std::string());
     } else if (KeepsPin(profile, truth.identity)) {
       SnapshotRemove(profile, truth.identity, note.why.value_or(removals::Why::kPersonDeleted));  // (unpinned in a window: the person's, unless the report was made under another reason, as the apply round's unpin or a Space's deletion)
     } else {
@@ -1248,7 +1266,7 @@ void FlushNotes() {
           SpaceTabSpec spec;
           spec.identity = truth.identity;
           spec.url = truth.saved_url;
-          if (source && SavedURL(source) == url) spec.title = base::UTF16ToUTF8(OwnTitle(source));
+          if (source && SavedURL(source) == url) spec.title = PinPageTitle(source);
           spec.folder = truth.folder;
           spec.name = base::UTF8ToUTF16(truth.name);
           spec.emoji = base::UTF8ToUTF16(truth.emoji);
@@ -1653,6 +1671,57 @@ std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profi
   const auto layout = it->second.layouts.find(split);
   if (layout == it->second.layouts.end()) return std::nullopt;
   return layout->second;
+}
+
+bool ShowsErrorPage(content::WebContents* contents) {
+  return contents->GetPrimaryMainFrame()->IsErrorDocument();
+}
+
+namespace {
+// The address a pin's title is for.
+GURL PinPageURL(content::WebContents* contents) {
+  const GURL saved = SavedURL(contents);
+  return saved.is_valid() ? saved : contents->GetLastCommittedURL();
+}
+// The title the tab's page has; "" for a page with none (WebContents::GetTitle gives such a page its address).
+std::u16string EntryTitle(content::WebContents* contents) {
+  auto* entry = contents->GetController().GetLastCommittedEntry();
+  return entry ? entry->GetTitle() : std::u16string();
+}
+// Whether `title` is what an error page for `url` is titled (components/error_page/common/localized_error.cc). After a restart nothing else tells: the session brings the title back.
+bool IsErrorPageTitle(const std::u16string& title, const GURL& url) {
+  // (An address is wrapped in direction marks in a right-to-left language.)
+  return base::i18n::StripWrappingBidiControlCharacters(title) == (url.SchemeIsHTTPOrHTTPS() ? url_formatter::IDNToUnicode(url.GetHost())
+                                             : url_formatter::FormatUrl(url, url_formatter::kFormatUrlOmitNothing, base::UnescapeRule::NORMAL, nullptr, nullptr, nullptr));
+}
+}  // namespace
+
+std::string LoadedPinTitle(content::WebContents* contents) {
+  const GURL url = PinPageURL(contents);
+  // (A tab that is still loading what the session brought back has the page's entry, and its frame has no address yet.)
+  if (IsStashed(contents) || contents->WasDiscarded() || ShowsErrorPage(contents) || contents->GetLastCommittedURL() != url ||
+      contents->GetPrimaryMainFrame()->GetLastCommittedURL() != url) {
+    return std::string();
+  }
+  // The page that just took an error page's place gives its own title a moment later, and shows that one's until then. (A page may be titled with its host itself.)
+  const std::u16string title = EntryTitle(contents);
+  if (IsErrorPageTitle(title, url) && !contents->IsDocumentOnLoadCompletedInPrimaryMainFrame()) return std::string();
+  return base::UTF16ToUTF8(title);
+}
+
+std::string PinPageTitle(content::WebContents* contents) {
+  if (std::string title = LoadedPinTitle(contents); !title.empty()) return title;
+  const GURL url = PinPageURL(contents);
+  // A tab that is not loaded holds the title its page had. An error page's is not one.
+  if (!ShowsErrorPage(contents) && contents->GetLastCommittedURL() == url) {
+    const std::u16string title = EntryTitle(contents);
+    if (!title.empty() && !IsErrorPageTitle(title, url)) return base::UTF16ToUTF8(title);
+  }
+  // One that has gone on to another page remembers what its own is called, also over a restart.
+  if (contents->GetLastCommittedURL() != url) {
+    if (const std::u16string own = OwnTitle(contents); !own.empty()) return base::UTF16ToUTF8(own);
+  }
+  return KeptTitle(Profile::FromBrowserContext(contents->GetBrowserContext()), TabArchiveIdentity(contents), url);
 }
 
 void UpdateRetainedPinTitle(Profile* profile, const std::string& identity, const std::string& title) {

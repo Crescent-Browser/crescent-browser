@@ -31,6 +31,9 @@ class DesktopHub {
     const crescent_store* hub_store = nullptr;      // the Hub's journal, membership chain and snapshot (ciphertext and public keys only)
     BlobStore* blobs = nullptr;                     // the Hub's files (SPEC 8.8; sealed, outlives the object); without them the file calls answer UNAVAILABLE
     std::string software = "Crescent Browser";      // shown in /v2/hello
+    // Whether another computer may take this Hub over (SPEC 8.9, /v2/hub/move/). False where the host has nothing that signs the move once the Hub is frozen
+    // (a Windows PC): begin and freeze answer NOT_READY with reason "unsupported", so that no device can freeze a Hub for good.
+    bool hands_over = true;
     std::function<int64_t()> now;                   // milliseconds; the system clock when empty
     HubServerEvents events;                         // the person's pairing prompt, changes that arrived, a log line
   };

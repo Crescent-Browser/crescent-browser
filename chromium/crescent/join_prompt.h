@@ -5,6 +5,7 @@
 #include <string>
 
 #include "base/functional/callback.h"
+#include "build/build_config.h"
 
 namespace crescent::phone_sync {
 
@@ -14,6 +15,10 @@ namespace crescent::phone_sync {
 void ShowJoinPrompt(const std::u16string& title, const std::u16string& text, base::OnceCallback<void(bool allow)> answer);
 // Takes it off the screen with no answer (the request ended, or was answered in Settings).
 void CloseJoinPrompt();
+#if BUILDFLAG(IS_WIN)
+// For a test run only (phone_sync.cc): presses the window's own Allow or Don't Allow button, as Enter on it would. False, and nothing is answered, when there is no window on screen with that button.
+bool PressJoinPromptButton(bool allow);
+#endif
 
 }  // namespace crescent::phone_sync
 

@@ -7,11 +7,16 @@
 //   3. "Sync this Profile" puts the Profile that was here before in the library, with its Spaces, folders and pins, also when it is signed in to the account itself, as the account's first Profile still is.
 //   4. The other computer removes this one: it is signed out in every Profile, open or not, and nothing but a sign-in by a person brings it back: no start, no crash, no session that was saved before. A page
 //      that was shown to the other computer as an open tab, and pinned after the removal, is a pin on both once this computer is back.
-// macOS only, throwaway data. The Worker's own packages have to be there (npm ci in packages/cloud/worker).
-// Usage: node tools/chromium-all-profiles-cloud-qa.mjs <browser binary> --replica <crescent_hosted_replica binary> [--only founding|joined]
+// macOS and Windows, throwaway data. The Worker's own packages have to be there (npm ci in packages/cloud/worker), or CRESCENT_QA_DEPS names a folder whose node_modules has miniflare and esbuild.
+// Usage: node tools/chromium-all-profiles-cloud-qa.mjs <browser binary> --replica <crescent_hosted_replica binary> [--only founding|joined] [--keep]
+// Windows: a build that is not official. Point 0 is left out (a PC makes no library, cloud_account_policy.h: MayFoundCloudLibrary). The services are plain HTTP on 127.0.0.1 and the browser reaches the sync
+// Worker by --crescent-sync-origin-qa (crescent/sync_cloud_qa.h), so there is no certificate and no openssl. A test run's files are in "Crescent Sync QA" inside its data folder, which the browser marks
+// when it first starts on an empty one. TEMP is where the data folders are made.
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, randomUUID, X509Certificate} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
+import {createServer as createPlainServer} from 'node:http';
 import {createServer} from 'node:https';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
@@ -21,13 +26,16 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser, launchTestBrowser, onlyLocalHosts} from './chromium-test-process.mjs';
+import {leftOver} from './windows-qa-processes.mjs';
 
-if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
+const windows = process.platform === 'win32';
+if ((process.platform !== 'darwin' && !windows) || !process.argv[2]) throw Error('Run on macOS or Windows with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
 const replicaBinary = process.argv[process.argv.indexOf('--replica') + 1];
 if (!process.argv.includes('--replica') || !replicaBinary) throw Error('Give --replica <crescent_hosted_replica binary> (cmake --build <build of native/core/sync> --target crescent_hosted_replica).');
 const workerDir = fileURLToPath(new URL('../packages/cloud/worker/', import.meta.url));
-const need = createRequire(join(workerDir, 'package.json'));
+const deps = process.env.CRESCENT_QA_DEPS;
+const need = createRequire(join(deps ?? workerDir, 'package.json'));
 const {build} = await import(pathToFileURL(need.resolve('esbuild')));
 const {Miniflare} = await import(pathToFileURL(need.resolve('miniflare')));
 
@@ -41,12 +49,15 @@ const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf
 const ACCOUNTS = 'accounts-dev.crescentbrowser.com', SYNC = 'sync-dev.crescentbrowser.com', PAGES = 'pages.example.test', syncOrigin = 'https://' + SYNC;
 const user = {id: 'acct-cloud-qa', email: 'cloud-qa@example.invalid', emailVerified: true, name: 'Cloud QA', hostedAccess: 'active', plan: 'cloud'}, token = 'sessionTokenCloudQa1234567890';
 const dir = await mkdtemp(join(tmpdir(), 'crescent-all-profiles-cloud-'));
-const files = {trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json')};
 let mf, server, driver, browser, profileDir = join(dir, 'profile');
+// (On Windows a sync switch's value names no file: the browser reads and writes in the folder it marked.)
+const files = windows ? {get trace() { return join(profileDir, 'Crescent Sync QA', 'client-trace.jsonl'); }, get edits() { return join(profileDir, 'Crescent Sync QA', 'client-edits.json'); }}
+  : {trace: join(dir, 'trace.jsonl'), edits: join(dir, 'edits.json')};
 
 // ---- the Worker ----
 async function startWorker() {
-  const script = await build({entryPoints: [join(workerDir, 'index.mjs')], bundle: true, format: 'esm', platform: 'neutral', external: ['cloudflare:*', 'node:*'], write: false});
+  const script = await build({entryPoints: [join(workerDir, 'index.mjs')], bundle: true, format: 'esm', platform: 'neutral', external: ['cloudflare:*', 'node:*'], write: false,
+    ...(deps ? {nodePaths: [join(deps, 'node_modules')], mainFields: ['module', 'main'], conditions: ['workerd', 'worker', 'browser']} : {})});
   mf = new Miniflare({cf: false, workers: [{
     name: 'crescent-sync', modules: true, script: script.outputFiles[0].text, compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'], bindings: {SYNC_ORIGIN: syncOrigin},
     durableObjects: {VAULTS: {className: 'HostedVault', useSQLite: true}}, r2Buckets: ['FILES'],
@@ -122,16 +133,40 @@ async function answerAccounts(req, res, body) {
 }
 
 // ---- the browser ----
-let hostFlags;
+let hostFlags, accountsOrigin = 'https://' + ACCOUNTS, pageOrigin = 'https://' + PAGES;
+const plain = [];  // Windows: the accounts service, the sync service and the pages, each on a port of its own
 async function start(folder, addresses = ['about:blank']) {
   await rm(join(profileDir, 'DevToolsActivePort'), {force: true});
   await rm(files.trace, {force: true});
-  browser = launchTestBrowser(binary, profileDir, null, folder, [`--crescent-accounts-origin=https://${ACCOUNTS}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-join-prompt-qa=allow', '--headless=new', ...hostFlags,
-    '--no-proxy-server', '--crescent-allow-welcome-tab', `--crescent-config-dir=${join(dir, 'config')}`, '--disable-features=SystemNotifications,MacAppCodeSignClone', `--crescent-import-source-root=${join(dir, 'sources')}`], addresses);
+  // Windows: a web link on the command line opens in a Quick Window (Settings > Links), whose page is no tab of the Profile. It is opened as a tab once the window is there.
+  const links = windows ? addresses.filter(url => /^https?:/.test(url)) : [];
+  browser = launchTestBrowser(binary, profileDir, null, folder, [`--crescent-accounts-origin=${accountsOrigin}`, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits, '--crescent-join-prompt-qa=allow', '--headless=new', ...hostFlags,
+    '--no-proxy-server', '--crescent-allow-welcome-tab', `--crescent-config-dir=${join(dir, 'config')}`, `--disable-features=SystemNotifications,${windows ? 'MediaRouter,DialMediaRouteProvider' : 'MacAppCodeSignClone'}`, `--crescent-import-source-root=${join(dir, 'sources')}`], links.length ? ['about:blank'] : addresses);
+  if (links.length) await until(() => withBrowser(async cdp => {
+    const page = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.url === 'about:blank');
+    if (!page) return false;
+    for (const url of links) await cdp.send('Target.createTarget', {url, browserContextId: page.browserContextId});
+    return true;
+  }), 'the window to open the pages in');
 }
 const debuggerAt = async () => (await until(async () => { const text = await readFile(join(profileDir, 'DevToolsActivePort'), 'utf8'); return text.includes('\n') && text; }, 'the debugger')).trim().split('\n');
 async function withBrowser(run) { const [port, path] = await debuggerAt(); const cdp = await connectCDP(`ws://127.0.0.1:${port}${path}`); try { return await run(cdp); } finally { cdp.close(); } }
-async function quit() { await withBrowser(cdp => Promise.race([cdp.send('Browser.close'), pause(3000)])).catch(() => {}); await Promise.race([browser.exited, pause(45000)]); await browser.stop(); await pause(1500); }
+// Windows: every quit that was asked for must end the browser by itself and leave no process of it (a Profile loaded with no window must not keep it running).
+const notQuit = [];
+async function quit() {
+  await withBrowser(cdp => Promise.race([cdp.send('Browser.close'), pause(3000)])).catch(() => {});
+  const ended = await Promise.race([browser.exited.then(() => true), pause(45000).then(() => false)]);
+  if (windows) { const left = ended ? await leftOver(profileDir) : []; if (!ended || left.length) notQuit.push(ended ? `${left.length} processes left` : 'still running 45 s after it was asked to quit'); }
+  await browser.stop(); await pause(1500);
+}
+// Windows: the first start of a data folder, on nothing, marks it as a test run's (crescent/sync_qa_folder.h); no QA switch is honoured in an unmarked one.
+async function markFolder() {
+  if (!windows) return;
+  await mkdir(profileDir, {recursive: true});
+  await start('Default');
+  await until(async () => existsSync(join(profileDir, 'Crescent Sync QA', 'mark')), 'the browser marked its data folder', 60000);
+  await quit();
+}
 const targets = async () => (await (await fetch(`http://127.0.0.1:${(await debuggerAt())[0]}/json/list`)).json()).filter(t => t.type === 'page');
 async function inWelcome(expression) {
   const page = (await targets()).find(t => t.url.startsWith('chrome://crescent-welcome'));
@@ -168,7 +203,9 @@ async function bindPinKey() {
 }
 async function pressPin(url) {
   const page = await until(async () => (await targets()).find(t => t.url === url), 'the page ' + url, 30000), cdp = await connectCDP(page.webSocketDebuggerUrl);
-  for (const type of ['rawKeyDown', 'keyUp']) cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode: PIN[2], nativeVirtualKeyCode: PIN[3], key: PIN[1], code: PIN[1]}).catch(() => {});
+  // (Windows gives a command key only to the window that is active, which one shown by a program in the background is not)
+  if (windows) { await cdp.send('Target.activateTarget', {targetId: page.id}).catch(() => {}); await pause(100); }
+  for (const type of ['rawKeyDown', 'keyUp']) cdp.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode: PIN[2], nativeVirtualKeyCode: windows ? PIN[2] : PIN[3], key: PIN[1], code: PIN[1]}).catch(() => {});
   await pause(700);
   cdp.close();
 }
@@ -180,7 +217,9 @@ async function signIn() {
   await inWelcome(`document.getElementById('setup-open-email')?.click()`); await pause(800);
   await inWelcome(`(() => { document.getElementById('setup-email-address').value = ${JSON.stringify(user.email)}; document.getElementById('setup-password').value = 'synthetic-password'; document.getElementById('setup-email').requestSubmit(); })()`);
 }
-const sessionFile = folder => join(profileDir, folder, 'Crescent Cloud', 'session');
+// (Windows: the accounts service is on this computer, so its session has a file of its own, cloud_session_store.cc.)
+const SESSION = windows ? 'session-local' : 'session';
+const sessionFile = folder => join(profileDir, folder, 'Crescent Cloud', SESSION);
 const signedIn = async () => { const out = []; for (const name of await readdir(profileDir)) if (await readFile(sessionFile(name)).then(() => true, () => false)) out.push(name); return out; };
 const localState = async () => JSON.parse(await readFile(join(profileDir, 'Local State'), 'utf8'));
 // The computers of the library, without the other one of this test.
@@ -189,31 +228,40 @@ const members = async () => { must(await other({do: 'pull'}), 'the other compute
 try {
   await mkdir(profileDir, {recursive: true, mode: 0o700}); await mkdir(join(dir, 'sources'));
   const rpc = await startWorker();
-  execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=' + ACCOUNTS, '-addext', `subjectAltName=DNS:${ACCOUNTS},DNS:${SYNC},DNS:${PAGES}`], {stdio: 'ignore'});
-  const key = await readFile(join(dir, 'key.pem')), cert = await readFile(join(dir, 'cert.pem'));
   const asked = new Map();
-  server = createServer({key, cert}, async (req, res) => {
+  const service = host => async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
-    const body = Buffer.concat(chunks), what = `${req.headers.host} ${req.method} ${req.url.replace(/[0-9a-zA-Z_-]{22,}/g, '…').split('?')[0]}`;
+    const body = Buffer.concat(chunks), what = `${host ?? req.headers.host} ${req.method} ${req.url.replace(/[0-9a-zA-Z_-]{22,}/g, '…').split('?')[0]}`;
     asked.set(what, (asked.get(what) ?? 0) + 1);
+    const name = host ?? req.headers.host;
     try {
-      if (req.headers.host === ACCOUNTS) return await answerAccounts(req, res, body.toString());
-      if (req.headers.host === PAGES) return res.writeHead(200, {'Content-Type': 'text/html'}).end('<title>A page</title><p>A page.</p>');
-      if (req.headers.host !== SYNC) return res.writeHead(404).end();
+      if (name === ACCOUNTS) return await answerAccounts(req, res, body.toString());
+      if (name === PAGES) return res.writeHead(200, {'Content-Type': 'text/html'}).end('<title>A page</title><p>A page.</p>');
+      if (name !== SYNC) return res.writeHead(404).end();
       const answer = await toWorker(req.method, req.url, req.headers, body);
       const headers = Object.fromEntries([...answer.headers].filter(([name]) => !['content-encoding', 'content-length', 'transfer-encoding', 'connection'].includes(name)));
       res.writeHead(answer.status, headers).end(Buffer.from(await answer.arrayBuffer()));
     } catch (error) { console.log('service: ' + error.message); if (!res.headersSent) res.writeHead(500); res.end('{}'); }
-  });
-  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
-  const at = '127.0.0.1:' + server.address().port;
-  hostFlags = [onlyLocalHosts([`MAP ${ACCOUNTS} ${at}`, `MAP ${SYNC} ${at}`, `MAP ${PAGES} ${at}`]), '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(new X509Certificate(cert).publicKey.export({type: 'spki', format: 'der'})).digest('base64')];
+  };
+  if (windows) {
+    const listen = async host => { const one = createPlainServer(service(host)); plain.push(one); await new Promise(ok => one.listen(0, '127.0.0.1', ok)); return 'http://127.0.0.1:' + one.address().port; };
+    accountsOrigin = await listen(ACCOUNTS);
+    pageOrigin = await listen(PAGES);
+    hostFlags = [onlyLocalHosts(), '--crescent-sync-origin-qa=' + await listen(SYNC), '--disable-component-update', '--media-router=0'];
+  } else {
+    execFileSync('openssl', ['req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem'), '-days', '1', '-subj', '/CN=' + ACCOUNTS, '-addext', `subjectAltName=DNS:${ACCOUNTS},DNS:${SYNC},DNS:${PAGES}`], {stdio: 'ignore'});
+    const key = await readFile(join(dir, 'key.pem')), cert = await readFile(join(dir, 'cert.pem'));
+    server = createServer({key, cert}, service());
+    await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+    const at = '127.0.0.1:' + server.address().port;
+    hostFlags = [onlyLocalHosts([`MAP ${ACCOUNTS} ${at}`, `MAP ${SYNC} ${at}`, `MAP ${PAGES} ${at}`]), '--ignore-certificate-errors-spki-list=' + createHash('sha256').update(new X509Certificate(cert).publicKey.export({type: 'spki', format: 'der'})).digest('base64')];
+  }
   const child = spawn(replicaBinary, [], {stdio: ['pipe', 'pipe', 'inherit']});
   driver = {child, lines: createInterface({input: child.stdout})[Symbol.asyncIterator]()};
 
   // ---- 0. the browser founds a library, and its second Profile stays closed ----
   const paid = () => ({revision: 1, plan: 'cloud', interval: 'month', state: 'active', paidThrough: Date.now() + 86400000});
-  if (only !== 'joined') {
+  if (only !== 'joined' && !windows) {
     client = 'second'; profileDir = join(dir, 'founder');
     await mkdir(profileDir, {recursive: true, mode: 0o700});
     found = async ({record: founding}) => {
@@ -281,6 +329,7 @@ try {
 
   // ---- 1. a Profile that was here before, then sign in, join, get the library ----
   const SIDE = 'Profile 7';
+  await markFolder();
   await start(SIDE); await pause(9000); await quit();
   await writePrefs(SIDE, c => { c.onboarding = {...c.onboarding, completed: true}; });
   record('a Profile of this computer only was made first', !!(await prefs(SIDE)).crescent.workspace_registry?.spaces?.length);
@@ -325,7 +374,7 @@ try {
   {
     const path = join(profileDir, 'Local State'), local = JSON.parse(await readFile(path, 'utf8'));
     await mkdir(join(profileDir, SIDE, 'Crescent Cloud'), {recursive: true, mode: 0o700});
-    await writeFile(join(profileDir, SIDE, 'Crescent Cloud', 'session'), await readFile(join(profileDir, work, 'Crescent Cloud', 'session')), {mode: 0o600});
+    await writeFile(sessionFile(SIDE), await readFile(sessionFile(work)), {mode: 0o600});
     local.crescent.profile_accounts = {...local.crescent.profile_accounts, [SIDE]: local.crescent.profile_accounts[work]};
     await writeFile(path, JSON.stringify(local));
     const was = await shape();
@@ -353,7 +402,7 @@ try {
   // ---- 4. the other computer removes this one ----
   {
     // A page is open here, and shown to the other computer; one pin is deleted, so that there is a finished deletion to remember.
-    const page = `https://${PAGES}/shown-then-pinned`, gone = 'https://example.com/0/7';
+    const page = `${pageOrigin}/shown-then-pinned`, gone = 'https://example.com/0/7';
     await bindPinKey();
     await start(work, [page]);
     await waited(async () => (await settingsSays(work))?.summary === 'Synced', 90000);
@@ -414,7 +463,9 @@ try {
   await browser?.stop().catch(() => {});
   driver?.child.kill();
   server?.closeAllConnections(); server?.close();
+  for (const one of plain) { one.closeAllConnections(); one.close(); }
   await mf?.dispose().catch(() => {});
+  if (windows) record('every quit that was asked for ended the browser by itself and left no process of it', notQuit.length === 0, notQuit.join('; '));
   if (process.argv.includes('--keep')) console.log('kept: ' + dir); else await rm(dir, {recursive: true, force: true, maxRetries: 5});
 }
 console.log(`${results.filter(Boolean).length} of ${results.length} passed`);

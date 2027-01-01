@@ -246,7 +246,7 @@ bool SyncSqliteStore::Open(const base::FilePath& path) {
     if (!base::SetPosixFilePermissions(path, base::FILE_PERMISSION_READ_BY_USER | base::FILE_PERMISSION_WRITE_BY_USER)) {
       return false;
     }
-#endif  // On Windows the file takes the access control list of the Profile directory (the person only).
+#endif  // On Windows the file takes the access list of its folder, which the store's owner has closed (private_folder.h).
   }
   // SQLite takes the file name in UTF-8 (the native name is wide on Windows).
   const std::string name = in_memory ? std::string(":memory:") : path.AsUTF8Unsafe();

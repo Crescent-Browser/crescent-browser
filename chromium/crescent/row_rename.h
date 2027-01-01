@@ -17,12 +17,16 @@
 
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "build/build_config.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/rect.h"
 
 class BrowserWindowInterface;
 class Profile;
+namespace ui {
+class Event;
+}
 namespace tabs {
 class TabInterface;
 }
@@ -68,6 +72,13 @@ void RenameRowAdded(RenameRow* row);
 // `view_stays`: the row's view lives on, for another row (a list that gives its views back to a pool): the field is taken out of it.
 void RenameRowRemoved(RenameRow* row, bool view_stays = false);
 
+// Told of every press on a row that can be renamed: whether `click_count` makes it the second of a double click on the same tab. In a folder sorted by when its pins were opened the first click
+// moves its pin to the top, and the second one is on another.
+bool IsSecondPressOnRow(RenameRow* row, int click_count);
+
+// Keeps every folder's rows as they are until the button or finger of `press` is let go.
+void HoldRowsForClick(views::Widget* widget, const ui::Event& press);
+
 // Starts renaming `row`'s tab in place, a moment from now (after the click that asked has done its work). Does nothing when the row has no
 // tab to rename.
 void RequestRowRename(RenameRow* row);
@@ -99,5 +110,12 @@ base::ScopedClosureRunner HoldFolderRows(BrowserWindowInterface* browser);
 
 // Whether `tab` is being renamed in a row now.
 bool IsRenamingTab(const tabs::TabInterface* tab);
+
+#if BUILDFLAG(IS_WIN)
+// Windows takes two quick presses for a double click also when only the second was on the title bar (the first on the last tab's close button, the
+// second on what is empty sidebar by then), and maximizes. In `widget`'s window the title bar gets a double click only when both presses were on it,
+// as macOS zooms (patch 0007).
+void KeepDoubleClicksToTitleBar(views::Widget* widget);
+#endif
 
 }  // namespace crescent

@@ -5390,7 +5390,7 @@ index 0000000000..147d52e6b9
 +  if(update_store && g_import_store_pauses == 0) {
 +  auto* state=Data(contents);
 +  auto library=profile->GetPrefs()->GetDict(kImportedLibraryPref).Clone();
-+  auto title=!state->name.empty()?state->name:state->pinned_for_store?OwnTitle(contents):contents->GetTitle();
++  auto title=!state->name.empty()?state->name:state->pinned_for_store?base::UTF8ToUTF16(PinPageTitle(contents)):contents->GetTitle();
 +  if(title.empty()) title=base::UTF8ToUTF16(SiteName(state->saved_url));
 +  if(UpdateImportedTab(library,state->archive_identity,state->pinned_for_store,
 +      state->saved_url.spec(),base::UTF16ToUTF8(title),base::UTF16ToUTF8(state->emoji),

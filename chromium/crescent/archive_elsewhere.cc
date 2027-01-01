@@ -63,7 +63,7 @@
 #include <native/core/sync/archive_request.h>
 #include <native/core/sync/providers/openssl_crypto.h>
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/mac_sync.h"
 #include "crescent/sync_replica_service.h"
@@ -101,7 +101,7 @@ struct Place {
 
 Place WhereThisComputerStands() {
   Place place;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (mac_sync::MacSync::Get()->view().linked) {
     place.library = DesktopSyncJoin::Get()->view().vault;
     place.available = !place.library.empty();
@@ -120,7 +120,7 @@ Place WhereThisComputerStands() {
 // Whether a Profile is one this computer shares in that library now (never one of another account).
 bool Shares(const Place& place, const Profile* profile) {
   std::set<std::string> folders;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (place.joined) folders = mac_sync::MacSync::Get()->SourceFolders();
 #endif
   if (!place.joined) folders = phone_sync::PhoneSync::Get()->FoldersNotToRead();
@@ -131,7 +131,7 @@ bool Shares(const Place& place, const Profile* profile) {
 // reached the end of the journal, else ""; the Hub computer is always there. With several `args`: one after the other, and the answer to the last.
 void AskTheVault([[maybe_unused]] bool joined, const std::string& action, const std::vector<std::string>& args, base::OnceCallback<void(std::string)> done, [[maybe_unused]] bool pull = false) {
   base::OnceCallback<void(std::string)> reply = base::BindPostTaskToCurrentDefault(std::move(done));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (joined) {
     auto split = base::SplitOnceCallback(std::move(reply));
     const bool posted = DesktopSyncJoin::Get()->PostToReplica<std::string>(
@@ -166,7 +166,7 @@ bool Taken(const std::string& answer) {
 
 // A line in the trace of a test run (mac_sync.cc: nothing without its switches). Never an address or a title.
 void Trace([[maybe_unused]] base::DictValue event) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   mac_sync::MacSync::Get()->TraceHub(std::move(event));
 #endif
 }
@@ -266,7 +266,7 @@ struct Found {
 Found LookFor(const Place& place, const std::string& id, std::string hub_profile) {
   Found found;
   const phone_sync::NodeIds* ids = nullptr;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (place.joined) ids = mac_sync::MacSync::Get()->known_node_ids();
 #endif
   if (!place.joined) ids = phone_sync::PhoneSync::Get()->known_node_ids();

@@ -2,11 +2,22 @@
 #include "crescent/sync_network.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <set>
 #include <utility>
 
 #include "base/strings/string_util.h"
+#include "build/build_config.h"
 #include "net/base/network_interfaces.h"
+
+#if BUILDFLAG(IS_WIN)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <iphlpapi.h>
+
+#include "base/strings/utf_string_conversions.h"
+#endif
 
 namespace crescent {
 namespace {
@@ -38,27 +49,37 @@ bool IsVirtualName(const std::string& name) {
   return name.size() > 2 && name[0] == 'b' && name[1] == 'r' && (name[2] == '-' || (name[2] >= '0' && name[2] <= '9'));
 }
 
-// Windows has no short names: an adapter is a GUID, and what says what it is is its description. Tunnels, VPNs and pseudo-interfaces are never a way onto the person's network.
-bool IsTunnelFriendlyName(const std::string& friendly_name) {
-  const std::string lower = base::ToLowerASCII(friendly_name);
-  for (const char* part : {"tap-windows", "tap adapter", "wintun", "wireguard", "openvpn", "vpn", "bluetooth", "loopback", "teredo", "isatap", "6to4", "pseudo-interface", "npcap", "tailscale"}) {
-    if (lower.find(part) != std::string::npos) {
-      return true;
-    }
-  }
-  return false;
+// Windows has no short names: an adapter is a GUID, and what says what it is is the name a person sees and the driver's description. Both are read, lower case; "" for an
+// interface that has neither (everywhere else).
+std::string AdapterText(const SyncInterface& interface) {
+  const bool has_friendly_name = !interface.friendly_name.empty() && interface.friendly_name != interface.name;
+  return base::ToLowerASCII((has_friendly_name ? interface.friendly_name : std::string()) + "\n" + interface.description);
 }
 
-// Virtual switches, which are usually host-only (WSL, the Default Switch, VMware and VirtualBox networks) but are also how a Hyper-V host reaches the real network through an
-// external switch: so they are offered, after every physical adapter, not refused.
-bool IsVirtualSwitchFriendlyName(const std::string& friendly_name) {
-  const std::string lower = base::ToLowerASCII(friendly_name);
-  for (const char* part : {"vethernet", "vmware", "virtualbox", "hyper-v", "wsl", "docker", "virtual"}) {
-    if (lower.find(part) != std::string::npos) {
-      return true;
-    }
-  }
-  return false;
+bool ContainsOne(const std::string& text, std::initializer_list<const char*> parts) {
+  return std::ranges::any_of(parts, [&](const char* part) { return text.find(part) != std::string::npos; });
+}
+
+// Tunnels, VPNs and pseudo-interfaces: never a way onto the person's network.
+bool IsTunnelAdapter(const std::string& text) {
+  return ContainsOne(text, {"tap-windows", "tap adapter", "wintun", "wireguard", "openvpn", "vpn", "tunnel", "bluetooth", "loopback", "teredo", "isatap", "6to4", "pseudo-interface",
+                            "npcap", "tailscale", "zerotier", "hamachi", "netbird", "nordlynx", "warp", "anyconnect", "fortinet", "pangp", "juniper", "sonicwall", "wan miniport"});
+}
+
+// Networks that only this PC and its own virtual machines are on.
+bool IsHostOnlyAdapter(const std::string& text) {
+  return ContainsOne(text, {"vethernet (wsl", "vethernet (default switch", "vethernet (nat", "docker", "virtualbox", "vmware"});
+}
+
+// Another adapter with no hardware behind it: usually one more such network, but also how a Hyper-V host with an external switch, or a PC with a network bridge, is on
+// the real one.
+bool IsVirtualAdapter(const SyncInterface& interface, const std::string& text) {
+  // (Not by "hyper-v" alone: inside a Hyper-V machine that is its one real adapter's name.)
+  return interface.virtual_adapter || ContainsOne(text, {"vethernet", "virtual", "wsl"});
+}
+
+bool IsVirtual(const SyncInterface& interface) {
+  return IsVirtualAdapter(interface, AdapterText(interface));
 }
 
 // Higher is better; 0 is not offered.
@@ -72,13 +93,13 @@ int Score(const SyncInterface& interface) {
   }
   // A tunnel is not a way onto the person's own network, except that a tailnet's address (carrier-grade NAT space) lives on one: offered, last.
   const bool tunnel_with_tailnet_address = (base::StartsWith(interface.name, "utun") || base::StartsWith(interface.name, "tailscale")) && IsCgnat(address);
-  // (A tailnet's Windows adapter is named for it: it is a tunnel with a tailnet address too.)
-  const bool has_friendly_name = !interface.friendly_name.empty() && interface.friendly_name != interface.name;
-  const bool tailnet_adapter = base::ToLowerASCII(interface.friendly_name).find("tailscale") != std::string::npos && IsCgnat(address);
-  if ((IsVirtualName(interface.name) || (has_friendly_name && IsTunnelFriendlyName(interface.friendly_name))) && !tunnel_with_tailnet_address && !tailnet_adapter) {
+  // (A tailnet's Windows adapter is named for it: it is a tunnel with a tailnet address too, and no hardware.)
+  const std::string text = AdapterText(interface);
+  const bool tailnet_adapter = text.find("tailscale") != std::string::npos && IsCgnat(address);
+  if ((IsVirtualName(interface.name) || IsTunnelAdapter(text) || IsHostOnlyAdapter(text)) && !tunnel_with_tailnet_address && !tailnet_adapter) {
     return 0;
   }
-  const bool virtual_switch = has_friendly_name && IsVirtualSwitchFriendlyName(interface.friendly_name);
+  const bool virtual_adapter = !tailnet_adapter && IsVirtualAdapter(interface, text);
   int score = 0;
   if (IsRfc1918(address)) {
     score = 40;
@@ -89,8 +110,8 @@ int Score(const SyncInterface& interface) {
   } else {
     return 0;  // a public address: not this machine's local network
   }
-  if (virtual_switch) {
-    return score >= 40 ? 7 : 3;  // a private address on a virtual switch ranks after every physical adapter, a tailnet and a physical link-local address
+  if (virtual_adapter) {
+    return score >= 40 ? 7 : 3;  // a private address on a virtual adapter ranks after every physical adapter, a tailnet and a physical link-local address
   }
   if (interface.wifi_or_ethernet) {
     score += 6;
@@ -119,8 +140,10 @@ bool IsLocalNetworkAddress(const net::IPAddress& address) {
 std::vector<std::string> ChooseLanHosts(const std::vector<SyncInterface>& interfaces) {
   std::vector<std::pair<int, std::string>> scored;
   std::set<std::string> seen;
+  // (40 and up: a private address of a real adapter. With one, no virtual adapter's address is this PC's way onto the network.)
+  const bool real = std::ranges::any_of(interfaces, [](const SyncInterface& interface) { return Score(interface) >= 40; });
   for (const SyncInterface& interface : interfaces) {
-    const int score = Score(interface);
+    const int score = real && IsVirtual(interface) && AdapterText(interface).find("tailscale") == std::string::npos ? 0 : Score(interface);
     net::IPAddress address = interface.address;
     if (address.IsIPv4MappedIPv6()) {
       address = net::ConvertIPv4MappedIPv6ToIPv4(address);
@@ -148,9 +171,8 @@ std::vector<std::string> ChooseLocateHosts(const std::vector<SyncInterface>& int
     if (!address.IsIPv4() || !IsRfc1918(address) || Score(interface) == 0) {
       continue;
     }
-    // A Wi-Fi or wired port; and not a virtual switch (a VM's or WSL's network is not the person's own).
-    const bool has_friendly_name = !interface.friendly_name.empty() && interface.friendly_name != interface.name;
-    if (has_friendly_name && IsVirtualSwitchFriendlyName(interface.friendly_name)) {
+    // A Wi-Fi or wired port; and not a virtual adapter (a VM's or WSL's network is not the person's own).
+    if (IsVirtual(interface)) {
       continue;
     }
     const bool physical_name = base::StartsWith(interface.name, "en") || base::StartsWith(interface.name, "eth") || base::StartsWith(interface.name, "wl");
@@ -169,6 +191,23 @@ std::vector<std::string> ChooseLocateHosts(const std::vector<SyncInterface>& int
   return hosts;
 }
 
+SyncInterface ToSyncInterface(const net::NetworkInterface& n) {
+  SyncInterface interface;
+  interface.name = n.name;
+  interface.friendly_name = n.friendly_name;
+  interface.wifi_or_ethernet = n.type == net::NetworkChangeNotifier::CONNECTION_WIFI || n.type == net::NetworkChangeNotifier::CONNECTION_ETHERNET;
+  interface.address = n.address;
+#if BUILDFLAG(IS_WIN)
+  MIB_IF_ROW2 row = {};
+  row.InterfaceIndex = n.interface_index;
+  if (::GetIfEntry2(&row) == NO_ERROR) {
+    interface.description = base::WideToUTF8(row.Description);
+    interface.virtual_adapter = !row.InterfaceAndOperStatusFlags.HardwareInterface;
+  }
+#endif
+  return interface;
+}
+
 namespace {
 std::vector<SyncInterface> OwnInterfaces() {
   net::NetworkInterfaceList list;
@@ -177,12 +216,7 @@ std::vector<SyncInterface> OwnInterfaces() {
   }
   std::vector<SyncInterface> interfaces;
   for (const net::NetworkInterface& n : list) {
-    SyncInterface interface;
-    interface.name = n.name;
-    interface.friendly_name = n.friendly_name;
-    interface.wifi_or_ethernet = n.type == net::NetworkChangeNotifier::CONNECTION_WIFI || n.type == net::NetworkChangeNotifier::CONNECTION_ETHERNET;
-    interface.address = n.address;
-    interfaces.push_back(std::move(interface));
+    interfaces.push_back(ToSyncInterface(n));
   }
   return interfaces;
 }
@@ -193,20 +227,7 @@ std::vector<std::string> LocateHosts(const std::string& bind_address) {
 }
 
 std::vector<std::string> LanHosts() {
-  net::NetworkInterfaceList list;
-  if (!net::GetNetworkList(&list, net::EXCLUDE_HOST_SCOPE_VIRTUAL_INTERFACES)) {
-    return {};
-  }
-  std::vector<SyncInterface> interfaces;
-  for (const net::NetworkInterface& n : list) {
-    SyncInterface interface;
-    interface.name = n.name;
-    interface.friendly_name = n.friendly_name;
-    interface.wifi_or_ethernet = n.type == net::NetworkChangeNotifier::CONNECTION_WIFI || n.type == net::NetworkChangeNotifier::CONNECTION_ETHERNET;
-    interface.address = n.address;
-    interfaces.push_back(std::move(interface));
-  }
-  return ChooseLanHosts(interfaces);
+  return ChooseLanHosts(OwnInterfaces());
 }
 
 }  // namespace crescent

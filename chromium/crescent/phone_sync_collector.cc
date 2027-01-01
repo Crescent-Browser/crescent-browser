@@ -120,7 +120,7 @@ std::optional<CollectedPin> PinOfTab(content::WebContents* contents) {
   }
   pin.url = DisplaySpec(url);
   // Never the title of another page the pin has gone on to, open or closed since: its own, empty while that is not known.
-  pin.title = RealTitle(base::UTF16ToUTF8(OwnTitle(contents)), url);
+  pin.title = RealTitle(PinPageTitle(contents), url);
   pin.name = base::UTF16ToUTF8(fields.name);
   pin.space = fields.space;
   pin.folder = fields.folder;
@@ -156,7 +156,7 @@ std::optional<CollectedTab> TabOf(BrowserWindowInterface* window, tabs::TabInter
   CollectedTab out;
   out.identity = identity;
   out.url = address;
-  out.title = RealTitle(base::UTF16ToUTF8(contents->GetTitle()), url);
+  if (!ShowsErrorPage(contents)) out.title = RealTitle(base::UTF16ToUTF8(contents->GetTitle()), url);  // (else not known: the planner keeps the one the Hub has)
   out.space = crescent::SpaceForTab(window, tab);
   out.viewed_ms = TabViewedMs(contents).value_or(0);
   return out;
@@ -282,7 +282,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
       if (!fields.saved_url.is_valid() || contents->GetLastCommittedURL() != fields.saved_url || !IsLoadedCopy(contents)) {
         continue;
       }
-      if (std::string title = RealTitle(base::UTF16ToUTF8(contents->GetTitle()), fields.saved_url); !title.empty()) {
+      if (std::string title = RealTitle(LoadedPinTitle(contents), fields.saved_url); !title.empty()) {
         live_titles.emplace(TabArchiveIdentity(contents), std::move(title));
       }
     }

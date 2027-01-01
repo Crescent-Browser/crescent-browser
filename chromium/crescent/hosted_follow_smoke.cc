@@ -584,12 +584,17 @@ void FollowStops() {
 }
 
 void FollowWords() {
-  Check(hf::WaitingText("Mac mini") == "Your library moved to Mac mini, which this Mac can’t reach yet. Changes made here are kept and sent once it can.", "named");
-  Check(hf::WaitingText("") == "Your library moved to another of your computers, which this Mac can’t reach yet. Changes made here are kept and sent once it can.", "not named");
+  Check(hf::WaitingText("Mac mini") == "Your library moved to Mac mini, which this " CRESCENT_COMPUTER " can’t reach yet. Changes made here are kept and sent once it can.", "named");
+  Check(hf::WaitingText("") == "Your library moved to another of your computers, which this " CRESCENT_COMPUTER " can’t reach yet. Changes made here are kept and sent once it can.", "not named");
   Check(hf::kTryAgainText == "Try Again", "the button");
   Check(hf::ComputerName("  Study\nMac\t ") == "Study Mac" && hf::ComputerName(" \n ") == "", "one line");
   const std::string lengthy(63, 'a');
   Check(hf::ComputerName(lengthy + "é and more") == lengthy, "bounded, never half a character");
+#if defined(_WIN32)
+  Check(hf::WaitingText("Mac mini").find("which this PC can\u2019t reach yet") != std::string::npos && std::string(hf::kMovedText) == "Your library moved. This PC keeps its changes here and catches up once it can.", "Windows: this PC");
+#else
+  Check(std::string(hf::kMovedText) == "Your library moved. This Mac keeps its changes here and catches up once it can.", "this Mac");
+#endif
   for (const std::string& text : {hf::WaitingText(""), hf::WaitingText("Mac mini"), std::string(hf::kMovedText), std::string(hf::kTryAgainText)}) {
     for (const char* word : {"vault", "replica", "relationship", "e2e", "Hub key", "receipt", "buy", "subscri", "price", "$"})
       Check(text.find(word) == std::string::npos, "no " + std::string(word) + " in: " + text);

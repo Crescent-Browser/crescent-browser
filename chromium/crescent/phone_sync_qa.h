@@ -1,11 +1,25 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// What phone sync's QA switches record. Neither is set in normal use.
+// What phone sync's QA switches record. None is set in normal use.
 //
 //   --crescent-phone-sync-qa=<file>          The trace: one JSON line for each thing that happens, with the event's name, counts and the service's codes, and nothing
 //                                            else (IsQaTraceField): no Recovery Kit, no pairing code, no device's id, name or check number, and no address, title or name of a tab or of this computer (only how many tabs, and whether they are shared).
 //   --crescent-phone-sync-qa-secrets=<file>  The Recovery Kit and the pairing codes, for the test that plays the phone: {"event":"kit","code":…} and
-//                                            {"event":"pairing-url","url":…}, in a file only its owner can read. Only on a Mac, never in an official (release) build, and
-//                                            only with --use-mock-keychain, under which no vault made with the real Keychain opens.
+//                                            {"event":"pairing-url","url":…}, in a file only its owner can read. Only on a Mac or Windows, never in an official (release) build, and
+//                                            only with --use-mock-keychain (sync_qa_run.h).
+//
+// On Windows a switch's value names no file (sync_qa_run.h: SyncQaFile): the files are in "Crescent Sync QA" inside the data folder, which is one this browser marked for test runs while it was empty
+// (sync_qa_folder.h): hub-trace.jsonl, hub-secrets.jsonl, hub-edits.json, hub-state.json, and the joined computer's join-code.txt, client-trace.jsonl and client-edits.json.
+//
+// Two more make the browser the Hub of a test with two browsers (tools/windows-sync-qa.mjs), together with the trace switch. Such a Hub listens on 127.0.0.1 only, and works only in a data folder with a
+// test run's mark (sync_qa_folder.h):
+//   --crescent-phone-sync-qa-edits=<file>    A JSON list the test writes, read once and deleted: {"op":"turn-on"}, {"op":"confirm-kit"}, {"op":"pair"} (a code as made for a device of the same account,
+//                                            written to the secrets file: the question window opens for the device that uses it, whose Allow button --crescent-join-prompt-qa=allow then presses), {"op":"new-profile"},
+//                                            {"op":"answer","profile","remove":true|false} (a held removal), and changes made as if by the person, in the first Profile
+//                                            unless "profile" names one (phone_sync_apply.h: QaEditAction): {"op":"create"|"rename"|"remove"|"move"|"order","type","id","parent","name"|"url","title","order"}.
+//   --crescent-phone-sync-qa-state=<file>    What the browser has, who has joined and what waits for an answer, rewritten when it changes: {"nodes":[…],"devices":[{"name","platform"}],
+//                                            "held":[{"profile","removed"}]}. No open tabs.
+// The joined computer's edits file (mac_sync.cc: ProcessQaEdits) takes the same changes and answers, {"op":"choose","choice":"merge"|"keep"} and {"op":"own-state"}; before the choice is answered
+// a change is made in the Profile the question is about.
 #ifndef CRESCENT_PHONE_SYNC_QA_H_
 #define CRESCENT_PHONE_SYNC_QA_H_
 

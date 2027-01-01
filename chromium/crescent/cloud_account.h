@@ -84,7 +84,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // This Mac hosts the account's Hub and the account service says its setup is finished (the Recovery Kit was confirmed).
   bool IsFinishedHost() const;
   bool IsOnboardingClient() const;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // ---- Crescent Cloud (hosted sync) ----
   bool UsesHostedSync() const { return hosted_sync_; }
   // This browser can use hosted sync with the accounts service it talks to.
@@ -139,6 +139,9 @@ class CloudAccount : public base::SupportsUserData::Data {
   // account sets the old connection aside and joins as a new Mac; the Profile links the old connection held are kept, so the same Profiles are linked again by ID (desktop_sync_join.h).
   void CheckRemovedByHub();
   void RetryOnboardingRoute(std::string endpoint, SetupReply done);
+  // The pairing code of the account's Hub, pasted by the person on a computer the account can't link by itself (cloud_account_policy.h: MayLinkThroughAccount; the state
+  // "pairingCode"). "connecting": the code is being used. "pairingCode": it was not one, or nothing waits for a code.
+  void PairWithCode(const std::string& code, SetupReply done);
   void ScheduleOnboardingCompletion();
   bool MayInitializeLocally() const;
   bool MayImportHere() const;
@@ -203,7 +206,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   }
   // Somebody at this computer asks for a look ("Check now", "Check again"): a Mac that was turned away may then ask to join once more.
   void AskToJoinAgain() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (hosted_refusal_ == kJoinTurnedAway) hosted_refusal_.clear();
 #endif
   }
@@ -286,6 +289,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   void OnLoaded(std::optional<StoredSession> saved, bool key_refused = false);  // `key_refused`: the Keychain did not give the key, so nothing is known of the session
   void CheckSession();
   void OnSession(int status, std::string body);
+  void SessionEnded();
   void OnEmailAuth(std::string mode, SetupReply done, int status, std::string body);
   void OnSocialProviders(int status, std::string body);
   void OnSocialListenerReady(std::string provider, int port);
@@ -303,6 +307,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // Seals the session and writes it. A session that could not be sealed stays in memory only, with its message, and is tried again (quietly) at each session check and when the Keychain gives a
   // key later in this run (a Try again of the Hub, OnUsableEncryptor), so that the person is not signed out at the next launch only because the first prompt was refused.
   void Store(keychain_retry::Ask ask = keychain_retry::Ask::kQuietly);
+  void SessionSaved(const std::string& token, bool saved);
   void RetryUnsavedSession();
   void Forget();
   void Send(const char* method,
@@ -337,8 +342,10 @@ class CloudAccount : public base::SupportsUserData::Data {
   void OnSetupResponse(std::string session, std::string action, SetupReply done, int status, std::string body);
   // The rest of OnSetupResponse, once this Mac's disk has been looked at (a Hub of its own, on the file runner).
   void OnSetupAnswerChecked(std::string session, std::string action, SetupReply done, int status, std::string body, bool old_hub_on_disk);
+  // The account service names this computer as the account's Hub while a Hub that is not yet the account's is here: it is judged before it is given (synced_accounts.h).
+  void GiveHubHere(std::string session, std::string action, SetupReply done, int status, std::string body);
   void ContinueSetup();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // One hosted step at a time; `done` of the step gets the setup state.
   void RunHosted(base::OnceCallback<void(SetupReply)> step, SetupReply done);
   void LookupHosted(SetupReply done);
@@ -385,6 +392,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   std::string releasable_relationship_;
   std::string registered_relationship_;  // the Hub the account service last said this account has, whatever Mac hosts it
   bool old_hub_on_disk_ = false;
+  bool vault_not_moved_ = false;  // GiveHubHere had to set the Hub here aside and could not: "Try again" asks the account again (MayRetryStart)
   bool reused_old_hub_ = false;
   bool leftover_client_data_ = false;    // the last claim was refused for sync data of an earlier join
   bool parking_host_ = false;
@@ -431,7 +439,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   const base::FilePath file_;
   scoped_refptr<base::SequencedTaskRunner> file_runner_;
 
-  bool session_unsaved_ = false;  // the session is held in memory only: Store could not seal it
+  bool session_unsaved_ = false;  // the session is held in memory only: Store could not seal or write it
   base::CallbackListSubscription usable_encryptor_subscription_;
 
   Phase phase_ = Phase::kNotLoaded;
@@ -464,7 +472,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   base::CallbackListSubscription join_subscription_;
   // A sign-out that CheckRemovedByHub started (the Hub Mac removed this Mac): once it has worked, the Profile says why (kSignedOutByHubPref). That the computer was removed was written down before (NoteRemovedByHub).
   bool signing_out_removed_ = false;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   bool hosted_sync_ = false;
   bool hosted_flow_ = false;
   std::string hosted_problem_;

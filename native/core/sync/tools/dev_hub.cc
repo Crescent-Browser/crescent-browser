@@ -267,7 +267,7 @@ class DevHub {
       for (const std::string& h : hosts) endpoints.push_back(h + ":" + std::to_string(port_));
       return endpoints;
     };
-    server_ = std::make_unique<HubServer>(&crypto_, hub_.get(), core_.get(), "Crescent dev Hub", events);
+    server_ = std::make_unique<HubServer>(&crypto_, hub_.get(), core_.get(), kTestHubSoftware, events);
     {
       std::lock_guard<std::mutex> lock(mu_);
       if (core_->vault().empty()) {

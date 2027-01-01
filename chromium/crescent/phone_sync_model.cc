@@ -153,8 +153,14 @@ std::u16string ErrorText(std::string_view code) {
     const char16_t* text;
   };
   static const Entry kEntries[] = {
+#if defined(_WIN32)
+      // Windows protects the keys for the signed-in Windows user (crescent/sync_secrets_win.cc): there is no prompt to answer and no store to unlock.
+      {"SECRETS_UNREADABLE", u"The sync keys on this PC can’t be opened: Windows protects them for one Windows user, and that key changed. Nothing was deleted. Sign in to Windows as that user, then try again."},
+      {"SECRETS_UNAVAILABLE", u"Windows didn’t let Crescent protect the sync keys just now. Choose Try again. If it keeps happening, restart this PC."},
+#else
       {"SECRETS_UNREADABLE", u"This computer’s Keychain key for Crescent changed or is locked, so the sync keys can’t be opened. Nothing was deleted. Unlock the Keychain or restore the key, then try again."},
       {"SECRETS_UNAVAILABLE", u"macOS didn’t let Crescent use the Keychain. Choose Try again, and when macOS asks, enter your Mac login password and choose Always Allow."},
+#endif
       {"KEY_LOST", u"This computer’s sync key is missing while its sync data is still here. Crescent won’t make a new one over it. Your phone’s data and your Recovery Kit are the way back."},
       {"STORE_UNAVAILABLE", u"The sync data can’t be opened: another copy of Crescent is using it, or it is damaged or the disk is full."},
       {"HUB_MISMATCH", u"The sync journal on this computer doesn’t match the rest of the sync data (it was deleted, replaced or restored from an older backup). Nothing was changed. Restore it, or ask for help before starting over."},
@@ -208,7 +214,7 @@ bool IsRetryable(std::string_view code) {
 
 AskToJoin AskToJoinText(const Request& request) {
   const std::u16string name = request.name.empty() ? u"A device" : u"“" + base::UTF8ToUTF16(request.name) + u"”";
-  const std::u16string kind = request.platform == "macos" ? u"This Mac" : request.platform == "ios" ? u"This iPhone or iPad" : request.platform == "android" ? u"This Android phone" : u"This device";
+  const std::u16string kind = request.platform == "macos" ? u"This Mac" : request.platform == "windows" ? u"This Windows computer" : request.platform == "ios" ? u"This iPhone or iPad" : request.platform == "android" ? u"This Android phone" : u"This device";
   return {name + u" wants to sync with this computer",
           kind + u" is signed in to your Crescent account. If you allow it, it gets your Spaces, folders, pins and open tabs.\n\nIts screen shows " + base::UTF8ToUTF16(request.check_number) + u"."};
 }
@@ -224,6 +230,9 @@ std::u16string PlatformName(std::string_view platform) {
   }
   if (platform == "macos") {
     return u"Mac";
+  }
+  if (platform == "windows") {
+    return u"Windows computer";
   }
   return u"Phone";
 }

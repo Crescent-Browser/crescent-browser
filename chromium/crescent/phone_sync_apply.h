@@ -12,6 +12,8 @@
 
 #include <native/core/sync/apply.h>
 
+#include "base/values.h"
+
 #include "crescent/mass_removal_policy.h"
 #include "crescent/phone_sync_collect.h"
 
@@ -25,6 +27,9 @@ namespace crescent::phone_sync {
 // `why`, with no default: kApplied for the apply round (what another computer removed goes with no marker), kPersonDeleted for the QA edits that stand for the person's own deletion.
 std::vector<bool> ApplyToBrowser(const crescent::sync::ApplyPlan& plan, const crescent::sync::PublishSnapshot& snapshot, NodeIds* ids,
                                  const std::set<std::string>* excluded_folders, size_t* refused, crescent::mass_removal::ArchivedSpaces* archived, size_t limit, removals::Why why);
+
+// One change as a test run writes it in its edits file (phone_sync_qa.h): {"op":"create"|"rename"|"remove"|"move"|"order","type","id","parent","name"|"url","title","profile","order":[ids]}.
+crescent::sync::ApplyAction QaEditAction(const base::DictValue& edit);
 
 }  // namespace crescent::phone_sync
 

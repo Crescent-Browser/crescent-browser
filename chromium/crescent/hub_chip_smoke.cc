@@ -155,6 +155,19 @@ void ChipHub() {
     Check(Is(status, SyncStatusKind::kHubDown) && status.word == u"Hub · Stopped", "an account's Hub that does not run says so, not 'No devices'");
     Check(status.sentence.find(u"can't sync") != std::u16string::npos && status.sentence.find(u"7") == std::u16string::npos, "and what that means for the other devices");
   }
+  // The computer's word: a Mac's sentences as they were, a PC's on Windows; Crescent Cloud names the first computer instead of the Hub.
+  SyncStatusFacts old_hub;
+  old_hub.phase = SyncStatusPhase::kUpdateHub;
+  old_hub.profile_linked = true;
+  SyncStatusFacts on_cloud = old_hub;
+  on_cloud.cloud = true;
+#if defined(_WIN32)
+  Check(crescent::SyncStatusOf(old_hub).sentence == u"Update Crescent Browser on your Hub computer to sync this PC.", "Windows: this PC and the Hub computer");
+  Check(crescent::SyncStatusOf(on_cloud).sentence == u"Update Crescent Browser on your first computer to sync this PC.", "Windows on Crescent Cloud: the first computer");
+#else
+  Check(crescent::SyncStatusOf(old_hub).sentence == u"Update Crescent Browser on your Hub Mac to sync this Mac.", "this Mac and the Hub Mac");
+  Check(crescent::SyncStatusOf(on_cloud).sentence == u"Update Crescent Browser on your first Mac to sync this Mac.", "on Crescent Cloud: the first Mac");
+#endif
   // The words are one short line beside the icon.
   for (const int devices : {0, 1, 9, 10, 99}) Check(crescent::SyncStatusOf(HubMac(devices)).word.size() <= 18, "a short word");
 }

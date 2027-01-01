@@ -85,6 +85,8 @@
         </fieldset>
       </form>
       <div class="foot">
+        <!-- A PC needs no account: it may be used on its own, and sign in later in Settings. -->
+        <button type="button" class="btn btn-quiet" id="setup-local" data-action="skip-account" hidden>Use just this PC</button>
         <button type="button" class="btn btn-quiet" id="setup-retry" data-action="retry" hidden>Check again</button>
         <button type="button" class="btn btn-quiet" id="setup-signout" data-action="sign-out" hidden>Sign out of this account</button>
       </div>
@@ -296,6 +298,14 @@
         <b>Personal Hub</b>
         <p>Open Crescent Browser on your host Mac. Connect both Macs to the same network or your Tailscale tailnet.</p>
       </div>
+      <!-- A computer the account can't link to its Hub by itself: the Hub's pairing code is pasted here. -->
+      <form id="pair-code" hidden>
+        <label for="pair-code-text">Pairing code from your Hub</label>
+        <div class="route-entry">
+          <input id="pair-code-text" type="password" autocomplete="off" spellcheck="false" maxlength="4100" required>
+          <button class="btn btn-ghost" type="submit" id="pair-code-join">Connect</button>
+        </div>
+      </form>
       <div id="hub-route-controls" hidden>
         <p class="small muted" id="verified-route" hidden></p>
         <details id="hub-route-options" hidden>

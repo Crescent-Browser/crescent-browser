@@ -21,8 +21,13 @@ case "${1:-}" in
     binary="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")"
     [[ -x "$binary" ]] || { echo 'Crescent executable is missing' >&2; exit 1; }
     session=$(mktemp -d "${TMPDIR:-/tmp}/crescent-mac-hub.XXXXXX")
+    # The mark of a data folder made for a test run (chromium/crescent/sync_qa_folder.h): a Hub's own word that it is a test Hub is kept only for a pairing made in one.
+    mkdir -p "$session/profile/Crescent Sync QA"
+    printf 'test run\n' > "$session/profile/Crescent Sync QA/mark"
     flags=(--no-first-run --no-default-browser-check --use-mock-keychain)
     if [[ "$1" == launch ]]; then
+      # The client edits and traces only a Hub that says it is a test Hub.
+      flags+=(--crescent-test-hub-qa)
       # The host's apply planner requires a real Space to materialize incoming Favorites.
       # Seed the registry before the first launch in this newly allocated directory.
       python3 - "$session/profile/Default" <<'PY'
@@ -32,7 +37,7 @@ import uuid
 from pathlib import Path
 
 profile = Path(sys.argv[1])
-profile.mkdir(parents=True)
+profile.mkdir(parents=True, exist_ok=True)
 space = {"id": str(uuid.uuid4()), "name": "QA Home"}
 with (profile / "Preferences").open("x") as out:
     json.dump({"crescent": {"workspace_registry": {"version": 1, "spaces": [space]}}}, out)

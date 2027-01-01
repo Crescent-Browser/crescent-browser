@@ -54,7 +54,10 @@ if (window.chrome?.send) {
       cap.textContent = state.keys?.[cap.dataset.key] || 'Unassigned';
     }
     $('hub-status').textContent = hubStatus[state.hub] || hubStatus.local;
-    if (state.syncAvailable === false) {
+    // A computer that can join a library and not host one is told where its Hub comes from.
+    if (state.syncAvailable === false && state.joinAvailable) {
+      if (!hubStatus[state.hub] || state.hub === 'local') $('hub-status').textContent = 'To sync this PC, set up a Hub on a Mac, then sign in to the same account here.';
+    } else if (state.syncAvailable === false) {
       $('hub-status').textContent = 'Sync is not on Windows yet. Your Spaces, folders and pins stay on this computer.';
       $('sync-how').hidden = true;
     }

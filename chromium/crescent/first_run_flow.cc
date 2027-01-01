@@ -16,6 +16,10 @@
 #include "crescent/first_pull_gate.h"
 #endif
 #include "crescent/onboarding.h"
+#if !BUILDFLAG(IS_MAC)
+#include "components/web_modal/web_contents_modal_dialog_host.h"
+#include "ui/views/widget/widget.h"
+#endif
 #include "url/gurl.h"
 
 namespace crescent {
@@ -40,6 +44,11 @@ class FirstRunFlow final : public ProfileManagementFlowController {
         exited_(std::move(exited)) {}
 
   void Init() override {
+#if !BUILDFLAG(IS_MAC)
+    // Welcome is dark whatever the system's mode is, and so is the title bar the system draws over it (as in Settings).
+    if (auto* window = views::Widget::GetWidgetForNativeView(host()->GetWebContentsModalDialogHost()->GetHostView()))
+      window->SetColorModeOverride(ui::ColorProviderKey::ColorMode::kDark);
+#endif
     AttachWelcomeCompletion(host()->GetPickerContents(),
                             base::BindOnce(&FirstRunFlow::Finish, weak_.GetWeakPtr()));
     RegisterStep(Step::kWelcome, std::make_unique<WelcomeStep>(host()));

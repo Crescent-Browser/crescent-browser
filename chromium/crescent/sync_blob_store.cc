@@ -8,6 +8,7 @@
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "build/build_config.h"
+#include "crescent/private_folder.h"
 #include <native/core/sync/json.h>
 
 #if BUILDFLAG(IS_WIN)
@@ -24,15 +25,6 @@ namespace {
 // Only the names the Hub gives a file (64 lower-case hex digits), so that nothing else ever becomes a path.
 bool IsHash(const std::string& hash) {
   return hash.size() == 64 && std::all_of(hash.begin(), hash.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
-}
-
-// The folder, for this person only. On Windows it is under their own app data, whose access list already says so.
-bool CreatePrivateFolder(const base::FilePath& folder) {
-  if (!base::CreateDirectory(folder)) return false;
-#if BUILDFLAG(IS_POSIX)
-  base::SetPosixFilePermissions(folder, base::FILE_PERMISSION_USER_MASK);
-#endif
-  return true;
 }
 
 // A second name for the same file; false where the disk cannot make one.
@@ -62,7 +54,7 @@ bool SyncBlobStore::Has(const std::string& hash) {
 bool SyncBlobStore::Put(const std::string& hash, const sync::Bytes& sealed) {
   const base::FilePath path = PathOf(hash);
   if (path.empty()) return false;
-  if (!CreatePrivateFolder(directory_)) return false;
+  if (!MakePrivateFolder(directory_, /*mode_required=*/false)) return false;
   // A link left under the name is replaced, not followed: the rename of the temporary file takes its place.
   return base::ImportantFileWriter::WriteFileAtomically(path, std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()), "CrescentSyncBlob");
 }
@@ -93,7 +85,7 @@ std::vector<std::pair<std::string, int64_t>> SyncBlobStore::List() {
 }
 
 bool SyncBlobStore::LinkFiles(const base::FilePath& from, const base::FilePath& to) {
-  if (!CreatePrivateFolder(to)) return false;
+  if (!MakePrivateFolder(to, /*mode_required=*/false)) return false;
   SyncBlobStore source(from);
   for (const auto& [hash, size] : source.List()) {  // files under a hash's name only: no link, no half-written file
     const base::FilePath file = source.PathOf(hash), target = to.AppendASCII(hash);

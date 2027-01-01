@@ -60,7 +60,8 @@ await writeFile(join(extension, 'manifest.json'), JSON.stringify({manifest_versi
 await writeFile(join(extension, 'worker.js'), 'chrome.runtime.onInstalled.addListener(() => {});');
 await writeFile(join(extension, 'page.html'), '<!doctype html><title>qa</title>');
 
-const browser = launchTestBrowser(app, data, extension, 'Default', [onlyLocalHosts(['MAP *.test 127.0.0.1'])]);
+// Behind another window the pages would never have been seen, and a page nobody has seen yet counts as visible: a covered window counts as shown here.
+const browser = launchTestBrowser(app, data, extension, 'Default', [onlyLocalHosts(['MAP *.test 127.0.0.1']), '--disable-backgrounding-occluded-windows']);
 const report = {app, rounds: 0, pages: {}};
 let client;
 let failed;

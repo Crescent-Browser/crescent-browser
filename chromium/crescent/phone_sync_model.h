@@ -86,7 +86,7 @@ AskToJoin AskToJoinText(const Request& request);
 // How long a device the person turned away is refused without the question. After the first time not at all: a device asks again only when its person says so ("Ask again"), and the window
 // they were told to look for must open. Turned away again, ten minutes; after that until Crescent starts again. Settings lets it ask again at any time.
 base::TimeDelta TurnedAwayFor(int times);
-// "iPhone or iPad", "Android phone", "Mac"; the platform string is the device's own and unknown ones are shown as "Phone".
+// "iPhone or iPad", "Android phone", "Mac", "Windows computer"; the platform string is the device's own and unknown ones are shown as "Phone".
 std::u16string PlatformName(std::string_view platform);
 // A device id shortened for a list: "5tBPeS…".
 std::u16string ShortDeviceId(std::string_view id);

@@ -221,8 +221,18 @@ try {
   await browser.stop();
   // What the browser decided about each download (its danger type and state), for a failure's report.
   try {
-    report.downloads = execFileSync('/usr/bin/sqlite3', ['-readonly', join(data, 'Default', 'History'),
-      "select tab_url, danger_type, state, interrupt_reason from downloads order by id"], {encoding: 'utf8'}).trim().split('\n');
+    const history = join(data, 'Default', 'History');
+    const query = 'select tab_url, danger_type, state, interrupt_reason from downloads order by id';
+    if (process.platform === 'win32') {                 // Windows has no sqlite3 of its own; Node does.
+      const database = new (await import('node:sqlite')).DatabaseSync(history, {readOnly: true});
+      try {
+        report.downloads = database.prepare(query).all().map(row => Object.values(row).join('|'));
+      } finally {
+        database.close();
+      }
+    } else {
+      report.downloads = execFileSync('/usr/bin/sqlite3', ['-readonly', history, query], {encoding: 'utf8'}).trim().split('\n');
+    }
   } catch {}
   // The download from the listed address by the download attribute is kept back as a dangerous address (danger type 2, DANGEROUS_URL).
   if (report.pass && !(report.downloads ?? []).some(row => row.includes('attribute') && row.split('|')[1] === '2')) {

@@ -4,6 +4,7 @@
 
 #include "base/check.h"
 #include "base/check_op.h"
+#include "build/build_config.h"
 #include "crescent/request_policy.h"
 #include "url/gurl.h"
 
@@ -93,7 +94,26 @@ void FirstPartyHostedSync() {
   CHECK(Allowed("crescent_hosted_sync", "https://sync-dev.crescentbrowser.com/v2/vault"));
   CHECK(!Allowed("crescent_hosted_sync", "http://sync.crescentbrowser.com/v2/vault"));
   CHECK(!Allowed("crescent_hosted_sync", "https://accounts.crescentbrowser.com/x"));
+  // The tag of the deployed services never reaches this computer, in any build.
   CHECK(!Allowed("crescent_hosted_sync", "http://127.0.0.1:8787/v2/vault"));
+  CHECK(!Allowed("crescent_hosted_sync", "ws://127.0.0.1:8787/v2/watch"));
+  // A test run's tag is off unless this process was told the run's server (tools/windows-cloud-sync-qa.mjs), and then reaches that one only.
+  const auto test_tag = [](std::string_view url, std::string_view run) {
+    return crescent::DecideRequest(crescent::AnnotationHash("crescent_hosted_sync_qa"), GURL(url), false, run) == crescent::RequestDecision::kAllow;
+  };
+  CHECK(!test_tag("http://127.0.0.1:8787/v2/vault", ""));
+  CHECK(!test_tag("https://sync.crescentbrowser.com/v2/vault", ""));
+#if BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+  CHECK(test_tag("http://127.0.0.1:8787/v2/vault", "http://127.0.0.1:8787/"));
+  CHECK(test_tag("ws://127.0.0.1:8787/v2/watch", "http://127.0.0.1:8787/"));
+  CHECK(!test_tag("http://127.0.0.1:8788/v2/vault", "http://127.0.0.1:8787/"));
+  CHECK(!test_tag("http://localhost:8787/v2/vault", "http://127.0.0.1:8787/"));
+  CHECK(!test_tag("http://127.0.0.1/v2/vault", "http://127.0.0.1:8787/"));
+  CHECK(!test_tag("https://sync.crescentbrowser.com/v2/vault", "http://127.0.0.1:8787/"));
+  CHECK(!test_tag("http://10.0.0.1:8787/v2/vault", "http://10.0.0.1:8787/"));
+#else
+  CHECK(!test_tag("http://127.0.0.1:8787/v2/vault", "http://127.0.0.1:8787/"));
+#endif
   CHECK(!Allowed("crescent_hosted_sync", "https://sync.crescentbrowser.com.evil.example/x"));
   std::cout << "FIRST_PARTY_HOSTED_SYNC_ENDPOINT_PASS\n";
 }

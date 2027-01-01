@@ -155,7 +155,7 @@ test('the Chromium glue keeps its order: the record is read back before anything
   const sync = read('mac_sync.cc');
   assert.ok(sync.includes('base::BindOnce(&VerifyImportPreferences, std::move(file), std::move(expected))'), 'the pull record is read back from Local State');
   assert.ok(!/DesktopSyncJoin::Get\(\)->PostToReplica<bool>\(base::BindOnce\(&FirstJoinTask\), base::BindOnce\(\[\]\(bool\) \{\}\)\)/.test(sync), 'no marker is written without its result being checked');
-  assert.ok(sync.includes('CommitProfilesVerified(std::move(profiles)'), "an apply round's Profile prefs are read back before its record is written");
+  assert.ok(sync.includes('self->CommitProfilesVerified(id, std::move(profiles)'), "an apply round's Profile prefs are read back, for that round, before its record is written");
   assert.ok(!/MaybeOpenExternalLink/.test(sync), 'a held request is a tab in a prepared window, never a Quick Window');
   assert.ok(sync.includes('first_pull::PrependStartup(&queue_, startup)') && sync.includes('if (!std::exchange(startup_owed_, false)) return;'), "Chromium's startup request goes first, and only for the pull that owns the continuation");
   assert.ok(sync.includes('ClaimFolder, path, remote, /*exclusive=*/true') && sync.includes('ClaimFolder, path, remote, /*exclusive=*/false'), 'a reserved folder is claimed on disk, and a retry verifies the marker');

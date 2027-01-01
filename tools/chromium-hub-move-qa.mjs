@@ -23,7 +23,7 @@ import {networkInterfaces, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {connectCDP} from './chromium-cdp-client.mjs';
-import {findTestBrowser, ONLY_LOCAL_HOSTS} from './chromium-test-process.mjs';
+import {findTestBrowser, markTestDataFolder, ONLY_LOCAL_HOSTS} from './chromium-test-process.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
@@ -139,6 +139,7 @@ async function launch(name) {
   // The Recovery Kit step downloads the kit into the Profile's download folder (no panel): this computer's own folder, set before the Profile exists, so nothing lands in a real Downloads folder.
   await mkdir(join(root, 'downloads'), {recursive: true});
   await mkdir(join(profile, 'Default'), {recursive: true});
+  await markTestDataFolder(profile);
   await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({download: {default_directory: join(root, 'downloads'), prompt_for_download: false}}), {flag: 'wx'}).catch(() => {});
   const active = join(profile, 'DevToolsActivePort');
   await rm(active, {force: true});

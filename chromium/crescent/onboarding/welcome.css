@@ -975,6 +975,7 @@ body[data-step="13"] .right { display: none; }
 .lw-fwd { transform: scaleX(-1); }
 .lw-lights { display: inline-flex; gap: 4px; margin-right: 4px; }
 .lw-lights i { width: 7px; height: 7px; border-radius: 50%; background: #ff5f57; }
+.pc .lw-lights { display: none; }
 .lw-lights i:nth-child(2) { background: #febc2e; }
 .lw-lights i:nth-child(3) { background: #28c840; }
 .lw-toolbar { display: flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 9px; background: var(--lk-toolbar); color: var(--lk-icon); }

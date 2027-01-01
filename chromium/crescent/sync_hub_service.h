@@ -84,10 +84,13 @@ struct SyncHubServiceOptions {
   base::FilePath directory;                                  // created owner-only; holds device.sqlite and hub.sqlite
   scoped_refptr<const os_crypt_async::Encryptor> encryptor;  // seals the vault keys and the device key at rest; required
   std::string software = "Crescent Browser";                 // shown in /v2/hello
+  bool hands_over = true;                                    // another computer may take this Hub over (desktop.h: DesktopHub::Config)
   std::string bind_address = "0.0.0.0";                      // an IPv4 address of this machine; all of them by default, with peers limited by local_peers_only
   int port = 0;                                              // 0: any
   bool local_peers_only = true;                              // serve only peers on a local network (IsLocalNetworkAddress): the person's own devices, not the internet
   std::string bonjour_name;                                  // advertise _crescent-hub._tcp under this name (the responder renames it if taken); empty: do not
+  // Windows: this computer's name. The advertised name then also carries it and a tag of the Hub's own (sync_dns_sd.h: DnsSdName), so that it is this Hub's alone.
+  std::string bonjour_computer;
   std::vector<std::string> lan_hosts;                        // the addresses put into pairing codes; empty: this machine's own (LanHosts)
   SyncHttpLimits limits;
   std::function<int64_t()> now;                              // milliseconds; the system clock when empty (tests move it)
@@ -95,6 +98,10 @@ struct SyncHubServiceOptions {
   // thread, so it must be safe to call from there.
   std::function<std::string(const std::string& device)> device_label;
 };
+
+// What a start that may found a Hub does with its folder before it opens it: closes it, sets aside one that holds only the traces of a move, and closes the one
+// that is left. False: nothing is to be opened or made there. Blocks.
+[[nodiscard]] bool PrepareHubFolder(const base::FilePath& directory);
 
 class SyncHubService {
  public:
@@ -136,6 +143,8 @@ class SyncHubService {
   // Whether the Bonjour advertisement was started (the responder confirms a moment later: bonjour().registered()). A failure to start it is not a failure of the service: the
   // pairing code's ip routes still work.
   bool advertising() const { return bonjour_.running(); }
+  // An advertisement the responder refused or never took is asked for again (the network changed, the computer woke, a while went by). Nothing for one that stands.
+  void RetryBonjour();
   const SyncBonjour& bonjour() const { return bonjour_; }
   // The routes a pairing code gets by default, as a JSON array.
   std::string Routes() const;

@@ -1085,7 +1085,7 @@ const reopenCases = [
     }
   }, {workspace_registry: {version: 1, spaces}}],
   ...[false, true].map(restarted => [
-    `A window the person closed comes back with Reopen Closed Tab${restarted ? ', also after a quit' : ''}`,
+    `The Today tabs of a window the person closed go to the other window${restarted ? ', and stay after a quit' : ''}`,
     async folder => {
       let tab = await start(folder);
       try {
@@ -1099,17 +1099,16 @@ const reopenCases = [
           ts.find(t => new URL(t.url).pathname === '/two').windowId))`);
         await tab.until(async () => (await windows(tab)).length === 1, 'The window did not close');
         await pause(1000);
-        if (restarted) tab = await restart(tab, folder, ['one']);
-        await tab.show('one');
-        await tab.press('reopen', 'one');
-        await tab.until(async () => (await windows(tab)).some(w => w.join() === 'three,two'),
-          'The window did not come back');
-        assert.equal((await windows(tab)).length, 2);
+        if (restarted) tab = await restart(tab, folder, ['one'], []);
+        // They were not closed, so nothing is listed as closed (a quit lists its own window).
+        const all = await windows(tab);
+        assert.deepEqual(all.map(w => w.filter(p => p !== 'about:blank')), [['one', 'three', 'two']]);
+        assert.deepEqual(await listedTimes(tab, ['two', 'three']), {two: 0, three: 0});
       } finally {
         await tab.stop();
       }
     }, {workspace_registry: {version: 1, spaces}}]),
-  ['After a crash, Reopen Closed Tab brings back the crashed window before an imported page', async folder => {
+  ['After a crash the open pages come back by themselves, once, and an imported page stays in the Archive', async folder => {
     let tab = await start(folder);
     try {
       await tab.first('one');
@@ -1117,26 +1116,17 @@ const reopenCases = [
       // The session reaches the file.
       await pause(6000);
       await tab.crash();
-      // A headless browser records no running state of its own: say what a crash leaves, so that the next start
-      // restores nothing by itself.
+      // A headless browser records no running state of its own: say what a crash leaves.
       const preferences = resolve(folder.profile, 'Default/Preferences');
       const saved = JSON.parse(await readFile(preferences, 'utf8'));
       saved.profile = {...saved.profile, exit_type: 'Crashed'};
       await writeFile(preferences, JSON.stringify(saved));
       tab = await start(folder);
-      await tab.until(async () => (await tab.recentlyClosed()).some(e => e.window?.includes('two')),
-        'The crashed window is not in the recently closed list', 20000);
-      const before = (await tab.tabs()).map(t => t.page);
-      assert.ok(!before.includes('one'), 'The crashed window came back by itself: ' + JSON.stringify(before));
-      await tab.open('after');
-      await pause(800);
-      await tab.press('reopen', 'after');
-      await tab.until(async () => (await tab.tabs()).some(t => ['one', 'imported'].includes(t.page)),
-        'Nothing came back');
-      await pause(1000);
+      await tab.until(async () => (await tab.tabs()).some(t => t.page === 'two'), 'The pages did not come back', 20000);
+      await pause(1500);
       const open = (await tab.tabs()).map(t => t.page);
-      assert.ok(open.includes('one') && open.includes('two') && !open.includes('imported'),
-        'After the press: ' + JSON.stringify(open));
+      assert.ok(['one', 'two'].every(page => open.filter(p => p === page).length === 1) && !open.includes('imported'),
+        'After the crash: ' + JSON.stringify(open));
     } finally {
       await tab.stop();
     }
@@ -1592,7 +1582,8 @@ const cases = [
     // answered after the new one is in the tab. The timing is retried when the answer came first instead.
     const attempts = [];
     for (let attempt = 0; attempt < 6; attempt++) {
-      const fresh = await profileFolder();
+      // The opener's page is a tab of its own, not a Peek.
+      const fresh = await profileFolder({peek: {new_tabs: false}});
       const tab = await start(fresh);
       try {
         await tab.first('opener', 'b');

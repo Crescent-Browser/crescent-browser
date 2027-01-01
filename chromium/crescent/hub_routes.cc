@@ -20,7 +20,7 @@
 #include "crescent/workspace_prefs.h"
 #include "net/base/network_interfaces.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/sync_replica_service.h"
 #include "crescent/wifi_info.h"
 #endif
@@ -42,12 +42,7 @@ Network ReadNetwork() {
   net::NetworkInterfaceList list;
   if (!net::GetNetworkList(&list, net::EXCLUDE_HOST_SCOPE_VIRTUAL_INTERFACES)) return network;
   for (const net::NetworkInterface& n : list) {
-    SyncInterface interface;
-    interface.name = n.name;
-    interface.friendly_name = n.friendly_name;
-    interface.wifi_or_ethernet = n.type == net::NetworkChangeNotifier::CONNECTION_WIFI || n.type == net::NetworkChangeNotifier::CONNECTION_ETHERNET;
-    interface.address = n.address;
-    network.interfaces.push_back(std::move(interface));
+    network.interfaces.push_back(ToSyncInterface(n));
   }
   for (const std::string& host : ChooseLanHosts(network.interfaces)) {
     if (ClassifyAddress(host) != AddressClass::kPrivate) continue;
@@ -149,7 +144,7 @@ bool HubRunsHere() {
 
 // `last_reached`: when the Hub last answered (a joining Mac's first route); null for never or not applicable. The page words it ("Not answering · last reached 14:32").
 base::DictValue LanDict(const Network& network, const std::string& address, Pill pill, base::Time last_reached = base::Time()) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const WifiInfo wifi = network.lan == LanKind::kWifi ? ReadWifiInfo() : WifiInfo();
   const std::string ssid = MaySeeSsid(wifi.access) ? wifi.ssid : std::string();
 #else
@@ -256,10 +251,10 @@ void DescribeWith(std::string provider_hint, Reply reply) {
 
 // Does the Hub that runs here answer on `address` as the Hub it answers as on this Mac's own loopback? Blocking (a worker).
 Probe ProbeOwnHub(std::string address, int port) {
-#if BUILDFLAG(IS_MAC)
-  const auto own = HubKeyAt("127.0.0.1", port, /*allow_loopback=*/true);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  const auto own = HubKeyAt("127.0.0.1", port, /*loopback_only=*/true);
   if (!own || own->empty()) return Probe::kNoAnswer;
-  const auto there = HubKeyAt(address, port, /*allow_loopback=*/false);
+  const auto there = HubKeyAt(address, port, /*loopback_only=*/false);
   if (!there) return Probe::kNoAnswer;
   return *there == *own ? Probe::kOk : Probe::kWrongDevice;
 #else

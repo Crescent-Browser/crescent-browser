@@ -253,8 +253,13 @@ void Words() {
     Check(text.size() > 20 && text.find("unexpected problem") == std::string::npos && text.find(code) == std::string::npos, std::string(code) + " has words of its own, not the code");
   }
   // The Keychain refusal says what to choose and what to answer when macOS asks: Try again asks the Keychain again, so the words are the way through, not "wait a moment".
+#if defined(_WIN32)
+  Check(ErrorText("SECRETS_UNAVAILABLE") == u"Windows didn’t let Crescent protect the sync keys just now. Choose Try again. If it keeps happening, restart this PC.",
+        "a Windows refusal to protect the keys says what to choose, and names no Keychain");
+#else
   Check(ErrorText("SECRETS_UNAVAILABLE") == u"macOS didn’t let Crescent use the Keychain. Choose Try again, and when macOS asks, enter your Mac login password and choose Always Allow.",
         "the Keychain refusal says what to choose, and what to answer when macOS asks");
+#endif
   const std::string refused = base::UTF16ToUTF8(ErrorText("SECRETS_UNAVAILABLE"));
   Check(refused.find("in a moment") == std::string::npos && refused.find("wouldn") == std::string::npos, "the old words that told the person to wait are gone");
   const std::string unknown = base::UTF16ToUTF8(ErrorText("SOMETHING_NEW"));
@@ -284,6 +289,7 @@ void Words() {
   Check(ShortDeviceId("5tBPeSabcdefgh") == u"5tBPeS…" && ShortDeviceId("abc") == u"abc" && ShortDeviceId("") == u"", "device ids are shortened for a list");
   // B4: the Hub Mac's device list names a Mac with its platform.
   Check(PlatformName("macos") == u"Mac", "a Mac is a Mac");
+  Check(PlatformName("windows") == u"Windows computer" && crescent::phone_sync::AskToJoinText({"id", "DESKTOP", "windows", "1"}).text.starts_with(u"This Windows computer is signed in"), "a Windows computer is not called a Mac");
   DeviceLabels labels;
   labels["dev-a"] = {"MacBook Pro", "macos"};
   labels["dev-b"] = {"Pixel", "android"};

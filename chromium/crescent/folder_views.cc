@@ -42,6 +42,7 @@
 #include "crescent/all_snoozed_policy.h"
 #include "crescent/pinned_divider_policy.h"
 #include "ui/views/controls/separator.h"
+#include "ui/views/style/platform_style.h"
 #include "crescent/snooze_row_indicator.h"
 #include "ui/views/controls/button/image_button.h"
 #include "base/timer/timer.h"
@@ -988,7 +989,7 @@ class PinRowButtonView : public views::ImageButton {
     // Not a stop for Tab while it is not drawn. One that has the keyboard when it goes gives it back to its row first (making a view that has
     // the focus unfocusable passes the focus on to whatever comes next).
     if (!drawn && HasFocus() && parent()) parent()->RequestFocus();
-    SetFocusBehavior(drawn ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+    SetFocusBehavior(drawn ? views::PlatformStyle::kDefaultFocusBehavior : FocusBehavior::NEVER);
     SchedulePaint();
   }
   void PaintButtonContents(gfx::Canvas* canvas) override {
@@ -1291,6 +1292,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       SetPinRowButtonIcon(row_button_.get(), kind, colors ? colors->GetColor(Ink()) : SK_ColorGRAY);
       // Without a color of its own the hover circle is Chromium's placeholder: red.
       views::InkDrop::Get(row_button_.get())->SetBaseColor(Ink());  // the icon's
+      if (colors) views::InkDrop::Get(row_button_.get())->SetHighlightOpacity(RowButtonHoverOpacity(colors->GetColor(Ink())));
       row_button_->GetViewAccessibility().SetName(std::u16string(PinRowButtonName(kind)));
       RefreshShortcutTooltip(row_button_.get());
     }
@@ -1490,7 +1492,10 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     press.click_count = event.GetClickCount();
     press.modifier = event.IsShiftDown() || event.IsControlDown() || event.IsAltDown() || event.IsCommandDown();
     press.in_split = in_split_row_ || (tab_ && tab_->IsSplit());
-    rename_press_ = RenameTab() && PressStartsRename(press);
+    const bool second = IsSecondPressOnRow(this, press.click_count);
+    rename_press_ = second && PressStartsRename(press);
+    // The first click opened the page, and what the page says of itself has the folder make its rows again: not while this one is down, or the release has no row to rename.
+    if (rename_press_) HoldRowsForClick(GetWidget(), event);
     drag_.Pressed(event);
     MarkPress(event);
     return views::LabelButton::OnMousePressed(event);
@@ -2602,6 +2607,9 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
     views::View::AddedToWidget();
     WatchScroll();
     ScheduleBand();
+#if BUILDFLAG(IS_WIN)
+    KeepDoubleClicksToTitleBar(GetWidget());  // (the window has a sidebar: crescent/row_rename.h)
+#endif
   }
   void ViewHierarchyChanged(const views::ViewHierarchyChangedDetails& details) override {
     views::View::ViewHierarchyChanged(details);
@@ -6811,7 +6819,12 @@ void ShowSidebarFolderMenu(BrowserWindowInterface* window, const std::string& fo
   static base::NoDestructor<std::unique_ptr<FolderOptionsMenu>> menu;
   if (*menu && (*menu)->open()) return;
   *menu = std::make_unique<FolderOptionsMenu>(window, folder);
-  (*menu)->Show(over, point, source, base::DoNothing(), base::DoNothing());
+  (*menu)->Show(over, point, source, base::DoNothing(), base::BindRepeating([] {
+    // Let go once it has closed (not from inside its own call), so that no menu's views stay behind.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([] {
+      if (*menu && !(*menu)->open()) menu->reset();
+    }));
+  }));
 }
 
 std::vector<SpaceOutlineRow> SpaceFavorites(Profile* profile, BrowserWindowInterface* window) {

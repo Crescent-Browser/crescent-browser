@@ -229,6 +229,9 @@ void ReplicaSlotRules() {
   CHECK_EQ(ReplicaSlotKey("a/b").find('/'), std::string::npos);
   CHECK_NE(ReplicaSlotKey("a~b"), ReplicaSlotKey("a_b"));  // injective: "~" is never written as itself
   CHECK_EQ(ReplicaSlotKey(std::string(80, '.')), "");       // too long once encoded: it names no folder
+  // And back: what a saved slot says of whose it is (synced_accounts.h).
+  for (const std::string_view id : {"acct-a_1", "../x", "a b", "a~b", "user@example|7"}) CHECK_EQ(AccountOfSlotKey(ReplicaSlotKey(id)), id);
+  CHECK(AccountOfSlotKey("").empty() && AccountOfSlotKey("~").empty() && AccountOfSlotKey("~2").empty() && AccountOfSlotKey("~zz").empty() && AccountOfSlotKey("a b").empty() && AccountOfSlotKey("~61").empty());
   CHECK_EQ(ReplicaSlotFolder("acct-a"), "Crescent Sync Client acct-a");
   CHECK_EQ(ReplicaSlotFolder(""), "");
   CHECK(IsClientFolderName("Crescent Sync Client") && IsClientFolderName("Crescent Sync Client acct-a"));
@@ -306,6 +309,12 @@ void ReplicaSlotRules() {
   CHECK(!OtherPairingHere({}, owned_by_a, "acct-a", ""));
   CHECK(OtherPairingHere({}, nobodys, "acct-a", hub_b));                    // nobody can say whose it is: hosting waits (never deleted on a guess)
   CHECK(!OtherPairingHere({}, nobodys, "acct-a", hub_c));                   // it is shown to be this account's own
+
+  // Another account's pairing does not keep this account from its own library on Crescent Cloud; it does keep it from making one out of what is here, until its own pairing has joined.
+  CHECK(!crescent::cloud::OtherPairingRefusesCloud(true, false, false));
+  CHECK(crescent::cloud::OtherPairingRefusesCloud(true, true, false));
+  CHECK(!crescent::cloud::OtherPairingRefusesCloud(true, true, true));
+  CHECK(!crescent::cloud::OtherPairingRefusesCloud(false, true, false));
 
   // A Hub of another account: only an owner that is recorded and differs counts; an old Hub with no recorded owner is treated as before.
   CHECK(HubOwnerIsAnotherAccount("acct-a", "acct-b"));
@@ -635,6 +644,10 @@ void Parsing() {
   CHECK(ParseSession(200, "null", &info) == SessionCheck::kSignedOut);
   CHECK(ParseSession(503, "", &info) == SessionCheck::kUnknown);
   CHECK(ParseSession(0, "", &info) == SessionCheck::kUnknown);
+  // A refused session ends it; a service that is away, busy or failing does not.
+  CHECK(SessionRejected(401));
+  CHECK(ParseSession(401, R"({"error":"unauthorized"})", &info) == SessionCheck::kSignedOut);
+  for (const int status : {0, 403, 404, 429, 500, 502, 503}) CHECK(!SessionRejected(status));
   CHECK(ParseSession(200, "{}", &info) == SessionCheck::kUnknown);
   // Request bodies carry the client and grant, nothing else.
   CHECK_EQ(CodeRequestBody(), R"({"client_id":"crescent-desktop"})");
@@ -717,10 +730,33 @@ void Storage() {
     CHECK(!OpenSession(*refused, *saved));  // a launch whose prompt was refused cannot open it, and does not lose it
     CHECK(!OpenSession(*AllowedEncryptor("another"), *saved));
   }
+  // A token goes only to the service that issued it. One saved before the issuer was kept is the production service's in a released build, so nobody is signed out by the update; a build
+  // somebody made may have saved it from the development service or a local one, into the same file: it goes nowhere.
+  const GURL production(kProductionAccountsOrigin), development(kDevelopmentAccountsOrigin), local("http://127.0.0.1:8790"), other("http://127.0.0.1:8791");
+  CHECK(opened->origin.empty());
+  CHECK(SessionBelongsTo(*opened, production, /*released_build=*/true) && !SessionBelongsTo(*opened, local, true) && !SessionBelongsTo(*opened, development, true));
+  CHECK(!SessionBelongsTo(*opened, production, /*released_build=*/false) && !SessionBelongsTo(*opened, development, false) && !SessionBelongsTo(*opened, local, false));
+  StoredSession issued = session;
+  issued.origin = local.spec();
+  const auto issued_sealed = SealSession(*encryptor, issued);
+  CHECK(issued_sealed);
+  const auto reopened = OpenSession(*encryptor, *issued_sealed);
+  CHECK(reopened && reopened->origin == local.spec());
+  CHECK(SessionBelongsTo(*reopened, local) && !SessionBelongsTo(*reopened, production) && !SessionBelongsTo(*reopened, other));
   // On disk: its own file, user-only, atomic, removable.
   base::ScopedTempDir dir;
   CHECK(dir.CreateUniqueTempDir());
-  const base::FilePath path = SessionFilePath(dir.GetPath());
+  const base::FilePath path = SessionFilePath(dir.GetPath(), production);
+  CHECK(path.BaseName().value() == FILE_PATH_LITERAL("session"));
+  // A service on this computer has a session file and a signed-out mark of its own: neither sees or ends the other's.
+  const base::FilePath run = SessionFilePath(dir.GetPath(), local);
+  CHECK(run != path && run.DirName() == path.DirName());
+  CHECK(WriteSessionFile(path, *sealed) && WriteSessionFile(run, *issued_sealed));
+  CHECK(EndSessionFile(run));
+  CHECK(!HasSavedSession(run) && HasSavedSession(path) && ReadSessionFile(path));
+  CHECK(WriteSessionFile(run, *issued_sealed) && EndSessionFile(path));
+  CHECK(HasSavedSession(run) && ReadSessionFile(run));
+  CHECK(EndSessionFile(run));
   CHECK(path.DirName().BaseName().value() == FILE_PATH_LITERAL("Crescent Cloud"));
   CHECK(WriteSessionFile(path, *sealed));
 #if BUILDFLAG(IS_POSIX)
@@ -758,7 +794,7 @@ void SigningOut() {
   base::ScopedTempDir dir;
   CHECK(dir.CreateUniqueTempDir());
   const base::FilePath profile = dir.GetPath().AppendASCII("Profile");
-  const base::FilePath path = SessionFilePath(profile);
+  const base::FilePath path = SessionFilePath(profile, GURL(kProductionAccountsOrigin));
   const base::FilePath folder = path.DirName();
   // The folder can't be changed: the file can't be deleted, so it is emptied.
   CHECK(WriteSessionFile(path, *sealed));
@@ -861,6 +897,10 @@ void ClosedProfilesAndFailedSignOut() {
   // A is the Hub computer's Profile: with B fine there are two (A and B) and A may sign out; with B failed only A counts and it is held.
   CHECK(crescent::mac_sync::MaySignOut(true, 1 + (b_fine ? 1 : 0)));
   CHECK(!crescent::mac_sync::MaySignOut(true, 1 + (b_failed ? 1 : 0)));
+  // "Try again" on the start page: the Hub computer's, and the computer whose Hub could not be given to the account yet because its old vault would not move.
+  using crescent::cloud::MayRetryStart;
+  CHECK(MayRetryStart(true, false) && !MayRetryStart(false, false));
+  CHECK(MayRetryStart(false, true));
 }
 
 // Linking a phone through the account (/api/link): what is accepted from the service, what is sent back, and how often.

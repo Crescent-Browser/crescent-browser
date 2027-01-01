@@ -67,6 +67,7 @@
 #include "ui/gfx/text_utils.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button.h"
+#include "ui/views/style/platform_style.h"
 #include "ui/views/style/typography.h"
 #include "ui/views/style/typography_provider.h"
 #include "ui/views/view_utils.h"
@@ -357,7 +358,7 @@ class SidebarRowButton : public views::Button {
     // The keyboard is on the button and it goes away (the pin's page was closed in another window, it was split): it stays with the row, and does not
     // go on to the next one (a view that cannot be focused any more passes the keyboard on).
     if (!on && HasFocus()) row_->RequestFocus();
-    SetFocusBehavior(on ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+    SetFocusBehavior(on ? views::PlatformStyle::kDefaultFocusBehavior : FocusBehavior::NEVER);
   }
   // A press on the button is the row's too: the row it belongs to is not given back to the pool between the press and the release.
   bool OnMousePressed(const ui::MouseEvent& event) override {
@@ -403,9 +404,19 @@ class SidebarRowButton : public views::Button {
       gfx::PaintVectorIcon(canvas, *icon_, icon_size_, ink);
       return;
     }
+    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
+      cc::PaintFlags disc;
+      disc.setAntiAlias(true);
+      disc.setColor(SkColorSetA(color_, static_cast<U8CPU>(255 * RowButtonHoverOpacity(color_))));
+      canvas->DrawCircle(gfx::PointF(GetLocalBounds().CenterPoint()), std::min(width(), height()) / 2.f, disc);
+    }
     gfx::ScopedCanvas scoped(canvas);
     canvas->Translate(gfx::Vector2d((width() - kIconSize) / 2, (height() - kIconSize) / 2));
     gfx::PaintVectorIcon(canvas, kind_ == PinRowButton::kUnload ? kRemoveIcon : vector_icons::kCloseIcon, kIconSize, color_);
+  }
+  void StateChanged(ButtonState old_state) override {
+    views::Button::StateChanged(old_state);
+    SchedulePaint();
   }
   void OnFocus() override {
     views::Button::OnFocus();
@@ -437,7 +448,7 @@ BEGIN_METADATA(SidebarRowButton)
 END_METADATA
 
 SidebarRowView::SidebarRowView(SidebarRowList* list, bool folder) : list_(list), folder_(folder) {
-  SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+  SetFocusBehavior(views::PlatformStyle::kDefaultFocusBehavior);
   GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
   GetViewAccessibility().SetDefaultActionVerb(ax::mojom::DefaultActionVerb::kPress);
   // The list's virtual children stand for the rows (SidebarRowList::SyncAX); a row is in the tree itself only while it has the keyboard.
@@ -489,6 +500,14 @@ void SidebarRowView::SetRenamePrefix(std::optional<std::u16string> prefix) {
   rename_prefix_ = std::move(prefix);
   elided_.clear();
   SchedulePaint();
+  list_->RenameFieldChanged(rename_prefix_.has_value());
+}
+
+// The view stands for another row now, or for none.
+void SidebarRowView::ForgetRenamePrefix() {
+  if (!rename_prefix_) return;
+  rename_prefix_.reset();
+  list_->RenameFieldChanged(false);
 }
 
 const SpaceOutlineRow& SidebarRowView::row() const {
@@ -500,7 +519,7 @@ void SidebarRowView::Bind(size_t index, bool reset) {
   const SpaceOutlineRow& data = list_->rows()[index];
   const bool other_row = key_ != list_->keys()[index];
   if (other_row && Renaming()) RenameRowRemoved(this, /*view_stays=*/true);
-  if (other_row) rename_prefix_.reset();
+  if (other_row) ForgetRenamePrefix();
   key_ = list_->keys()[index];
   elided_.clear();
   if (reset) {
@@ -508,7 +527,7 @@ void SidebarRowView::Bind(size_t index, bool reset) {
     press_.reset();
     icons_.clear();
   }
-  SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
+  SetFocusBehavior(views::PlatformStyle::kDefaultFocusBehavior);
   SetTooltipText(data.title);
   button_ = PinRowButton::kNone;
   end_ = EndButton::kNone;
@@ -536,7 +555,7 @@ void SidebarRowView::Bind(size_t index, bool reset) {
     case SpaceOutlineRow::Kind::kDivider:
       // Clear is the row itself: with nothing in Today there is nothing to clear, and the row is not a stop of the keyboard.
       GetViewAccessibility().SetName(data.today_count > 0 ? u"Clear Today" : u"Today");
-      SetFocusBehavior(data.today_count > 0 ? FocusBehavior::ACCESSIBLE_ONLY : FocusBehavior::NEVER);
+      SetFocusBehavior(data.today_count > 0 ? views::PlatformStyle::kDefaultFocusBehavior : FocusBehavior::NEVER);
       SetTooltipText(std::u16string());
       break;
     case SpaceOutlineRow::Kind::kNewTab:
@@ -602,7 +621,7 @@ void SidebarRowView::UpdateButton() {
 
 void SidebarRowView::Park() {
   RenameRowRemoved(this, /*view_stays=*/true);
-  rename_prefix_.reset();
+  ForgetRenamePrefix();
   rename_press_ = false;
   key_.clear();
   icons_.clear();
@@ -1048,7 +1067,8 @@ bool SidebarRowView::OnMousePressed(const ui::MouseEvent& event) {
   click.left_only = true;
   click.click_count = event.GetClickCount();
   click.modifier = event.IsShiftDown() || event.IsControlDown() || event.IsAltDown() || event.IsCommandDown();
-  rename_press_ = RenameTab() && PressStartsRename(click);
+  const bool second = IsSecondPressOnRow(this, click.click_count);
+  rename_press_ = second && PressStartsRename(click);
   // The press shows at once: the row is painted pressed inside this event; what the click does follows its release.
   pressed_ = true;
   const bool draggable = row().kind != SpaceOutlineRow::Kind::kPending && row().kind != SpaceOutlineRow::Kind::kDivider && row().kind != SpaceOutlineRow::Kind::kSnoozeHeader &&
@@ -1793,6 +1813,12 @@ void SidebarRowList::FillAXRow(SidebarRowAX& node, size_t index, size_t position
 void SidebarRowList::SyncAX() {
   views::ViewAccessibility& ax = GetViewAccessibility();
   ax_width_ = width();
+  if (RowRenaming()) {
+    if (ax_by_key_.empty()) return;
+    ax_by_key_.clear();  // (the pointers first)
+    ax.RemoveAllVirtualChildViews();
+    return;
+  }
   std::set<std::string> wanted;
   for (const size_t index : shown_) wanted.insert(keys_[index]);
   for (auto it = ax_by_key_.begin(); it != ax_by_key_.end();) {
@@ -1837,6 +1863,16 @@ void SidebarRowList::SyncAX() {
     FillAXRow(*node, index, at);
   }
   UpdateActiveDescendant();
+}
+
+bool SidebarRowList::RowRenaming() const {
+  return std::ranges::any_of(built_, [](const auto& each) { return each.second->Renaming(); });
+}
+
+void SidebarRowList::RenameFieldChanged(bool shown) {
+  // The field takes the keyboard right after this, and is announced only when it is in the tree by then. The way back can wait (it may be asked for inside the field's own key handler).
+  if (shown) SyncAX();
+  else base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SidebarRowList::SyncAX, weak_.GetWeakPtr()));
 }
 
 // The node of one row whose facts changed: where it is and how many there are has not.

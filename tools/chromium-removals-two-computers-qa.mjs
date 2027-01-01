@@ -15,7 +15,7 @@ import {createServer} from 'node:net';
 import {networkInterfaces, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
+import {findTestBrowser, launchTestBrowser, markTestDataFolder} from './chromium-test-process.mjs';
 
 if (process.platform !== 'darwin' || !process.argv[2]) throw Error('Run on macOS with a browser binary.');
 const binary = await findTestBrowser(process.argv[2]);
@@ -70,7 +70,8 @@ const withC = process.argv.includes('--last-space');
 let QS, QP, QXhub, homeId;
 try {
   await mkdir(join(profile, 'Default'), {recursive: true, mode: 0o700});
-  await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
+  await markTestDataFolder(profile);
+  await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Home'}]}}}));
   port = await freePort();
   startHub();
   await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);

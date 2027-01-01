@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "crescent/computer_word.h"
+
 namespace crescent::mac_sync {
 
 // What the browser could not place, as the plan says it: the Hub node's type, the Hub Profile it is in, and the plan's reason.
@@ -52,7 +54,7 @@ inline std::map<std::string, int> UpdateUnplaced(std::map<std::string, int>* rou
 // The line for Settings. `from`: where it came from ("your Hub", "your phones or other Macs").
 inline std::string UnplacedText(const std::string& profile_name, int count, const std::string& from) {
   const std::string what = count == 1 ? "1 page or folder" : std::to_string(count) + " pages or folders";
-  return what + " from " + from + " could not be placed in " + (profile_name.empty() ? std::string("a Profile") : profile_name) + " on this Mac. The rest of it syncs.";
+  return what + " from " + from + " could not be placed in " + (profile_name.empty() ? std::string("a Profile") : profile_name) + " on this " CRESCENT_COMPUTER ". The rest of it syncs.";
 }
 
 }  // namespace crescent::mac_sync

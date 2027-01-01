@@ -66,8 +66,8 @@ std::string QueryStr(const Target& t, const char* name) {
 
 }  // namespace
 
-HubServer::HubServer(const Crypto* crypto, PersistentHub* hub, DeviceCore* desktop, std::string software, HubServerEvents events)
-    : crypto_(crypto), hub_(hub), desktop_(desktop), software_(std::move(software)), events_(std::move(events)), locate_budget_(events_.locate_limits) {}
+HubServer::HubServer(const Crypto* crypto, PersistentHub* hub, DeviceCore* desktop, std::string software, HubServerEvents events, bool hands_over)
+    : crypto_(crypto), hub_(hub), desktop_(desktop), software_(std::move(software)), hands_over_(hands_over), events_(std::move(events)), locate_budget_(events_.locate_limits) {}
 
 HttpResponse HubServer::Respond(int status, const Json& body, const std::string& request_signature, bool sign) const {
   HttpResponse r;
@@ -362,6 +362,11 @@ HttpResponse HubServer::HandleMove(const HttpRequest& request, const std::string
   if (device == desktop_->device_id()) return error("BAD_REQUEST", "the Hub cannot move to itself");
   const std::string action = path.substr(std::string("/v2/hub/move/").size());
   const bool writes = request.method == "POST";
+  if (!hands_over_ && writes && (action == "begin" || action == "freeze")) {
+    Json extra = Json::MakeObject();
+    extra.Set("reason", "unsupported");
+    return error("NOT_READY", "this Hub cannot be moved to another computer", &extra);
+  }
   // A preparation nobody went on with counts as no move. Only a call that writes drops it: a status read changes nothing.
   if (writes && hub_->hub().move() && !hub_->hub().LiveMove(now)) {
     hub_->ClearMove();

@@ -3,6 +3,12 @@
 // meanwhile. The rules themselves are in the smokes (sidebar_policy_smoke); this is for what only a window shows: that a row's drag moves the row and not the window, and where a drop puts it.
 #include "crescent/sidebar_interactive_test.h"
 
+#include <set>
+
+#include "base/strings/stringprintf.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "crescent/keyboard_parity.h"
 #include "crescent/sidebar_commands.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "ui/views/controls/scroll_view.h"
@@ -121,6 +127,85 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, ARowGoesToThePins) {
   EXPECT_FALSE(IsFavorite(page));
 }
 
+// Within the first moment of a drag Chromium moves the rows it holds together, counting on the list under the pointer to have them already. Crescent's rows stay in their own list until the drop, so a quick
+// drag into another list (a tab group, the pins) asked it for a row it did not have, and the browser ended. The first move here is a flick: the drag begins with the pointer over the other list.
+// The rows are moved together by an animation, which the other tests here have off.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, AQuickDragOverATabGroup) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  content::WebContents* const page = model()->GetWebContentsAt(2);
+  model()->AddToNewGroup({0, 1});
+  RunTestSequence(PressRow(2), WithAnimations(), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(1).CenterPoint(); })), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(0).CenterPoint(); })),
+                  WaitForDrag(true), WindowHasNotMoved(), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved());
+  EXPECT_EQ(model()->count(), 3);
+  EXPECT_NE(model()->GetIndexOfWebContents(page), TabStripModel::kNoTab);
+}
+
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, AQuickDragOutOfATabGroup) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  content::WebContents* const page = model()->GetWebContentsAt(0);
+  model()->AddToNewGroup({0, 1});
+  RunTestSequence(PressRow(0), WithAnimations(), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(2).CenterPoint(); })), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(2).bottom_center() + gfx::Vector2d(0, 6); })),
+                  WaitForDrag(true), WindowHasNotMoved(), DropAndWaitFor(base::BindLambdaForTesting([this, page] { return model()->GetIndexOfWebContents(page) == 2; })), WindowHasNotMoved());
+  EXPECT_EQ(model()->GetTabGroupForTab(2), std::nullopt);
+}
+
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, AQuickDragAmongThePins) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  model()->SetTabPinned(0, true);
+  model()->SetTabPinned(1, true);
+  content::WebContents* const page = model()->GetWebContentsAt(2);
+  RunTestSequence(PressRow(2), WithAnimations(), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(1).CenterPoint(); })), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(1).top_center() + gfx::Vector2d(0, 2); })),
+                  WaitForDrag(true), WindowHasNotMoved(), DropAndWaitFor(base::BindLambdaForTesting([this, page] { return model()->IsTabPinned(model()->GetIndexOfWebContents(page)); })), WindowHasNotMoved());
+  EXPECT_FALSE(IsFavorite(page));
+}
+
+// Every row flicked onto every other: a Favorite, a pin, a tab group, a split view and tabs of their own, wherever the drops before have put them. Nothing is lost, and the window stays one.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, QuickDragsOfEveryRowOntoEveryOther) {
+  constexpr int kTabs = 8;
+  for (int i = 1; i < kTabs; ++i) AddTab(base::StringPrintf("data:text/html,<title>tab %d</title>", i));
+  std::set<content::WebContents*> pages;
+  for (int i = 0; i < kTabs; ++i) pages.insert(model()->GetWebContentsAt(i));
+  ASSERT_TRUE(MakeFavorite(browser(), model()->GetTabAtIndex(0)));
+  model()->SetTabPinned(1, true);
+  model()->AddToNewGroup({2, 3});
+  model()->ActivateTabAt(4);
+  model()->AddToNewSplit({5}, split_tabs::SplitTabVisualData(), split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  const auto places = [this] {
+    std::string text;
+    for (int i = 0; i < model()->count(); ++i) {
+      text += " " + RowBounds(i).ToString() + (model()->IsTabPinned(i) ? "p" : "") + (model()->GetTabAtIndex(i)->IsSplit() ? "s" : "") + (model()->GetTabGroupForTab(i) ? "g" : "");
+    }
+    return text;
+  };
+  // The rows stand still after a drop before the next one is taken, as for a person.
+  const auto at_rest = [&places] {
+    std::string last;
+    base::TimeTicks since;
+    return base::test::RunUntil([&] {
+      if (std::string now = places(); now != last) last = std::move(now), since = base::TimeTicks::Now();
+      return base::TimeTicks::Now() - since > base::Milliseconds(150);
+    });
+  };
+  int drags = 0;
+  for (int from = 0; from < kTabs; ++from) {
+    for (int to = 0; to < kTabs; ++to) {
+      if (from == to) continue;
+      ASSERT_TRUE(at_rest());
+      SCOPED_TRACE(base::StringPrintf("row %d onto row %d of%s", from, to, places().c_str()));
+      ASSERT_TRUE(window_bounds().Contains(RowBounds(from)) && window_bounds().Contains(RowBounds(to)));
+      RunTestSequence(PressRow(from), WithAnimations(), MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint(); })),
+                      MoveTo(base::BindLambdaForTesting([this, to] { return RowBounds(to).CenterPoint() + gfx::Vector2d(0, 3); })), Do([&drags] { drags += TabDragController::IsActive(); }), ReleaseMouse(),
+                      WaitForDrag(false), WindowHasNotMoved(), WithoutAnimations());
+      ASSERT_EQ(model()->count(), kTabs);
+      for (content::WebContents* page : pages) ASSERT_NE(model()->GetIndexOfWebContents(page), TabStripModel::kNoTab);
+    }
+  }
+  EXPECT_EQ(drags, kTabs * (kTabs - 1));
+}
+
 IN_PROC_BROWSER_TEST_F(SidebarDragTest, TodaysRowsChangePlaces) {
   AddTab("data:text/html,<title>second</title>");
   AddTab("data:text/html,<title>third</title>");
@@ -176,6 +261,20 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, ARowLeavesForAWindowOfItsOwn) {
   EXPECT_EQ(window_bounds(), before_);
   ASSERT_EQ(model()->count(), 1);
   EXPECT_NE(page, model()->GetWebContentsAt(0));
+}
+
+// The browser ended here: halfway through, a page's visibility changes, and whether a page may be unloaded asked for the split view that the strip had just let go of (residency.cc).
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, ASplitViewLeavesForAWindowOfItsOwn) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  browser()->GetWindow()->SetBounds({20, 20, 900, 700});
+  model()->ActivateTabAt(1);
+  model()->AddToNewSplit({2}, split_tabs::SplitTabVisualData(), split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  ASSERT_TRUE(model()->GetTabAtIndex(1)->IsSplit());
+  RunTestSequence(PressRow(1), MoveBy({0, -14}), WaitForDrag(true), MoveOutTo(base::BindLambdaForTesting([this] { return window_bounds().bottom_center() + gfx::Vector2d(0, 60); })),
+                  PollState(kReady, [] { return GlobalBrowserCollection::GetInstance()->GetSize() == 2u; }), WaitForState(kReady, true), StopObservingState(kReady), ReleaseMouse(), WaitForDrag(false));
+  EXPECT_EQ(window_bounds(), before_);
+  EXPECT_EQ(model()->count(), 1);
 }
 
 // F11: the window stays full screen while its only row is dragged over the sidebar, and leaves it when the row leaves the sidebar, as a window's only tab does in Chromium.
