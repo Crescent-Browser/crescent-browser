@@ -83,7 +83,8 @@ test('the test with real key presses and clicks is kept', () => {
 test('a pin row of a folder renames on the second click, not in a split view, not while dragging', () => {
   assert.match(folders, /class FolderPinButton : public views::LabelButton, public views::ContextMenuController,\n\s*public views::ViewTargeterDelegate, public RenameRow/);
   assert.match(folders, /if \(in_split_row_ \|\| one_icon_ \|\| !tab_ \|\| !window_ \|\| tab_->IsSplit\(\)/);
-  assert.match(folders, /rename_press_ = RenameTab\(\) && PressStartsRename\(press\);/);
+  assert.match(folders, /const bool second = IsSecondPressOnRow\(this, press\.click_count\);\n\s*rename_press_ = second && PressStartsRename\(press\);/);
+  assert.match(rename, /row->RenameTab\(\) : nullptr;\n\s*if \(click_count == 2\) return tab && first->get\(\) == tab;/, 'a row that cannot be renamed, or another pin than the first click hit, starts nothing');
   const release = folders.slice(folders.indexOf('void OnMouseReleased(const ui::MouseEvent& event) override {\n    if (ClosesRow(event))'));
   assert.ok(release.indexOf('drag_.Released()') < release.indexOf('RequestRowRename(this)'), 'a drag returns before the rename');
   assert.match(folders, /if \(!rename_prefix_\) SetText\(label\);/, 'a title change keeps the field clear');
