@@ -2306,6 +2306,8 @@ if (!is_win) {
       "native/core/control/page_session.h",
       "native/core/control/page_verbs.cc",
       "native/core/control/page_verbs.h",
+      "native/core/control/record.cc",
+      "native/core/control/record.h",
       "native/core/control/protocol.cc",
       "native/core/control/protocol.h",
       "native/core/control/run_dir.cc",
@@ -2375,6 +2377,13 @@ source_set("script_marks") {
 # Where the browser starts and stops it (crescent/control_browser.cc, compiled into chrome/browser/ui/views/frame by patch 0013).
 source_set("control_browser_public") {
   public = [ "control_browser.h" ]
+}
+# Where the browser starts and stops the page recorder (crescent/page_recording_service.cc, compiled into chrome/browser/ui/views/frame by patch 0031).
+if (is_mac) {
+  source_set("page_recording_public") {
+    public = [ "page_recorder.h", "page_recording_service.h" ]
+    public_deps = [ ":page_recording", "//base" ]
+  }
 }
 # ---- The command-line tool (issue #280): `crescent`, which checks the config folder and links the shipped agent skills into coding agents ----
 # The portable half (native/core/cli, tested by CMake) built as its own program. It is not linked into the browser. On macOS it ships as Contents/MacOS/crescent

@@ -22,6 +22,8 @@ constexpr int kVersion = 1;
 constexpr base::FilePath::CharType kState[] = FILE_PATH_LITERAL("recording.json");
 constexpr base::FilePath::CharType kFilm[] = FILE_PATH_LITERAL("film.mp4");
 constexpr base::FilePath::CharType kEvents[] = FILE_PATH_LITERAL("events.jsonl");
+constexpr base::FilePath::CharType kMaking[] = FILE_PATH_LITERAL("finished.mp4.making.mp4");
+constexpr base::TimeDelta kPartKept = base::Hours(1);
 constexpr size_t kLargestState = 8 * 1024 * 1024;
 
 // A folder made for the person's eyes only, and a real one: a link there leads somewhere else.
@@ -40,6 +42,10 @@ StoredRecording::StoredRecording() = default;
 StoredRecording::StoredRecording(StoredRecording&&) = default;
 StoredRecording& StoredRecording::operator=(StoredRecording&&) = default;
 StoredRecording::~StoredRecording() = default;
+bool StoredRecording::Of(std::string_view owner) const {
+  const std::string* by = receipt.FindString("by");
+  return owner.empty() || (by && *by == owner);
+}
 
 PageRecordingStore::PageRecordingStore(base::FilePath folder) : folder_(std::move(folder)) {}
 PageRecordingStore::~PageRecordingStore() = default;
@@ -48,11 +54,11 @@ base::FilePath PageRecordingStore::FolderOf(std::string_view id) const {
   return IsRecordingId(id) ? folder_.AppendASCII(id) : base::FilePath();
 }
 
-base::FilePath PageRecordingStore::Make(std::string_view id, base::Time started) {
+base::FilePath PageRecordingStore::Make(std::string_view id, base::Time started, std::string_view by) {
   const base::FilePath folder = FolderOf(id);
   if (folder.empty() || !MakePrivate(folder_) || base::PathExists(folder) || base::IsLink(folder)) return base::FilePath();
   if (!MakePrivate(folder)) return base::FilePath();
-  if (!base::WriteFile(folder.Append(kEvents), "") || !WriteState(folder, id, "recording", started, started, base::DictValue())) {
+  if (!base::WriteFile(folder.Append(kEvents), "") || !WriteState(folder, id, "recording", started, started, base::DictValue().Set("by", by))) {
     base::DeletePathRecursively(folder);
     return base::FilePath();
   }
@@ -83,10 +89,13 @@ bool PageRecordingStore::Finish(std::string_view id, base::Time started, base::T
   return !folder.empty() && base::DirectoryExists(folder) && WriteState(folder, id, state, started, now, std::move(receipt));
 }
 
-std::optional<StoredRecording> PageRecordingStore::Find(std::string_view id) const {
-  if (!id.empty()) return IsRecordingId(id) ? Read(FolderOf(id)) : std::nullopt;
+std::optional<StoredRecording> PageRecordingStore::Find(std::string_view id, std::string_view by) const {
+  if (!id.empty()) {
+    std::optional<StoredRecording> one = IsRecordingId(id) ? Read(FolderOf(id)) : std::nullopt;
+    return one && one->Of(by) ? std::move(one) : std::nullopt;
+  }
   for (StoredRecording& one : List()) {
-    if (one.state != "recording") return std::move(one);
+    if (one.state != "recording" && one.Of(by)) return std::move(one);
   }
   return std::nullopt;
 }
@@ -136,7 +145,7 @@ std::vector<StoredRecording> PageRecordingStore::List() const {
   return found;
 }
 
-std::vector<std::string> PageRecordingStore::Recover(base::Time now, const LookAtFilm& look, std::string_view running) {
+std::vector<std::string> PageRecordingStore::Recover(base::Time now, const LookAtFilm& look, std::string_view running, std::string_view finishing) {
   std::vector<std::string> kept;
   // Cut off between the folder and its state: nothing was filmed yet.
   base::FileEnumerator folders(folder_, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
@@ -146,6 +155,10 @@ std::vector<std::string> PageRecordingStore::Recover(base::Time now, const LookA
   }
   for (StoredRecording& one : List()) {
     if (one.id == running) continue;
+    // What was left of a video when Crescent ended while it was made. One that is being made is written to all the time.
+    if (const base::FilePath part = one.folder.Append(kMaking); one.id != finishing) {
+      if (base::File::Info info; base::GetFileInfo(part, &info) && now - info.last_modified > kPartKept) base::DeleteFile(part);
+    }
     if (one.state == "recording") {
       if (base::GetFileSize(one.folder.Append(kFilm)).value_or(0) == 0) {
         Remove(one.id);
@@ -153,8 +166,10 @@ std::vector<std::string> PageRecordingStore::Recover(base::Time now, const LookA
       }
       const std::optional<RecordingFilmFacts> film = look.Run(one.folder.Append(kFilm));
       base::DictValue receipt;
+      if (const std::string* by = one.receipt.FindString("by")) receipt.Set("by", *by);
       receipt.Set("reason", RecordingEndName(RecordingEnd::kStoppedWorking));
       receipt.Set("verified", film.has_value());
+      receipt.Set("film", one.folder.Append(kFilm).AsUTF8Unsafe());
       if (film) {
         receipt.Set("durationMs", film->length.InMillisecondsF());
         receipt.Set("bytes", static_cast<double>(film->bytes));
@@ -165,7 +180,7 @@ std::vector<std::string> PageRecordingStore::Recover(base::Time now, const LookA
       continue;
     }
     // A clock that was set back does not make anything older.
-    if (now - one.since > kRecordingKept) Remove(one.id);
+    if (now - one.since > kRecordingKept && one.id != finishing) Remove(one.id);
   }
   return kept;
 }

@@ -2,7 +2,7 @@
 
 Films what a person or a tool does with pages and gives back one video file with a list of what was done, and a finished video made of both. Planned for v0.2.1. macOS first.
 
-Built: the recorder core, the cover of private fields and the finished video, without a button, a command or a permission. Nothing in Crescent starts a recording yet; only a test can.
+Built: the recorder core, the cover of private fields, the finished video, and `crescent record` for scripts with its permission. A person has no command or button yet.
 
 ## What is filmed
 
@@ -34,7 +34,7 @@ A picture on a new surface that was taken after the page drew counts. The compos
 The film stays clean. `finish` makes a second file of it, `finished.mp4`, 60 pictures a second, in about an eighth of its length; a still moment costs nothing. It can be made again in another look without filming again.
 
 - **Cursor.** A tool presses without moving a pointer, and faster than an eye follows. So its cursor is made up, and the film is held still where there is no time for the way. A person's own way is taken as it was, and nothing is held.
-- **Rings** where something is pressed, **zoom** to what is used (at most 1.7 times), and the names of marks as **captions**.
+- **Rings** where something is pressed, also when no cursor is asked for, **zoom** to what is used (at most 1.7 times), and the names of marks as **captions**.
 - **Waits** of a tool in which nothing is done are left out. Those of a person stay unless asked: they may be explaining.
 - **Frame and background.** Without one (the usual), the page fills the video. With one (`dawn`, `dusk`, `night`, `paper`) the page is a window with a slim title bar, rounded corners and a shadow, in a 1920 by 1080 picture. Close up, the camera stays within the page. The backgrounds are drawn by Crescent: no picture of Apple's or of anybody else's is shipped. The title bar is empty unless a title is given, because an address may be private.
 
@@ -51,11 +51,23 @@ One recording at a time. Every answer is an object with `state`, or with `error`
 | mark | names this moment |
 | stop | the receipt, after the file was opened again and a picture was decoded. Asked again, the same receipt |
 | cancel | stops and deletes. A start that is cancelled or stopped before its first picture answers with `cancelled` |
-| restart | stop, then start; the first receipt is under `stopped` |
-| finish | when the finished video is there: `finished` with its `file`, length, size, and how many zooms, presses and captions. Without an `id`, of the newest. Errors: `already_finishing`, `no_recording`, `disk_low`, `finish_failed` with the `problem`, `cancelled`. Another recording may run meanwhile |
+| restart | stop, then start again where the film is now; the first receipt is under `stopped`. With nothing running, `no_recording` |
+| finish | when the finished video is there: `finished` with its `file`, length, size, and how many zooms, presses and captions. Without an `id`, of the newest. Errors: `already_finishing`, `no_recording`, `disk_low`, `finish_failed` with the `problem`, `cancelled`. Another recording may run meanwhile. The longest film it takes is three hours. Taking a request back answers `cancelling` while the work winds down |
 | status, list | what runs, and what is kept, also from earlier runs |
 
 The receipt says why the recording ended (`requested`, `max_length`, `paused_too_long`, `disk_low`, `window_closed`, `encoder_failed`, `crescent_stopped`), how long the film is, how many pictures were written and dropped, the marks, and how long presses waited.
+
+## Who may do what
+
+`page_recording_service.*` is the one way in, for scripts and for the person. Every recording says who made it (`by`: `script` or `person`).
+
+- A script sees, stops and finishes only what scripts filmed. A recording that runs for the person is `already_recording` to it, without the id.
+- The person may stop any.
+- Scripts have `crescent record start`, `stop`, `pause`, `resume`, `mark`, `cancel`, `restart`, `status`, `list` and `finish`, all through the control channel. `record start` in a throwaway session films that session's page and asks for nothing more than the session did. Anything else can show the person's pages, so it needs `page.record`, which asks in the browser. It never falls back from one to the other.
+- **Stop all scripts**, stopping one script, or the end of the session that is filmed ends a script's film. It is kept.
+- `record stop <file>` gives the finished video in one call. Recordings are one of the things a script may do only on a Mac for now; elsewhere the answer is `unsupported`.
+
+The questions Crescent asks take no press that a program makes through accessibility, so an agent that can press buttons on the screen cannot allow itself to film.
 
 ## Files
 
@@ -65,7 +77,7 @@ It ends by itself after 10 minutes unless another length was asked for (60 at mo
 
 ## Still to do
 
-- Starting it: a command and a button for people, `record` in `crescent` and its MCP server for tools, and the permission for both. What calls the recorder must have asked first.
+- Starting it by hand: a command and a button for people.
 - The person's own picture as a background, and the finished video on Windows and Linux.
 - Sound, Windows and Linux.
 

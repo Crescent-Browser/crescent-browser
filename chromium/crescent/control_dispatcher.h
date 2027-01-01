@@ -47,6 +47,7 @@
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/script_runs.h"
+#include "native/core/control/record.h"
 #include "native/core/control/server.h"
 
 namespace crescent {
@@ -113,6 +114,12 @@ class ControlHost : public control::ActionHost, public control::PageHost, public
   virtual void AddMod(const std::string& source, const std::string& update_id, base::OnceCallback<void(std::string, control::ModAdded)> done);
   // The mods of the Profile in `profile_dir` as its engine knows them, and the config folder they are in; nullopt when the Profile has no engine.
   virtual std::optional<std::vector<control::ModFacts>> ModStates(const std::string& profile_dir, std::string* folder);
+  // A `record` verb. Who starts a film was allowed to. `done` runs once, later or during the call, with why not or with the reply's data (native/core/control/record.h). Only recordings that
+  // scripts started are looked at or touched. A host that cannot record says so.
+  virtual void Record(control::RecordAsk ask, base::OnceCallback<void(std::optional<control::Error>, control::Json)> done);
+  // Ends a film that a script started, and keeps what was filmed. Whether there was one.
+  virtual bool StopScriptFilm();
+  virtual bool ScriptFilms();
 };
 
 class ControlDispatcher {
@@ -154,7 +161,7 @@ class ControlDispatcher {
   // ---- The person's Stop (section 4.4) ----
 
   // Stop on a tab: the session that holds it lets it go, what it was allowed on `site`, the tab's, ends, and what of it waits for the person or for a page
-  // is refused. `live` is the tab's TabFacts::live. Nothing for a tab no session holds.
+  // is refused. A film that began in the session ends. `live` is the tab's TabFacts::live. Nothing for a tab no session holds.
   void StopTab(const std::string& live, const std::string& site);
   // Stop all scripts: everything that waits or loads is dropped and every session ends, before this returns. Closing the connections, and dropping what they
   // had already posted, is the listener's (ControlService).
@@ -167,10 +174,13 @@ class ControlDispatcher {
     ~RunStopped();
     std::vector<std::string> connections;
     size_t sessions = 0;
+    bool film = false;  // it was filming
   };
   RunStopped StopRun(const control::ScriptRun& run);
   // Whether StopRun would find anything.
-  bool HasRun(const control::ScriptRun& run) const { return !runs_.ConnectionsOf(run).empty() || !runs_.SessionsOf(run).empty(); }
+  bool HasRun(const control::ScriptRun& run) const {
+    return !runs_.ConnectionsOf(run).empty() || !runs_.SessionsOf(run).empty() || (film_run_ == run && host_->ScriptFilms());
+  }
   // The tab's page has another document now (a navigation that committed in its main frame, a page restored from the cache, a page that took the place of
   // another): the refs of its last snapshot end (section 4.2). `live` is the tab's TabFacts::live. Nothing for a tab no session holds.
   void NewDocument(const std::string& live);
@@ -316,6 +326,11 @@ class ControlDispatcher {
   void LookDone(uint64_t number, std::optional<control::Error> error, control::ThemeLook look);
   // The caller that waits for a look, if there is one, gets this instead, and the look is told to stop.
   void EndLook(control::Error error);
+  // ---- `record` ----
+  // What `record start` films first, and what it needs: in a throwaway session it is the session's own pages, and nobody is asked. Why it cannot, or nothing.
+  std::optional<control::Error> PlaceFilm(Pending& pending, std::string* live);
+  void RunRecord(Pending pending);
+  void RecordDone(Pending pending, std::optional<control::Error> error, control::Json data);
   void LogRead(Pending pending, std::vector<std::string> lines);
   // What a list or `log` may show this request's caller.
   control::ListContext ListContextFor(const Pending& pending) const;
@@ -359,6 +374,8 @@ class ControlDispatcher {
   control::PageSessions pages_;
   control::ScriptRuns runs_;
   base::RepeatingTimer sweep_;
+  std::optional<control::ScriptRun> film_run_;  // whose film was started last
+  std::string film_session_;                    // and the holder of the page session it began in
 
   std::optional<Pending> look_;        // who waits for a look
   scoped_refptr<ControlHost::LookStop> look_stop_;  // of the look the host is at for them; null before it is asked

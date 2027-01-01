@@ -36,6 +36,7 @@ struct RecordingOptions {
   base::WeakPtr<content::WebContents> page;
   base::WeakPtr<BrowserWindowInterface> window;
   base::TimeDelta longest;  // zero: the usual
+  std::string by;           // who it belongs to, kept in the receipt: List and Finish can be asked for one owner's only
   bool cover_private_fields = true;  // only a test of the cover says false
 };
 
@@ -50,6 +51,9 @@ class PageRecorder {
   PageRecorder& operator=(const PageRecorder&) = delete;
   ~PageRecorder();
 
+  // Runs, in a task of its own, after the state changed, and when a video is done.
+  void SetChanged(base::RepeatingClosure changed);
+
   // Answers when the first picture is in the film, which is when every page it shows has drawn without what its private fields hold. "already_recording" (with the "id" of the one that runs), "no_window", "disk_low", "encoder_failed", "no_picture", "cannot_write", "cancelled".
   void Start(RecordingOptions options, Reply reply);
   // Both answer with the status; asked twice, nothing changes. "no_recording".
@@ -61,16 +65,16 @@ class PageRecorder {
   void Stop(Reply reply);
   // Stops and deletes: {"state": "cancelled"}. So is a start that was not answered yet, by Stop too. "no_recording".
   void Cancel(Reply reply);
-  // Stop, then Start: answers as Start does, with the receipt of the first under "stopped".
-  void Restart(RecordingOptions options, Reply reply);
-  // Makes the finished video of a recording that ended; of the newest when `id` is empty. Answers when it is there, with "id" and "finished". Asked again it is made anew, also in another look.
+  // Ends the recording that runs and starts another like it, from where the film is now: answers as Start does, with the receipt of the first under "stopped". "no_recording".
+  void Restart(Reply reply);
+  // Makes the finished video of a recording that ended; of the newest when `id` is empty. Only one of `by`'s, unless that is empty. Answers when it is there, with "id" and "finished". Asked again it is made anew, also in another look.
   // One at a time, and a recording may run meanwhile. "already_finishing" (with the "id"), "no_recording", "disk_low", "finish_failed" with the "problem", "cancelled".
-  void Finish(const std::string& id, RecordingEditOptions edit, RecordingLook look, Reply reply);
-  // Ends that: it answers with "cancelled". An earlier video stays. "no_recording" when none is being made.
+  void Finish(const std::string& by, const std::string& id, RecordingEditOptions edit, RecordingLook look, Reply reply);
+  // Asks that to end: {"state": "cancelling"}. What it answers is the last word, "cancelled" unless it was done already. An earlier video then stays. "no_recording" when none is being made.
   base::DictValue CancelFinish();
   base::DictValue Status() const;
-  // What is in the folder, newest first, also from earlier runs: {"recordings": [...]}.
-  void List(Reply reply);
+  // What is in the folder, newest first, also from earlier runs: {"recordings": [...]}. Only `by`'s, unless that is empty.
+  void List(const std::string& by, Reply reply);
 
  private:
   class Impl;

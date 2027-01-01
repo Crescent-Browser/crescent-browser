@@ -277,7 +277,7 @@ std::string ControlService::StopScript(const control::ScriptRun& run) {
         .WithArgs(stopped.connections)
         .Then(base::BindOnce(&ControlService::StopSeen, weak_.GetWeakPtr(), generation_, run));
   }
-  return control::ScriptStoppedText(stopped.connections.size(), stopped.sessions);
+  return control::ScriptStoppedText(stopped.connections.size(), stopped.sessions, stopped.film);
 }
 
 void ControlService::StopSeen(uint64_t generation, const control::ScriptRun& run) {

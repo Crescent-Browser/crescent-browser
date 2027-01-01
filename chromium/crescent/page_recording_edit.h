@@ -41,6 +41,8 @@ struct RecordingEditOptions {
 };
 
 inline constexpr double kRecordingFinishedRate = 60;
+// No finished video is longer, whatever the film says of itself.
+inline constexpr double kRecordingFinishedLongest = 3 * 3600;
 
 class RecordingEdit {
  public:
@@ -52,6 +54,10 @@ class RecordingEdit {
   struct Carried {
     gfx::RectF box;
     gfx::Vector2dF by;
+  };
+  struct Press {
+    double at;
+    gfx::PointF where;  // in the film
   };
   // What changed in the film between two moments; empty when nothing did or nobody knows.
   using Changed = base::RepeatingCallback<gfx::RectF(double before, double after)>;
@@ -71,7 +77,7 @@ class RecordingEdit {
   std::optional<Carried> CarriedAt(double at) const;
   // The part of the film that fills the picture. By number, as each view comes from the one before.
   const gfx::RectF& View(int picture) const { return views_[picture]; }
-  const std::vector<double>& presses() const { return presses_; }
+  const std::vector<Press>& presses() const { return presses_; }
   const std::vector<Caption>& captions() const { return captions_; }
   int zooms() const { return static_cast<int>(shots_.size()); }
 
@@ -111,7 +117,8 @@ class RecordingEdit {
   std::vector<Hop> hops_;
   std::vector<Shot> shots_;
   std::vector<std::pair<double, gfx::PointF>> hand_;
-  std::vector<double> presses_;
+  std::vector<Press> presses_;
+  std::vector<std::pair<double, int>> drags_;  // when one begins in the video, and which
   std::vector<Caption> captions_;
   std::vector<gfx::RectF> views_;
   double length_out_ = 0;

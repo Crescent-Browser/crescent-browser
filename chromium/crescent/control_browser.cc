@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
@@ -112,6 +113,7 @@
 #include "native/core/control/page_reader.h"
 #include "native/core/control/page_session.h"
 #include "native/core/control/page_verbs.h"
+#include "native/core/control/record.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/server_files.h"
 #include "net/base/filename_util.h"
@@ -131,6 +133,7 @@
 #include "base/apple/foundation_util.h"
 #include "crescent/control_grants_keychain.h"
 #include "crescent/control_window_mac.h"
+#include "crescent/page_recording_service.h"
 #endif
 
 namespace crescent {
@@ -582,6 +585,108 @@ void PageLoad::WebContentsDestroyed() {
 void RunTask(std::function<void()> task) {
   task();
 }
+
+#if BUILDFLAG(IS_MAC)
+// ---- The `record` verbs ----
+
+using RecordReply = base::OnceCallback<void(std::optional<control::Error>, control::Json)>;
+
+// Why the recorder did not do it, when it did not.
+std::optional<control::Error> RecordFailed(const base::DictValue& answer) {
+  const std::string* const error = answer.FindString("error");
+  if (!error) return std::nullopt;
+  const std::string* const problem = answer.FindString("problem");
+  return control::RecordError(*error, problem ? *problem : std::string());
+}
+
+// The recorder counts in fractions, which a reply has none of.
+void PutWhole(const base::DictValue& from, const char* key, control::Json* to) {
+  if (const std::optional<double> number = from.FindDouble(key)) to->Set(key, static_cast<int64_t>(std::llround(*number)));
+}
+void PutText(const base::DictValue& from, const char* key, control::Json* to) {
+  if (const std::string* const text = from.FindString(key)) to->Set(key, *text);
+}
+
+control::Json RecordStateJson(const base::DictValue& answer) {
+  control::Json data = control::Json::MakeObject();
+  for (const char* key : {"state", "id", "follows", "startedAt"}) PutText(answer, key, &data);
+  for (const char* key : {"durationMs", "pausedMs", "longestMs", "width", "height", "actions", "marks"}) PutWhole(answer, key, &data);
+  return data;
+}
+
+// start, pause, resume, mark, cancel, restart and status.
+void AnswerRecord(RecordReply done, base::DictValue answer) {
+  if (std::optional<control::Error> failed = RecordFailed(answer)) return std::move(done).Run(std::move(failed), control::Json());
+  control::Json data = RecordStateJson(answer);
+  // A restart ended one: it is in the list, and this is its id.
+  if (const base::DictValue* const stopped = answer.FindDict("stopped")) {
+    control::Json first = control::Json::MakeObject();
+    PutText(*stopped, "id", &first);
+    data.Set("stopped", std::move(first));
+  }
+  std::move(done).Run(std::nullopt, std::move(data));
+}
+
+// stop and finish: what there is of the recording, and where the video is.
+void AnswerVideo(RecordReply done, bool raw, base::DictValue answer) {
+  if (std::optional<control::Error> failed = RecordFailed(answer)) return std::move(done).Run(std::move(failed), control::Json());
+  // The film is kept, so a video can be asked for again. The error says which.
+  const std::string* const id = answer.FindString("id");
+  const std::string kept = id ? " `crescent record finish " + *id + "` tries again: what was filmed is kept." : std::string();
+  const std::string* const state = answer.FindString("state");
+  if (state && *state == "cancelled") return std::move(done).Run(control::RecordError("cancelled", {}), control::Json());
+  if (state && *state == "failed") {
+    const std::string* const problem = answer.FindString("problem");
+    return std::move(done).Run(control::RecordError("film_failed", problem ? *problem : std::string()), control::Json());
+  }
+  if (const std::string* const why = answer.FindString("videoError")) {
+    const std::string* const problem = answer.FindString("problem");
+    control::Error error = control::RecordError(*why, problem ? *problem : std::string());
+    error.message += kept;
+    return std::move(done).Run(std::move(error), control::Json());
+  }
+  control::Json data = control::Json::MakeObject();
+  for (const char* key : {"id", "reason", "startedAt"}) PutText(answer, key, &data);
+  const base::DictValue* const made = answer.FindDict("finished");
+  const base::DictValue& video = made && !raw ? *made : answer;
+  if (const std::string* const file = video.FindString(made && !raw ? "file" : "film")) data.Set("file", *file);
+  PutText(video, "background", &data);
+  for (const char* key : {"durationMs", "bytes", "width", "height", "zooms", "presses", "captions"}) PutWhole(video, key, &data);
+  std::move(done).Run(std::nullopt, std::move(data));
+}
+
+void AnswerRecordings(RecordReply done, base::DictValue answer) {
+  constexpr size_t kMost = 200;  // the newest
+  control::Json list = control::Json::MakeArray();
+  if (const base::ListValue* const all = answer.FindList("recordings")) {
+    for (const base::Value& value : *all) {
+      if (list.items().size() == kMost) break;
+      const base::DictValue& one = value.GetDict();
+      control::Json item = control::Json::MakeObject();
+      for (const char* key : {"id", "state", "startedAt"}) PutText(one, key, &item);
+      if (const base::DictValue* const receipt = one.FindDict("receipt")) {
+        const base::DictValue* const made = receipt->FindDict("finished");
+        PutWhole(made ? *made : *receipt, "durationMs", &item);
+        if (const std::string* const file = made ? made->FindString("file") : receipt->FindString("film")) item.Set("file", *file);
+      }
+      list.Push(std::move(item));
+    }
+  }
+  control::Json data = control::Json::MakeObject();
+  data.Set("recordings", std::move(list));
+  std::move(done).Run(std::nullopt, std::move(data));
+}
+
+PageRecordingService::Video VideoOf(const control::RecordAsk& ask) {
+  PageRecordingService::Video video;
+  video.edit.zoom = ask.zoom;
+  video.edit.captions = ask.captions;
+  video.look.background = RecordingBackgroundFrom(ask.background).value_or(RecordingBackground::kNone);
+  video.look.bar = ask.bar;
+  video.look.title = ask.title;
+  return video;
+}
+#endif
 
 // A held tab has another document: what a session knows of its last snapshot ends.
 void TellNewDocument(std::string live) {
@@ -1261,6 +1366,65 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     for (const ModStatus& status : engine->Statuses()) mods.push_back({status.id, std::string(config::ModStateName(status.state)), status.on, status.running});
     return mods;
   }
+
+#if BUILDFLAG(IS_MAC)
+  void Record(control::RecordAsk ask, RecordReply done) override {
+    PageRecordingService* const service = PageRecordingService::Get();
+    if (!service) return std::move(done).Run(control::RecordError("unsupported", {}), control::Json());
+    constexpr auto kScript = PageRecordingService::Owner::kScript;
+    switch (ask.what) {
+      case control::RecordAsk::What::kStart: {
+        RecordingOptions options;
+        options.follow_tool = !ask.window;
+        options.longest = base::Seconds(ask.longest_s);
+        if (!ask.live.empty()) {
+          if (const ReachedTab held = FindLiveIn(ask.profile_dir, ask.live); held.tab) {
+            options.page = held.tab->GetContents()->GetWeakPtr();
+            options.window = held.window->GetWeakPtr();
+          }
+        } else if (!control::IsIsolatedPlace(ask.profile_dir)) {
+          // What the person sees: the front one of the Profile's windows.
+          ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
+            if (!IsOpenNormalWindow(browser) || !browser->GetProfile()->IsRegularProfile() || DirOf(browser->GetProfile()) != ask.profile_dir) return true;
+            options.window = browser->GetWeakPtr();
+            return false;
+          });
+        }
+        // Without one the recorder would look for a window by itself, in any Profile.
+        if (!options.window) return std::move(done).Run(control::RecordError("no_window", {}), control::Json());
+        return service->Start(kScript, std::move(options), base::BindOnce(&AnswerRecord, std::move(done)));
+      }
+      case control::RecordAsk::What::kPause:
+        return AnswerRecord(std::move(done), service->Pause(kScript));
+      case control::RecordAsk::What::kResume:
+        return AnswerRecord(std::move(done), service->Resume(kScript));
+      case control::RecordAsk::What::kMark:
+        return AnswerRecord(std::move(done), service->Mark(kScript, ask.name));
+      case control::RecordAsk::What::kStatus:
+        return AnswerRecord(std::move(done), service->Status(kScript));
+      case control::RecordAsk::What::kCancel:
+        return service->Cancel(kScript, base::BindOnce(&AnswerRecord, std::move(done)));
+      case control::RecordAsk::What::kRestart:
+        return service->Restart(kScript, base::BindOnce(&AnswerRecord, std::move(done)));
+      case control::RecordAsk::What::kStop:
+        return service->Stop(kScript, ask.raw ? std::nullopt : std::optional(VideoOf(ask)), base::BindOnce(&AnswerVideo, std::move(done), ask.raw));
+      case control::RecordAsk::What::kFinish:
+        return service->Finish(kScript, ask.id, VideoOf(ask), base::BindOnce(&AnswerVideo, std::move(done), false));
+      case control::RecordAsk::What::kList:
+        return service->List(kScript, base::BindOnce(&AnswerRecordings, std::move(done)));
+    }
+  }
+  bool StopScriptFilm() override {
+    if (!ScriptFilms()) return false;
+    PageRecordingService::Get()->Stop(PageRecordingService::Owner::kScript, std::nullopt, base::DoNothing());
+    return true;
+  }
+  bool ScriptFilms() override {
+    const PageRecordingService* const service = PageRecordingService::Get();
+    const std::optional<PageRecordingService::Running> running = service ? service->running() : std::nullopt;
+    return running && running->owner == PageRecordingService::Owner::kScript;
+  }
+#endif
 
   void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions, const std::vector<std::string>& places) override {
     held_.clear();

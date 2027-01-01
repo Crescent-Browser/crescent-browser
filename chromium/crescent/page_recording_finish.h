@@ -49,7 +49,8 @@ struct RecordingFinished {
   int captions = 0;
 };
 
-// Blocks, for about a tenth of the video's length. `go_on` hears how far it is, 0 to 1, and ends the work with false: "cancelled".
+// Blocks, for about an eighth of the video's length, longer when the film is large. `go_on` hears how far it is, 0 to 1, and ends the work with false: "cancelled". What was there before then
+// stays. "disk_low" when the disk fills up meanwhile.
 RecordingFinished FinishRecording(const RecordingFinishRequest& request, const base::RepeatingCallback<bool(double)>& go_on);
 
 }  // namespace crescent

@@ -59,6 +59,6 @@ class ScriptRuns {
 };
 
 // What Settings says after "Stop this script".
-std::string ScriptStoppedText(size_t connections, size_t sessions);
+std::string ScriptStoppedText(size_t connections, size_t sessions, bool film = false);
 
 }  // namespace crescent::control

@@ -166,7 +166,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
  public:
   explicit Impl(base::FilePath folder) : store_(new PageRecordingStore(std::move(folder)), base::OnTaskRunnerDeleter(files_)) {
     // A browser may run for weeks. What is a week old goes also when nobody records.
-    tidy_.Start(FROM_HERE, kTidy, base::BindRepeating(&Impl::List, base::Unretained(this), base::BindRepeating([](base::DictValue) {})));
+    tidy_.Start(FROM_HERE, kTidy, base::BindRepeating(&Impl::List, base::Unretained(this), std::string(), base::BindRepeating([](base::DictValue) {})));
   }
   ~Impl() override {
     if (finish_) finish_->stop.store(true, std::memory_order_relaxed);
@@ -199,7 +199,8 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (!window || !first) return std::move(reply).Run(Problem("no_window"));
 
     g_recording = true;
-    state_ = RecordingState::kStarting;
+    options_ = options;
+    Become(RecordingState::kStarting);
     ++take_number_;
     follows_tool_ = options.follow_tool;
     cover_ = options.cover_private_fields;
@@ -213,25 +214,25 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     asked_at_ = base::Time::Now();
     files_->PostTaskAndReplyWithResult(FROM_HERE,
                                        base::BindOnce(
-                                           [](PageRecordingStore* store, std::string id, base::Time now) {
-                                             store->Recover(now, base::BindRepeating(&LookAtRecordingFilm));
+                                           [](PageRecordingStore* store, std::string id, base::Time now, std::string by, std::string finishing) {
+                                             store->Recover(now, base::BindRepeating(&LookAtRecordingFilm), {}, finishing);
                                              std::pair<base::FilePath, const char*> made(base::FilePath(), nullptr);
                                              const int64_t free = store->FreeBytes();
                                              if (free >= 0 && free < kRecordingDiskToStart) {
                                                made.second = "disk_low";
                                                return made;
                                              }
-                                             made.first = store->Make(id, now);
+                                             made.first = store->Make(id, now, by);
                                              if (made.first.empty()) made.second = "cannot_write";
                                              return made;
                                            },
-                                           store_.get(), id_, asked_at_),
+                                           store_.get(), id_, asked_at_, options_.by, finish_ ? finish_->id : std::string()),
                                        base::BindOnce(&Impl::Made, weak_.GetWeakPtr(), take_number_));
   }
 
   base::DictValue Pause() {
     if (state_ == RecordingState::kRecording) {
-      state_ = RecordingState::kPaused;
+      Become(RecordingState::kPaused);
       clock_.Pause(base::TimeTicks::Now());
       capturer_->Stop();
       Note("pause");
@@ -244,7 +245,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   base::DictValue Resume() {
     if (state_ == RecordingState::kPaused) {
       clock_.Resume(base::TimeTicks::Now());
-      state_ = RecordingState::kRecording;
+      Become(RecordingState::kRecording);
       Note("resume");
       KeepDrawing();
       Capture();
@@ -263,6 +264,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   }
 
   void Stop(Reply reply) {
+    restarts_ = false;
     if (state_ == RecordingState::kIdle) return std::move(reply).Run(last_receipt_ ? last_receipt_->Clone() : Problem("no_recording"));
     stopped_replies_.push_back(std::move(reply));
     if (state_ == RecordingState::kStarting) {
@@ -281,7 +283,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   base::DictValue Status() const {
     base::DictValue status;
     status.Set("state", RecordingStateName(state_));
-    if (finish_) status.Set("finishing", base::DictValue().Set("id", finish_->id).Set("part", finish_->part.load(std::memory_order_relaxed)));
+    if (finish_) status.Set("finishing", base::DictValue().Set("part", finish_->part.load(std::memory_order_relaxed)));
     if (state_ == RecordingState::kIdle) return status;
     const base::TimeTicks now = base::TimeTicks::Now();
     status.Set("id", id_);
@@ -298,13 +300,14 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     return status;
   }
 
-  void List(Reply reply) {
+  void List(const std::string& by, Reply reply) {
     files_->PostTaskAndReplyWithResult(FROM_HERE,
                                        base::BindOnce(
-                                           [](PageRecordingStore* store, std::string running) {
-                                             store->Recover(base::Time::Now(), base::BindRepeating(&LookAtRecordingFilm), running);
+                                           [](PageRecordingStore* store, std::string running, std::string finishing, std::string owner) {
+                                             store->Recover(base::Time::Now(), base::BindRepeating(&LookAtRecordingFilm), running, finishing);
                                              base::ListValue all;
                                              for (StoredRecording& one : store->List()) {
+                                               if (!one.Of(owner)) continue;
                                                all.Append(base::DictValue()
                                                               .Set("id", one.id)
                                                               .Set("state", one.state)
@@ -313,34 +316,58 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
                                              }
                                              return base::DictValue().Set("recordings", std::move(all));
                                            },
-                                           store_.get(), Running()),
+                                           store_.get(), Running(), finish_ ? finish_->id : std::string(), by),
                                        std::move(reply));
   }
 
-  void Finish(const std::string& id, RecordingEditOptions edit, RecordingLook look, Reply reply) {
+  void Finish(const std::string& by, const std::string& id, RecordingEditOptions edit, RecordingLook look, Reply reply) {
     if (finish_) return std::move(reply).Run(Problem("already_finishing").Set("id", finish_->id));
     finish_ = base::MakeRefCounted<Finishing>();
     finish_->id = id;
     files_->PostTaskAndReplyWithResult(FROM_HERE,
                                        base::BindOnce(
-                                           [](PageRecordingStore* store, std::string wanted) {
+                                           [](PageRecordingStore* store, std::string wanted, std::string owner) {
                                              std::pair<std::string, base::FilePath> found;
-                                             std::optional<StoredRecording> one = store->Find(wanted);
+                                             std::optional<StoredRecording> one;
+                                             if (!wanted.empty()) one = store->Find(wanted, owner);
+                                             // The newest that plays.
+                                             for (StoredRecording& each : wanted.empty() ? store->List() : std::vector<StoredRecording>()) {
+                                               if (each.state == "recording" || !each.Of(owner) || !each.receipt.FindBool("verified").value_or(false)) continue;
+                                               one = std::move(each);
+                                               break;
+                                             }
                                              if (one && one->state != "recording" && one->receipt.FindBool("verified").value_or(false)) found = {one->id, one->folder};
                                              if (const int64_t free = store->FreeBytes(); free >= 0 && free < kRecordingDiskToGoOn) found.second = base::FilePath();
                                              return found;
                                            },
-                                           store_.get(), id),
+                                           store_.get(), id, by),
                                        base::BindOnce(&Impl::FinishFound, weak_.GetWeakPtr(), edit, std::move(look), std::move(reply)));
   }
 
   base::DictValue CancelFinish() {
     if (!finish_) return Problem("no_recording");
     finish_->stop.store(true, std::memory_order_relaxed);
-    return base::DictValue().Set("state", "cancelled").Set("id", finish_->id);
+    return base::DictValue().Set("state", "cancelling");
   }
 
-  bool idle() const { return state_ == RecordingState::kIdle; }
+  void Restart(Reply reply) {
+    if (state_ != RecordingState::kRecording && state_ != RecordingState::kPaused) return std::move(reply).Run(Problem("no_recording"));
+    RecordingOptions again = options_;
+    again.window = window_;
+    again.page = follows_tool_ && page() ? page()->GetWeakPtr() : base::WeakPtr<content::WebContents>();
+    Stop(base::BindOnce(
+        [](base::WeakPtr<Impl> self, RecordingOptions options, Reply after, base::DictValue receipt) {
+          if (!self) return;
+          // Stopped once more meanwhile: that one meant it.
+          if (!self->restarts_) return std::move(after).Run(Problem("cancelled"));
+          self->Start(std::move(options), base::BindOnce([](Reply last, base::DictValue first, base::DictValue started) { std::move(last).Run(std::move(started).Set("stopped", std::move(first))); },
+                                                         std::move(after), std::move(receipt)));
+        },
+        weak_.GetWeakPtr(), std::move(again), std::move(reply)));
+    restarts_ = true;
+  }
+
+  void SetChanged(base::RepeatingClosure changed) { changed_ = std::move(changed); }
 
   // --- The filmed page ---
 
@@ -371,9 +398,15 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   void FinishFound(RecordingEditOptions edit, RecordingLook look, Reply reply, std::pair<std::string, base::FilePath> found) {
     if (found.second.empty()) {
       finish_.reset();
+      Tell();
       return std::move(reply).Run(Problem(found.first.empty() ? "no_recording" : "disk_low"));
     }
     finish_->id = found.first;
+    if (finish_->stop.load(std::memory_order_relaxed)) {
+      finish_.reset();
+      Tell();
+      return std::move(reply).Run(Problem("cancelled").Set("id", found.first));
+    }
     RecordingFinishRequest request{found.second.AppendASCII("film.mp4"), found.second.AppendASCII("events.jsonl"), found.second.AppendASCII("finished.mp4"), edit, std::move(look)};
     const std::string background(RecordingBackgroundName(request.look.background));
     // Quitting does not wait for it; the film and the list are still there.
@@ -394,7 +427,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
 
   void FinishMade(base::FilePath path, std::string background, base::TimeTicks asked, Reply reply, RecordingFinished made) {
     const std::string id = std::exchange(finish_, nullptr)->id;
+    Tell();
     if (made.problem == "cancelled") return std::move(reply).Run(Problem("cancelled").Set("id", id));
+    if (made.problem == "disk_low") return std::move(reply).Run(Problem("disk_low").Set("id", id));
     if (!made.problem.empty()) return std::move(reply).Run(Problem("finish_failed").Set("id", id).Set("problem", made.problem));
     base::DictValue finished;
     finished.Set("file", path.AsUTF8Unsafe());
@@ -415,6 +450,14 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
                                              std::move(then).Run(noted ? std::move(answer) : Problem("no_recording"));
                                            },
                                            std::move(reply), base::DictValue().Set("id", id).Set("state", "finished").Set("finished", std::move(finished))));
+  }
+
+  void Become(RecordingState state) {
+    state_ = state;
+    Tell();
+  }
+  void Tell() {
+    if (changed_) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, changed_);
   }
 
   content::WebContents* page() const { return page_watch_ ? page_watch_->web_contents() : nullptr; }
@@ -520,7 +563,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
 
   void Began() {
     first_picture_.Stop();
-    state_ = RecordingState::kRecording;
+    Become(RecordingState::kRecording);
     Note("start");
     NotePage(follows_tool_ ? "first" : "shown");
     if (started_reply_) std::move(started_reply_).Run(Status().Set("startedAt", base::TimeFormatAsIso8601(started_at_)).Set("codec", "h264").Set("fps", kPicturesASecond));
@@ -568,7 +611,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     } else {
       RemoveFolder(std::move(gone)).Run();
     }
-    state_ = RecordingState::kFinishing;
+    Become(RecordingState::kFinishing);
   }
 
   base::OnceClosure RemoveFolder(base::OnceClosure then) {
@@ -582,7 +625,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   void GaveUp(base::DictValue answer) {
     film_.reset();
     folder_.clear();
-    state_ = RecordingState::kIdle;
+    Become(RecordingState::kIdle);
     g_recording = false;
     const std::string id = id_;
     auto stopped = std::exchange(stopped_replies_, {});
@@ -596,9 +639,10 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     const base::TimeTicks now = base::TimeTicks::Now();
     const base::TimeDelta end = clock_.At(now);
     Note("stop", base::DictValue().Set("why", RecordingEndName(why)));
-    state_ = RecordingState::kFinishing;
+    Become(RecordingState::kFinishing);
     base::DictValue receipt;
     receipt.Set("id", id_);
+    receipt.Set("by", options_.by);
     receipt.Set("reason", RecordingEndName(why));
     receipt.Set("film", folder_.AppendASCII("film.mp4").AsUTF8Unsafe());
     receipt.Set("startedAt", base::TimeFormatAsIso8601(started_at_));
@@ -658,7 +702,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       files_->PostTask(FROM_HERE, base::BindOnce([](PageRecordingStore* store, std::string id) { store->Remove(id); }, store_.get(), id_));
       receipt = base::DictValue().Set("id", id_).Set("state", "cancelled");
     }
-    state_ = RecordingState::kIdle;
+    Become(RecordingState::kIdle);
     g_recording = false;
     folder_.clear();
     last_receipt_ = receipt.Clone();
@@ -1233,6 +1277,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   const std::unique_ptr<PageRecordingStore, base::OnTaskRunnerDeleter> store_;
 
   RecordingState state_ = RecordingState::kIdle;
+  base::RepeatingClosure changed_;
+  bool restarts_ = false;  // another starts once this one has ended
+  RecordingOptions options_;  // as it was started
   int take_number_ = 0;
   std::string id_;
   base::FilePath folder_;
@@ -1315,17 +1362,14 @@ void PageRecorder::Stop(Reply reply) {
 void PageRecorder::Cancel(Reply reply) {
   impl_->Cancel(std::move(reply));
 }
-void PageRecorder::Restart(RecordingOptions options, Reply reply) {
-  if (impl_->idle()) return impl_->Start(std::move(options), std::move(reply));
-  impl_->Stop(base::BindOnce(
-      [](Impl* impl, RecordingOptions again, Reply after, base::DictValue receipt) {
-        impl->Start(std::move(again), base::BindOnce([](Reply last, base::DictValue first, base::DictValue started) { std::move(last).Run(std::move(started).Set("stopped", std::move(first))); },
-                                                     std::move(after), std::move(receipt)));
-      },
-      impl_.get(), std::move(options), std::move(reply)));
+void PageRecorder::Restart(Reply reply) {
+  impl_->Restart(std::move(reply));
 }
-void PageRecorder::Finish(const std::string& id, RecordingEditOptions edit, RecordingLook look, Reply reply) {
-  impl_->Finish(id, edit, std::move(look), std::move(reply));
+void PageRecorder::SetChanged(base::RepeatingClosure changed) {
+  impl_->SetChanged(std::move(changed));
+}
+void PageRecorder::Finish(const std::string& by, const std::string& id, RecordingEditOptions edit, RecordingLook look, Reply reply) {
+  impl_->Finish(by, id, edit, std::move(look), std::move(reply));
 }
 base::DictValue PageRecorder::CancelFinish() {
   return impl_->CancelFinish();
@@ -1333,8 +1377,8 @@ base::DictValue PageRecorder::CancelFinish() {
 base::DictValue PageRecorder::Status() const {
   return impl_->Status();
 }
-void PageRecorder::List(Reply reply) {
-  impl_->List(std::move(reply));
+void PageRecorder::List(const std::string& by, Reply reply) {
+  impl_->List(by, std::move(reply));
 }
 
 }  // namespace crescent

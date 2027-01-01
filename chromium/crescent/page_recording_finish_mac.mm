@@ -25,7 +25,9 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/system/sys_info.h"
 #include "base/threading/scoped_blocking_call.h"
+#include "crescent/page_recording_policy.h"
 
 namespace crescent {
 namespace {
@@ -41,6 +43,7 @@ constexpr double kPlainLargest = 1.5;
 constexpr double kStageWidth = 1920, kStageHeight = 1080;
 // What the zoom may ask of things that are drawn once.
 constexpr double kStageScale = 1.7;
+constexpr base::TimeDelta kEncoderLongest = base::Seconds(30);
 constexpr double kRingShows = 0.45;
 constexpr size_t kListLargest = 64 << 20;
 
@@ -352,7 +355,7 @@ class Pictures {
 // The film's pictures, coarse, at the moments the edit asks about.
 class Comparison {
  public:
-  Comparison(const std::vector<double>& times, const gfx::Size& size, const std::vector<double>& moments) : times_(times), columns_(size.width() / kGridStep), rows_(size.height() / kGridStep) {
+  Comparison(const std::vector<double>& times, const gfx::Size& size, const std::vector<double>& moments) : times_(times), columns_(size.width() / StepFor(size, moments.size())), rows_(size.height() / StepFor(size, moments.size())), step_(StepFor(size, moments.size())) {
     for (double moment : moments) {
       if (wanted_.size() * columns_ * rows_ >= kGridBytes) break;
       if (const int at = PictureAt(moment); at >= 0) wanted_.insert(at);
@@ -369,7 +372,7 @@ class Comparison {
     grid.resize(size_t{1} * columns_ * rows_);
     for (int y = 0; y < rows_; ++y) {
       for (int x = 0; x < columns_; ++x) {
-        const size_t px = size_t{1} * x * kGridStep, py = size_t{1} * y * kGridStep;
+        const size_t px = size_t{1} * x * step_, py = size_t{1} * y * step_;
         if (px < width && py < rows) grid[size_t{1} * y * columns_ + x] = bytes[py * row + px * 4 + 1];
       }
     }
@@ -391,14 +394,20 @@ class Comparison {
       }
     }
     if (right < 0) return gfx::RectF();
-    return gfx::RectF(left * kGridStep, top * kGridStep, (right - left + 1) * kGridStep, (bottom - top + 1) * kGridStep);
+    return gfx::RectF(left * step_, top * step_, (right - left + 1) * step_, (bottom - top + 1) * step_);
   }
 
  private:
+  // Coarser for a film in which much is done, so that all of it is compared and not only its beginning.
+  static int StepFor(const gfx::Size& size, size_t moments) {
+    int step = kGridStep;
+    while (step < 64 && moments * (size.width() / step) * (size.height() / step) > kGridBytes) step *= 2;
+    return step;
+  }
   int PictureAt(double t) const { return static_cast<int>(std::ranges::upper_bound(times_, t) - times_.begin()) - 1; }
 
   const std::vector<double> times_;
-  const int columns_, rows_;
+  const int columns_, rows_, step_;
   std::set<int> wanted_;
   std::map<int, std::vector<uint8_t>> grids_;
 };
@@ -442,17 +451,24 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     double length = 0;
     {
       Pictures stored(asset, track, /*decoded=*/false);
-      while (ScopedCFTypeRef<CMSampleBufferRef> next = stored.Next()) {
-        times.push_back(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next.get())));
-        const double lasts = CMTimeGetSeconds(CMSampleBufferGetDuration(next.get()));
-        length = std::max(length, times.back() + (std::isfinite(lasts) ? lasts : 0));
+      for (bool more = true; more;) {
+        @autoreleasepool {
+          ScopedCFTypeRef<CMSampleBufferRef> next = stored.Next();
+          more = !!next;
+          if (!more) break;
+          times.push_back(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next.get())));
+          const double lasts = CMTimeGetSeconds(CMSampleBufferGetDuration(next.get()));
+          length = std::max(length, times.back() + (std::isfinite(lasts) ? lasts : 0));
+        }
+        if (times.size() % 500 == 0 && !go_on.Run(0)) return Problem("cancelled");
       }
     }
     if (times.empty()) return Problem("the film is empty");
     std::ranges::sort(times);
+    length = std::min(length, kRecordingFinishedLongest);
 
-    Pictures first_look(asset, track, /*decoded=*/true);
-    ScopedCFTypeRef<CMSampleBufferRef> sample = first_look.Next();
+    std::optional<Pictures> first_look(std::in_place, asset, track, /*decoded=*/true);
+    ScopedCFTypeRef<CMSampleBufferRef> sample = first_look->Next();
     CVPixelBufferRef first = sample ? CMSampleBufferGetImageBuffer(sample.get()) : nullptr;
     if (!first) return Problem("the film does not play");
     const gfx::Size film_size(static_cast<int>(CVPixelBufferGetWidth(first)), static_cast<int>(CVPixelBufferGetHeight(first)));
@@ -477,11 +493,12 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     for (int number = 0; sample && number <= comparison.last(); ++number) {
       @autoreleasepool {
         if (CVPixelBufferRef picture = CMSampleBufferGetImageBuffer(sample.get())) comparison.Look(number, picture);
-        sample = first_look.Next();
+        sample = first_look->Next();
       }
       if (number % 100 == 0 && !go_on.Run(0.2 * number / times.size())) return Problem("cancelled");
     }
     sample.reset();
+    first_look.reset();  // it holds pictures it decoded ahead
     edit.Plan(base::BindRepeating(&Comparison::Changed, base::Unretained(&comparison)));
 
     const Stage stage = SetStage(request.look, film_size, top);
@@ -529,8 +546,9 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     // Numbers in, the same numbers out, and both files say that they mean the same by them: converting there and back would change every colour of the page a little.
     CIContext* drawing = [CIContext contextWithOptions:@{kCIContextCacheIntermediates : @NO, kCIContextWorkingColorSpace : NSNull.null, kCIContextOutputColorSpace : NSNull.null}];
     CIImage* arrow = Arrow(1.5 * big);
-    std::vector<CIImage*> captions;
-    for (const RecordingEdit::Caption& caption : edit.captions()) captions.push_back(CaptionPicture(caption.text, width));
+    // One caption shows at a time. Its picture is made when it comes: there may be a thousand.
+    size_t caption = 0;
+    std::pair<size_t, CIImage*> caption_picture(0, nil);
 
     Pictures film(asset, track, /*decoded=*/true);
     int number = -1, shown = -1;
@@ -541,7 +559,7 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
       int film = -1;
       gfx::RectF view;
       std::optional<gfx::PointF> cursor;
-      std::vector<std::pair<size_t, double>> captions;
+      std::optional<std::pair<size_t, double>> caption;
       bool moving = false;
       bool operator==(const Made&) const = default;
     };
@@ -551,21 +569,25 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
       @autoreleasepool {
         const double at = i / kRecordingFinishedRate, in_film = edit.FilmTime(at);
         while (next && (!now || CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next.get())) <= in_film + 1e-6)) {
-          now = std::move(next);
-          shown = ++number;
-          next = film.Next();
+          @autoreleasepool {
+            now = std::move(next);
+            shown = ++number;
+            next = film.Next();
+          }
         }
         CVPixelBufferRef picture = now ? CMSampleBufferGetImageBuffer(now.get()) : nullptr;
-        if (!picture || film.Broke()) return give_up(Problem("the film does not play to its end"));
+        // One that was cut off may not play to its end: what came last stays.
+        if (!picture) return give_up(Problem("the film does not play"));
 
-        Made made{shown, edit.View(i), edit.CursorAt(at), {}, false};
-        for (size_t c = 0; c < captions.size(); ++c) {
-          const RecordingEdit::Caption& caption = edit.captions()[c];
-          if (at >= caption.from && at < caption.to) made.captions.emplace_back(c, std::clamp(std::min((at - caption.from) / 0.2, (caption.to - at) / 0.2), 0.0, 1.0));
+        Made made{shown, edit.View(i), edit.CursorAt(at), std::nullopt, false};
+        const std::vector<RecordingEdit::Caption>& captions = edit.captions();
+        while (caption < captions.size() && captions[caption].to <= at) ++caption;
+        if (caption < captions.size() && at >= captions[caption].from) {
+          made.caption.emplace(caption, std::clamp(std::min((at - captions[caption].from) / 0.2, (captions[caption].to - at) / 0.2), 0.0, 1.0));
         }
-        const std::vector<double>& presses = edit.presses();
-        while (ring < presses.size() && at - presses[ring] + 0.08 >= kRingShows) ++ring;
-        const bool rings = ring < presses.size() && at - presses[ring] + 0.08 >= 0 && made.cursor;
+        const std::vector<RecordingEdit::Press>& presses = edit.presses();
+        while (ring < presses.size() && at - presses[ring].at + 0.08 >= kRingShows) ++ring;
+        const bool rings = ring < presses.size() && at - presses[ring].at + 0.08 >= 0;
         const std::optional<RecordingEdit::Carried> carried = edit.CarriedAt(at);
         made.moving = rings || carried;
         if (i > 0 && !made.moving && made == last) continue;
@@ -597,20 +619,27 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
         };
         const double vx = within(middle.x, vw, width, CGRectGetMinX(stage.film), CGRectGetMaxX(stage.film)), vy = within(middle.y, vh, height, CGRectGetMinY(stage.film), CGRectGetMaxY(stage.film));
         image = [image imageByApplyingTransform:CGAffineTransformMake(zoom, 0, 0, zoom, -vx * zoom, -vy * zoom)];
-        if (made.cursor) {
-          const CGPoint on = on_stage(*made.cursor);
-          const double x = (on.x - vx) * zoom, y = (on.y - vy) * zoom;
-          for (size_t r = ring; rings && r < presses.size(); ++r) {
-            const double since = at - presses[r] + 0.08;
-            if (since < 0) break;
-            const double part = since / kRingShows, radius = (8 + 20 * RecordingEase(part)) * big;
-            image = [Moved(Ring(radius, 1 - part), x - radius - 4, y - radius - 4) imageByCompositingOverImage:image];
-          }
-          image = [Moved(arrow, x - 4 * 1.5 * big, y - 30 * 1.5 * big) imageByCompositingOverImage:image];
+        auto on_screen = [&](const gfx::PointF& p) {
+          const CGPoint on = on_stage(p);
+          return CGPointMake((on.x - vx) * zoom, (on.y - vy) * zoom);
+        };
+        // A ring stays where the press was, also when the cursor is on its way again.
+        for (size_t r = ring; rings && r < presses.size(); ++r) {
+          const double since = at - presses[r].at + 0.08;
+          if (since < 0) break;
+          if (since >= kRingShows) continue;
+          const CGPoint on = on_screen(presses[r].where);
+          const double part = since / kRingShows, radius = (8 + 20 * RecordingEase(part)) * big;
+          image = [Moved(Ring(radius, 1 - part), on.x - radius - 4, on.y - radius - 4) imageByCompositingOverImage:image];
         }
-        for (const auto& [c, strength] : made.captions) {
-          CIImage* const caption = captions[c];
-          image = [Moved(Faded(caption, strength), std::round((width - CGRectGetWidth(caption.extent)) / 2), std::round(height * 0.045)) imageByCompositingOverImage:image];
+        if (made.cursor) {
+          const CGPoint on = on_screen(*made.cursor);
+          image = [Moved(arrow, on.x - 4 * 1.5 * big, on.y - 30 * 1.5 * big) imageByCompositingOverImage:image];
+        }
+        if (made.caption) {
+          if (!caption_picture.second || caption_picture.first != made.caption->first) caption_picture = {made.caption->first, CaptionPicture(captions[made.caption->first].text, width)};
+          CIImage* const words = caption_picture.second;
+          image = [Moved(Faded(words, made.caption->second), std::round((width - CGRectGetWidth(words.extent)) / 2), std::round(height * 0.045)) imageByCompositingOverImage:image];
         }
 
         ScopedCFTypeRef<CVPixelBufferRef> drawn;
@@ -619,10 +648,16 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
         CVBufferSetAttachment(drawn.get(), kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(drawn.get(), kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
         [drawing render:[image imageByCroppingToRect:whole] toCVPixelBuffer:drawn.get() bounds:whole colorSpace:nullptr];
-        while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) [NSThread sleepForTimeInterval:0.0005];
+        const base::TimeTicks asked = base::TimeTicks::Now();
+        while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
+          [NSThread sleepForTimeInterval:0.0005];
+          if (base::TimeTicks::Now() - asked > kEncoderLongest) return give_up(Problem("the encoder does not go on"));
+        }
         if (![adaptor appendPixelBuffer:drawn.get() withPresentationTime:CMTimeMake(int64_t{i} * 10, 600)]) return give_up(Problem("the video cannot be written", writer.error));
       }
       if (i % 30 == 0 && !go_on.Run(0.2 + 0.8 * i / edit.pictures())) return give_up(Problem("cancelled"));
+      // What else is written on this disk, a recording that runs too, needs some of it.
+      if (const std::optional<int64_t> free = i % 120 == 0 ? base::SysInfo::AmountOfFreeDiskSpace(making.DirName()) : std::nullopt; free && *free < kRecordingDiskToGoOn) return give_up(Problem("disk_low"));
     }
     [writer endSessionAtSourceTime:CMTimeMake(int64_t{edit.pictures()} * 10, 600)];
     [input markAsFinished];
@@ -632,6 +667,10 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     }];
     dispatch_semaphore_wait(closed, DISPATCH_TIME_FOREVER);
     if (writer.status != AVAssetWriterStatusCompleted) return give_up(Problem("the video cannot be written", writer.error));
+    if (!go_on.Run(1)) {
+      base::DeleteFile(making);
+      return Problem("cancelled");
+    }
     base::File::Error why;
     if (!base::ReplaceFile(making, request.to, &why)) {
       base::DeleteFile(making);
@@ -644,7 +683,6 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     done.zooms = edit.zooms();
     done.presses = static_cast<int>(edit.presses().size());
     done.captions = static_cast<int>(edit.captions().size());
-    go_on.Run(1);
     return done;
   }
 }

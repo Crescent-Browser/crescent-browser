@@ -39,6 +39,7 @@
 #include "native/core/control/page_session.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/protocol.h"
+#include "native/core/control/record.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/script_runs.h"
@@ -422,6 +423,7 @@ void CapabilityRules() {
       {"tabs.close", {kPrompt, false}},    {"organize", {kPrompt, false}},       {"commands.all", {kPrompt, false}},    {"page.read", {kPrompt, true}},
       {"page.act", {kPrompt, true}},       {"page.isolated", {kGranted, false}},    {"tabs.adopt", {kPrompt, false}},
       {"mods.add", {kPrompt, false}},
+      {"page.record", {kPrompt, false}},   {"record.control", {kGranted, false}},
   };
   Check(Capabilities().size() == expected.size(), "the capabilities are the design's");
   for (const CapabilityInfo& capability : Capabilities()) {
@@ -1757,6 +1759,41 @@ void Dispatch() {
   CheckEq(check("mods.update", Object({{"id", "alex.pomodoro"}})).capability, "mods.add", "mods update");
   CheckEq(code(check("mods.update", Object({{"id", "../x"}}))), "bad_args", "mods update takes a mod id");
   CheckEq(check("mods.list", Json::MakeObject()).capability, "status", "mods list is read by anyone");
+  // Recording: starting is asked for, the rest is of a film that was allowed, and what makes no sense is refused before anyone is asked.
+  CheckEq(check("record.start", Json::MakeObject()).capability, "page.record", "record start is asked for");
+  CheckEq(check("record.start", Object({{"window", true}, {"longest", 3600}})).capability, "page.record", "of the window, for an hour");
+  for (const int longest : {0, -1, 3601}) CheckEq(code(check("record.start", Object({{"longest", longest}}))), "bad_args", "record start takes 1 to 3600 seconds");
+  for (const char* verb : {"record.pause", "record.resume", "record.stop", "record.cancel", "record.restart", "record.status", "record.list", "record.finish"}) {
+    CheckEq(check(verb, Json::MakeObject()).capability, "record.control", std::string(verb) + " asks nobody");
+  }
+  CheckEq(check("record.mark", Object({{"name", "Add a customer"}})).capability, "record.control", "record mark");
+  CheckEq(code(check("record.mark", Object({{"name", " \n"}}))), "bad_args", "a moment has a name");
+  CheckEq(code(check("record.mark", Object({{"name", std::string(201, 'a').c_str()}}))), "bad_args", "of at most 200 bytes");
+  for (const char* id : {"", "r1", "../../etc/passwd", "r0123456789ABCDEF", "x0123456789abcdef"}) CheckEq(code(check("record.finish", Object({{"id", id}}))), "bad_args", "no id of a recording");
+  CheckEq(code(check("record.finish", Object({{"id", "r0123456789abcdef"}, {"background", "dusk"}, {"title", "My app"}}))), "", "record finish in a look");
+  CheckEq(code(check("record.stop", Object({{"background", "/tmp/a.png"}}))), "bad_args", "a background is one of Crescent's");
+  CheckEq(code(check("record.stop", Object({{"title", "My app"}}))), "bad_args", "no title without a frame");
+  CheckEq(code(check("record.stop", Object({{"background", "none"}, {"no-bar", true}}))), "bad_args", "nor a bar to leave out");
+  CheckEq(code(check("record.stop", Object({{"raw", true}, {"background", "dusk"}}))), "bad_args", "nothing is drawn in the plain film");
+  {
+    Request request;
+    request.verb = "record.stop";
+    request.args = Object({{"background", "night"}, {"no-zoom", true}, {"title", "T"}});
+    const RecordAsk ask = ReadRecordAsk(request);
+    Check(ask.what == RecordAsk::What::kStop && ask.background == "night" && !ask.zoom && ask.captions && ask.bar && ask.title == "T" && !ask.raw, "what is asked for is read");
+    request.args = Json::MakeObject();
+    Check(ReadRecordAsk(request).background == "none" && ReadRecordAsk(request).zoom, "and what is not asked for is the usual");
+    Check(WorkLimitMs(request) >= 600000, "a long film may take its time at the end");
+    for (const char* why : {"already_recording", "already_finishing", "no_recording", "no_window", "disk_low", "no_picture", "too_many_marks", "cancelled", "unsupported", "finish_failed"}) {
+      const Error error = RecordError(why, "");
+      Check(!error.code.empty() && !error.message.empty() && !Has(error.message, "_"), std::string(why) + " is said in words");
+    }
+    Check(Has(RecordError("finish_failed", "the film is empty").message, "the film is empty"), "with what the recorder says");
+  }
+  {
+    const Capability film = *ParseCapability("page.record");
+    Check(!ScopeOffered(film, GrantScope::kAlways) && ScopeOffered(film, GrantScope::kUntilQuit) && ScopeOffered(film, GrantScope::kThisTime), "filming is never allowed for always");
+  }
   {
     const std::vector<ModFacts> mods = {{"a.b", "changed", false, false}};
     std::string text;
@@ -1860,7 +1897,8 @@ void Dispatch() {
                                          "is.enabled", "is.checked", "mods.list",   "mods.add",    "mods.update",
                                          "click",     "dblclick",      "fill",        "type",          "press",       "hover",        "focus",
                                          "select",    "check",         "uncheck",     "scroll",        "scrollintoview", "find.role", "find.text",
-                                         "find.label", "find.placeholder", "find.testid", "eval", "screenshot"};
+                                         "find.label", "find.placeholder", "find.testid", "eval", "screenshot", "record.start", "record.pause", "record.resume", "record.mark", "record.stop", "record.cancel",
+                                         "record.restart", "record.status", "record.list", "record.finish"};
     Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
@@ -2970,6 +3008,7 @@ void RunsOfAScript() {
   Check(Has(ScriptStoppedText(1, 0), "Stopped: Crescent closed 1 connection, and took back"), "one connection: " + ScriptStoppedText(1, 0));
   Check(Has(ScriptStoppedText(2, 1), "closed 2 connections and ended 1 script session, and"), "both: " + ScriptStoppedText(2, 1));
   Check(Has(ScriptStoppedText(0, 2), "Stopped: Crescent ended 2 script sessions, and"), "sessions alone: " + ScriptStoppedText(0, 2));
+  Check(Has(ScriptStoppedText(0, 0, true), "Stopped: Crescent ended its recording, and") && Has(ScriptStoppedText(1, 0, true), "closed 1 connection and ended its recording, and"), "a film");
   CheckEq(ScriptStoppedText(0, 0), "This script was not connected any more. Nothing had to be stopped.", "neither");
 }
 

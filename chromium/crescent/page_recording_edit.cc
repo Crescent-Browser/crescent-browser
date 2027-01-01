@@ -86,12 +86,15 @@ struct RecordingEdit::Act {
 
 RecordingEdit::RecordingEdit(std::vector<RecordingEvent> events, const gfx::SizeF& size, double length, const RecordingEditOptions& options)
     : events_(std::move(events)), size_(size), length_(std::max(length, 0.1)), options_(options), big_(std::max(1.0, size.width() / 1250.0)) {
-  int by_person = 0, by_tool = 0;
+  // Who pressed and typed says whose film it is. Where nobody did, who moved the pointer or scrolled: there are so many of those that they would outvote a tool's few presses, or a person's when
+  // a program of theirs passes the wheel on.
+  int deeds = 0, moves = 0;
   for (const RecordingEvent& event : events_) {
-    if (event.kind != Kind::kDown && event.kind != Kind::kPress && event.kind != Kind::kWheel && event.kind != Kind::kKey) continue;
-    event.person ? ++by_person : ++by_tool;
+    const int who = event.person ? 1 : -1;
+    if (event.kind == Kind::kDown || event.kind == Kind::kPress || event.kind == Kind::kKey) deeds += who;
+    if (event.kind == Kind::kMove || event.kind == Kind::kWheel) moves += who;
   }
-  by_hand_ = by_person > by_tool;
+  by_hand_ = deeds != 0 ? deeds > 0 : moves > 0;
   FindActs();
 }
 
@@ -164,7 +167,8 @@ void RecordingEdit::FindActs() {
     hovers.push_back({What::kHover, t, t, waiting->at, box_of(*waiting), {}});
   };
   for (const RecordingEvent& event : events_) {
-    if (event.kind != Kind::kMove || !inside(event) || event.t > length_) continue;
+    // A person's pointer that rests while a tool works means nothing.
+    if (event.kind != Kind::kMove || event.person || !inside(event) || event.t > length_) continue;
     hover(event.t);
     waiting = &event;
   }
@@ -200,7 +204,7 @@ void RecordingEdit::Plan(const Changed& changed) {
   }
   if (!options_.clicks) return;
   for (const Act& act : acts_) {
-    if (act.solid() && act.out >= 0) presses_.push_back(act.out);
+    if (act.solid() && act.out >= 0) presses_.push_back({act.out, act.at});
   }
 }
 
@@ -260,8 +264,9 @@ void RecordingEdit::PlanTime() {
       act.out = out + std::max(0.0, act.t - at);
       const double hit = act.out;
       // Tools press for a millisecond: the picture from before the press stays while the ring starts.
-      if (act.solid()) hold(at, kPressHeld);
-      const bool quick = act.what == Act::What::kDrag && act.end - act.t < kQuickDrag;
+      const bool held = act.solid() && (options_.cursor || options_.clicks);
+      if (held) hold(at, kPressHeld);
+      const bool quick = options_.cursor && act.what == Act::What::kDrag && act.end - act.t < kQuickDrag;
       if (quick) {
         hold(at, kQuickDragShown, static_cast<int>(next));
         at = std::min(to, std::max(at, act.end + 0.02));
@@ -273,12 +278,13 @@ void RecordingEdit::PlanTime() {
       free = hit + 0.12;
       if (act.what == Act::What::kDrag) {
         cursor = act.way.back().second;
-        free = quick ? out : hit + kPressHeld + (act.end - act.t) + 0.12;
+        drags_.emplace_back(hit, static_cast<int>(next));
+        free = quick ? out : hit + (held ? kPressHeld : 0) + (act.end - act.t) + 0.12;
       }
     }
     play(at, to);
   }
-  length_out_ = out;
+  length_out_ = std::min(out, kRecordingFinishedLongest);
   if (!by_hand_) return;
   for (Act& act : acts_) act.out = OutOf(act.t);
 }
@@ -319,11 +325,8 @@ std::optional<gfx::PointF> RecordingEdit::CursorAt(double at) const {
   }
   // No cursor before the first thing is done.
   if (hops_.empty() || at < hops_.front().from - 0.2) return std::nullopt;
-  const Act* last_drag = nullptr;
-  for (const Act& act : acts_) {
-    if (act.out < 0 || act.out > at) break;
-    if (act.what == Act::What::kDrag) last_drag = &act;
-  }
+  const auto drag = std::ranges::upper_bound(drags_, at, {}, &std::pair<double, int>::first);
+  const Act* const last_drag = drag == drags_.begin() ? nullptr : &acts_[(drag - 1)->second];
   auto hop = std::ranges::upper_bound(hops_, at, {}, &Hop::from);
   if (hop == hops_.begin()) return hops_.front().a;
   --hop;

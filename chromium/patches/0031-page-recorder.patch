@@ -1,3 +1,48 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 4b34b91..e650b61 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1846,6 +1846,7 @@ source_set("core") {
+       ":global_keyboard_shortcuts_mac",
+       "//crescent:shortcut_prefs",
+       "//crescent:keychain_startup",
++      "//crescent:page_recording_public",
+       "//crescent:notices_public",
+       ":shutdown_watchdog_mac",
+       "//chrome/app_shim",
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index 0b5b8f3..e562810 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -137,6 +137,9 @@
+ #include "crescent/blocking_pack_service.h"
+ #include "crescent/config_service.h"
+ #include "crescent/control_browser.h"
++#if BUILDFLAG(IS_MAC)
++#include "crescent/page_recording_service.h"
++#endif
+ #include "crescent/updater/updater_service.h"
+ #include "media/audio/audio_manager.h"
+ #include "media/base/localized_strings.h"
+@@ -1861,6 +1864,8 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+ #if BUILDFLAG(IS_MAC)
+   // Crescent: the in-app updater (crescent/updater/updater_service.h): a check a little after launch and every day, in the release only.
+   crescent::updater::UpdaterService::Start(user_data_dir_);
++  // Crescent: films pages, for the `crescent` tool and for the person (crescent/page_recording_service.h). Before the control channel.
++  crescent::PageRecordingService::StartForBrowser(user_data_dir_);
+   // Crescent: the blocking pack (crescent/blocking_pack_service.h). Does nothing while no pack is pinned.
+   crescent::BlockingPackService::Start(
+       crescent::updater::UpdaterService::Get()->crescent_version());
+@@ -2339,6 +2344,9 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+   // Crescent: the control channel closes and removes its files first, since it reads the config service.
+   crescent::StopControlService();
+ #endif
++#if BUILDFLAG(IS_MAC)
++  crescent::PageRecordingService::StopForBrowser();
++#endif
+ 
+   // Crescent: stop watching the config folder (a write that already runs
+   // finishes whole).
 diff --git a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
 index e5351f6..258d9c8 100644
 --- a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
@@ -22,14 +67,14 @@ index e5351f6..258d9c8 100644
    std::string extension_name;
    std::string extension_type;
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 9efe29f..60a3806 100644
+index 9efe29f..a8ec6f8 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -765,6 +765,7 @@ source_set("browser_view") {
    sources += [ "//crescent/download_rules.cc", "//crescent/download_rules.h" ]
    if (is_mac) {
      sources += [ "//crescent/download_rules_mac.h", "//crescent/download_rules_mac.mm" ]
-+    sources += [ "//crescent/page_recorder.cc", "//crescent/page_recorder.h", "//crescent/page_recorder_input.h", "//crescent/page_recorder_input_mac.mm", "//crescent/page_recorder_orders.cc", "//crescent/page_recorder_orders.h" ]
++    sources += [ "//crescent/page_recorder.cc", "//crescent/page_recorder.h", "//crescent/page_recorder_input.h", "//crescent/page_recorder_input_mac.mm", "//crescent/page_recorder_orders.cc", "//crescent/page_recorder_orders.h", "//crescent/page_recording_service.cc", "//crescent/page_recording_service.h" ]
    }
    if (is_mac) {
      sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]

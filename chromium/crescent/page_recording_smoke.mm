@@ -195,23 +195,24 @@ void Edits() {
     const std::vector<gfx::PointF> pressed = {{60, 50}, {600, 440}, {100, 100}};
     double before = -1;
     for (size_t i = 0; i < edit.presses().size() && i < pressed.size(); ++i) {
-      const double at = edit.presses()[i];
+      const double at = edit.presses()[i].at;
       const std::optional<gfx::PointF> cursor = edit.CursorAt(at);
+      Check(edit.presses()[i].where == pressed[i], "a press knows where it was");
       Check(cursor && (*cursor - pressed[i]).Length() < 2, "the cursor is there when it presses: " + std::to_string(i));
       Check(edit.View(static_cast<int>(at * kRecordingFinishedRate)).InclusiveContains(pressed[i]), "and in the picture");
       Check(i == 0 || at - before > 0.5, "far apart takes its time");
       before = at;
     }
-    Check(edit.presses().size() == 3 && edit.CarriedAt(edit.presses()[2] + 0.5) && !edit.CarriedAt(edit.presses()[1]), "a quick drag is drawn");
+    Check(edit.presses().size() == 3 && edit.CarriedAt(edit.presses()[2].at + 0.5) && !edit.CarriedAt(edit.presses()[1].at), "a quick drag is drawn");
     double film = 0;
-    gfx::PointF last = edit.CursorAt(edit.presses()[0]).value_or(gfx::PointF());
+    gfx::PointF last = edit.CursorAt(edit.presses()[0].at).value_or(gfx::PointF());
     for (int i = 0; i < edit.pictures(); ++i) {
       const double now = edit.FilmTime(i / kRecordingFinishedRate);
       if (now < film - 1e-6) Check(false, "the film goes back at " + std::to_string(i));
       film = now;
       if (!gfx::RectF(size).Contains(edit.View(i))) Check(false, "the view leaves the film at " + std::to_string(i));
       const double at = i / kRecordingFinishedRate;
-      if (at < edit.presses()[0]) continue;
+      if (at < edit.presses()[0].at) continue;
       const gfx::PointF cursor = edit.CursorAt(at).value_or(gfx::PointF());
       if ((cursor - last).Length() > 60) Check(false, "the cursor jumps at " + std::to_string(at));
       last = cursor;
@@ -221,7 +222,7 @@ void Edits() {
   {
     RecordingEdit edit(events, size, 20, {.cursor = false, .clicks = false, .zoom = false, .captions = false, .cut_waits = false});
     edit.Plan(nothing);
-    Check(edit.presses().empty() && edit.captions().empty() && edit.zooms() == 0 && !edit.CursorAt(2) && edit.length() >= 20, "what is switched off is not there");
+    Check(edit.presses().empty() && edit.captions().empty() && edit.zooms() == 0 && !edit.CursorAt(2) && std::abs(edit.length() - 20) < 0.05, "what is switched off is not there");
   }
   {
     std::vector<RecordingEvent> hand;
@@ -231,6 +232,20 @@ void Edits() {
     RecordingEdit edit(hand, size, 15, {});
     edit.Plan(nothing);
     Check(edit.length() == 15, "a person's pauses stay, and nothing is held");
+    // Only points at things, while a tool names moments.
+    hand.resize(40);
+    hand.push_back({.kind = RecordingEvent::Kind::kMark, .t = 3, .name = "Here"});
+    RecordingEdit points(hand, size, 15, {});
+    points.Plan(nothing);
+    Check(points.length() == 15 && points.CursorAt(1.41) && std::abs(points.CursorAt(1.41)->x() - 202.5) < 3, "who only moves the pointer is a person too");
+    // And moves it while a tool works: that is the tool's film.
+    std::vector<RecordingEvent> both = events;
+    both.push_back({.kind = RecordingEvent::Kind::kMove, .t = 9, .at = gfx::PointF(20, 400), .person = true});
+    std::ranges::stable_sort(both, {}, &RecordingEvent::t);
+    RecordingEdit works(both, size, 20, {}), alone(events, size, 20, {});
+    works.Plan(nothing);
+    alone.Plan(nothing);
+    Check(works.length() == alone.length() && works.zooms() == alone.zooms(), "a hand that moves beside a tool is not shown");
     Check(!edit.CursorAt(0.5), "no cursor before anybody knows where it is");
     const std::optional<gfx::PointF> at = edit.CursorAt(1.41);
     Check(at && std::abs(at->x() - 202.5) < 3, "the cursor goes the way the hand went");
@@ -323,6 +338,19 @@ void Store(const base::FilePath& root, const base::FilePath& playable) {
   Check(store.NoteFinished(kOne, base::DictValue().Set("width", 7)) && store.Find("")->receipt.FindDict("finished")->FindInt("width") == 7 && store.Find(kOne)->receipt.FindDouble("durationMs") == 42.0,
         "its finished video is noted, and the rest stays");
   Check(!store.Find("../x") && !store.Find(kTwo) && !store.NoteFinished(kTwo, base::DictValue()) && !store.NoteFinished("", base::DictValue()), "but only on one that is there");
+  {
+    PageRecordingStore owners(folder.DirName().AppendASCII("owners"));
+    constexpr char kScripts[] = "r00000000000000a1", kPersons[] = "r00000000000000a2", kCut[] = "r00000000000000a3";
+    owners.Make(kScripts, now - base::Minutes(9), "script");
+    owners.Finish(kScripts, now - base::Minutes(9), now, base::DictValue().Set("by", "script"));
+    owners.Make(kPersons, now - base::Minutes(5), "person");
+    owners.Finish(kPersons, now - base::Minutes(5), now, base::DictValue().Set("by", "person"));
+    Check(owners.Find("")->id == kPersons && owners.Find("", "script")->id == kScripts && !owners.Find(kPersons, "script") && owners.Find(kPersons, "person") && owners.Find(kPersons),
+          "one owner is not given another's recording, by its id or as the newest");
+    base::WriteFile(owners.Make(kCut, now, "script").AppendASCII("film.mp4"), "x");
+    owners.Recover(now, base::BindRepeating(&LookAtRecordingFilm));
+    Check(owners.Find(kCut, "script").has_value(), "one that was cut off keeps its owner");
+  }
   Check(!store.Finish("r00000000000000ff", now, now, base::DictValue()), "what was never made is not finished");
 
   // Crescent stopped in the middle of two: one film plays, the other has nothing in it. A third stopped before anything was filmed, and a fourth was done long ago.
@@ -339,8 +367,13 @@ void Store(const base::FilePath& root, const base::FilePath& playable) {
   base::WriteFile(theirs.AppendASCII("keep.txt"), "x");
   base::CreateSymbolicLink(theirs, folder.AppendASCII("r00000000000000bb"));
 
+  const base::FilePath old_part = one.AppendASCII("finished.mp4.making.mp4"), new_part = two.AppendASCII("finished.mp4.making.mp4");
+  base::WriteFile(old_part, "x");
+  base::WriteFile(new_part, "x");
+  base::TouchFile(old_part, now - base::Hours(2), now - base::Hours(2));
   looks = 0;
   const std::vector<std::string> kept = PageRecordingStore(folder).Recover(now, look);
+  Check(!base::PathExists(old_part) && base::PathExists(new_part), "what is left of a video that was never done goes, and one that is being made does not");
   Check(kept == std::vector<std::string>{kTwo}, "the one that plays is kept, however long ago it was cut off");
   Check(looks == 1, "finished ones are not opened again, nor is an empty file");
   all = store.List();

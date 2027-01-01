@@ -92,7 +92,7 @@ class Orders {
       if (IsRecordingId(word)) id = word;
     }
     if (const size_t at = text.find("title="); at != std::string::npos) look.title = text.substr(at + 6);
-    recorder_.Finish(id, edit, std::move(look), std::move(answer));
+    recorder_.Finish(std::string(), id, edit, std::move(look), std::move(answer));
   }
 
   void Obey(const std::string& text) {
@@ -102,12 +102,12 @@ class Orders {
     const std::string& order = words[0];
     auto answer = base::BindOnce(&Orders::Answer, base::Unretained(this));
     if (order == "start") return recorder_.Start(Options(words), std::move(answer));
-    if (order == "restart") return recorder_.Restart(Options(words), std::move(answer));
+    if (order == "restart") return recorder_.Restart(std::move(answer));
     if (order == "stop") return recorder_.Stop(std::move(answer));
     if (order == "cancel") return recorder_.Cancel(std::move(answer));
     if (order == "finish") return Finish(text, words, std::move(answer));
     if (order == "cancelfinish") return std::move(answer).Run(recorder_.CancelFinish());
-    if (order == "list") return recorder_.List(std::move(answer));
+    if (order == "list") return recorder_.List(std::string(), std::move(answer));
     if (order == "pause") return std::move(answer).Run(recorder_.Pause());
     if (order == "resume") return std::move(answer).Run(recorder_.Resume());
     if (order == "mark") return std::move(answer).Run(recorder_.Mark(std::string(base::TrimWhitespaceASCII(text.substr(text.find("mark") + 4), base::TRIM_ALL))));
