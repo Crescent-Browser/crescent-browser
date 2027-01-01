@@ -86,11 +86,9 @@
 #else
 #include "chrome/browser/ui/simple_message_box.h"
 #endif
-#if BUILDFLAG(IS_MAC)
-#include "crescent/hub_move.h"
-#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "chrome/browser/ui/profiles/profile_picker.h"
+#include "crescent/hub_move.h"
 #include "crescent/profile_handoff.h"
 #endif
 #include "crescent/sync_qa_folder.h"
@@ -627,7 +625,6 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
   options.software = SyncQaRun("crescent-test-hub-qa") ? sync::kTestHubSoftware : "Crescent Browser";
   options.bonjour_name = "Crescent Browser";
 #if BUILDFLAG(IS_WIN)
-  options.hands_over = false;  // a move is signed by hub_move.h, which is the Mac's
   // mDNSResponder gives a second Mac's "Crescent Browser" a number of its own; here the computer's name keeps two Hubs apart.
   options.bonjour_computer = crescent::ComputerName();
 #endif
@@ -733,7 +730,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   }
   Notify();
   RefreshStatus();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   crescent::hub_move::HubMove::Get()->OnHubStarted();  // a move that froze this Hub before it stopped: its rounds stay quiet, and its state is read back from the Hub's store
 #endif
   // The responder confirms (or refuses) a moment after the request.
@@ -3586,7 +3583,7 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
       Notify();
     }
   } else if (kind == "move") {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     crescent::hub_move::HubMove::Get()->OnHubMoveEvent(json);  // a device of the account began, froze or ended a move of this Hub (SPEC 8.9)
 #endif
   } else if (kind == "changed") {

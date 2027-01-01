@@ -191,11 +191,12 @@ inline std::string NumberedName(const std::string& name, int number) {
   return device_names_internal::NumberedText(name, number);
 }
 
-// The name a computer that was the Hub keeps on the new Hub's list after a move: what the Hub said it was called, else the name this Hub already had for it, else "Mac". Never an id.
-inline std::string FormerHubName(std::string_view reported, std::string_view known) {
+// The name a computer that was the Hub keeps on the new Hub's list after a move: what the Hub said it was called, else the name this Hub already had for it, else "Mac"
+// ("Computer" when it was a PC: `platform` is that computer's). Never an id.
+inline std::string FormerHubName(std::string_view reported, std::string_view known, std::string_view platform = "macos") {
   std::string name = SanitizeDeviceName(reported);
   if (name.empty()) name = SanitizeDeviceName(known);
-  return name.empty() ? std::string("Mac") : name;
+  return !name.empty() ? name : std::string(platform == "windows" ? "Computer" : "Mac");
 }
 
 // Whether a platform's own word already says what the name says, so the list does not add it ("iPhone 12 Pro Max · iPhone or iPad"). Only a phone or tablet named after itself.

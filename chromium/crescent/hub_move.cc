@@ -3,11 +3,6 @@
 // Hub and the replica, and writes the files, each step safe to repeat.
 #include "crescent/hub_move.h"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <optional>
 #include <set>
@@ -49,9 +44,11 @@
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_model.h"
+#include "crescent/private_folder.h"
 #include "crescent/profile_delete_policy.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/sync_network.h"
+#include "crescent/sync_qa_run.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/wifi_info.h"
 #include "crescent/workspace_prefs.h"
@@ -76,10 +73,11 @@ constexpr int kHistoryFailuresGiveUp = 180;            // B: ticks of 1 s in whi
 double Now() { return base::Time::Now().InSecondsFSinceUnixEpoch(); }
 int64_t NowMs() { return base::Time::Now().InMillisecondsSinceUnixEpoch(); }
 
+// (To the millisecond: the folders of a move are named by it, and no other move may have used it.)
 std::string Stamp() {
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
-  return base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
+  return base::StringPrintf("%04d%02d%02d-%02d%02d%02d-%03d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second, now.millisecond);
 }
 
 std::optional<base::DictValue> ReadDict(const std::string& text) { return base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC); }
@@ -126,23 +124,6 @@ base::FilePath UserDataDirectory() {
   return path;
 }
 
-// A port this computer's Hub will listen on: bound once and let go (the Hub's start tries the port in its `port` file first).
-int ReservePort() {
-  const int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return 0;
-  sockaddr_in address = {};
-  address.sin_family = AF_INET;
-  address.sin_addr.s_addr = htonl(INADDR_ANY);
-  address.sin_port = 0;
-  int port = 0;
-  if (bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0) {
-    socklen_t length = sizeof(address);
-    if (getsockname(fd, reinterpret_cast<sockaddr*>(&address), &length) == 0) port = ntohs(address.sin_port);
-  }
-  close(fd);
-  return port;
-}
-
 // ---- What B's staging task needs and gives (on the replica's own sequence) ----
 struct StageInput {
   std::string move_id;
@@ -150,6 +131,7 @@ struct StageInput {
   std::string moves_json;     // the hub.move records A offered
   std::string host_devices;   // A's devices.json text, "" when none
   std::string host_deleted;   // A's deleted-profiles.json text, "" when none
+  std::string host_platform;  // A's kind of computer, "windows"; "" for a Mac
   std::string from_device;    // A's device id (the `from` of the record)
   std::string from_name;      // what A is called
   int port = 0;
@@ -190,6 +172,7 @@ std::string StageTask(StageInput in, SyncReplicaService* service, base::FilePath
   records.own_device = own_device;
   records.previous_hub = in.from_device;
   records.previous_name = in.from_name;
+  records.previous_platform = in.host_platform;
   records.port = in.port;
   if (!WriteStagedHubRecords(in.staged, records)) {
     base::DeletePathRecursively(in.staged);
@@ -246,8 +229,8 @@ PrepareResult PrepareTask(base::FilePath root) {
   PrepareResult result;
   // Only a Hub's stores count: a `Crescent Sync/` holding record files alone (an earlier build left some on joined computers) is set aside by the swap (kSetStaleAside).
   result.host_data = base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("hub.sqlite")) || base::PathExists(root.AppendASCII(kHubFolder).AppendASCII("device.sqlite"));
-  result.port = ReservePort();
-  result.hosts = LanHosts();
+  result.port = FreePort();  // (the Hub's start tries the port in its `port` file first)
+  result.hosts = SyncQaLoopbackMove() ? std::vector<std::string>{"127.0.0.1"} : LanHosts();
   if (result.hosts.size() > 7) result.hosts.resize(7);
   return result;
 }
@@ -274,7 +257,7 @@ bool DemoteFileStep(DemoteStep step, const DemoteFileInput& in) {
       if (!base::PathExists(hub) || !ReadDict(in.record_json)) return false;
       const std::optional<std::string> links = LinksOfHub(in.root);
       if (!links) return false;
-      const std::string answer = StageReplicaFromHub(hub, partial, in.encryptor, in.record_json, in.host, in.port, *links);
+      const std::string answer = StageReplicaFromHub(hub, partial, in.encryptor, in.record_json, in.host, in.port, *links, SyncQaLoopbackMove());
       if (!AnswerOk(answer) || !FinishStagedClient(hub, partial, staging, in.root, in.relationship)) {
         base::DeletePathRecursively(partial);
         return false;
@@ -768,6 +751,10 @@ void HubMove::OnOffer(cloud::HubMoveAnswer answer) {
             const auto text = phone_sync::ReadSyncFile(dir.AppendASCII(file));
             if (text && !text->empty() && text->size() <= 32 * 1024) host.Set(key, *text);
           }
+#if BUILDFLAG(IS_WIN)
+          // The new Hub names this computer in its list of devices, and takes one that says nothing of its kind for a Mac.
+          host.Set("platform", "windows");
+#endif
           return host;
         }, dir),
         base::BindOnce(&HubMove::Offered, weak_.GetWeakPtr()));
@@ -939,6 +926,9 @@ void HubMove::DoDemoteStep(DemoteStep step) {
     case DemoteStep::kClearOwner:
     case DemoteStep::kClearVpn:
       AfterDemoteStep(DemotePrefStep(local, step, Str("account"), Str("relationship")));
+      return;
+    case DemoteStep::kBlocked:
+      AfterDemoteStep(false);
       return;
     default:
       break;
@@ -1397,6 +1387,7 @@ void HubMove::StartStaging(const base::DictValue& status) {
   if (const base::DictValue* host = status.FindDict("host")) {
     in.host_devices = StrOf(*host, "devices");
     in.host_deleted = StrOf(*host, "deleted");
+    in.host_platform = StrOf(*host, "platform");
   }
   Put("state", base::Value(std::string(ToName(ToState::kStaging))));
   Save();
@@ -1593,10 +1584,9 @@ void HubMove::DoSwapStep(SwapStep step) {
       }, weak_.GetWeakPtr()));
       return;
     case SwapStep::kSetStaleAside:
-      // Record files only (no hub.sqlite, no device.sqlite): moved aside whole, never deleted; refused when the aside name is taken or the folder now holds a store.
+      // Record files only (no hub.sqlite, no device.sqlite): moved aside whole, never deleted; refused when the folder now holds a store.
       runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce([](base::FilePath hub, base::FilePath aside) {
-                                            if (base::PathExists(aside) || base::PathExists(hub.AppendASCII("hub.sqlite")) || base::PathExists(hub.AppendASCII("device.sqlite"))) return false;
-                                            return base::Move(hub, aside);
+                                            return !HoldsHubStores(hub) && SetAsideFolder(hub, aside);
                                           }, root.AppendASCII(kHubFolder), root.AppendASCII(StaleHubRecordsFolder(Str("stamp")))),
                                           base::BindOnce(&HubMove::AfterSwapStep, weak_.GetWeakPtr()));
       return;
@@ -1613,6 +1603,9 @@ void HubMove::DoSwapStep(SwapStep step) {
     case SwapStep::kSetOwner:
     case SwapStep::kClearVpn:
       AfterSwapStep(SwapPrefStep(local, step, Str("account")));
+      return;
+    case SwapStep::kBlocked:
+      AfterSwapStep(false);
       return;
     case SwapStep::kDone:
       AfterSwapStep(true);

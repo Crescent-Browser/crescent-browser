@@ -21,14 +21,11 @@ import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {createWriteStream} from 'node:fs';
-import {access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
-import {createServer} from 'node:http';
-import {builtinModules, createRequire} from 'node:module';
-import {dirname, join, resolve} from 'node:path';
-import {createInterface} from 'node:readline';
+import {access, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
+import {cloudServices, devtools, nativeDriver, SYNC, testAccount} from './windows-cloud-qa-services.mjs';
 
 const [browserArg, scratchArg, replicaArg, accountsArg, depsArg] = process.argv.slice(2);
 if (process.platform !== 'win32' || !depsArg) {
@@ -39,204 +36,17 @@ const serversOnly = browserArg === '--servers-only';
 const binary = serversOnly ? '' : resolve(browserArg);
 const driverBinary = resolve(replicaArg), accounts = resolve(accountsArg), deps = resolve(depsArg);
 for (const path of [binary, driverBinary, join(accounts, 'src', 'index.ts'), join(deps, 'node_modules')].filter(Boolean)) await access(path);
-const repository = join(dirname(fileURLToPath(import.meta.url)), '..');
-const installed = createRequire(join(deps, 'package.json'));
-const {build} = installed('esbuild');
-const {Miniflare} = installed('miniflare');
-const {WebSocketServer} = installed('ws');
-const {DatabaseSync} = await import('node:sqlite');
-
 await mkdir(resolve(scratchArg), {recursive: true});
 const dir = await mkdtemp(join(resolve(scratchArg), 'cloud-sync-qa-'));
 const at = (...parts) => join(dir, ...parts);
 const run = promisify(execFile);
-// The deployed name of the sync service, as the local one answers to it: requests are handed to workerd in this process and never leave it.
-const SYNC = 'https://sync-dev.crescentbrowser.com';
-
-// ---- the two services ----
-
-async function bundle(entry) {
-  const made = await build({entryPoints: [entry], bundle: true, format: 'esm', platform: 'neutral', mainFields: ['module', 'main'], conditions: ['workerd', 'worker', 'browser'],
-    external: ['cloudflare:*', 'node:*', ...builtinModules], nodePaths: [join(deps, 'node_modules')], write: false, logLevel: 'error'});
-  // (given as a list of modules: miniflare would refuse a script whose bundle holds an import of a name made at run time, which the Workers never reach)
-  return [{type: 'ESModule', path: 'worker.mjs', contents: made.outputFiles[0].text}];
-}
-
-// The accounts database as its migrations leave it: they are run in order in SQLite here, and what results is made again in the Worker's D1.
-async function makeDatabase(d1) {
-  const local = new DatabaseSync(':memory:');
-  const folder = join(accounts, 'migrations');
-  for (const file of (await readdir(folder)).filter(name => name.endsWith('.sql')).sort()) local.exec(await readFile(join(folder, file), 'utf8'));
-  const schema = local.prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END").all();
-  for (const {type, name, sql} of schema) {
-    await d1.prepare(sql).run();
-    if (type !== 'table') continue;
-    // (rows a migration puts in itself)
-    for (const row of local.prepare(`SELECT * FROM "${name}"`).all()) {
-      const columns = Object.keys(row);
-      await d1.prepare(`INSERT INTO "${name}"(${columns.map(c => `"${c}"`)}) VALUES(${columns.map(() => '?')})`).bind(...columns.map(c => row[c])).run();
-    }
-  }
-  local.close();
-}
-
-async function startWorkers() {
-  const refuse = () => new Response('No outside requests in a test', {status: 599});
-  const common = {compatibilityDate: '2026-07-01', compatibilityFlags: ['nodejs_compat'], outboundService: refuse};
-  // (what the Workers print, the made-up confirmation mail among it, goes to a file of the run)
-  const output = createWriteStream(at('services-output.txt'));
-  const handleRuntimeStdio = (out, err) => { out.pipe(output, {end: false}); err.pipe(output, {end: false}); };
-  const mf = new Miniflare({cf: false, host: '127.0.0.1', handleRuntimeStdio, workers: [{
-    ...common, name: 'crescent-sync', modules: await bundle(join(repository, 'packages/cloud/worker/index.mjs')), bindings: {SYNC_ORIGIN: SYNC},
-    durableObjects: {VAULTS: {className: 'HostedVault', useSQLite: true}}, r2Buckets: ['FILES'],
-  }, {
-    ...common, name: 'crescent-accounts', modules: await bundle(join(accounts, 'src/index.ts')),
-    bindings: {ENVIRONMENT: 'local', HOSTED_PREVIEW: true, ACCOUNTS_ORIGIN: 'http://127.0.0.1', BETTER_AUTH_SECRET: randomBytes(32).toString('hex')},
-    d1Databases: {DB: 'crescent-accounts-qa'}, serviceBindings: {HOSTED_SYNC: {name: 'crescent-sync', entrypoint: 'AccountProvisioning'}, ASSETS: () => new Response('', {status: 404})},
-  }]});
-  await mf.ready;
-  const database = await mf.getD1Database('DB', 'crescent-accounts');
-  await makeDatabase(database);
-  return {mf, database, accountsWorker: await mf.getWorker('crescent-accounts')};
-}
-
-// A server on 127.0.0.1 in front of a Worker. close() is "the service is gone": nothing answers on the port and every connection is dropped; open() brings it back on the same port.
-function front(forward, upgrade) {
-  const open = new Set();
-  const sockets = upgrade && new WebSocketServer({noServer: true});
-  sockets?.on('headers', (headers, request) => { if (request.signature) headers.push('Crescent-Hub-Signature: ' + request.signature); });
-  const hop = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'upgrade', 'sec-websocket-key', 'sec-websocket-version', 'sec-websocket-extensions', 'accept-encoding']);
-  const kept = request => Object.fromEntries(Object.entries(request.headers).filter(([name]) => !hop.has(name)));
-  const log = [];
-  let server, port = 0;
-  async function start() {
-    server = createServer(async (request, response) => {
-      try {
-        const chunks = [];
-        for await (const chunk of request) chunks.push(chunk);
-        const answer = await forward(request.url, {method: request.method, headers: kept(request), redirect: 'manual', ...(chunks.length ? {body: Buffer.concat(chunks)} : {})});
-        const body = Buffer.from(await answer.arrayBuffer());
-        const headers = [...answer.headers].filter(([name]) => !['set-cookie', 'content-length', 'content-encoding', 'transfer-encoding'].includes(name));
-        for (const cookie of answer.headers.getSetCookie()) headers.push(['set-cookie', cookie]);
-        log.push(`${request.method} ${request.url.split('?')[0]} ${answer.status}`);
-        response.writeHead(answer.status, headers.flat()).end(body);
-      } catch (error) {
-        log.push(`${request.method} ${request.url.split('?')[0]} ${error.message}`);
-        response.writeHead(502).end();
-      }
-    });
-    if (upgrade) server.on('upgrade', async (request, socket, head) => {
-      socket.on('error', () => {});
-      try {
-        const answer = await upgrade(request.url, {headers: {...kept(request), Upgrade: 'websocket'}});
-        log.push(`WATCH ${answer.status}`);
-        if (answer.status !== 101 || !answer.webSocket) return socket.end(`HTTP/1.1 ${answer.status} Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-        request.signature = answer.headers.get('Crescent-Hub-Signature');
-        const behind = answer.webSocket;
-        sockets.handleUpgrade(request, socket, head, client => {
-          behind.addEventListener('message', event => client.send(event.data));
-          behind.addEventListener('close', () => client.close());
-          client.on('message', data => behind.send(data.toString()));
-          client.on('close', () => behind.close());
-          behind.accept();
-        });
-      } catch (error) {
-        log.push('WATCH ' + error.message);
-        socket.destroy();
-      }
-    });
-    server.on('connection', socket => { open.add(socket); socket.on('close', () => open.delete(socket)); });
-    await new Promise((done, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', done); });
-    port = server.address().port;
-  }
-  return {
-    log,
-    open: start,
-    get origin() { return 'http://127.0.0.1:' + port; },
-    async close() {
-      if (!server?.listening) return;
-      const closed = new Promise(done => server.close(done));
-      for (const socket of open) socket.destroy();
-      await closed;
-    },
-  };
-}
+const {startWorkers, front} = await cloudServices({accounts, deps, output: at('services-output.txt')});
 
 // ---- the account, and the computer that made its library ----
 
 let workers, accountsFront, syncFront, founder;
-const account = {email: `pc-qa-${randomUUID().slice(0, 8)}@example.com`, password: 'made up for this run only', installation: randomUUID(), token: '', id: ''};
+const {account, api, make} = testAccount(() => accountsFront.origin);
 const PROFILE = randomUUID(), WORK = randomUUID();  // (as every browser makes them: it does not keep an id that is not one)
-
-async function web(jar, path, json) {
-  const headers = {Origin: accountsFront.origin, ...(json ? {'Content-Type': 'application/json'} : {}), ...(jar.size ? {Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ')} : {})};
-  const answer = await fetch(accountsFront.origin + path, {method: json ? 'POST' : 'GET', headers, ...(json ? {body: JSON.stringify(json)} : {}), redirect: 'manual'});
-  for (const cookie of answer.headers.getSetCookie()) {
-    const [pair] = cookie.split(';');
-    jar.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1));
-  }
-  const text = await answer.text();
-  assert.ok(answer.status < 300, `${path}: ${answer.status} ${text.slice(0, 300)}`);
-  return text ? JSON.parse(text) : {};
-}
-
-// What the founding computer asks of the accounts service, as a signed-in computer does.
-async function api(method, path, body) {
-  const answer = await fetch(accountsFront.origin + path, {method, headers: {Authorization: 'Bearer ' + account.token, 'Crescent-Installation': account.installation,
-    ...(body ? {'Content-Type': 'application/json'} : {})}, ...(body ? {body: typeof body === 'string' ? body : JSON.stringify(body)} : {})});
-  const text = await answer.text();
-  let json = {};
-  try { json = JSON.parse(text); } catch {}
-  return {status: answer.status, json, text};
-}
-
-// An account made on the website, its address confirmed, and a computer signed in to it through the device flow (only such a session may found a library).
-async function makeAccount() {
-  const jar = new Map();
-  await web(jar, '/api/auth/sign-up/email', {name: 'PC sync test', email: account.email, password: account.password, username: 'pcqa' + randomBytes(5).toString('hex'), callbackURL: '/'});
-  await workers.database.prepare('UPDATE user SET emailVerified=1 WHERE email=?').bind(account.email).run();
-  await web(jar, '/api/auth/sign-in/email', {email: account.email, password: account.password});
-  const code = await web(new Map(), '/api/auth/device/code', {client_id: 'crescent-desktop'});
-  await web(jar, `/api/auth/device?user_code=${code.user_code}`);
-  await web(jar, '/api/auth/device/approve', {userCode: code.user_code});
-  await pause((code.interval ?? 5) * 1000 + 500);
-  const token = await web(new Map(), '/api/auth/device/token', {client_id: 'crescent-desktop', device_code: code.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code'});
-  account.token = token.access_token;
-  account.id = (await api('GET', '/api/auth/get-session')).json.user.id;
-}
-
-// The driver: one process that keeps computers in memory, told what to do on stdin; the requests they make are carried out here.
-function driver() {
-  const child = spawn(driverBinary, [], {stdio: ['pipe', 'pipe', 'pipe']});
-  child.stderr.pipe(createWriteStream(at('founder-output.txt')));
-  const lines = createInterface({input: child.stdout})[Symbol.asyncIterator]();
-  let queue = Promise.resolve();
-  async function one(command) {
-    child.stdin.write(JSON.stringify(command) + '\n');
-    for (;;) {
-      const {value, done} = await lines.next();
-      assert.ok(!done, `the driver stopped (see ${at('founder-output.txt')})`);
-      const line = JSON.parse(value);
-      if ('result' in line) return line.result;
-      if (!('http' in line)) { child.stdin.write('{"status":0}\n'); continue; }
-      const {method, target, headers, body} = line.http;
-      const sent = Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase().startsWith('crescent-')));
-      if (body) sent['Content-Type'] = 'application/json';
-      const answer = await workers.mf.dispatchFetch(SYNC + target, {method, headers: sent, ...(body ? {body} : {})});
-      child.stdin.write(JSON.stringify({status: answer.status, body: await answer.text(), signature: answer.headers.get('Crescent-Hub-Signature') ?? ''}) + '\n');
-    }
-  }
-  // (one command at a time: the lines of two would mix)
-  const send = command => (queue = queue.catch(() => {}).then(() => one(command)));
-  const ok = (result, label) => { assert.equal(result.ok, true, `${label}: ${JSON.stringify(result)}`); return result; };
-  return {
-    child,
-    send,
-    hosted: async (client, action, args = {}) => ok(await send({client, do: 'hosted', action, args}), `${client} ${action}`),
-    call: async (client, action, args = {}) => ok(await send({client, do: 'call', action, args: JSON.stringify(args)}), `${client} ${action}`),
-    sync: async (client, what = 'sync') => ok(await send({client, do: what}), `${client} ${what}`),
-  };
-}
 
 const pin = (id, parent, path, title, pos = 'n') => ({op: 'node.create', id, type: 'pin', parent, pos, content: {url: 'https://example.com/' + path, title}});
 const group = (type, id, parent, name, pos = 'n') => ({op: 'node.create', id, type, parent, pos, meta: {name}});
@@ -364,27 +174,6 @@ async function start(pc) {
   pc.devtools = await devtools(`ws://127.0.0.1:${Number(port)}${path.trim()}`);
 }
 
-async function devtools(url) {
-  const socket = new WebSocket(url);
-  await new Promise((done, fail) => { socket.addEventListener('open', done, {once: true}); socket.addEventListener('error', fail, {once: true}); });
-  const pending = new Map();
-  let next = 0;
-  socket.addEventListener('message', event => {
-    const message = JSON.parse(event.data);
-    pending.get(message.id)?.(message);
-    pending.delete(message.id);
-  });
-  socket.addEventListener('close', () => { for (const done of pending.values()) done({error: {message: 'closed'}}); });
-  return {
-    close: () => socket.close(),
-    send: (method, params = {}, sessionId) => new Promise((done, fail) => {
-      pending.set(++next, message => message.error ? fail(Error(method + ': ' + message.error.message)) : done(message.result));
-      socket.send(JSON.stringify({id: next, method, params, ...(sessionId ? {sessionId} : {})}));
-      setTimeout(() => { if (pending.delete(next)) fail(Error(method + ' did not answer')); }, 30000).unref();
-    }),
-  };
-}
-
 const running = child => child && child.exitCode === null && child.signalCode === null;
 
 // Closes the browser as quitting does (it saves), then ends whatever is left of its processes.
@@ -485,8 +274,8 @@ async function services() {
     assert.equal((await (await fetch(accountsFront.origin + '/healthz')).json()).ok, true);
   });
   await check('a made-up account, and a computer of it makes the library on Crescent Cloud', async () => {
-    await makeAccount();
-    founder = driver();
+    await make(workers.database);
+    founder = nativeDriver(driverBinary, at('founder-output.txt'), workers.mf);
     await found();
     const held = await founderRows();
     assert.equal(held.length, 9, 'the library as made: ' + JSON.stringify(held));

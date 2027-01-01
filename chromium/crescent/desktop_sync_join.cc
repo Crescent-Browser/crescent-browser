@@ -514,7 +514,7 @@ void DesktopSyncJoin::RetireForPromotion(const std::string& account_id, const st
         if (!base::PathExists(from)) return true;  // already set aside by an earlier run
         const base::FilePath to = root.AppendASCII(cloud::RetiredClientFolder(stamp));
         if (base::PathExists(to) || base::IsLink(from)) return false;  // a name that exists is never written over
-        return base::Move(from, to);
+        return RenameFolder(from, to);
       }, user_data, folder, stamp),
       base::BindOnce([](base::WeakPtr<DesktopSyncJoin> self, base::OnceCallback<void(bool)> done, std::string key, std::string relationship, bool legacy, bool moved) {
         if (!self) { std::move(done).Run(false); return; }
@@ -791,7 +791,7 @@ void DesktopSyncJoin::OnEncryptor(Request request,
     cancelled_ = std::make_shared<std::atomic<bool>>(false);
     WarnBeforeFolderUse(dir);
     worker_can_seal_ = keychain_retry::CanSeal(encryptor.get());
-    const bool loopback_hub = QaEnabled();  // (a test run's Hub listens on its own computer only (phone_sync.cc), and is led here when that is another one: tools/sync-qa-other-computer.mjs)
+    const bool loopback_hub = QaEnabled() || SyncQaLoopbackMove();  // (a test run's Hub listens on its own computer only (phone_sync.cc), and is led here when that is another one: tools/sync-qa-other-computer.mjs)
     worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_, loopback_hub, publish_held_, /*ask_test_hub=*/QaEnabled()));
   }
   const Action action = request.action;

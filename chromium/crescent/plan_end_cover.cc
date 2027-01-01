@@ -24,6 +24,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -80,6 +81,13 @@
 #include "ui/views/widget/widget_observer.h"
 #include "ui/views/window/non_client_view.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/lifetime/browser_close_manager.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/view_ids.h"
+#include "ui/views/window/client_view.h"
+#endif
 
 namespace crescent::plan_end {
 
@@ -343,9 +351,15 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     observed_.AddObservation(widget_);
     auto* panel = root->AddChildView(std::make_unique<CoverPanel>(std::move(pressed)));
     panel->SetPaintToLayer();
+#if BUILDFLAG(IS_WIN)
+    panel->SetProperty(views::kViewIgnoredByLayoutKey, true);  // (PlacePanel lays it)
+#endif
     panel_.SetView(panel);
     root->AddPreTargetHandler(this);
     HideUnder();
+#if BUILDFLAG(IS_WIN)
+    PlacePanel();
+#endif
     widget_->ClearNativeFocus();  // keys come to the views, not to a page that had them
     for (views::Widget* owned : views::Widget::GetAllOwnedWidgets(widget_->GetNativeView())) Watch(owned);
     SetCoveredWindowClose(widget_->GetNativeWindow(), false);
@@ -383,6 +397,9 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     if (!panel) return HTNOWHERE;
     gfx::Point in_panel = point;
     views::View::ConvertPointFromWidget(panel, &in_panel);
+#if BUILDFLAG(IS_WIN)
+    if (!panel->HitTestPoint(in_panel)) return HTNOWHERE;  // above the panel are the frame's own buttons and its bar
+#endif
     return panel->OnControl(in_panel) ? HTCLIENT : HTCAPTION;
   }
 
@@ -390,13 +407,25 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
   void OnWidgetChildAdded(views::Widget* widget, views::Widget* child) override { Watch(child); }
   void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override {
     if (widget != widget_ && visible) HideLater(widget);
+#if BUILDFLAG(IS_WIN)
+    if (widget == widget_ && visible) PlacePanel();
+#endif
   }
   // (Full screen is where the frame makes windows of its own and shows its parts again.)
   void OnWidgetBoundsChanged(views::Widget* widget, const gfx::Rect& bounds) override {
     if (widget != widget_) return;
     HideUnder();
+#if BUILDFLAG(IS_WIN)
+    PlacePanel();
+#endif
     SetCoveredWindowClose(widget_->GetNativeWindow(), false);
   }
+#if BUILDFLAG(IS_WIN)
+  // (Windows may have the frame made again for a theme, with other buttons in another place. Posted: the new one is laid out first.)
+  void OnWidgetThemeChanged(views::Widget* widget) override {
+    if (widget == widget_) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&WindowCover::PlacePanel, weak_.GetWeakPtr()));
+  }
+#endif
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
     if (widget != widget_ || !active) return;
     widget_->ClearNativeFocus();
@@ -412,6 +441,13 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
 
   // ui::EventHandler: a key with a modifier, and a function key, is for no one while the window is covered. What the main menu still does (quit, minimise) never comes this way.
   void OnKeyEvent(ui::KeyEvent* event) override {
+#if BUILDFLAG(IS_WIN)
+    // A PC has no menu bar, and the browser under the panel takes no shortcut while it is hidden. So the two a covered window keeps are done here: full screen, which is the only way out of it, and leaving.
+    if (event->type() == ui::EventType::kKeyPressed && !event->IsControlDown()) {
+      if (event->key_code() == ui::VKEY_F11 && !event->IsAltDown() && view_) chrome::ExecuteCommand(view_->browser(), IDC_FULLSCREEN);
+      if (event->key_code() == ui::VKEY_F4 && event->IsAltDown()) LeaveCoveredBrowser();
+    }
+#endif
     if (event->IsControlDown() || event->IsAltDown() || event->IsCommandDown() || (event->key_code() >= ui::VKEY_F1 && event->key_code() <= ui::VKEY_F24)) {
       event->SetHandled();
       event->StopPropagation();
@@ -419,19 +455,40 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
   }
 
  private:
-  // The browser under the panel: the frame with all that is in it, and full screen's own windows of toolbar and tabs. They are hidden whole, so that nothing of them is drawn, takes a click
+#if BUILDFLAG(IS_WIN)
+  // The frame of a PC's window holds its minimize, maximize and close buttons, so it stays and the browser inside it is what is hidden.
+  views::View* Under() const { return widget_->client_view(); }
+  // Below the row of those buttons, which stay to be used (there are none in full screen).
+  void PlacePanel() {
+    views::View* panel = panel_.view();
+    if (!panel || !widget_) return;
+    widget_->LayoutRootViewIfNecessary();
+    views::View* root = widget_->GetRootView();
+    int top = 0;
+    if (views::View* close = widget_->non_client_view()->frame_view()->GetViewByID(VIEW_ID_CLOSE_BUTTON); close && close->IsDrawn())
+      top = views::View::ConvertRectToTarget(close, root, close->GetLocalBounds()).bottom() - 1;  // (a line under them would be left unpainted in a Little Crescent)
+    panel->SetBoundsRect(gfx::Rect(0, top, root->width(), std::max(0, root->height() - top)));
+  }
+#else
+  views::View* Under() const { return widget_->non_client_view(); }
+#endif
+  // The browser under the panel: the frame with all that is in it (a PC keeps the frame), and full screen's own windows of toolbar and tabs. They are hidden whole, so that nothing of them is drawn, takes a click
   // or is read out, and each page stays as it is. Only what was showing is shown again.
   void HideUnder() {
-    Hide(widget_->non_client_view(), hid_frame_);
+    Hide(Under(), hid_frame_);
+#if BUILDFLAG(IS_MAC)
     if (!view_) return;
     Hide(view_->overlay_view(), hid_overlay_);
     Hide(view_->tab_overlay_view(), hid_tab_overlay_);
+#endif
   }
   void ShowUnder() {
-    if (hid_frame_) Unhide(widget_->non_client_view());
+    if (hid_frame_) Unhide(Under());
+#if BUILDFLAG(IS_MAC)
     if (!view_) return;
     if (hid_overlay_) Unhide(view_->overlay_view());
     if (hid_tab_overlay_) Unhide(view_->tab_overlay_view());
+#endif
   }
   // Hidden views leave the accessibility tree by themselves, but the page among them is no view and would stay, with its links and fields. So the hidden part has nothing under it meanwhile.
   static void Hide(views::View* view, bool& hid) {
@@ -445,7 +502,11 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     view->GetViewAccessibility().SetIsLeaf(false);
     view->SetVisible(true);
   }
+#if BUILDFLAG(IS_MAC)
   bool IsFramesOwn(const views::Widget* widget) const { return view_ && (widget == view_->overlay_widget() || widget == view_->tab_overlay_widget()); }
+#else
+  bool IsFramesOwn(const views::Widget*) const { return false; }  // full screen has no windows of its own here
+#endif
   void Watch(views::Widget* owned) {
     if (!owned || owned == widget_ || observed_.IsObservingSource(owned)) return;
     observed_.AddObservation(owned);
@@ -456,6 +517,13 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&WindowCover::HideWindow, weak_.GetWeakPtr(), widget->GetWeakPtr()));
   }
   void HideWindow(base::WeakPtr<views::Widget> widget) {
+#if BUILDFLAG(IS_WIN)
+    // The browser is being quit: what a page or a download asks first ("Leave site?") is shown, or the quit would wait for an answer nobody can give. Looked at again, for a quit that is taken back.
+    if (BrowserCloseManager::IsWaitingForAnswer()) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&WindowCover::HideWindow, weak_.GetWeakPtr(), widget), base::Milliseconds(500));
+      return;
+    }
+#endif
     if (!widget || widget->IsClosed() || !widget->IsVisible() || IsFramesOwn(widget.get())) return;
     widget->Hide();
     if (std::ranges::none_of(hidden_, [&widget](const base::WeakPtr<views::Widget>& other) { return other.get() == widget.get(); })) hidden_.push_back(widget);
@@ -463,7 +531,10 @@ class WindowCover : public views::WidgetObserver, public ui::EventHandler {
 
   base::WeakPtr<BrowserView> view_;
   raw_ptr<views::Widget> widget_;  // null once it is being destroyed
-  bool hid_frame_ = false, hid_overlay_ = false, hid_tab_overlay_ = false;
+  bool hid_frame_ = false;
+#if BUILDFLAG(IS_MAC)
+  bool hid_overlay_ = false, hid_tab_overlay_ = false;
+#endif
   views::ViewTracker panel_, focused_before_;
   std::vector<base::WeakPtr<views::Widget>> hidden_;  // shown again afterwards
   base::ScopedMultiSourceObservation<views::Widget, views::WidgetObserver> observed_{this};

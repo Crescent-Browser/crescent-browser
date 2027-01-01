@@ -178,11 +178,15 @@ void Swap() {
   bool closed3 = true;
   real_hub.client_folder = false; real_hub.retired_client = true; real_hub.slot = false;
   Check(NextSwapStep(real_hub, closed3) != SwapStep::kSetStaleAside && NextSwapStep(real_hub, closed3) != SwapStep::kPlaceHub, "a Crescent Sync with Hub stores is never set aside or written over");
+  Check(NextSwapStep(real_hub, closed3) == SwapStep::kBlocked, "and the move does not say it is done while its own Hub still waits beside it");
+  SwapDisk twice = leftover;
+  twice.staged_folder = true; twice.hub_stores = false;
+  Check(NextSwapStep(twice, true) == SwapStep::kSetStaleAside, "record files that came back after one folder of them was set aside are set aside too");
 }
 
 void Demote() {
   DemoteDisk start;
-  start.hub_folder = true; start.slot = false;
+  start.hub_folder = start.hub_stores = true; start.slot = false;
   bool stopped = false;
   DemoteDisk straight = start;
   std::vector<DemoteStep> steps;
@@ -207,6 +211,11 @@ void Demote() {
     }
     Check(!disk.hub_folder && disk.retired_hub && disk.client_folder && disk.slot && disk.owner_cleared && disk.vpn_cleared && !disk.staging_folder, "a demote cut after step " + std::to_string(cut) + " ends as a joined computer");
   }
+  DemoteDisk taken = straight;
+  taken.hub_folder = taken.hub_stores = true;
+  Check(NextDemoteStep(taken, true) == DemoteStep::kBlocked, "a Hub that is still in its place is not taken for one that was set aside");
+  taken.hub_stores = false;
+  Check(NextDemoteStep(taken, true) == DemoteStep::kDone, "record files under its name are nothing to wait for");
   // The Hub folder is set aside only after the client folder and its slot exist: a crash never leaves a computer with neither.
   for (size_t i = 0; i < steps.size(); ++i) {
     if (steps[i] == DemoteStep::kSetHubAside) {
@@ -291,7 +300,7 @@ void Words() {
   Check(FailureText("OFFLINE", "") == "Finishing the move needs the internet. It continues by itself.", "no internet after the freeze");
   Check(BlockerText(Blocker::kCloudMove, "Mac mini") == "Your library is moving to or from Crescent Cloud. Try again once that has finished.", "a Cloud move under way");
   Check(FailureText("HOSTED", "Mac mini") ==
-            "Your library has been on Crescent Cloud, so your Hub can’t move straight here. On Mac mini, choose Move to Crescent Cloud. Then, on this computer, choose Move to this Mac.",
+            "Your library has been on Crescent Cloud, so your Hub can’t move straight here. On Mac mini, choose Move to Crescent Cloud. Then, on this computer, choose Move to this " CRESCENT_COMPUTER ".",
         "a library that has been on Crescent Cloud goes by way of it");
   Check(FailureText("HOSTED", "").find("On your Hub, choose Move to Crescent Cloud.") != std::string::npos, "with no name for the Hub");
   Check(FailureText("UNAVAILABLE", "Mac mini") == "This computer couldn’t check your library with Mac mini just now, so your Hub did not move. Try again in a moment.",

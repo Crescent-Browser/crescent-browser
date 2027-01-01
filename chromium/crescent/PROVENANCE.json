@@ -1482,6 +1482,9 @@
     "plan_end_cover_mac.mm": {
       "provenance": "crescent"
     },
+    "plan_end_cover_win.cc": {
+      "provenance": "crescent"
+    },
     "plan_end_engine.cc": {
       "provenance": "crescent"
     },

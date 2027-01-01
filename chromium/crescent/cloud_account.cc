@@ -2244,7 +2244,8 @@ void CloudAccount::PullHosted() {
 }
 
 void CloudAccount::SetupHostedFounder(std::string action, SetupReply done) {
-  if (!MayFoundCloudLibrary()) {
+  // (A computer that moved its Hub's library to Crescent Cloud is that library's founder, and finishes its setup here.)
+  if (!MayFoundCloudLibrary() && !MayMoveCloudLibrary()) {
     FailHosted("hosted_unavailable", std::move(done));
     return;
   }

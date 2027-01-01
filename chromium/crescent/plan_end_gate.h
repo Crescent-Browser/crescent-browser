@@ -5,8 +5,11 @@
 //   - a key equivalent in a window (an extension's shortcut too): Blocked, at the top of ChromeCommandDispatcherDelegate's prePerformKeyEquivalent, which then leaves it to the main menu;
 //   - a main menu or Dock menu command, which may go to no window at all: SwallowAppCommand, in the app controller's commandDispatch:;
 //   - a click on the frame: CoverHitTest, at the top of BrowserView::NonClientHitTest, so that the covered window still drags by the panel;
+//   - Windows, the frame's own close button, which closes a window without a window message: LeaveInsteadOfClose, in both frames' buttons;
+//   - a link dropped on the frame: Blocked, in BrowserRootView's CanDrop and GetDropCallback;
+//   - Windows, an extension's shortcut: Blocked, in ExtensionKeybindingRegistryViews::CanHandleAccelerators;
 //   - a navigation a menu asks of a page that is already open (History, Bookmarks): AddBlockThrottle, beside the other navigation throttles.
-// Links from other apps wait by another way (quick_window.cc), and Settings does not open (settings_view.cc). Implemented in plan_end_cover.cc (macOS only: every call site is under BUILDFLAG(IS_MAC)). UI thread only.
+// Links from other apps wait by another way (quick_window.cc), and Settings does not open (settings_view.cc). Implemented in plan_end_cover.cc (macOS and Windows). UI thread only.
 #ifndef CRESCENT_PLAN_END_GATE_H_
 #define CRESCENT_PLAN_END_GATE_H_
 
@@ -29,6 +32,8 @@ bool SwallowAppCommand(int command);
 // The hit test of a covered window at `point` (widget coordinates): over a control of the panel, or a place to drag the window by. HTNOWHERE when the window is not covered.
 int CoverHitTest(BrowserView* view, const gfx::Point& point);
 void AddBlockThrottle(content::NavigationThrottleRegistry& registry);
+// Windows only: true when a close button leaves the whole browser, every window kept for the next start, in place of closing its window (plan_end_cover.h: SetCoveredWindowClose).
+bool LeaveInsteadOfClose();
 
 }  // namespace crescent::plan_end
 

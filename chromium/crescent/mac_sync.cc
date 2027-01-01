@@ -167,7 +167,10 @@ bool QaLibraryOpen() {
     if (cloud::IsTestSyncEndpoint(test)) run_origin = test.spec();
   }
 #endif
-  return MayEditForTest(DesktopSyncJoin::Get()->QaTestHub(), DesktopSyncJoin::Get()->hosted_origin().possibly_invalid_spec(), run_origin);
+  // A test of the Hub's move signs its browsers in to an account made up on this computer and has no manual enrollment: the Hub it follows is a test one by its address.
+  const bool test_hub = DesktopSyncJoin::Get()->QaTestHub() ||
+                        (SyncQaLoopbackMove() && IsTestHub(DesktopSyncJoin::Get()->view().host, DesktopSyncJoin::Get()->view().test_hub));
+  return MayEditForTest(test_hub, DesktopSyncJoin::Get()->hosted_origin().possibly_invalid_spec(), run_origin);
 }
 
 // The window that was most recently in front among the normal windows of regular Profiles (not private, not Guest), for a new Profile to take; null when there is none.

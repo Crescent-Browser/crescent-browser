@@ -166,6 +166,19 @@ index 9bf9d52971..a15778879e 100644
    static const char* const kDinosaurEasterEggSwitches[] = {
        error_page::switches::kDisableDinosaurEasterEgg,
        error_page::switches::kEnableDinosaurEasterEggAltGameImages,
+diff --git a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+index eab4b8e9d3..a6c650993e 100644
+--- a/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
++++ b/chrome/browser/chrome_content_browser_client_navigation_throttles.cc
+@@ -315,7 +315,7 @@ void CreateAndAddChromeThrottlesForNavigation(
+     // (crescent/peek.h). It can cancel, so it comes after the metrics
+     // throttle.
+     crescent::MaybeAddPeekThrottle(registry);
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+     // While a plan that ended covers the browser, a menu does not take a page behind the panel elsewhere (crescent/plan_end_gate.h).
+     crescent::plan_end::AddBlockThrottle(registry);
+ #endif
 diff --git a/chrome/browser/default_browser/default_browser_manager.cc b/chrome/browser/default_browser/default_browser_manager.cc
 index 1baf0b9a0b..a97eb1b864 100644
 --- a/chrome/browser/default_browser/default_browser_manager.cc
@@ -572,7 +585,7 @@ index d74d5e5cc8..2fa1d0004d 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 56b6109e8b..5a6a958bc9 100644
+index 56b6109e8b..7248d7f955 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -728,7 +728,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
@@ -591,6 +604,15 @@ index 56b6109e8b..5a6a958bc9 100644
    return crescent::IsCrescentWindowCommand(command_id) ||
           IsReservedCommand(command_id);
  }
+@@ -835,7 +842,7 @@ bool BrowserCommandController::SupportsCommand(int id) const {
+ }
+ 
+ bool BrowserCommandController::IsCommandEnabled(int id) const {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // A Crescent Cloud plan that ended covers the browser: what would reach its pages is greyed out and does not run (crescent/plan_end_gate.h).
+   if (crescent::plan_end::CommandBlocked(id)) return false;
+ #endif
 @@ -1457,7 +1464,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
  
    if (!IsShowingMainUI()) {
@@ -875,8 +897,40 @@ index 515e31ba90..863e61291e 100644
      toolbar_bottom_margin = browser_view_->toolbar()->height() -
                              browser_view_->GetLocationBar()->Bounds().bottom();
    }
+diff --git a/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc b/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
+index 2692110fe1..869c484676 100644
+--- a/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
++++ b/chrome/browser/ui/views/extensions/extension_keybinding_registry_views.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/extensions/extension_keybinding_registry_views.h"
+ 
++#include "build/build_config.h"
+ #include "chrome/browser/extensions/commands/command_service.h"
+ #include "chrome/browser/extensions/extension_commands_global_registry.h"
+ #include "chrome/browser/extensions/extension_keybinding_registry.h"
+@@ -11,6 +12,7 @@
+ #include "chrome/browser/tab_list/tab_list_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/extensions/accelerator_priority.h"
++#include "crescent/plan_end_gate.h"
+ #include "extensions/common/extension.h"
+ #include "ui/base/accelerators/command.h"
+ #include "ui/views/focus/focus_manager.h"
+@@ -95,6 +97,11 @@ bool ExtensionKeybindingRegistryViews::AcceleratorPressed(
+ }
+ 
+ bool ExtensionKeybindingRegistryViews::CanHandleAccelerators() const {
++#if BUILDFLAG(IS_WIN)
++  // Crescent: while a plan that ended covers the browser, an extension's
++  // shortcut does nothing (crescent/plan_end_gate.h).
++  if (crescent::plan_end::Blocked()) return false;
++#endif
+   return true;
+ }
+ 
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 9d3c7200f4..e23f007d49 100644
+index 9d3c7200f4..8a3e3f9d82 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -765,6 +765,10 @@ source_set("browser_view") {
@@ -885,7 +939,7 @@ index 9d3c7200f4..e23f007d49 100644
    }
 +  if (is_win) {
 +    sources += [ "//crescent/input_state_win.cc", "//crescent/quick_window_hotkey_win.cc" ]
-+    libs = [ "comctl32.lib" ]  # (row_rename.cc: SetWindowSubclass)
++    libs = [ "comctl32.lib" ]  # (row_rename.cc, plan_end_cover_win.cc: SetWindowSubclass)
 +  }
    # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
    # (crescent/updater, docs/plans/in-app-updater.md).
@@ -900,8 +954,9 @@ index 9d3c7200f4..e23f007d49 100644
 -    frameworks += [ "CoreLocation.framework", "CoreWLAN.framework" ]
 +  if (is_mac || is_win) {
 +    # Crescent: a computer that joins a Hub, or Crescent Cloud.
-+    sources += [ "//crescent/desktop_sync_join.cc", "//crescent/change_origin.cc", "//crescent/hub_routes.cc", "//crescent/mac_sync.cc", "//crescent/hub_rediscovery.cc", "//crescent/hub_move_files.cc", "//crescent/hosted_move.cc", "//crescent/hosted_follow.cc" ]
++    sources += [ "//crescent/desktop_sync_join.cc", "//crescent/change_origin.cc", "//crescent/hub_routes.cc", "//crescent/mac_sync.cc", "//crescent/hub_rediscovery.cc", "//crescent/hub_move_files.cc", "//crescent/hosted_move.cc", "//crescent/hosted_follow.cc", "//crescent/hub_move.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc" ]
      deps += [
++      "//crescent:plan_end_engine",
        "//crescent:hosted_follow_core",
        "//crescent:hosted_move_worker",
 -      "//crescent:plan_end_engine",
@@ -910,14 +965,13 @@ index 9d3c7200f4..e23f007d49 100644
 +    ]
 +  }
 +  if (is_win) {
-+    sources += [ "//crescent/wifi_info_win.cc", "//crescent/cloud_social_auth_win.cc" ]
++    sources += [ "//crescent/wifi_info_win.cc", "//crescent/cloud_social_auth_win.cc", "//crescent/plan_end_cover_win.cc" ]
 +  }
 +  if (is_mac) {
-+    sources += [ "//crescent/hub_move.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc", "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
++    sources += [ "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
 +    # Core WLAN reads the network name and Core Location only its authorization status (wifi_info_mac.mm).
 +    frameworks += [ "CoreLocation.framework", "CoreWLAN.framework" ]
 +    deps += [
-+      "//crescent:plan_end_engine",
        ":immersive_mode_overlay_views_mac",
        "//chrome/browser:app_controller_mac",
        "//chrome/browser/ui/cocoa",
@@ -937,6 +991,42 @@ index 9d3c7200f4..e23f007d49 100644
      ":custom_corners",
      ":custom_corners_background",
      ":custom_floating_corner",
+diff --git a/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc b/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
+index 63687a8691..73c06dfce3 100644
+--- a/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
++++ b/chrome/browser/ui/views/frame/browser_caption_button_container_win.cc
+@@ -12,8 +12,10 @@
+ #include "chrome/browser/ui/frame/window_frame_util.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view_win.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/browser_widget.h"
+ #include "chrome/browser/ui/views/frame/windows_caption_button.h"
+ #include "chrome/browser/win/titlebar_config.h"
++#include "crescent/plan_end_gate.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/strings/grit/ui_strings.h"
+@@ -63,9 +65,17 @@ BrowserCaptionButtonContainer::BrowserCaptionButtonContainer(
+           VIEW_ID_RESTORE_BUTTON,
+           IDS_APP_ACCNAME_RESTORE))),
+       close_button_(AddChildView(CreateCaptionButton(
+-          base::BindRepeating(&BrowserWidget::CloseWithReason,
+-                              base::Unretained(frame_view_->browser_widget()),
+-                              views::Widget::ClosedReason::kCloseButtonClicked),
++          base::BindRepeating(
++              [](BrowserWidget* widget) {
++                // Crescent: a window that a plan that ended covers is not
++                // closed: the browser is left (crescent/plan_end_gate.h).
++                if (crescent::plan_end::LeaveInsteadOfClose()) {
++                  return;
++                }
++                widget->CloseWithReason(
++                    views::Widget::ClosedReason::kCloseButtonClicked);
++              },
++              base::Unretained(frame_view_->browser_widget())),
+           frame_view_,
+           VIEW_ID_CLOSE_BUTTON,
+           IDS_APP_ACCNAME_CLOSE))) {
 diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
 index 234e7a390a..9df8641cf5 100644
 --- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
@@ -1310,8 +1400,56 @@ index e731b2c4c1..7a3db669f9 100644
  
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
+diff --git a/chrome/browser/ui/views/frame/browser_root_view.cc b/chrome/browser/ui/views/frame/browser_root_view.cc
+index 2f31b7b4b6..ea2669597e 100644
+--- a/chrome/browser/ui/views/frame/browser_root_view.cc
++++ b/chrome/browser/ui/views/frame/browser_root_view.cc
+@@ -17,6 +17,7 @@
+ #include "base/functional/callback_helpers.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/task/thread_pool.h"
++#include "build/build_config.h"
+ #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
+ #include "chrome/browser/defaults.h"
+ #include "chrome/browser/profiles/profile.h"
+@@ -35,6 +36,7 @@
+ #include "components/omnibox/browser/autocomplete_classifier.h"
+ #include "components/omnibox/browser/autocomplete_match.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "crescent/plan_end_gate.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/common/buildflags.h"
+ #include "net/base/filename_util.h"
+@@ -211,6 +213,13 @@ bool BrowserRootView::AreDropTypesRequired() {
+ }
+ 
+ bool BrowserRootView::CanDrop(const ui::OSExchangeData& data) {
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++  // Crescent: nothing is dropped on a window that a plan that ended covers
++  // (crescent/plan_end_gate.h).
++  if (crescent::plan_end::Blocked()) {
++    return false;
++  }
++#endif
+   // If it's not tabbed browser, we don't have to support drag and drops.
+   if (!browser_view_->GetIsNormalType()) {
+     return false;
+@@ -309,6 +318,13 @@ void BrowserRootView::OnDragExited() {
+ 
+ views::View::DropCallback BrowserRootView::GetDropCallback(
+     const ui::DropTargetEvent& event) {
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++  // Crescent: nothing is dropped on a window that a plan that ended covers
++  // (crescent/plan_end_gate.h).
++  if (crescent::plan_end::Blocked()) {
++    return base::DoNothing();
++  }
++#endif
+   if (!drop_info_) {
+     return base::DoNothing();
+   }
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 1632eccbb2..8434e0ddcc 100644
+index 1632eccbb2..9e596aa05f 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1380,6 +1518,15 @@ index 1632eccbb2..8434e0ddcc 100644
    views::CloseRequestResult result = views::CloseRequestResult::kCanClose;
    if (!browser_->GetTabStripModel()->empty()) {
      // Tab strip isn't empty.  Hide the frame (so it appears to have closed
+@@ -4716,7 +4744,7 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+ }
+ 
+ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // While a plan that ended covers the window, only the panel's buttons take a click and the rest of it drags the window (crescent/plan_end_gate.h).
+   if (const int covered = crescent::plan_end::CoverHitTest(this, point); covered != HTNOWHERE) return covered;
+ #endif
 @@ -6525,6 +6553,7 @@ namespace crescent {
  namespace {
  DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentWindowSpaces, kWindowSpaces)
@@ -1641,6 +1788,41 @@ index fd9cc635f0..4f75b6f980 100644
      }
    }
    return sizes;
+diff --git a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+index 774233ee32..b5fa61b3b4 100644
+--- a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
++++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+@@ -27,6 +27,7 @@
+ #include "chrome/grit/generated_resources.h"
+ #include "chrome/grit/theme_resources.h"
+ #include "components/strings/grit/components_strings.h"
++#include "crescent/plan_end_gate.h"
+ #include "content/public/browser/web_contents.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "ui/accessibility/ax_enums.mojom.h"
+@@ -216,9 +217,19 @@ void OpaqueBrowserFrameView::InitViews() {
+       IDS_ACCNAME_RESTORE, VIEW_ID_RESTORE_BUTTON);
+   InitWindowCaptionButton(
+       close_button_,
+-      base::BindRepeating(&BrowserWidget::CloseWithReason,
+-                          base::Unretained(browser_widget()),
+-                          views::Widget::ClosedReason::kCloseButtonClicked),
++      base::BindRepeating(
++          [](BrowserWidget* widget) {
++#if BUILDFLAG(IS_WIN)
++            // Crescent: a window that a plan that ended covers is not closed:
++            // the browser is left (crescent/plan_end_gate.h).
++            if (crescent::plan_end::LeaveInsteadOfClose()) {
++              return;
++            }
++#endif
++            widget->CloseWithReason(
++                views::Widget::ClosedReason::kCloseButtonClicked);
++          },
++          base::Unretained(browser_widget())),
+       IDS_ACCNAME_CLOSE, VIEW_ID_CLOSE_BUTTON);
+ 
+   // Initializing the TabIconView is expensive, so only do it if we need to.
 diff --git a/chrome/browser/ui/views/frame/system_menu_model_builder.cc b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
 index 581402036f..959e71e0d2 100644
 --- a/chrome/browser/ui/views/frame/system_menu_model_builder.cc

@@ -170,8 +170,9 @@ class SyncReplicaService {
 // The old Hub's side of the move (docs/design/hub-switch.md): the Hub in `hub_dir` (which must not be running) becomes a joined computer's pairing in `client_dir` (a new folder: its
 // replica.sqlite). Its own device key is read from the Hub's device store and written, sealed, into the replica's store; it follows the Hub whose key `move_json` (the hub.move record this Hub
 // signed) names, at `host`:`port`, with one link per entry of `links_json` ([{"local":folder,"remote":Hub Profile id}]). {"ok":true} or {"ok":false,"error"}. Blocking: a worker sequence only.
+// `allow_loopback`: a test run's two browsers on one computer (sync_qa_run.h: SyncQaLoopbackMove).
 std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FilePath& client_dir, scoped_refptr<const os_crypt_async::Encryptor> encryptor, const std::string& move_json,
-                                const std::string& host, int port, const std::string& links_json);
+                                const std::string& host, int port, const std::string& links_json, bool allow_loopback);
 
 // The Profile folders the pairing in `client_dir` names as linked, read from its replica.sqlite without opening the pairing: none when it has no replica, nullopt when it has
 // one that cannot be read (no key, or another connection holds it). Blocking: the replica's sequence only.

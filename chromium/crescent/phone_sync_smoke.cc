@@ -77,6 +77,7 @@ void DeviceNames() {
   // The name the previous Hub gets on the new Hub's list through a move: what it called itself, else what the list held, else "Mac".
   Check(FormerHubName("Mac mini", "") == "Mac mini" && FormerHubName("", "Studio") == "Studio" && FormerHubName("", "") == "Mac" && FormerHubName("\x01\x02", "  ") == "Mac", "the previous Hub keeps its name through a move");
   Check(FormerHubName("Sam’s Mac mini", "Old") == "Sam’s Mac mini", "the name the Hub reports wins over an older one");
+  Check(FormerHubName("", "", "windows") == "Computer" && FormerHubName("DESKTOP", "", "windows") == "DESKTOP", "a PC that was the Hub and has no name is not called a Mac");
 
   // A phone shows the name it reports; a phone named after itself needs no platform.
   Check(DeviceTitle({"p1", "member", "iPhone", "ios"}) == u"iPhone" && DeviceTitle({"p1", "member", "iPhone 12 Pro Max", "ios"}) == u"iPhone 12 Pro Max" && DeviceTitle({"p1", "member", "iPad Pro", "ios"}) == u"iPad Pro",

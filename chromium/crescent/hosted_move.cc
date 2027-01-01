@@ -40,8 +40,10 @@
 #include "crescent/mac_sync.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/phone_sync.h"
+#include "crescent/private_folder.h"
 #include "crescent/replica_slots.h"
 #include "crescent/replica_slots_prefs.h"
+#include "crescent/sync_cloud_qa.h"
 #include "crescent/workspace_prefs.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "url/gurl.h"
@@ -62,10 +64,11 @@ base::FilePath UserDataDirectory() {
   return path;
 }
 
+// (To the millisecond: the folders of a move are named by it, and no other move may have used it.)
 std::string Stamp() {
   base::Time::Exploded now;
   base::Time::Now().UTCExplode(&now);
-  return base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
+  return base::StringPrintf("%04d%02d%02d-%02d%02d%02d-%03d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second, now.millisecond);
 }
 
 std::string StrOf(const base::DictValue& dict, const char* key) {
@@ -110,7 +113,7 @@ void AskAccounts(const std::string& account, const std::string& method, const st
 // The sync service of the accounts service this browser talks to; null when it has none.
 scoped_refptr<HostedNetwork> Network() {
   const GURL accounts = cloud::CloudAccount::ServiceOrigin();
-  const auto origin = cloud::HostedSyncOrigin(accounts);
+  const auto origin = cloud::SyncServiceOrigin(accounts);
   auto* context = g_browser_process->system_network_context_manager();
   if (!origin || !context) return nullptr;
   return base::MakeRefCounted<HostedNetwork>(base::SequencedTaskRunner::GetCurrentDefault(), context->GetSharedURLLoaderFactory(), GURL(*origin),
@@ -164,14 +167,6 @@ bool WriteStagedRecords(const base::FilePath& staged, const base::FilePath& clie
   }
   base::DeleteFile(staged.AppendASCII("move-store"));  // the driver's host's own mark
   return hub_move::WriteStagedHubRecords(staged, records);
-}
-
-// Whatever holds the name the new Hub takes is set aside whole, never deleted.
-bool SetAsideFolder(const base::FilePath& hub, const base::FilePath& aside) {
-  if (!base::PathExists(hub)) return true;
-  base::FilePath to = aside;
-  for (int n = 2; base::PathExists(to) && n < 100; ++n) to = base::FilePath(aside.value() + base::FilePath::FromASCII("-" + base::NumberToString(n)).value());
-  return !base::PathExists(to) && base::Move(hub, to);
 }
 
 bool QaOn() {
@@ -265,7 +260,7 @@ void HostedMove::StartUpload(Done done) { Start(/*upload=*/true, 0, std::move(do
 void HostedMove::StartHome(int64_t choice_version, Done done) { Start(/*upload=*/false, choice_version, std::move(done)); }
 
 void HostedMove::Start(bool upload, int64_t choice_version, Done done) {
-  if (!cloud::MayMoveCloudLibrary() || (upload && !cloud::MayFoundCloudLibrary())) {
+  if (!cloud::MayMoveCloudLibrary()) {
     std::move(done).Run("NOT_READY");
     return;
   }
@@ -619,6 +614,9 @@ void HostedMove::DoDemoteStep(int number) {
     case hub_move::DemoteStep::kDone:
       FinishRole();
       return;
+    case hub_move::DemoteStep::kBlocked:
+      StepFailed();
+      return;
     case hub_move::DemoteStep::kStopHub:
       phone_sync::PhoneSync::Get()->StopForMove(base::BindOnce(
           [](base::WeakPtr<HostedMove> self, bool ok) {
@@ -738,7 +736,7 @@ void HostedMove::DoSwapStep(int number) {
       return;
     case hub_move::SwapStep::kSetStaleAside:
       files_->PostTaskAndReplyWithResult(FROM_HERE,
-                                         base::BindOnce(&SetAsideFolder, root.AppendASCII(hub_move::kHubFolder),
+                                         base::BindOnce(&hub_move::SetAsideFolder, root.AppendASCII(hub_move::kHubFolder),
                                                         root.AppendASCII(hub_move::StaleHubRecordsFolder(Str("stamp")))),
                                          base::BindOnce(&HostedMove::AfterSwapStep, weak_.GetWeakPtr()));
       return;
@@ -759,6 +757,9 @@ void HostedMove::DoSwapStep(int number) {
       AfterSwapStep(ok);
       return;
     }
+    case hub_move::SwapStep::kBlocked:  // (NextHomeStep has whatever is in the way set aside)
+      StepFailed();
+      return;
     case hub_move::SwapStep::kDone:
       FinishRole();
       return;

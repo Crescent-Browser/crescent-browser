@@ -636,7 +636,7 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
     case HubKind::kError: facts.hub_service = HubService::kError; break;
   }
   facts.hub_devices = hub_presence::HubPresence::Get()->connected();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const hosted_move::View& move = hosted_move::HostedMove::Get()->view();
   facts.move = hosted_move::NeedFor(move.state, move.problem);
   facts.plan = plan_end::NeedFor(plan_end::PlanEnd::Get()->view());
@@ -738,7 +738,7 @@ class SyncStatusButton : public views::Button {
       follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
     }
 #endif
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     move_subscription_ = hosted_move::HostedMove::Get()->Subscribe(changed);
     plan_subscription_ = plan_end::PlanEnd::Get()->Subscribe(changed);
 #endif

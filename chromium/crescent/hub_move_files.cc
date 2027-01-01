@@ -18,6 +18,7 @@
 #include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_model.h"
+#include "crescent/private_folder.h"
 #include "crescent/profile_delete_policy.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/replica_slots_prefs.h"
@@ -185,10 +186,11 @@ bool WriteStagedHubRecords(const base::FilePath& staged, const HubRecords& in) {
     phone_sync::DeviceLabels labels = in.devices.empty() ? phone_sync::DeviceLabels() : phone_sync::ParseDeviceLabels(in.devices);
     labels = phone_sync::WithTreeLabels(std::move(labels), in.vault_tree);
     labels.erase(in.own_device);
-    // The previous Hub keeps its name on the new Hub's list: what the Hub called itself, else what this list already held for it, else "Mac" (never an id or "Phone").
+    // The previous Hub keeps its name on the new Hub's list: what the Hub called itself, else what this list already held for it, else "Mac" or, for a PC, "Computer" (never an id or "Phone").
     if (!in.previous_hub.empty()) {
       const auto known = labels.find(in.previous_hub);
-      labels[in.previous_hub] = {phone_sync::FormerHubName(in.previous_name, known == labels.end() ? std::string_view() : std::string_view(known->second.name)), "macos",
+      const char* platform = in.previous_platform == "windows" ? "windows" : "macos";
+      labels[in.previous_hub] = {phone_sync::FormerHubName(in.previous_name, known == labels.end() ? std::string_view() : std::string_view(known->second.name), platform), platform,
                                  known == labels.end() ? 0 : known->second.joined};
     }
     if (!WriteWhole(staged.AppendASCII("devices.json"), phone_sync::SerializeDeviceLabels(labels))) ok = false;
@@ -205,7 +207,7 @@ bool FinishStagedClient(const base::FilePath& hub, const base::FilePath& partial
   return WriteWhole(partial.AppendASCII("account"), relationship) && WriteWhole(partial.AppendASCII("join-role"), "join\n") &&
          WriteWhole(partial.AppendASCII("enabled"), "enabled\n") && WriteWhole(partial.AppendASCII("first-join.json"), "{\"done\":true}") &&
          // The pending and rejoin pairs this Hub held go back as lists of the new client folder (and the guarded kept-apart folders), and are never links (LinksOfHub left them out).
-         mac_sync::CarryToClient(hub, partial, user_data) && base::Move(partial, staging);
+         mac_sync::CarryToClient(hub, partial, user_data) && RenameFolder(partial, staging);
 }
 
 bool CopyHubRecords(const base::FilePath& hub, const base::FilePath& staging) {
@@ -223,18 +225,30 @@ bool CopyHubRecords(const base::FilePath& hub, const base::FilePath& staging) {
 
 bool PlaceStagedClient(const base::FilePath& staging, const base::FilePath& client) {
   if (base::PathExists(client)) return false;  // never written over
-  return base::Move(staging, client);
+  return RenameFolder(staging, client);
 }
 
 bool SetHubAside(const base::FilePath& hub, const base::FilePath& retired) {
   if (!base::PathExists(hub)) return true;
   if (base::PathExists(retired) || base::IsLink(hub)) return false;
-  return base::Move(hub, retired);
+  return RenameFolder(hub, retired);
+}
+
+bool HoldsHubStores(const base::FilePath& hub) {
+  return base::PathExists(hub.AppendASCII("hub.sqlite")) || base::PathExists(hub.AppendASCII("device.sqlite"));
+}
+
+bool SetAsideFolder(const base::FilePath& hub, const base::FilePath& aside) {
+  if (!base::PathExists(hub)) return true;
+  base::FilePath to = aside;
+  for (int n = 2; base::PathExists(to) && n < 100; ++n) to = base::FilePath(aside.value() + base::FilePath::FromASCII("-" + base::NumberToString(n)).value());
+  return !base::PathExists(to) && RenameFolder(hub, to);
 }
 
 DemoteDisk ReadDemoteFiles(const base::FilePath& user_data, const std::string& move_id, const std::string& stamp, const std::string& account) {
   DemoteDisk disk;
   disk.hub_folder = base::PathExists(user_data.AppendASCII(kHubFolder));
+  disk.hub_stores = HoldsHubStores(user_data.AppendASCII(kHubFolder));
   disk.retired_hub = base::PathExists(user_data.AppendASCII(RetiredHubFolder(stamp)));
   const base::FilePath staging = user_data.AppendASCII(StagedClientFolder(move_id));
   disk.staging_folder = base::PathExists(staging);
@@ -281,7 +295,7 @@ SwapDisk ReadSwapFiles(const base::FilePath& user_data, const std::string& accou
   disk.retired_client = base::PathExists(user_data.AppendASCII(cloud::RetiredClientFolder(stamp)));
   disk.staged_folder = base::PathExists(user_data.AppendASCII(staged));
   disk.hub_folder = base::PathExists(user_data.AppendASCII(kHubFolder));
-  disk.hub_stores = base::PathExists(user_data.AppendASCII(kHubFolder).AppendASCII("hub.sqlite")) || base::PathExists(user_data.AppendASCII(kHubFolder).AppendASCII("device.sqlite"));
+  disk.hub_stores = HoldsHubStores(user_data.AppendASCII(kHubFolder));
   disk.stale_aside = base::PathExists(user_data.AppendASCII(StaleHubRecordsFolder(stamp)));
   disk.enabled_mark = base::PathExists(user_data.AppendASCII(kHubFolder).AppendASCII("enabled"));
   return disk;
@@ -301,7 +315,7 @@ bool PlaceStagedHub(const base::FilePath& staged, const base::FilePath& hub, con
   if (std::string known_text; base::ReadFileToString(staged.AppendASCII("profiles.json"), &known_text)) {
     for (const auto& entry : ParseKnownProfiles(known_text).folders) linked.insert(entry.second);
   }
-  return mac_sync::CarryToHub(retired_client, staged, linked) && mac_sync::MarkHeldCarried(staged) && base::Move(staged, hub);
+  return mac_sync::CarryToHub(retired_client, staged, linked) && mac_sync::MarkHeldCarried(staged) && RenameFolder(staged, hub);
 }
 
 bool WriteEnabledMark(const base::FilePath& hub) { return WriteWhole(hub.AppendASCII("enabled"), "1"); }
