@@ -271,7 +271,11 @@ async function inStep(why, other = client) {
   });
 }
 
+// CRESCENT_SYNC_QA_ONLY=<words of some steps' names, "|" between them>: after the first steps, which make the two browsers, only those run.
+const wanted = process.env.CRESCENT_SYNC_QA_ONLY ? new RegExp(process.env.CRESCENT_SYNC_QA_ONLY) : null;
+let steps = 0;
 async function check(name, body) {
+  if (++steps > 3 && wanted && !wanted.test(name)) return;
   const started = Date.now();
   await body();
   console.log(`PASS ${name} (${Math.round((Date.now() - started) / 1000)} s)`);
@@ -448,6 +452,35 @@ async function main() {
     await sees(client, m => m.has(theirs) && !m.has(secondPin), 'the Hub\'s changes in the second Profile did not arrive');
     await inStep('the two libraries differ in the second Profile');
   });
+
+  // A Space moved to another Profile is made anew there and deleted in the first (docs/plans/all-profiles-sync.md, section 13): one whole Space, in the other Profile, on both computers, and none of its old ids
+  // anywhere. Deleted, it goes from both.
+  async function movedToTheOtherProfile(from, name) {
+    const other = from === hub ? client : hub;
+    const going = id(), inside = id(), loose = id(), within = id(), old = [going, inside, loose, within];
+    await ask(from, [space(going, name), folder(inside, going, name + ' folder'), pin(loose, going, name + '-loose', name + ' loose'), pin(within, inside, name + '-within', name + ' within')]);
+    for (const side of [hub, client]) await sees(side, m => old.every(i => m.has(i)), `the Space to move did not reach the ${side.name} browser`);
+    await inStep('the two libraries differ with the Space to move');
+    await ask(from, [{op: 'move-space', id: going, profile, to: secondProfile}]);
+    const whole = (m, all) => {
+      const one = field => value => { const found = all.filter(n => (n[field] ?? '') === value); return found.length === 1 ? found[0] : null; };
+      const moved = one('name')(name), kept = one('name')(name + ' folder'), top = one('title')(name + ' loose'), deep = one('title')(name + ' within');
+      return Boolean(moved && kept && top && deep) && moved.parent === secondProfile && kept.parent === moved.id && top.parent === moved.id && deep.parent === kept.id && old.every(i => !m.has(i));
+    };
+    const as = async (side, what, wait) => sees(side, whole, what, wait).catch(async error => {
+      const there = (await nodesOf(side)).filter(n => (n.name ?? '').startsWith(name) || (n.title ?? '').startsWith(name));
+      throw Error(`${error.message}\n    first Profile ${profile}, second ${secondProfile}, the Space before ${going}\n    ${there.map(n => JSON.stringify([n.type, n.id, n.parent, n.name || n.title])).join('\n    ')}`);
+    });
+    for (const side of [from, other]) await as(side, `the Space is not in the other Profile once on the ${side.name} browser`, 90000);
+    await pause(45000);  // (a round that brings one back comes a little later)
+    for (const side of [from, other]) await as(side, `the Space is not in the other Profile once on the ${side.name} browser, a while later`, 5000);
+    const now = (await nodesOf(from)).find(n => n.type === 'space' && n.name === name).id;
+    await ask(from, [{...remove('space', now), profile: secondProfile}]);
+    for (const side of [from, other]) await sees(side, (m, all) => !all.some(n => n.name === name || (n.title ?? '').startsWith(name)), `the Space deleted after its move is still on the ${side.name} browser`);
+    await inStep('the two libraries differ after the moved Space was deleted');
+  }
+  await check('a Space moved to the other Profile on the Hub is there once', () => movedToTheOtherProfile(hub, 'Moved on the Hub'));
+  await check('a Space moved to the other Profile on the joined computer is there once', () => movedToTheOtherProfile(client, 'Moved on the joined computer'));
 
   await check('both browsers quit and started again are still in step', async () => {
     const before = library(await nodesOf(hub));
