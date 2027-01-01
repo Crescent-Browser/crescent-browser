@@ -404,9 +404,19 @@ class SidebarRowButton : public views::Button {
       gfx::PaintVectorIcon(canvas, *icon_, icon_size_, ink);
       return;
     }
+    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
+      cc::PaintFlags disc;
+      disc.setAntiAlias(true);
+      disc.setColor(SkColorSetA(color_, static_cast<U8CPU>(255 * RowButtonHoverOpacity(color_))));
+      canvas->DrawCircle(gfx::PointF(GetLocalBounds().CenterPoint()), std::min(width(), height()) / 2.f, disc);
+    }
     gfx::ScopedCanvas scoped(canvas);
     canvas->Translate(gfx::Vector2d((width() - kIconSize) / 2, (height() - kIconSize) / 2));
     gfx::PaintVectorIcon(canvas, kind_ == PinRowButton::kUnload ? kRemoveIcon : vector_icons::kCloseIcon, kIconSize, color_);
+  }
+  void StateChanged(ButtonState old_state) override {
+    views::Button::StateChanged(old_state);
+    SchedulePaint();
   }
   void OnFocus() override {
     views::Button::OnFocus();
