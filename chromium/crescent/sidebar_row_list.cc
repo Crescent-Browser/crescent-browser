@@ -1067,7 +1067,8 @@ bool SidebarRowView::OnMousePressed(const ui::MouseEvent& event) {
   click.left_only = true;
   click.click_count = event.GetClickCount();
   click.modifier = event.IsShiftDown() || event.IsControlDown() || event.IsAltDown() || event.IsCommandDown();
-  rename_press_ = RenameTab() && PressStartsRename(click);
+  const bool second = IsSecondPressOnRow(this, click.click_count);
+  rename_press_ = second && PressStartsRename(click);
   // The press shows at once: the row is painted pressed inside this event; what the click does follows its release.
   pressed_ = true;
   const bool draggable = row().kind != SpaceOutlineRow::Kind::kPending && row().kind != SpaceOutlineRow::Kind::kDivider && row().kind != SpaceOutlineRow::Kind::kSnoozeHeader &&
