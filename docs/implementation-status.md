@@ -11,6 +11,27 @@ What the three sections below say of a Mac ("Moving the library to Crescent Clou
 - **Known limit, the same by its code on macOS.** A new Hub that goes away while it prepares or copies does not tell the old one at its next start (`HubMove::Resume`; `docs/design/hub-switch.md` 4.4 said it would). Nothing is lost and there is one Hub throughout, but the old Hub takes no changes until its offer runs out (about five minutes), or a move it only prepared (30 minutes).
 - **Tests:** `hub_move_smoke`, `plan_end_text_smoke`, `hosted_move_text_smoke`, and live on one PC `tools/chromium-hub-move-qa.mjs` (two browsers, with the Windows cases in `tools/windows-hub-move-checks.mjs`: either side killed at each stage, files held open) and `tools/windows-library-move-qa.mjs` (to Crescent Cloud and home, against the real Workers run locally). **Not run:** two real PCs with their firewalls, the live accounts service, phones that follow a move.
 
+
+## Archived Tabs: a button puts a page back (2027-01-01)
+
+Found by the owner's hand test on Windows; the list is shared code, so macOS has it too.
+
+- **A row of Library > Archived Tabs does nothing when it is clicked** (`ArchiveEntryRow`, `archive_views.cc`). It is lit wherever the pointer is on it, and the undo button at its end, "Restore to <Space>", puts the page back. Before, the row's icon and texts took the pointer from it, so it flickered, and a click restored the page and closed the Library.
+- **The list stays** (`FrontStays`): the tab comes back at the end of its Space's Today, in the background; the Space and the page in front do not change. The next row takes its place under the pointer, and has the keyboard when the button had it. Reopen Closed Tab (Ctrl+Shift+T) still shows what it brings back.
+- **Every Library button with an icon and a text** keeps its highlight over them (`LibraryTextButton`: `SetNotifyEnterExitOnChild`).
+- **The circle under a row's "×" and "−"** is stronger on dark colours (`RowButtonHoverOpacity`, `split_row.h`); the rows of the Spaces page had none.
+- **Tests:** `ArchivedTabsTest` (real mouse and keyboard).
+
+## Windows asks nothing about networks (2027-01-01)
+
+The first page that used WebRTC (a "are you human" check is enough) had Windows ask whether "public and private networks" may reach Crescent: Chromium takes the mDNS port to answer for the names it gives out in place of this computer's addresses.
+- **Crescent does not take the port on Windows.** Pages still get a name, never the address; the other side's name is looked up by Windows (`0020`: `mdns_responder.cc`, `p2p/socket_manager.cc`; `tests/windows_mdns_port.test.mjs`, `tools/windows-mdns-port-qa.mjs`).
+- **Limit:** two Crescent PCs in one network, with no STUN or TURN server, cannot call each other directly: neither answers for its name. Everything else connects, since the side that can look the other up goes first. An installer that registers the port with the firewall could bring it back.
+
+## Known: signing out with an edit that was not sent
+
+When a computer signs out of an account at the moment an edit of its library still waits to be sent, the edit stays here (as meant: nothing of a library is sent any more), and so does the request behind it that takes this computer's open tabs off the others' lists. The tabs stay listed there until it signs in again or the computer is removed. Nothing is lost.
+
 ## "New Tab Below" asks what to open, a closed Now Playing card comes back, Split View from any row (2026-12-30, branch `desktop/new-tab-below-split-card`)
 
 Three owner reports from the test build.
