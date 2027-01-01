@@ -20,12 +20,15 @@ bool Check(bool condition, const char* message) {
 int main(int argc, char** argv) {
   base::CommandLine::Init(argc, argv);
   auto arguments = base::CommandLine::ForCurrentProcess()->GetArgs();
-  if (arguments.size() != 1) {
-    std::cerr << "Expected the synthetic arc-sidebar.json fixture path\n";
+  if (arguments.size() > 1) {
+    std::cerr << "Expected at most the synthetic arc-sidebar.json fixture path\n";
     return 2;
   }
   std::string text;
-  if (!base::ReadFileToString(base::FilePath(arguments[0]), &text))
+  // Without a path, the copy of the fixture this checkout carries.
+  if (!base::ReadFileToString(arguments.empty() ? base::FilePath::FromUTF8Unsafe(CRESCENT_FIXTURES "/arc-sidebar.json")
+                                                : base::FilePath(arguments[0]),
+                              &text))
     return 2;
   auto value = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   if (!value || !value->is_dict())

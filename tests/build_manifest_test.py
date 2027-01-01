@@ -78,6 +78,10 @@ class BuildManifestTests(unittest.TestCase):
         # The onboarding page's engine is owned in design/ and staged under onboarding/.
         self.write('design/prism-engine.js', '// test\n')
         self.write('src/crescent/onboarding/prism-engine.js', '// test\n')
+        # The import smokes' made-up fixtures are staged too.
+        for name in ('arc-sidebar.json', 'import/chrome-snapshot.json'):
+            self.write(f'fixtures/{name}', '{}\n')
+            self.write(f'src/crescent/testdata/fixtures/{name}', '{}\n')
         for name in ('field-guide.webp', 'tour-poster.jpg', 'travel-pin.webp', 'welcome-tour.mp4'):
             self.write(f'design/onboarding/{name}', 'fixture')
             self.write(f'src/crescent/onboarding/{name}', 'fixture')
