@@ -80,6 +80,7 @@
 #include "net/base/network_change_notifier.h"
 #include "url/gurl.h"
 #include "crescent/change_origin.h"
+#include "crescent/command_bar.h"
 #include "crescent/cloud_account.h"
 #include "crescent/computer_word.h"
 #include "crescent/cloud_account_policy.h"
@@ -347,6 +348,17 @@ void ForgetSynced(const std::string& folder) {
 
 bool HoldsAnotherAccounts(const std::string& folder) {
   return HoldsAnotherAccountsLibrary(MacSync::Get()->SyncedAccountOf(folder), DesktopSyncJoin::Get()->account_owner());
+}
+
+// Whether a page is open in the Today of any Space of the Profile (an empty new tab is none).
+bool HasTodayPages(Profile* profile) {
+  bool found = false;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    if (window->GetProfile() != profile || !window->GetTabStripModel()) return true;
+    for (const tabs::TabInterface* tab : *window->GetTabStripModel()) found = found || (!tab->IsPinned() && !IsSpaceFiller(tab));
+    return !found;
+  });
+  return found;
 }
 
 // Whether a regular Profile of this browser other than the one in `folder` already holds `id` as its Hub id (as its pref says: nothing is made). Two Profiles here never hold one id.
@@ -2756,10 +2768,13 @@ void MacSync::DoLinkStep(uint64_t id) {
   view_.own_pins = static_cast<int>(facts.pins + facts.favorites);
   // The Hub Profile it would be linked to must be live on the Hub.
   const bool hub_has_profile = IsLiveHubProfile(r.hub, remote);
-  const bool another = !starter && profile == SignedInProfile() && HoldsAnotherAccounts(FolderOf(profile));
+  const bool others = profile == SignedInProfile() && HoldsAnotherAccounts(FolderOf(profile));
+  // A Profile with nothing but open pages counts as a starter, but the pages another account's library was used with are not shown to this one's computers either.
+  const bool others_pages = starter && others && HasTodayPages(profile);
+  const bool another = (!starter || others_pages) && others;
   const Choice choice = via_pending && !another ? Choice::kMerge : choice_;
-  const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || (via_pending && !another),
-                                     HasOwnLibrary(facts), choice, another);
+  const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, (starter && !others_pages) || (via_pending && !another),
+                                     HasOwnLibrary(facts) || others_pages, choice, another);
   if (via_pending) {
     Qa(base::DictValue().Set("event", "link-decide").Set("step", static_cast<int>(step)).Set("starter", starter).Set("readable", readable).Set("spaces", static_cast<int>(facts.spaces))
            .Set("folders", static_cast<int>(facts.folders)).Set("pins", static_cast<int>(facts.pins)).Set("hubHasProfile", hub_has_profile));
