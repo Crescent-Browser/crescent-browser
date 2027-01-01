@@ -2633,7 +2633,7 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   HookEvents::Get().Attach(service.get());
   service->Start();
   // post-update, once at the first start of a new version (never on a first install).
-  HookEvents::Get().BrowserStarted(BrowserVersion(), user_data_dir);
+  HookEvents::Get().BrowserStarted(CrescentVersion(), user_data_dir);
   // A browser-wide key in the file with no layer in Local State to carry it is a lost hunk of the patch: say so in the log.
   FileSettings::Get().CheckLocalStateLayer();
   // Once ever, after settings.toml has been read: the browser-wide settings the person had changed move into it (crescent/file_settings.h).
@@ -2651,6 +2651,12 @@ void ConfigService::StopBrowserService() {
   CommandFileEntries::Get().Detach(BrowserService().get());
   HookEvents::Get().Detach(BrowserService().get());
   BrowserService().reset();
+}
+
+// static
+std::string ConfigService::CrescentVersion() {
+  static const base::NoDestructor<std::string> version(BrowserVersion());  // (a file next to the program, except on macOS: read once)
+  return *version;
 }
 
 // static

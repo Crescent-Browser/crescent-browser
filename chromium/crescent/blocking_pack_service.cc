@@ -22,6 +22,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/common/chrome_switches.h"
 #include "components/prefs/pref_service.h"
+#include "components/version_info/version_info.h"
 #include "crescent/blocking_pack.h"
 #include "crescent/blocking_pack_endpoints.h"
 #include "crescent/content_blocking_prefs.h"
@@ -169,7 +170,11 @@ BlockingPackWritten UsePack(const base::FilePath& directory, const base::FilePat
 // static
 void BlockingPackService::Start(const std::string& app_version) {
   if (BlockingPackId().empty() || Instance()) return;
-  Instance().reset(new BlockingPackService(app_version));
+  std::string version = app_version;
+#if !defined(OFFICIAL_BUILD)
+  if (version.empty()) version = version_info::GetVersionNumber();
+#endif
+  Instance().reset(new BlockingPackService(version));
 }
 
 // static

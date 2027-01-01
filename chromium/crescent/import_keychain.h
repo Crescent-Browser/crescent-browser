@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "base/values.h"
+#include "build/build_config.h"
 #include "crescent/import_sources.h"
 #include "crescent/source_safe_storage.h"
 
@@ -18,11 +19,16 @@ inline std::string KeychainItem(const ImportSourceInfo& source) {
 }
 
 // Said before macOS's prompt, when reading the source will ask for its key.
+// Nothing asks on a PC (SourceSafeStorage::CanRead).
 inline std::string KeychainNote(const ImportSourceInfo& source) {
+#if BUILDFLAG(IS_WIN)
+  return std::string();
+#else
   const std::string name(source.name);
   return name + " keeps its bookmarks and tabs encrypted. When macOS asks, allow Crescent to use “" +
          KeychainItem(source) + "” to read them. Crescent reads " + name +
          "’s saved passwords only if you choose to import them, and never its cookies.";
+#endif
 }
 
 // What a preview's issues say about the source's encrypted files.
@@ -48,8 +54,13 @@ inline EncryptedFiles FindEncryptedFiles(const base::ListValue* issues) {
 inline std::string EncryptedFilesNote(const ImportSourceInfo& source, SourceSafeStorage::State state,
                                       EncryptedFiles files, std::string_view retry) {
   if (!files.not_read && !files.older_copy) return std::string();
-  const std::string name(source.name), item = "“" + KeychainItem(source) + "”";
+  const std::string name(source.name);
   const std::string result = files.not_read ? "they aren’t listed" : "Crescent listed an older copy of them";
+#if BUILDFLAG(IS_WIN)
+  return name + " keeps some bookmarks or tabs encrypted. Crescent doesn’t read encrypted files on a PC, so " +
+         result + ".";
+#else
+  const std::string item = "“" + KeychainItem(source) + "”";
   switch (state) {
     case SourceSafeStorage::State::kMissing: {
       std::string note = "Crescent couldn’t find " + item + " in your Keychain, so " + name +
@@ -68,14 +79,19 @@ inline std::string EncryptedFilesNote(const ImportSourceInfo& source, SourceSafe
              ". " + std::string(retry) + " and allow " + item + " to include them.";
   }
   return std::string();
+#endif
 }
 
 // Said in the import summary when the key for saved passwords wasn't given.
 inline std::string PasswordsNotImportedNote(const ImportSourceInfo& source, SourceSafeStorage::State state) {
+#if BUILDFLAG(IS_WIN)
+  return "Saved passwords weren’t imported: Crescent doesn’t read another browser’s saved passwords on a PC.";
+#else
   const std::string item = "“" + KeychainItem(source) + "”";
   if (state == SourceSafeStorage::State::kMissing)
     return "Saved passwords weren’t imported: Crescent couldn’t find " + item + " in your Keychain.";
   return "Saved passwords weren’t imported: macOS didn’t let Crescent use " + item + ".";
+#endif
 }
 
 }  // namespace crescent
