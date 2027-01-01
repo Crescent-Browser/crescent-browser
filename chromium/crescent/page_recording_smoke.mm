@@ -224,6 +224,16 @@ void Edits() {
     Check(film > 18 && film <= 20, "and comes to the end: " + std::to_string(film));
   }
   {
+    // The camera is back before the end, and only the last picture is longer.
+    std::vector<RecordingEvent> late = events;
+    late.push_back({.kind = RecordingEvent::Kind::kDown, .t = 19.5, .at = gfx::PointF(60, 50), .box = gfx::RectF(40, 40, 40, 20)});
+    RecordingEdit edit(late, size, 20, {}), wide(late, size, 20, {.ends_wide = true});
+    edit.Plan(nothing);
+    wide.Plan(nothing);
+    Check(edit.View(edit.pictures() - 1).width() < 600 && wide.View(wide.pictures() - 1).width() > 639 && wide.length() - edit.length() > 1 && wide.length() - edit.length() < 2, "it ends with all of it in sight");
+    Check(wide.Stretches().size() == edit.Stretches().size() && std::abs(wide.Stretches().back().length - edit.Stretches().back().length) < 1e-6, "with no more sound");
+  }
+  {
     RecordingEdit edit(events, size, 20, {.cursor = false, .clicks = false, .zoom = false, .captions = false, .cut_waits = false});
     edit.Plan(nothing);
     Check(edit.presses().empty() && edit.captions().empty() && edit.zooms() == 0 && !edit.CursorAt(2) && std::abs(edit.length() - 20) < 0.05, "what is switched off is not there");
@@ -292,7 +302,7 @@ void Finished(const base::FilePath& folder) {
 
   request.look = {.background = RecordingBackground::kDusk, .title = "A name\nin two lines"};
   const RecordingFinished framed = FinishRecording(request, base::BindRepeating([](double) { return true; }));
-  Check(framed.problem.empty() && framed.size == gfx::Size(1920, 1080) && framed.length == made.length, "the same in a window on a background: " + framed.problem);
+  Check(framed.problem.empty() && framed.size == gfx::Size(1920, 1080) && framed.length > made.length + base::Seconds(1) && framed.length < made.length + base::Seconds(2), "the same in a window on a background, which it shows again at the end: " + framed.problem);
   const std::optional<RecordingFilmFacts> again = ReadRecordingFilm(request.to);
   Check(again && again->size == framed.size, "it takes the place of the one before");
 
@@ -335,6 +345,28 @@ void Mixes() {
   drift->Add(1, At(3), Steady(0.1f, base::Milliseconds(10)));
   const std::vector<float> later = drift->Take(At(3.1));
   Check(Loudest(later, 1000) == 0 && Near(Loudest(later, 2000), 0.1f), "after a break it is where it was heard");
+  // Ten minutes of cards that run a little slow and a little fast: never a gap, never a cut, and still in time.
+  for (double off : {1.0002, 0.9998}) {
+    auto hour = base::MakeRefCounted<RecordingMix>(At(0));
+    hour->Begin(At(0));
+    double ramp = 0;
+    std::vector<float> all;
+    for (int n = 0; n < 60000; ++n) {
+      std::vector<float> piece(960);
+      for (size_t i = 0; i < 480; ++i) {
+        piece[i * 2] = piece[i * 2 + 1] = static_cast<float>(0.5 * std::sin(ramp));
+        ramp += 0.02;
+      }
+      hour->Add(1, At(n * 0.01 * off), piece);
+      if (n % 25 == 24) {
+        const std::vector<float> part = hour->Take(At(n * 0.01 * off - 0.4));
+        all.insert(all.end(), part.begin(), part.end());
+      }
+    }
+    float step = 0;
+    for (size_t i = 2; i < all.size(); i += 2) step = std::max(step, std::abs(all[i] - all[i - 2]));
+    Check(all.size() > 56000000 && step < 0.025f, "a drifting card has no gap and no cut: " + std::to_string(all.size()) + ", " + std::to_string(step));
+  }
   // A pause.
   mix->Pause(At(2.5));
   mix->Pause(At(2.7));
@@ -482,6 +514,8 @@ void Store(const base::FilePath& root, const base::FilePath& playable) {
   Check(all.size() == 1 && all[0].state == "done" && all[0].receipt.FindDouble("durationMs") == 42.0 && all[0].folder == one, "with its receipt");
   Check(store.NoteFinished(kOne, base::DictValue().Set("width", 7)) && store.Find("")->receipt.FindDict("finished")->FindInt("width") == 7 && store.Find(kOne)->receipt.FindDouble("durationMs") == 42.0,
         "its finished video is noted, and the rest stays");
+  Check(store.Note(kOne, base::DictValue().Set("saved", true)) && store.Find(kOne)->receipt.FindBool("saved") == true && store.Find(kOne)->receipt.FindDict("finished")->FindInt("width") == 7 && !store.Note(kTwo, base::DictValue()),
+        "more can be noted");
   Check(!store.Find("../x") && !store.Find(kTwo) && !store.NoteFinished(kTwo, base::DictValue()) && !store.NoteFinished("", base::DictValue()), "but only on one that is there");
   {
     PageRecordingStore owners(folder.DirName().AppendASCII("owners"));

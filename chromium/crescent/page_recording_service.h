@@ -64,13 +64,15 @@ class PageRecordingService {
   void Finish(Owner who, const std::string& id, Video video, Reply reply);
   // The video of a receipt, as Stop() makes it.
   void MakeVideo(Video video, base::DictValue receipt, Reply reply);
+  // Adds to the receipt of a recording that is kept.
+  void Note(const std::string& id, base::DictValue more) { recorder_.NoteOf(id, std::move(more)); }
   // What the person's recording that runs hears from now on.
   void Listen(bool pages, bool microphone);
 
   // For what shows it. `changed` runs when a recording starts, pauses, goes on and ends.
   std::optional<Running> running() const;
-  // How much of the video that is being made is done, from 0 to 1.
-  double made() const;
+  // How much of this recording's video is made, from 0 to 1.
+  double made(const std::string& id) const;
   base::CallbackListSubscription AddChanged(base::RepeatingClosure changed);
 
  private:

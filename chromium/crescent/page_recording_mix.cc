@@ -9,6 +9,8 @@ namespace {
 
 // Two pieces that miss each other by less than this belong together.
 constexpr int64_t kSeam = kRecordingSoundRate / 20;
+// A sound card's clock is not the computer's. What has drifted this far is led back by one sample a piece, which nobody hears: left alone, it would come to a gap or a cut.
+constexpr int64_t kDrifted = kRecordingSoundRate / 200;
 // No source has more waiting: what nobody takes goes, the oldest first.
 constexpr int64_t kLongestWait = 6 * kRecordingSoundRate;
 
@@ -34,14 +36,19 @@ void RecordingMix::Add(int source, base::TimeTicks at, base::span<const float> s
   base::AutoLock locked(lock_);
   Source& to = sources_[source];
   int64_t from = SampleAt(at);
-  const int64_t length = static_cast<int64_t>(sound.size()) / kRecordingSoundChannels;
+  int64_t length = static_cast<int64_t>(sound.size()) / kRecordingSoundChannels;
+  bool one_more = false;
   if (to.sound.empty()) {
     // All of it was taken, or this is the first: it goes on where it was unless there was a break.
     if (!to.any || std::abs(from - to.from) > kSeam) to.from = from;
     from = to.from;
     to.any = true;
   }
-  if (std::abs(from - to.to()) <= kSeam) from = to.to();
+  if (const int64_t off = from - to.to(); std::abs(off) <= kSeam) {
+    from = to.to();
+    one_more = off > kDrifted && length > 1;
+    if (off < -kDrifted && length > 1) --length;
+  }
   if (from + length <= to.to()) return;
   if (from > to.to()) {
     if (from - to.to() > kLongestWait) {
@@ -54,6 +61,7 @@ void RecordingMix::Add(int source, base::TimeTicks at, base::span<const float> s
   const size_t skip = static_cast<size_t>(to.to() - from) * kRecordingSoundChannels;
   const base::span<const float> fresh = sound.subspan(skip, static_cast<size_t>(length) * kRecordingSoundChannels - skip);
   to.sound.insert(to.sound.end(), fresh.begin(), fresh.end());
+  if (one_more) to.sound.insert(to.sound.end(), {fresh[fresh.size() - 2], fresh[fresh.size() - 1]});
   if (const int64_t over = to.to() - to.from - kLongestWait; over > 0) {
     to.sound.erase(to.sound.begin(), to.sound.begin() + over * kRecordingSoundChannels);
     to.from += over;

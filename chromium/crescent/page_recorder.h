@@ -85,6 +85,10 @@ class PageRecorder {
   std::string by() const;
   // What is in the folder, newest first, also from earlier runs: {"recordings": [...]}. Only `by`'s, unless that is empty.
   void List(const std::string& by, Reply reply);
+  // Adds to the receipt of one that is kept.
+  void NoteOf(const std::string& id, base::DictValue more);
+  // Which one a video is made of now; empty when none is.
+  std::string finishing() const;
 
  private:
   class Impl;

@@ -25,6 +25,7 @@ constexpr double kQuickDragShown = 0.7;
 constexpr double kLargestZoom = 1.7;
 // A caption goes after this, or when the next one comes.
 constexpr double kCaptionLongest = 7;
+constexpr double kEndsWide = 1.6;
 
 double Far(const gfx::PointF& a, const gfx::PointF& b) {
   return std::hypot(a.x() - b.x(), a.y() - b.y());
@@ -284,6 +285,8 @@ void RecordingEdit::PlanTime() {
     }
     play(at, to);
   }
+  close_until_ = out;
+  if (options_.ends_wide) hold(stays.back().second, kEndsWide);
   length_out_ = std::min(out, kRecordingFinishedLongest);
   if (!by_hand_) return;
   for (Act& act : acts_) act.out = OutOf(act.t);
@@ -427,6 +430,7 @@ void RecordingEdit::PlanShots(const Changed& changed) {
     if (news.IsEmpty()) continue;
     if (AreaOf(gfx::IntersectRects(news, Around(shot.box))) < 0.7 * AreaOf(news)) shot.to = std::min(shot.to, OutOf(shot.last) + 0.3);
   }
+  cut_short(close_until_);
   std::erase_if(shots_, [](const Shot& shot) { return shot.to - shot.from <= 0.5; });
 }
 

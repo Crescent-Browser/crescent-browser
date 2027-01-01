@@ -200,7 +200,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     }
     if (window && !first) first = window->GetTabStripModel()->GetActiveWebContents();
     if (!window || !first) return std::move(reply).Run(Problem("no_window"));
-    if (IsCaptureBlocked(first)) return std::move(reply).Run(Problem("capture_blocked"));
+    if (std::ranges::any_of(options.follow_tool ? std::vector<content::WebContents*>{first} : PagesShownIn(window), &IsCaptureBlocked)) return std::move(reply).Run(Problem("capture_blocked"));
 
     g_recording = true;
     options_ = options;
@@ -311,6 +311,11 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     status.Set("waits", Waits());
     return status;
   }
+
+  void NoteOf(const std::string& id, base::DictValue more) {
+    files_->PostTask(FROM_HERE, base::BindOnce(base::IgnoreResult(&PageRecordingStore::Note), base::Unretained(store_.get()), id, std::move(more)));
+  }
+  std::string finishing() const { return finish_ ? finish_->id : std::string(); }
 
   void List(const std::string& by, Reply reply) {
     files_->PostTaskAndReplyWithResult(FROM_HERE,
@@ -532,7 +537,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       sound_->Listen(options_.pages_sound, options_.microphone);
     }
     KeepDrawing();
-    first_picture_.Start(FROM_HERE, kRecordingFirstPicture, base::BindOnce(&Impl::GiveUp, base::Unretained(this), "no_picture"));
+    first_picture_.Start(FROM_HERE, kRecordingFirstPicture, base::BindOnce(&Impl::NoPicture, base::Unretained(this)));
     OpenFilm(take);
   }
 
@@ -625,6 +630,8 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     page_watch_.reset();
     LetGo();
   }
+
+  void NoPicture() { GiveUp(std::ranges::any_of(PagesInFilm(), &IsCaptureBlocked) ? "capture_blocked" : "no_picture"); }
 
   // The start did not come to a first picture: nothing is kept.
   void GiveUp(const char* error) {
@@ -790,12 +797,12 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
 
   // The pages a picture can show now.
   std::vector<content::WebContents*> PagesInFilm() const {
+    if (!follows_tool_) return PagesShownIn(window_.get());
+    return page() ? std::vector<content::WebContents*>{page()} : std::vector<content::WebContents*>();
+  }
+  static std::vector<content::WebContents*> PagesShownIn(BrowserWindowInterface* window) {
     std::vector<content::WebContents*> pages;
-    if (follows_tool_) {
-      if (page()) pages.push_back(page());
-      return pages;
-    }
-    TabStripModel* const model = window_ ? window_->GetTabStripModel() : nullptr;
+    TabStripModel* const model = window ? window->GetTabStripModel() : nullptr;
     tabs::TabInterface* const active = model ? model->GetActiveTab() : nullptr;
     if (!active) return pages;
     std::vector<tabs::TabInterface*> shown = {active};
@@ -817,7 +824,11 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       if (std::ranges::contains(awake_, one, [](const auto& kept) { return kept.first.get(); })) continue;
       awake_.emplace_back(one->GetWeakPtr(), one->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false, /*stay_awake=*/true, /*is_activity=*/false));
     }
-    if (sound_) sound_->SetPages(pages);
+    if (!sound_) return;
+    // What the person does not hear is not in it, and what may not be pictured is not heard either.
+    std::vector<content::WebContents*> heard = pages;
+    std::erase_if(heard, [](content::WebContents* one) { return one->IsAudioMuted() || IsCaptureBlocked(one); });
+    sound_->SetPages(heard);
   }
 
   // True while a page in the film may still look as it did before the cover. A page that was hidden then draws only once it is shown, and until it has, its old picture is on the screen.
@@ -1429,6 +1440,12 @@ base::DictValue PageRecorder::Status() const {
 }
 std::string PageRecorder::by() const {
   return impl_->by();
+}
+std::string PageRecorder::finishing() const {
+  return impl_->finishing();
+}
+void PageRecorder::NoteOf(const std::string& id, base::DictValue more) {
+  impl_->NoteOf(id, std::move(more));
 }
 void PageRecorder::List(const std::string& by, Reply reply) {
   impl_->List(by, std::move(reply));

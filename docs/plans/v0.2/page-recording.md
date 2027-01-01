@@ -23,7 +23,7 @@ Pictures go from the compositor to the hardware encoder in the same graphics mem
 
 Known gaps, all filmed as they are: a number that a page shows as plain text, a field that says nothing about what it is for (the boxes of a code after the first one often do not), editable page content, canvas and PDF fields. In a list of several rows the chosen row can be seen, without its text. In a text area the bar is as tall as the text.
 
-- A page that may not be captured (an organization's rule, or a page that forbids it) cannot begin a recording: `capture_blocked`. While one is among the filmed pages, no picture is taken; the last one stands.
+- A page that may not be captured (an organization's rule, or a page that forbids it) cannot begin a recording: `capture_blocked`. While one is among the filmed pages, no picture is taken and it is not heard; the last picture stands.
 
 ## Presses wait for the film
 
@@ -38,7 +38,7 @@ The film stays clean. `finish` makes a second file of it, `finished.mp4`, 60 pic
 - **Cursor.** A tool presses without moving a pointer, and faster than an eye follows. So its cursor is made up, and the film is held still where there is no time for the way. A person's own way is taken as it was, and nothing is held.
 - **Rings** where something is pressed, also when no cursor is asked for, **zoom** to what is used (at most 1.7 times), and the names of marks as **captions**.
 - **Waits** of a tool in which nothing is done are left out. Those of a person stay unless asked: they may be explaining.
-- **Frame and background.** Without one (the usual), the page fills the video. With one (`dawn`, `dusk`, `night`, `paper`) the page is a window with a slim title bar, rounded corners and a shadow, in a 1920 by 1080 picture. Close up, the camera stays within the page. The backgrounds are drawn by Crescent: no picture of Apple's or of anybody else's is shipped. The title bar is empty unless a title is given, because an address may be private.
+- **Frame and background.** Without one (the usual), the page fills the video. With one (`dawn`, `dusk`, `night`, `paper`) the page is a window with a slim title bar, rounded corners and a shadow, in a 1920 by 1080 picture. Close up, the camera stays within the page, so the last picture stays 1.6 s longer while the camera goes back to show all of it. The backgrounds are drawn by Crescent: no picture of Apple's or of anybody else's is shipped. The title bar is empty unless a title is given, because an address may be private.
 
 `page_recording_edit.*` plans (numbers only), `page_recording_finish.*` draws with Core Image and the hardware encoder. The numbers of the film's colours go through unchanged.
 
@@ -47,16 +47,16 @@ The film stays clean. `finish` makes a second file of it, `finished.mp4`, 60 pic
 **Record Page** (`capture.record_page`) starts and stops, from the File menu, the command bar, or a key the person gives it. No script can run that command. It films the window, for an hour at most.
 
 - **While it runs** there is a row at the foot of the sidebar and an item in the menu bar of the screen, both with the time and a menu: stop, pause, delete, the page's sound, the microphone, the background. They show for a script's recording too, whose menu can only stop it. The choices are kept for the whole browser (`record_page_prefs.h`), not synced.
-- **After it** the video is made at once, with no time cut out, and copied to the downloads folder. Finder shows it only when the person stopped the recording themselves. 45 seconds after a start, the videos of films that Crescent did not get to are made.
+- **After it** the video is made at once, with no time cut out, and copied to the downloads folder. Finder shows it only when the person stopped the recording themselves. The receipt says `saved` once the copy is there. 45 seconds after a start, what is from before that start and not saved is made up for: a video that is there is copied, one that is not is made. It goes to the downloads folder of the Profile used last. One that fails then as well is left alone.
 - `record_page.*` is the logic, `record_row.*` the row, `record_page_indicator*` the item in the menu bar.
 
 ## Sound
 
 Only the person's recordings have it. A script's film has none: nobody asked it to listen.
 
-- The pages that are filmed are heard, each through the audio service by the group its streams have, as Chromium does when it casts a tab. They go on playing. Other tabs are not heard.
-- The microphone is the computer's usual one, with echo cancellation, so that the loudspeakers are not heard twice. It opens when it is chosen, and only after macOS allowed it.
-- `RecordingMix` lays all of it on the clock of the film: each piece where it was heard, silence between, pauses left out.
+- The pages that are filmed are heard, each through the audio service by the group its streams have, as Chromium does when it casts a tab. They go on playing. Other tabs are not heard, nor is a page that is muted: the audio service would give what it plays all the same.
+- The microphone is the computer's usual one, with echo cancellation, so that the loudspeakers are not heard twice. It opens when it is chosen, and only after macOS allowed it. While the recording is paused nothing listens.
+- `RecordingMix` lays all of it on the clock of the film: each piece where it was heard, silence between, pauses left out. A sound card whose clock is a little off is led back by single samples, so that an hour has no gap.
 - It has its own file, `sound.m4a`. A still page sends no pictures, and one writer for both would hold the sound back. A recording in which nothing was heard has no such file. The finished video takes each stretch of sound along with its stretch of film.
 - A source that fails is silent from there on. The film goes on.
 

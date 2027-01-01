@@ -12,12 +12,12 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
-#include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "base/unguessable_token.h"
 #include "crescent/page_recording_mix.h"
 
 namespace content {
@@ -36,11 +36,12 @@ class RecordingSound {
 
   // May be asked at any time, also while it runs.
   void Listen(bool pages, bool microphone);
-  // The pages in the film now.
+  // The pages in the film now that may be heard.
   void SetPages(const std::vector<content::WebContents*>& pages);
 
   // The film's time zero. Nothing is kept of what was heard before.
   void Begin(base::TimeTicks at);
+  // Nothing listens while it is paused, whatever is asked of it meanwhile.
   void Pause(base::TimeTicks at);
   void Resume(base::TimeTicks at);
   // Ends it. `done` says whether anything was heard; if not, or without Begin, there is no file. Once.
@@ -58,14 +59,17 @@ class RecordingSound {
   const scoped_refptr<base::SequencedTaskRunner> files_;
   const scoped_refptr<RecordingMix> mix_;
   std::unique_ptr<Writer, base::OnTaskRunnerDeleter> writer_;
+  void StopListening();
   bool pages_wanted_ = false;
+  bool microphone_wanted_ = false;
+  bool paused_ = false;
   bool begun_ = false;
   bool ended_ = false;
   int next_source_ = 1;
-  // By the page, which is only compared.
-  std::map<raw_ptr<content::WebContents, DisableDanglingPtrDetection>, std::unique_ptr<Input>> pages_;
+  std::map<base::UnguessableToken, std::unique_ptr<Input>> pages_;  // by the group of a page's streams
   std::unique_ptr<Input> microphone_;
   base::RepeatingTimer pump_;
+  base::OneShotTimer quiet_;
   base::WeakPtrFactory<RecordingSound> weak_{this};
 };
 

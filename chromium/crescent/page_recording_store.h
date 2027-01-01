@@ -59,6 +59,8 @@ class PageRecordingStore {
   std::optional<StoredRecording> Find(std::string_view id, std::string_view by = {}) const;
   // Notes the finished video in the receipt, as "finished".
   bool NoteFinished(std::string_view id, base::DictValue finished);
+  // Adds to the receipt.
+  bool Note(std::string_view id, base::DictValue more);
   bool Remove(std::string_view id);
   // Newest first. A folder that is no recording is not listed and not touched.
   std::vector<StoredRecording> List() const;

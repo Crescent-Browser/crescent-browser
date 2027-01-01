@@ -470,6 +470,9 @@ class Sound {
   // Null when there is none.
   AVAssetWriterInput* input() const { return input_; }
 
+  // How many pieces the writer took. While that grows, the writer goes on.
+  int64_t given() const { return given_; }
+
   // Gives the writer what sounds before `until`, as far as it takes it. False when there is no more.
   bool Give(double until) {
     while (input_ && !ended_) {
@@ -484,6 +487,7 @@ class Sound {
         }
         if (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next_.get())) > until || !input_.readyForMoreMediaData) return true;
         [input_ appendSampleBuffer:next_.get()];  // the writer says at the end what went wrong
+        ++given_;
         next_.reset();
       }
     }
@@ -497,6 +501,7 @@ class Sound {
   AVAssetReaderAudioMixOutput* __strong output_ = nil;
   AVAssetWriterInput* __strong input_ = nil;
   ScopedCFTypeRef<CMSampleBufferRef> next_;
+  int64_t given_ = 0;
   bool ended_ = false;
 };
 // The writer lays sound and pictures beside each other: it waits for the one that is behind.
@@ -582,7 +587,9 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
       CVPixelBufferUnlockBaseAddress(first, kCVPixelBufferLock_ReadOnly);
     }
 
-    RecordingEdit edit(ReadRecordingEvents(list), gfx::SizeF(film_size), length, request.edit);
+    RecordingEditOptions wanted = request.edit;
+    wanted.ends_wide = wanted.ends_wide || request.look.background != RecordingBackground::kNone;
+    RecordingEdit edit(ReadRecordingEvents(list), gfx::SizeF(film_size), length, wanted);
     Comparison comparison(times, film_size, edit.MomentsToCompare());
     for (int number = 0; sample && number <= comparison.last(); ++number) {
       @autoreleasepool {
@@ -750,10 +757,12 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
         CVBufferSetAttachment(drawn.get(), kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
         CVBufferSetAttachment(drawn.get(), kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
         [drawing render:[image imageByCroppingToRect:whole] toCVPixelBuffer:drawn.get() bounds:whole colorSpace:nullptr];
-        const base::TimeTicks asked = base::TimeTicks::Now();
+        base::TimeTicks asked = base::TimeTicks::Now();
         while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) {
           // As much as it takes: it may want more sound than is due before it goes on with pictures, and both would wait for ever.
+          const int64_t given = sound.given();
           if (sounds) sound.Give(std::numeric_limits<double>::infinity());
+          if (sound.given() > given) asked = base::TimeTicks::Now();
           [NSThread sleepForTimeInterval:0.0005];
           if (base::TimeTicks::Now() - asked > kEncoderLongest) return give_up(Problem("the encoder does not go on"));
         }
@@ -764,9 +773,11 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
       if (const std::optional<int64_t> free = i % 120 == 0 ? base::SysInfo::AmountOfFreeDiskSpace(making.DirName()) : std::nullopt; free && *free < kRecordingDiskToGoOn) return give_up(Problem("disk_low"));
     }
     [input markAsFinished];
-    for (const base::TimeTicks asked = base::TimeTicks::Now(); sounds && sound.Give(std::numeric_limits<double>::infinity()) && writer.status == AVAssetWriterStatusWriting;) {
+    base::TimeTicks last_taken = base::TimeTicks::Now();
+    for (int64_t given = sound.given(); sounds && sound.Give(std::numeric_limits<double>::infinity()) && writer.status == AVAssetWriterStatusWriting; given = sound.given()) {
+      if (sound.given() > given) last_taken = base::TimeTicks::Now();
       [NSThread sleepForTimeInterval:0.0005];
-      if (base::TimeTicks::Now() - asked > kEncoderLongest) return give_up(Problem("the encoder does not go on"));
+      if (base::TimeTicks::Now() - last_taken > kEncoderLongest) return give_up(Problem("the encoder does not go on"));
     }
     [writer endSessionAtSourceTime:CMTimeMake(int64_t{edit.pictures()} * 10, 600)];
     dispatch_semaphore_t closed = dispatch_semaphore_create(0);

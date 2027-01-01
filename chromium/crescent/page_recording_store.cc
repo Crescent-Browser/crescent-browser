@@ -100,10 +100,12 @@ std::optional<StoredRecording> PageRecordingStore::Find(std::string_view id, std
   return std::nullopt;
 }
 
-bool PageRecordingStore::NoteFinished(std::string_view id, base::DictValue finished) {
+bool PageRecordingStore::NoteFinished(std::string_view id, base::DictValue finished) { return Note(id, base::DictValue().Set("finished", std::move(finished))); }
+
+bool PageRecordingStore::Note(std::string_view id, base::DictValue more) {
   std::optional<StoredRecording> one = id.empty() ? std::nullopt : Find(id);
   if (!one || one->state == "recording") return false;
-  one->receipt.Set("finished", std::move(finished));
+  one->receipt.Merge(std::move(more));
   return WriteState(one->folder, one->id, one->state, one->started, one->since, std::move(one->receipt));
 }
 

@@ -96,7 +96,8 @@ void PageRecordingService::Listen(bool pages, bool microphone) {
   if (recorder_.by() == NameOf(Owner::kPerson)) recorder_.Listen(pages, microphone);
 }
 
-double PageRecordingService::made() const {
+double PageRecordingService::made(const std::string& id) const {
+  if (recorder_.finishing() != id) return 0;  // another one's is made first
   const base::DictValue status = recorder_.Status();
   const base::DictValue* const finishing = status.FindDict("finishing");
   return finishing ? finishing->FindDouble("part").value_or(0) : 0;

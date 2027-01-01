@@ -2,6 +2,7 @@
 #include "crescent/record_page.h"
 
 #include <array>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -87,10 +88,10 @@ PageRecordingService::Video VideoWanted() {
 }
 
 // The window used last that can say something.
-BrowserWindowInterface* SomeWindow() {
+BrowserWindowInterface* SomeWindow(bool also_private = true) {
   BrowserWindowInterface* found = nullptr;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* one) {
-    if (one->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) found = one;
+    if (one->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL && (also_private || !one->GetProfile()->IsOffTheRecord())) found = one;
     return !found;
   });
   return found;
@@ -103,13 +104,21 @@ void Say(const std::u16string& words) {
 bool InATest() { return base::CommandLine::ForCurrentProcess()->HasSwitch(kCaptureDirSwitch); }
 
 // Returns where the copy is, or nothing. Blocks.
-base::FilePath CopyVideo(const base::FilePath& video, const base::FilePath& folder, base::Time started) {
+base::FilePath CopyVideoTo(const base::FilePath& video, const base::FilePath& folder, base::Time started) {
   if (!base::CreateDirectory(folder)) return base::FilePath();
   base::Time::Exploded when;
   started.LocalExplode(&when);
   const base::FilePath to = base::GetUniquePath(folder.AppendASCII(
       base::StringPrintf("Crescent Recording %04d-%02d-%02d at %02d.%02d.%02d.mp4", when.year, when.month, when.day_of_month, when.hour, when.minute, when.second)));
-  return !to.empty() && base::CopyFile(video, to) ? to : base::FilePath();
+  if (to.empty()) return to;
+  if (base::CopyFile(video, to)) return to;
+  base::DeleteFile(to);  // a part of it
+  return base::FilePath();
+}
+// The chosen folder may be on a disk that is not there now, or full. Then the usual one.
+base::FilePath CopyVideo(const base::FilePath& video, const base::FilePath& folder, const base::FilePath& usual, base::Time started) {
+  const base::FilePath to = CopyVideoTo(video, folder, started);
+  return to.empty() && usual != folder ? CopyVideoTo(video, usual, started) : to;
 }
 
 const char16_t* WhyItEnded(std::string_view reason) {
@@ -130,7 +139,7 @@ class RecordPage {
     const PageRecordingService* const service = PageRecordingService::Get();
     if (!service) return std::nullopt;
     if (const auto running = service->running(); running && !running->starting) return RecordPageState{running->owner == Owner::kScript, running->paused, running->length, std::nullopt};
-    if (making_ > 0) return RecordPageState{.making = static_cast<int>(service->made() * 100)};
+    if (!making_.empty()) return RecordPageState{.making = static_cast<int>(service->made(making_.front()) * 100)};
     return std::nullopt;
   }
 
@@ -201,58 +210,91 @@ class RecordPage {
   }
 
   void Make(base::FilePath folder, base::DictValue receipt) {
-    ++making_;
+    making_.push_back(*receipt.FindString("id"));
     Changed();
     PageRecordingService::Get()->MakeVideo(VideoWanted(), std::move(receipt), base::BindOnce(&RecordPage::Made, weak_.GetWeakPtr(), std::move(folder)));
   }
 
+  void NotMaking(const std::string& id) {
+    std::erase(making_, id);
+    Changed();
+  }
+
   void Made(base::FilePath folder, base::DictValue receipt) {
+    const std::string id = *receipt.FindString("id");
     const base::DictValue* const finished = receipt.FindDict("finished");
     const std::string* const file = finished ? finished->FindString("file") : nullptr;
     if (!file) {
-      --making_;
-      Changed();
-      return Say(u"The video could not be made");
+      NotMaking(id);
+      const std::string* const error = receipt.FindString("videoError");
+      if (!error || *error != "disk_low") {
+        // It is tried once more, after the next start.
+        if (Service() && receipt.Find("leftOver")) Service()->Note(id, base::DictValue().Set("notMade", true));
+        return Say(u"The video could not be made");
+      }
+      return Say(u"The video is not made yet: the disk is too full. Crescent tries again after its next start.");
     }
-    const std::string* const reason = receipt.FindString("reason");
-    base::ThreadPool::PostTaskAndReplyWithResult(
-        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
-        base::BindOnce(&CopyVideo, base::FilePath::FromUTF8Unsafe(*file), folder, base::Time::FromMillisecondsSinceUnixEpoch(receipt.FindDouble("startedAtMs").value_or(0))),
-        base::BindOnce(&RecordPage::Saved, weak_.GetWeakPtr(), reason ? *reason : std::string()));
+    Copy(std::move(folder), std::move(receipt));
   }
 
-  void Saved(std::string reason, base::FilePath video) {
-    --making_;
-    Changed();
-    if (video.empty()) return Say(u"The video could not be saved");
+  void Copy(base::FilePath folder, base::DictValue receipt) {
+    const base::DictValue* const finished = receipt.FindDict("finished");
+    const std::string* const file = finished->FindString("file");
+    const std::string* const reason = receipt.FindString("reason");
+    const base::FilePath usual = InATest() ? folder : DownloadPrefs::GetDefaultDownloadDirectory();
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+        base::BindOnce(&CopyVideo, base::FilePath::FromUTF8Unsafe(*file), folder, usual, base::Time::FromMillisecondsSinceUnixEpoch(receipt.FindDouble("startedAtMs").value_or(0))),
+        base::BindOnce(&RecordPage::Saved, weak_.GetWeakPtr(), *receipt.FindString("id"), reason ? *reason : std::string()));
+  }
+
+  void Saved(std::string id, std::string reason, base::FilePath video) {
+    NotMaking(id);
+    if (video.empty()) return Say(u"The video could not be saved in your downloads folder. Crescent tries again after its next start.");
+    if (Service()) Service()->Note(id, base::DictValue().Set("saved", true));
     Say(base::StrCat({WhyItEnded(reason), u"Recording saved to ", video.DirName().BaseName().LossyDisplayName()}));
     // Not for one the person did not just end: a window of another program would come over their work.
     if (reason != "requested" || InATest()) return;
     if (BrowserWindowInterface* const window = SomeWindow()) platform_util::ShowItemInFolder(window->GetProfile(), video);
   }
 
-  // The films of the person's whose video was never made, because Crescent ended.
+  static PageRecordingService* Service() { return PageRecordingService::Get(); }
+
+  // The recordings of the person's from before this start whose video was not made or not saved.
   void LookForLeftOvers() {
     if (!PageRecordingService::Get()) return;
+    if (!SomeWindow(/*also_private=*/false)) {
+      left_over_.Start(FROM_HERE, kLeftOver, base::BindOnce(&RecordPage::LookForLeftOvers, base::Unretained(this)));
+      return;
+    }
     PageRecordingService::Get()->List(Owner::kPerson, base::BindOnce(&RecordPage::LeftOvers, weak_.GetWeakPtr()));
   }
   void LeftOvers(base::DictValue answer) {
-    BrowserWindowInterface* const window = SomeWindow();
+    BrowserWindowInterface* const window = SomeWindow(/*also_private=*/false);
     base::ListValue* const all = answer.FindList("recordings");
-    if (!window || !all || window->GetProfile()->IsOffTheRecord()) return;
+    if (!window || !all) return;
     for (base::Value& each : *all) {
       base::DictValue* const receipt = each.GetDict().FindDict("receipt");
       const std::string* const by = receipt ? receipt->FindString("by") : nullptr;
       const std::string* const id = each.GetDict().FindString("id");
-      if (!by || *by != "person" || !id || receipt->Find("finished") || !receipt->FindBool("verified").value_or(false)) continue;
+      if (!by || *by != "person" || !id || receipt->Find("saved") || receipt->Find("notMade") || !receipt->FindBool("verified").value_or(false)) continue;
       receipt->Set("id", *id);
       if (!receipt->FindDouble("startedAtMs")) {
         base::Time started;
         const std::string* const said = each.GetDict().FindString("startedAt");
         if (said && base::Time::FromUTCString(said->c_str(), &started)) receipt->Set("startedAtMs", started.InMillisecondsFSinceUnixEpoch());
       }
+      // What was recorded since is on its way.
+      if (base::Time::FromMillisecondsSinceUnixEpoch(receipt->FindDouble("startedAtMs").value_or(0)) >= began_) continue;
       receipt->Set("reason", "crescent_stopped");
-      Make(Folder(window->GetProfile()), std::move(*receipt));
+      receipt->Set("leftOver", true);
+      if (!receipt->FindStringByDottedPath("finished.file")) {
+        Make(Folder(window->GetProfile()), std::move(*receipt));
+        continue;
+      }
+      making_.push_back(*id);
+      Changed();
+      Copy(Folder(window->GetProfile()), std::move(*receipt));
     }
   }
 
@@ -265,7 +307,8 @@ class RecordPage {
     Listeners().Notify();
   }
 
-  int making_ = 0;
+  const base::Time began_ = base::Time::Now();
+  std::vector<std::string> making_;  // whose videos are made or copied, in that order
   std::unique_ptr<RecordPageIndicator> indicator_;
   base::RepeatingTimer tick_;
   base::OneShotTimer left_over_;

@@ -182,23 +182,24 @@ RecordingSound::~RecordingSound() = default;
 void RecordingSound::Listen(bool pages, bool microphone) {
   if (ended_) return;
   pages_wanted_ = pages;
+  microphone_wanted_ = microphone;
   if (!pages) pages_.clear();
   if (!microphone) microphone_.reset();
-  if (microphone && !microphone_) OpenMicrophone();
+  if (microphone && !microphone_ && !paused_) OpenMicrophone();
 }
 
 void RecordingSound::SetPages(const std::vector<content::WebContents*>& pages) {
-  if (!pages_wanted_ || ended_) return;
-  std::erase_if(pages_, [&](const auto& open) { return !std::ranges::contains(pages, open.first.get()); });
+  if (!pages_wanted_ || paused_ || ended_) return;
+  std::erase_if(pages_, [&](const auto& open) { return !std::ranges::contains(pages, open.first, &content::WebContents::GetAudioGroupId); });
   for (content::WebContents* page : pages) {
-    if (!pages_.contains(page)) OpenPage(page);
+    if (!pages_.contains(page->GetAudioGroupId())) OpenPage(page);
   }
 }
 
 void RecordingSound::OpenPage(content::WebContents* page) {
   auto source = base::MakeRefCounted<media::AudioInputDevice>(std::make_unique<PageStream>(page->GetAudioGroupId()), media::AudioInputDevice::Purpose::kLoopback,
                                                               media::AudioInputDevice::DeadStreamDetection::kEnabled);
-  pages_[page] = std::make_unique<Input>(mix_, next_source_++, std::move(source), Wanted(/*mono=*/false));
+  pages_[page->GetAudioGroupId()] = std::make_unique<Input>(mix_, next_source_++, std::move(source), Wanted(/*mono=*/false));
 }
 
 void RecordingSound::OpenMicrophone() {
@@ -219,9 +220,24 @@ void RecordingSound::Begin(base::TimeTicks at) {
   pump_.Start(FROM_HERE, kPump, base::BindRepeating(&RecordingSound::Pump, base::Unretained(this)));
 }
 
-void RecordingSound::Pause(base::TimeTicks at) { mix_->Pause(at); }
+void RecordingSound::Pause(base::TimeTicks at) {
+  mix_->Pause(at);
+  paused_ = true;
+  // The last of it is still on its way.
+  quiet_.Start(FROM_HERE, kLateAtTheEnd, base::BindOnce(&RecordingSound::StopListening, base::Unretained(this)));
+}
 
-void RecordingSound::Resume(base::TimeTicks at) { mix_->Resume(at); }
+void RecordingSound::Resume(base::TimeTicks at) {
+  mix_->Resume(at);
+  paused_ = false;
+  quiet_.Stop();
+  if (microphone_wanted_ && !microphone_ && !ended_) OpenMicrophone();
+}
+
+void RecordingSound::StopListening() {
+  pages_.clear();
+  microphone_.reset();
+}
 
 void RecordingSound::Pump() {
   files_->PostTask(FROM_HERE, base::BindOnce(&Writer::Write, base::Unretained(writer_.get()), base::TimeTicks::Now() - kLate));
@@ -236,8 +252,8 @@ void RecordingSound::End(base::TimeTicks at, base::OnceCallback<void(bool)> done
 
 void RecordingSound::Close(base::TimeTicks at, base::OnceCallback<void(bool)> done) {
   ended_ = true;
-  pages_.clear();
-  microphone_.reset();
+  quiet_.Stop();
+  StopListening();
   files_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&Writer::Close, base::Unretained(writer_.get()), at), std::move(done));
 }
 

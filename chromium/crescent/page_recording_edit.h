@@ -38,6 +38,8 @@ struct RecordingEditOptions {
   bool captions = true;  // a mark's name
   // Leaves out the time in which nothing is done. Not said: for a tool, whose waits say nothing; not for a person, who may be explaining.
   std::optional<bool> cut_waits;
+  // The last picture stays a moment while the camera goes back to see all of it. For a frame and a background: close up they are out of sight.
+  bool ends_wide = false;
 };
 
 inline constexpr double kRecordingFinishedRate = 60;
@@ -128,6 +130,7 @@ class RecordingEdit {
   std::vector<Caption> captions_;
   std::vector<gfx::RectF> views_;
   double length_out_ = 0;
+  double close_until_ = 0;  // no zoom after this
 };
 
 // Slow at both ends. 0 to 1.
