@@ -932,8 +932,8 @@ IN_PROC_BROWSER_TEST_F(SpacesPageTest, AClickOpensThePageAndTheSpacesPageStays) 
   EXPECT_TRUE(Soon([&] { return InFront() == "Day1" && ActiveSpace(browser()) == home_; })) << InFront();
   EXPECT_TRUE(PageOpen());
   ExpectWindowStayed();
-  EXPECT_EQ(Describe("Home"), kHome);
-  EXPECT_EQ(Describe("Work"), kWork);
+  // (the page left at once has its title only when it has loaded)
+  EXPECT_TRUE(Soon([&] { return Describe("Home") == kHome && Describe("Work") == kWork; })) << Describe("Home") << " / " << Describe("Work");
 }
 
 IN_PROC_BROWSER_TEST_F(SpacesPageTest, APinInAFolderAndAFolderAreDragged) {
