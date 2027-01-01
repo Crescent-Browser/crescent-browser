@@ -368,7 +368,9 @@ export class Person extends Run {
   pageOf = async profile => (await this.targets()).find(t => SPACES.some(s => s.profile === profile && t.url.startsWith(`${origin}${s.name}-`)));
   // Puts an open page in front, in its window.
   async show(page) {
-    const target = (await this.targets()).find(t => t.url === origin + page);
+    // (A busy computer may need longer than a case's fixed pause to open the Profile a Space belongs to.)
+    let target;
+    for (let i = 0; i < 150 && !target; i++, await pause(100)) target = (await this.targets()).find(t => t.url === origin + page);
     assert.ok(target, page + ' is not open');
     await this.cdp.send('Target.activateTarget', {targetId: target.targetId});
     await pause(500);
