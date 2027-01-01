@@ -476,6 +476,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   bool hosted_sync_ = false;
   bool hosted_flow_ = false;
   std::string hosted_problem_;
+  std::string hosted_elsewhere_;  // Windows: the account whose library another computer made while this one was making it
   std::string hosted_enrollment_;
   std::string hosted_refusal_;  // why a computer of the vault turned this Mac away ("no room"), kept until it is let in or the person tries again
   std::u16string hosted_join_number_;  // HostedJoinNumber of the key this Mac asks with

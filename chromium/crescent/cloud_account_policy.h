@@ -982,7 +982,7 @@ struct LinkRequest {
 
 // What this computer may do with a library and a Hub, and what a Windows computer does not do yet (issue #103). One rule per idea, so that each part can be switched on by itself.
 // Whether this computer may make a new Crescent Cloud library from nothing (Welcome and Settings offer it). Moving its Hub's library there is the next rule.
-constexpr bool MayFoundCloudLibrary() { return !BUILDFLAG(IS_WIN); }
+constexpr bool MayFoundCloudLibrary() { return true; }
 // Whether a library may be moved between this computer and Crescent Cloud, in either direction (hosted_move.h). The computer that moved its Hub's
 // library there is that library's founder, whatever MayFoundCloudLibrary says.
 constexpr bool MayMoveCloudLibrary() { return true; }
@@ -991,7 +991,7 @@ constexpr bool MayBeAccountHub() { return true; }
 // Whether this computer may take the Hub over from another computer (issue #274). The move's browser half is hub_move.h.
 constexpr bool MayTakeOverHub() { return true; }
 // Whether a Crescent Cloud plan is sold here (the plan's library is made by the computer that buys it).
-constexpr bool MayBuyCloudPlan() { return !BUILDFLAG(IS_WIN); }
+constexpr bool MayBuyCloudPlan() { return true; }
 // Whether this computer asks its account to be linked to the account's Personal Hub with no code (`/api/link`). Today's Crescent Cloud and Macs take that request from a Mac and
 // refuse it from Windows, so a PC is paired with the code the Hub shows.
 constexpr bool MayLinkThroughAccount() { return !BUILDFLAG(IS_WIN); }

@@ -19,6 +19,7 @@
 //
 // Usage: node tools/windows-library-move-qa.mjs <chrome.exe> <scratch folder> <crescent_hosted_replica.exe> <crescent-cloud apps/accounts folder> <deps> [checks, comma-separated]
 // <deps> as for windows-cloud-sync-qa.mjs. With CRESCENT_QA_PAUSE_FILE=<file>, no browser is started while that file exists. The run's folder is left in the scratch folder.
+// CRESCENT_QA_HEADLESS=1: no window is shown, for a run beside a person at the computer.
 // With CRESCENT_QA_REAL_RETIREMENT=1 the service's own wait is kept: each move to Crescent Cloud after a move home then takes about half an hour.
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
@@ -29,7 +30,7 @@ import {connect} from 'node:net';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
-import {cloudServices, devtools, nativeDriver, SYNC, testAccount} from './windows-cloud-qa-services.mjs';
+import {cloudServices, devtools, nativeDriver, openEveryProfile, SYNC, testAccount} from './windows-cloud-qa-services.mjs';
 
 const [browserArg, scratchArg, replicaArg, accountsArg, depsArg, onlyArg] = process.argv.slice(2);
 if (process.platform !== 'win32' || !depsArg) {
@@ -71,7 +72,7 @@ first.switches = ['--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', '--c
 for (const pc of [second, third]) pc.switches = ['--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits', '--crescent-join-prompt-qa=allow', '--crescent-hub-move-qa=' + at(pc.name + '-hub-move.txt')];
 
 const switches = pc => [
-  '--user-data-dir=' + pc.data, '--use-mock-keychain', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
+  ...(process.env.CRESCENT_QA_HEADLESS ? ['--headless=new'] : []), '--user-data-dir=' + pc.data, '--use-mock-keychain', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
   '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider',  // (looking for cast devices opens a listener, which the firewall asks about)
   '--no-proxy-server', '--crescent-safe-browsing-proxy=off', '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
   '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr', '--crescent-import-source-root=' + at('no-other-browsers'),
@@ -88,7 +89,8 @@ async function launch(pc) {
   }
   await rm(join(pc.data, 'DevToolsActivePort'), {force: true});
   const log = createWriteStream(at(pc.name + '-output.txt'), {flags: 'a'});
-  const child = spawn(binary, [...switches(pc), ...(pc.welcome ? ['--force-first-run'] : ['--no-first-run', '--profile-directory=Default']), 'about:blank'],
+  const all = !pc.welcome && !!process.env.CRESCENT_QA_HEADLESS && await openEveryProfile(pc.data);
+  const child = spawn(binary, [...switches(pc), ...(pc.welcome ? ['--force-first-run'] : ['--no-first-run', ...(all ? [] : ['--profile-directory=Default'])]), 'about:blank'],
     {stdio: ['ignore', 'pipe', 'pipe'], env: environment(pc)});
   child.stdout.pipe(log, {end: false});
   child.stderr.pipe(log, {end: false});
@@ -96,7 +98,7 @@ async function launch(pc) {
   pc.exited = new Promise(done => { child.once('exit', done); child.once('error', done); });
   const [port, path] = (await until(() => readFile(join(pc.data, 'DevToolsActivePort'), 'utf8').then(text => text.includes('\n') && text, () => ''), `no DevTools of ${pc.name}`)).trim().split('\n');
   pc.devtools = await devtools(`ws://127.0.0.1:${Number(port)}${path.trim()}`);
-  if (pc.welcome) return;
+  if (pc.welcome || all) return;
   // A window of every other Profile, so that all of the library is in the browser.
   const folders = Object.keys(JSON.parse(await readFile(join(pc.data, 'Local State'), 'utf8').catch(() => '{}')).profile?.info_cache ?? {}).filter(folder => folder !== 'Default');
   for (const folder of folders) spawn(binary, [...switches(pc), '--profile-directory=' + folder, 'about:blank'], {stdio: 'ignore', env: environment(pc)});
@@ -449,7 +451,12 @@ async function onHub(label) {
   // (the state file is written when the library changes, so a change asks for it)
   const one = newId();
   await rm(first.hub.state, {force: true});
-  await ask(first.hub.edits, [pinOp(one, homes[0], 'on-the-hub/' + label, 'On the Hub: ' + label)]);
+  // After a forced end the browser first brings its pins and windows back (profile_restoring.h) and changes nothing in such a Profile meanwhile; the test hook drops a change it cannot make, so it is
+  // asked again until the library has it.
+  await until(async () => {
+    await ask(first.hub.edits, [pinOp(one, homes[0], 'on-the-hub/' + label, 'On the Hub: ' + label)]);
+    return until(async () => (await hubRead())?.rows.has(one), 'not yet', 30000).catch(() => false);
+  }, `the Hub took no change (${label})`);
   want = await grown(hubRead, want, [one], `the Hub differs (${label})`);
 }
 

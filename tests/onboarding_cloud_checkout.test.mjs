@@ -149,6 +149,22 @@ test('a second Mac on Crescent Cloud is told to choose Allow on the other comput
   assert.ok(!/recoveryKit\b\s*[:=]\s*result\.|result\.kit\b/.test(js));
 });
 
+test('a PC starts a Cloud library and buys its plan as a Mac does, and still is not linked to a Hub through the account', () => {
+  const rules = read('chromium/crescent/cloud_account_policy.h'), ui = read('chromium/crescent/onboarding_ui.cc');
+  assert.match(rules, /constexpr bool MayFoundCloudLibrary\(\) \{ return true; \}/);
+  assert.match(rules, /constexpr bool MayBuyCloudPlan\(\) \{ return true; \}/);
+  assert.match(rules, /constexpr bool MayLinkThroughAccount\(\) \{ return !BUILDFLAG\(IS_WIN\); \}/);
+  // Everything the checkout step asks the browser for is built on both: the window, the plan's state, opening the page and saying how it ended.
+  for (const part of ['class CheckoutWindow', 'std::unique_ptr<CheckoutWindow> checkout_window_', 'void ShowCheckout(', 'account->HostedEntitlement(', 'account->HostedCheckout(',
+                      'return account && account->HostedAvailable();']) {
+    const before = ui.slice(0, ui.indexOf(part));
+    assert.ok(before.length, part);
+    const guard = before.slice(before.lastIndexOf('#if BUILDFLAG('));
+    assert.match(guard, /^#if BUILDFLAG\(IS_MAC\) \|\| BUILDFLAG\(IS_WIN\)\r?\n/, part);
+    assert.ok(!/#endif|#else/.test(guard), part);
+  }
+});
+
 test('checkout opens in a window of this browser, for the account that is signed in', () => {
   const ui = read('chromium/crescent/onboarding_ui.cc'), account = read('chromium/crescent/cloud_account.cc');
   const open = ui.slice(ui.indexOf('void OpenCloudCheckout'), ui.indexOf('"Download Recovery Kit" on the Recovery Kit step'));
@@ -164,4 +180,16 @@ test('checkout opens in a window of this browser, for the account that is signed
   assert.ok(!/subscribe=/.test(ui + account + js), 'the old link to the accounts page is still used');
   assert.match(js, /signInAgainForCloud/);
   assert.match(js, /so checkout wasn’t opened\. Sign out/);
+});
+
+test('a PC that another computer overtakes while making the library goes on as one that joins', () => {
+  const account = read('chromium/crescent/cloud_account.cc');
+  // Welcome asks 'cloud' again while the setup is busy: once another computer's library was found, that only looks and the choice to make one is not written again.
+  const setup = account.slice(account.indexOf('void CloudAccount::OnboardingSetup('));
+  assert.ok(setup.indexOf('hosted_elsewhere_ == AccountId()) action = "lookup";') < setup.indexOf('SetString(kCloudHostedPref, AccountId())'));
+  assert.match(account, /hosted_elsewhere_ = AccountId\(\);\r?\n#endif\r?\n\s+AbandonHosted\("lookup"/);
+  // A claim that lost says nothing of a Hub: the vault that won is looked up, once.
+  const claim = account.slice(account.indexOf('void CloudAccount::ClaimHostedVault('), account.indexOf('void CloudAccount::OnHostedBound('));
+  assert.match(claim, /status == 409 && error == "hub_conflict"\) \{\r?\n\s+self->SendHostedAccount\("GET", kHostedHubPath/);
+  assert.equal(claim.split('ClaimHostedVault(').length, 2, 'a lost claim is never claimed again from here');
 });

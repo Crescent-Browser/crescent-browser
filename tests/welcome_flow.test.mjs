@@ -188,20 +188,21 @@ test('a PC that joins reads "PC" for itself and "computer" for one that may be e
   }
 });
 
-// A Windows computer as it ships: it hosts its own Hub or joins one, and is sold no Crescent Cloud plan.
-const HOSTING_PC = {server: {syncAvailable: true, joinAvailable: true, cloudPlansSold: false}, platform: 'Win32'};
+// A Windows computer as it ships: it hosts its own Hub or joins one, and buys a Crescent Cloud plan and makes that library, as a Mac does.
+const HOSTING_PC = {server: {syncAvailable: true, joinAvailable: true, cloudCheckoutAvailable: true}, platform: 'Win32'};
 
-test('a PC hosts too: page 2 offers Self-host alone, continuing claims the Hub, and the words are the PC’s', async () => {
+test('a PC hosts too: page 2 offers Self-host and the Crescent Cloud plans, continuing free claims the Hub, and the words are the PC’s', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'choose'}, claim: {state: 'starting'}})}, HOSTING_PC);
   assert.equal(page.step, 9);
   await openDevices(page);
   assert.ok(page.visible('devices-panel'));
   page.mutated();
-  for (const count of [2, 50]) {
+  for (const [count, cards] of [[2, ['free', 'cloud', 'cloud-plus']], [5, ['free', 'cloud-plus']], [50, ['free']]]) {
     await slide(page, count);
-    assert.deepEqual(shownCards(page), ['free'], `${count} devices`);
-    assert.ok(page.$('plan-limit').hidden, `${count} devices: nothing about plans that are not sold`);
+    assert.deepEqual(shownCards(page), cards, `${count} devices`);
+    assert.equal(page.$('plan-limit').hidden, cards.length > 1, `${count} devices`);
   }
+  await slide(page, 2);
   page.mutated();
   const free = page.$('plan-cards').children.find(c => c.dataset.planCard === 'free');
   assert.equal(free.querySelector('.plan-card-text').textContent, 'Syncs your devices from this PC, over Wi‑Fi or your VPN.');
@@ -209,6 +210,42 @@ test('a PC hosts too: page 2 offers Self-host alone, continuing claims the Hub, 
   await page.settle();
   assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] !== 'lookup').map(m => m.args[0]), ['claim']);
   assert.equal(page.step, 13);
+});
+
+test('where no Crescent Cloud plan is sold, page 2 offers Self-host alone and says nothing about plans', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}})}, {server: {cloudPlansSold: false}});
+  await openDevices(page);
+  for (const count of [2, 50]) {
+    await slide(page, count);
+    assert.deepEqual(shownCards(page), ['free'], `${count} devices`);
+    assert.ok(page.$('plan-limit').hidden, `${count} devices: nothing about plans that are not sold`);
+  }
+});
+
+test('a PC buys a plan and starts its library from Welcome: payment in its own window, then Import, and it is “this PC” throughout', async () => {
+  let entitlement = {state: 'none'};
+  let made = {state: 'cloudError', hosted: true, hostedFounder: false};
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}, get cloud() { return made; }}), cloudEntitlement: () => entitlement,
+                           openCloudCheckout: {opened: true}}, {...HOSTING_PC, server: {...HOSTING_PC.server, importAvailable: true}});
+  await openDevices(page);
+  page.$('plan-cards').children.find(c => c.dataset.planCard === 'cloud').querySelector('[data-plan-go]').click();
+  await page.settle();
+  assert.equal(page.step, 15);
+  assert.deepEqual(page.messages('openCloudCheckout').map(m => ({...m.args[0]})), [{plan: 'cloud', interval: 'month'}]);
+  entitlement = {state: 'active', plan: 'cloud', devices: 2, storageBytes: 1e9};
+  made = {state: 'conflict'};
+  page.window.cr.webUIListenerCallback('cloudCheckoutEnded', 'paid');
+  await page.settle();
+  await page.advance(1100);
+  await page.settle();
+  page.mutated();
+  assert.equal(page.$('cloud-lede').textContent, 'Crescent Cloud can’t be set up for this account on this PC.');
+  made = {state: 'cloudReady', hosted: true, hostedFounder: true};
+  page.click('cloud-primary');
+  await page.settle();
+  await page.advance(100);
+  assert.equal(page.step, 2);
+  assert.ok(!page.visible('import-back'), 'the library exists: there is no other choice to go back to');
 });
 
 test('a PC that hosts is still usable without an account, and names no Keychain when its Hub does not start', async () => {

@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Windows only. A library on Crescent Cloud used from PCs, end to end, with everything on this computer: the accounts Worker (crescent-cloud/apps/accounts, only read) and the sync Worker
-// (packages/cloud/worker) run under local workerd behind two servers on 127.0.0.1, with accounts made up for the run. A PC makes no library, so a computer that does (the native driver
-// crescent_hosted_replica, the same core as a Mac's) founds one first; then real browsers use it. No host name resolves, the Workers can make no outside request, and nothing listens anywhere but 127.0.0.1.
+// (packages/cloud/worker) run under local workerd behind two servers on 127.0.0.1, with accounts made up for the run. Another computer (the native driver
+// crescent_hosted_replica, the same core as a Mac's) founds a library first; then real browsers use it (a PC that founds one itself: windows-cloud-founding-qa.mjs). No host name resolves, the Workers can make no outside request, and nothing listens anywhere but 127.0.0.1.
 // A build that is not official only: it reaches a sync service here by --crescent-sync-origin-qa (chromium/crescent/sync_cloud_qa.h) and is read and told what to do by --crescent-mac-sync-qa(-edits).
 // What it checks:
 //   1. a PC signs in on Welcome with an email and a password, asks to join and is let in;
@@ -25,7 +25,7 @@ import {access, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/p
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
-import {cloudServices, devtools, nativeDriver, SYNC, testAccount} from './windows-cloud-qa-services.mjs';
+import {cloudServices, devtools, nativeDriver, openEveryProfile, SYNC, testAccount} from './windows-cloud-qa-services.mjs';
 
 const [browserArg, scratchArg, replicaArg, accountsArg, depsArg] = process.argv.slice(2);
 if (process.platform !== 'win32' || !depsArg) {
@@ -163,8 +163,9 @@ const environment = pc => ({...process.env, CRESCENT_CONFIG_DIR: at(pc.name + '-
 
 async function start(pc) {
   await rm(join(pc.data, 'DevToolsActivePort'), {force: true});
+  const all = !pc.welcome && !!process.env.CRESCENT_QA_HEADLESS && await openEveryProfile(pc.data);
   const log = createWriteStream(at(pc.name + '-output.txt'), {flags: 'a'});
-  const child = spawn(binary, [...switches(pc), ...(pc.welcome ? ['--force-first-run'] : ['--no-first-run', '--profile-directory=Default']), 'about:blank'],
+  const child = spawn(binary, [...switches(pc), ...(pc.welcome ? ['--force-first-run'] : ['--no-first-run', ...(all ? [] : ['--profile-directory=Default'])]), 'about:blank'],
     {stdio: ['ignore', 'pipe', 'pipe'], env: environment(pc)});
   child.stdout.pipe(log, {end: false});
   child.stderr.pipe(log, {end: false});
@@ -172,6 +173,7 @@ async function start(pc) {
   pc.exited = new Promise(done => { child.once('exit', done); child.once('error', done); });
   const [port, path] = (await until(() => readFile(join(pc.data, 'DevToolsActivePort'), 'utf8').then(text => text.includes('\n') && text, () => ''), `no DevTools of ${pc.name}`)).trim().split('\n');
   pc.devtools = await devtools(`ws://127.0.0.1:${Number(port)}${path.trim()}`);
+  return all;
 }
 
 const running = child => child && child.exitCode === null && child.signalCode === null;
@@ -445,7 +447,7 @@ async function withBrowsers() {
     preferences.crescent = {...preferences.crescent, onboarding: {...preferences.crescent?.onboarding, completed: true}};
     await writeFile(file, JSON.stringify(preferences));
     pc.welcome = false;
-    await start(pc);
+    if (await start(pc)) return;  // (headless, the start opens every Profile itself)
     const folders = Object.keys(JSON.parse(await readFile(join(pc.data, 'Local State'), 'utf8')).profile?.info_cache ?? {}).filter(folder => folder !== 'Default');
     for (const folder of folders) spawn(binary, [...switches(pc), '--profile-directory=' + folder, 'about:blank'], {stdio: 'ignore', env: environment(pc)});
   };

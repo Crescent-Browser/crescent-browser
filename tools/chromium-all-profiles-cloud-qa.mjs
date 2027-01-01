@@ -9,7 +9,7 @@
 //      that was shown to the other computer as an open tab, and pinned after the removal, is a pin on both once this computer is back.
 // macOS and Windows, throwaway data. The Worker's own packages have to be there (npm ci in packages/cloud/worker), or CRESCENT_QA_DEPS names a folder whose node_modules has miniflare and esbuild.
 // Usage: node tools/chromium-all-profiles-cloud-qa.mjs <browser binary> --replica <crescent_hosted_replica binary> [--only founding|joined] [--keep]
-// Windows: a build that is not official. Point 0 is left out (a PC makes no library, cloud_account_policy.h: MayFoundCloudLibrary). The services are plain HTTP on 127.0.0.1 and the browser reaches the sync
+// Windows: a build that is not official. The services are plain HTTP on 127.0.0.1 and the browser reaches the sync
 // Worker by --crescent-sync-origin-qa (crescent/sync_cloud_qa.h), so there is no certificate and no openssl. A test run's files are in "Crescent Sync QA" inside its data folder, which the browser marks
 // when it first starts on an empty one. TEMP is where the data folders are made.
 import {execFileSync, spawn} from 'node:child_process';
@@ -261,7 +261,7 @@ try {
 
   // ---- 0. the browser founds a library, and its second Profile stays closed ----
   const paid = () => ({revision: 1, plan: 'cloud', interval: 'month', state: 'active', paidThrough: Date.now() + 86400000});
-  if (only !== 'joined' && !windows) {
+  if (only !== 'joined') {
     client = 'second'; profileDir = join(dir, 'founder');
     await mkdir(profileDir, {recursive: true, mode: 0o700});
     found = async ({record: founding}) => {

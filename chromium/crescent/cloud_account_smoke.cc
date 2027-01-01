@@ -997,6 +997,9 @@ void HostedCrescentCloud() {
   CHECK(AsksAboutJoin(0, 0) && AsksAboutJoin(1, 1) && AsksAboutJoin(1, 3) && AsksAboutJoin(0, 3));
   CHECK(!AsksAboutJoin(2, 2) && !AsksAboutJoin(0, 4) && !AsksAboutJoin(1, 9));
 
+  // A Mac and a PC start a library on Crescent Cloud and buy its plan; only a Mac asks its account to be linked to a Hub with no code.
+  static_assert(MayFoundCloudLibrary() && MayBuyCloudPlan() && MayMoveCloudLibrary());
+  static_assert(MayLinkThroughAccount() == !BUILDFLAG(IS_WIN));
   const auto checkout = ParseObject(HostedCheckoutBody("cloud-plus", "year").value_or(""));
   CHECK(checkout && checkout->size() == 2 && *checkout->FindString("plan") == "cloud-plus" && *checkout->FindString("interval") == "year");
   CHECK(HostedCheckoutBody("cloud", "month"));

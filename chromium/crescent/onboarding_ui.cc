@@ -89,10 +89,8 @@
 #include "crescent/desktop_sync_join.h"
 #include "crescent/sync_client_available.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#include "crescent/cloud_social_auth.h"
 #include "crescent/mac_sync.h"
-#endif
-#if BUILDFLAG(IS_MAC)
-#include "crescent/cloud_social_auth_mac.h"
 #include "crescent/quick_window.h"
 #endif
 #include "crescent/hub_routes.h"
@@ -287,7 +285,7 @@ struct WelcomeCompletion : base::SupportsUserData::Data {
 };
 const char kWelcomeCompletionKey = 0;
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 // Stripe's page for a Crescent Cloud plan, in a small window of its own beside Welcome. When Stripe sends the person back to the accounts service
 // (HostedCheckoutResult) the window closes. `ended` runs once: "paid", "cancelled", or "closed" when the person closed the window. "paid" is only what Stripe's
 // return page says; Welcome goes on when the accounts service reports the plan. Destroying this leaves the window open: a payment may be under way in it.
@@ -757,7 +755,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 
   void CloudEntitlement(const base::ListValue& args) {
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     auto* account = SyncAccount();
     if (account && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       account->HostedEntitlement(base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id, base::DictValue reply) {
@@ -773,7 +771,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   // is already there and needs attention.
   void OpenCloudCheckout(const base::ListValue& args) {
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     auto* account = SyncAccount();
     const auto* choice = args.size() == 2 ? args[1].GetIfDict() : nullptr;
     const auto* plan = choice ? choice->FindString("plan") : nullptr;
@@ -801,7 +799,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(base::DictValue().Set("error", "failed")));
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   void ShowCheckout(base::Value id, std::string chosen, const GURL& page, std::string problem) {
     if (problem.empty()) {
       if (checkout_window_) checkout_window_->Discard();
@@ -975,7 +973,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   }
 
   bool CloudCheckoutAvailable() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     auto* account = SyncAccount();
     return account && account->HostedAvailable();
 #else
@@ -1152,7 +1150,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         .Set("syncAvailable", phone_sync::PhoneSyncAvailable())
         // And where it can only join one, the steps that join.
         .Set("joinAvailable", crescent::sync_client::MayJoin())
-        // Where no Crescent Cloud plan is sold (a PC), page 2 offers the Hub and no plans.
+        // Where no Crescent Cloud plan is sold, page 2 offers the Hub and no plans.
         .Set("cloudPlansSold", cloud::MayBuyCloudPlan())
         .Set("importAvailable", ImportAvailable())
         .Set("favoritesAvailable", MaySeedLibrary())
@@ -1950,7 +1948,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   std::vector<base::Value> default_browser_waiting_;
   // The Recovery Kit file that "Download Recovery Kit" wrote to the download folder in this window. Only the file's name and folder's name reach the page; "Show in Finder" reveals this path.
   base::FilePath kit_download_path_;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   std::unique_ptr<CheckoutWindow> checkout_window_;
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)

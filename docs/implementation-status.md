@@ -1,10 +1,19 @@
 # Implementation status — 2026-11-13
 
+## Windows: a PC starts a library on Crescent Cloud and buys its plan (2026-12-29, branch `windows/cloud-founding`, #103)
+
+Welcome on a PC offers the Crescent Cloud plans as on a Mac: Stripe's page in a small window beside Welcome, then the library is made on that PC and Import follows. Settings offers "Open setup" to a signed-in account that has no library yet. What `docs/plans/onboarding-cloud-checkout.md` says of the checkout and of the founding Mac holds on Windows too.
+
+- **What changed:** `MayFoundCloudLibrary` and `MayBuyCloudPlan` are true everywhere (`cloud_account_policy.h`), and the checkout window and its two messages are built on Windows as on macOS (`onboarding_ui.cc`).
+- **A founder that is overtaken or ended, on Windows only:** a PC that finds another computer made the library while it was making it goes on as one that joins, and a claim that lost looks the winner up at once. The choice to make a library and the computer's proof are written to disk before the claim. **The Mac's code is unchanged, and by that code (not run on a Mac) it has both gaps:** overtaken in that way, Welcome can say the library can't be set up while the Mac is in fact joining, and a browser ended within seconds of the choice can forget it.
+- **Still not on Windows:** pairing through the account (`MayLinkThroughAccount`; the accounts service's `/api/link` takes only Macs and phones, so a PC joins a Hub by its code), the 7-day default-browser trial and the Local Network check.
+- **Tests:** `tools/windows-cloud-founding-qa.mjs` on one PC, against the real Workers run locally with Stripe played by the check: the payment window closed, cancelled and paid; a founding ended by force at each of its requests; another computer founding first; a folder held open; an account with a Personal Hub. `tools/chromium-all-profiles-cloud-qa.mjs` now runs its founding with a closed second Profile on Windows too. **Not run:** real Stripe, the live accounts service, a sign-in through the system's browser, an official build.
+
 ## Windows: moving the library, moving the Hub, and the screen when a Cloud plan ends (2026-12-27, branch `windows/library-moves`, #103)
 
 What the three sections below say of a Mac ("Moving the library to Crescent Cloud and back", "Moving the Hub to another computer", "A Crescent Cloud plan that ends") holds on Windows too; every sentence that names the computer says "this PC" there (`hosted_move_text.h`, `plan_end_text.h`).
 
-- **Not on Windows yet:** starting a library on Crescent Cloud, paying for a plan, and pairing through the account (`MayFoundCloudLibrary`, `MayBuyCloudPlan`, `MayLinkThroughAccount` in `cloud_account_policy.h`). The accounts service's `/api/link` takes only Macs and phones, so a PC joins a Hub by its code.
+- **Not on Windows:** pairing through the account (`MayLinkThroughAccount` in `cloud_account_policy.h`). The accounts service's `/api/link` takes only Macs and phones, so a PC joins a Hub by its code.
 - **The panel** (`plan_end_cover_win.cc`) is a child of each browser window's own frame. The window can still be moved, resized, minimized and closed; the page, the sidebar, extension shortcuts, drops and a second start's links cannot reach past it. The close button and Alt+F4 leave the whole browser, as the panel's own button does (`plan_end::LeaveInsteadOfClose`), so every tab is back at the next start. While a quit waits for an answer ("Leave site?", a running download) the panel makes room for the question (`BrowserCloseManager::IsWaitingForAnswer`).
 - **Files that Windows holds.** A folder with a file open cannot be renamed there. `RenameFolder` (`private_folder.h`) does what one `rename` does on a Mac, and a move that cannot take its step waits and tries again.
 - **Changed on macOS too** (found in the review of this branch): a move stops with `kBlocked` instead of finishing over a folder that is not its own; a folder set aside gets a numbered name when its name is taken, and the stamps go to the millisecond; a Hub that only keeps history does not start when its old store cannot be set aside.

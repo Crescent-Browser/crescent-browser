@@ -1929,7 +1929,7 @@
   const OLD_HUB_FREE_NOTE = 'Your earlier Hub is still on this Mac. Continuing free reconnects that same Hub to your account: its paired phones stay, and if you saved its Recovery Kit you won’t be asked for it again.';
   const planIds = () => Object.keys(CLOUD_PRICING.plans);
   const widestPlan = () => Math.max(...Object.values(CLOUD_PRICING.plans).map(plan => plan.devices));
-  // A PC is sold no Crescent Cloud plan yet (native: MayBuyCloudPlan): page 2 offers it the Hub alone.
+  // Where no Crescent Cloud plan is sold (native: MayBuyCloudPlan), page 2 offers the Hub alone.
   const plansSold = () => state.server?.cloudPlansSold !== false;
   // The plans that fit this many devices: Free always, each Crescent Cloud plan that covers them (plan.devices is the most it covers).
   function plansFor(count) {
