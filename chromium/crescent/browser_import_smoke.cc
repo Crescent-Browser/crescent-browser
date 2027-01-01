@@ -892,10 +892,10 @@ bool CheckWindowsImport() {
   const std::string session("SNSS\3\0\0\0",8);
   // Addresses of files here and on a share stay as they were written.
   const std::string bookmarks=R"({"version":1,"roots":{"bookmark_bar":{"type":"folder","name":"Bar","children":[
-      {"type":"url","name":"Drive","url":"file:///C:/Users/made-up/notes%20a.pdf"},
+      {"type":"url","name":"Drive","url":"file:///C:/made-up/notes%20a.pdf"},
       {"type":"url","name":"Share","url":"file://server/share/b.txt"},
       {"type":"url","name":"Web","url":"https://example.org/"}]}}})";
-  const std::multiset<std::string> urls={"file:///C:/Users/made-up/notes%20a.pdf","file://server/share/b.txt",
+  const std::multiset<std::string> urls={"file:///C:/made-up/notes%20a.pdf","file://server/share/b.txt",
                                          "https://example.org/"};
 
   // The Chromium family.
