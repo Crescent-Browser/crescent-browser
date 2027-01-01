@@ -1292,6 +1292,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
       SetPinRowButtonIcon(row_button_.get(), kind, colors ? colors->GetColor(Ink()) : SK_ColorGRAY);
       // Without a color of its own the hover circle is Chromium's placeholder: red.
       views::InkDrop::Get(row_button_.get())->SetBaseColor(Ink());  // the icon's
+      if (colors) views::InkDrop::Get(row_button_.get())->SetHighlightOpacity(RowButtonHoverOpacity(colors->GetColor(Ink())));
       row_button_->GetViewAccessibility().SetName(std::u16string(PinRowButtonName(kind)));
       RefreshShortcutTooltip(row_button_.get());
     }
