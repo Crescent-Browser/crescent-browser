@@ -1,0 +1,652 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/page_recording_finish.h"
+
+#import <AVFoundation/AVFoundation.h>
+#import <CoreImage/CoreImage.h>
+#import <CoreText/CoreText.h>
+#import <CoreVideo/CoreVideo.h>
+#include <dispatch/dispatch.h>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <set>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "base/apple/bridging.h"
+#include "base/apple/foundation_util.h"
+#include "base/apple/scoped_cftyperef.h"
+#include "base/containers/span.h"
+#include "base/compiler_specific.h"
+#include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/logging.h"
+#include "base/strings/sys_string_conversions.h"
+#include "base/threading/scoped_blocking_call.h"
+
+namespace crescent {
+namespace {
+
+using base::apple::ScopedCFTypeRef;
+
+constexpr int kGridStep = 8;
+// What the comparison of pictures may hold in memory. Past it, a zoom knows only what was pressed.
+constexpr size_t kGridBytes = size_t{96} << 20;
+// The sizes of a finished video. A film is shown a little larger than it is when there is room.
+constexpr double kPlainWidest = 1600;
+constexpr double kPlainLargest = 1.5;
+constexpr double kStageWidth = 1920, kStageHeight = 1080;
+// What the zoom may ask of things that are drawn once.
+constexpr double kStageScale = 1.7;
+constexpr double kRingShows = 0.45;
+constexpr size_t kListLargest = 64 << 20;
+
+struct Colour {
+  double r, g, b, a = 1;
+};
+constexpr Colour Hex(uint32_t rgb, double a = 1) {
+  return {((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, a};
+}
+
+ScopedCFTypeRef<CGColorSpaceRef> Srgb() { return ScopedCFTypeRef<CGColorSpaceRef>(CGColorSpaceCreateWithName(kCGColorSpaceSRGB)); }
+
+ScopedCFTypeRef<CGColorRef> ColourRef(const Colour& c) {
+  const CGFloat parts[] = {c.r, c.g, c.b, c.a};
+  return ScopedCFTypeRef<CGColorRef>(CGColorCreate(Srgb().get(), parts));
+}
+
+ScopedCFTypeRef<CGContextRef> Canvas(int width, int height) {
+  return ScopedCFTypeRef<CGContextRef>(CGBitmapContextCreate(nullptr, width, height, 8, 0, Srgb().get(), static_cast<uint32_t>(kCGImageAlphaPremultipliedLast)));
+}
+
+CIImage* Picture(CGContextRef canvas) {
+  ScopedCFTypeRef<CGImageRef> image(CGBitmapContextCreateImage(canvas));
+  return [CIImage imageWithCGImage:image.get()];
+}
+
+void Shade(CGContextRef canvas, CGPoint from, CGPoint to, const std::vector<std::pair<double, Colour>>& stops) {
+  std::vector<CGFloat> parts, places;
+  for (const auto& [place, c] : stops) {
+    places.push_back(place);
+    parts.insert(parts.end(), {c.r, c.g, c.b, c.a});
+  }
+  ScopedCFTypeRef<CGGradientRef> shade(CGGradientCreateWithColorComponents(Srgb().get(), parts.data(), places.data(), places.size()));
+  CGContextDrawLinearGradient(canvas, shade.get(), from, to, kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+}
+
+void Glow(CGContextRef canvas, CGPoint at, double radius, const Colour& c) {
+  const CGFloat parts[] = {c.r, c.g, c.b, c.a, c.r, c.g, c.b, c.a * 0.35, c.r, c.g, c.b, 0}, places[] = {0, 0.4, 1};
+  ScopedCFTypeRef<CGGradientRef> shade(CGGradientCreateWithColorComponents(Srgb().get(), parts, places, 3));
+  CGContextDrawRadialGradient(canvas, shade.get(), at, 0, at, radius, 0);
+}
+
+// A line of hills, made of a few waves, filled down to the ground.
+struct Hills {
+  double height, rough, turn;  // parts of the picture's height; where the waves begin
+  Colour top, foot;
+};
+void Draw(CGContextRef canvas, double w, double h, const Hills& hills) {
+  ScopedCFTypeRef<CGMutablePathRef> line(CGPathCreateMutable());
+  CGPathMoveToPoint(line.get(), nullptr, 0, 0);
+  for (double x = 0; x <= w + 2; x += 2) {
+    const double u = x / w * 2 * std::numbers::pi;
+    const double wave = std::sin(u * 0.8 + hills.turn) * 0.55 + std::sin(u * 1.9 + hills.turn * 2.3) * 0.27 + std::sin(u * 4.3 + hills.turn * 1.1) * 0.1 + std::sin(u * 9.1 + hills.turn * 3.7) * 0.03;
+    CGPathAddLineToPoint(line.get(), nullptr, x, h * (hills.height + hills.rough * wave));
+  }
+  CGPathAddLineToPoint(line.get(), nullptr, w + 2, 0);
+  CGPathCloseSubpath(line.get());
+  CGContextSaveGState(canvas);
+  CGContextAddPath(canvas, line.get());
+  CGContextClip(canvas);
+  Shade(canvas, CGPointMake(0, h * (hills.height + hills.rough)), CGPointMake(0, h * std::max(0.0, hills.height - 0.3)), {{0, hills.top}, {1, hills.foot}});
+  CGContextRestoreGState(canvas);
+}
+
+void DrawBackground(CGContextRef canvas, RecordingBackground background, double w, double h) {
+  const CGPoint top = CGPointMake(w * 0.45, h), foot = CGPointMake(w * 0.55, 0);
+  switch (background) {
+    case RecordingBackground::kNone: return;
+    case RecordingBackground::kDawn:
+      Shade(canvas, top, foot, {{0, Hex(0x7FB2E5)}, {0.38, Hex(0xBCD7F0)}, {0.62, Hex(0xFBE3D2)}, {1, Hex(0xF6C9B8)}});
+      Glow(canvas, CGPointMake(w * 0.72, h * 0.5), h * 0.75, Hex(0xFFF3DC, 0.85));
+      Draw(canvas, w, h, {0.44, 0.10, 0.6, Hex(0xB9C6E3), Hex(0xE6D8E2)});
+      Draw(canvas, w, h, {0.33, 0.09, 2.4, Hex(0x8EA6D2), Hex(0xC3C8E0)});
+      Draw(canvas, w, h, {0.22, 0.08, 4.1, Hex(0x5F80BB), Hex(0x93A6D1)});
+      Draw(canvas, w, h, {0.10, 0.07, 5.6, Hex(0x3C5D9C), Hex(0x5C78B3)});
+      return;
+    case RecordingBackground::kDusk:
+      Shade(canvas, top, foot, {{0, Hex(0x2A2366)}, {0.34, Hex(0x6B3FA0)}, {0.6, Hex(0xE0729A)}, {0.78, Hex(0xFFB48A)}, {1, Hex(0xFFD3A5)}});
+      Glow(canvas, CGPointMake(w * 0.3, h * 0.42), h * 0.7, Hex(0xFFD9A8, 0.8));
+      Draw(canvas, w, h, {0.42, 0.10, 1.2, Hex(0xB45C9C), Hex(0xE88FA0)});
+      Draw(canvas, w, h, {0.31, 0.09, 3.3, Hex(0x7D4396), Hex(0xB0609D)});
+      Draw(canvas, w, h, {0.20, 0.08, 5.2, Hex(0x4E2F80), Hex(0x7A4292)});
+      Draw(canvas, w, h, {0.09, 0.07, 0.3, Hex(0x2B1F5C), Hex(0x452B74)});
+      return;
+    case RecordingBackground::kNight:
+      Shade(canvas, top, foot, {{0, Hex(0x070B1E)}, {0.5, Hex(0x131B45)}, {1, Hex(0x2B2F6B)}});
+      Glow(canvas, CGPointMake(w * 0.2, h * 0.72), h * 0.8, Hex(0x1FA39A, 0.34));
+      Glow(canvas, CGPointMake(w * 0.62, h * 0.8), h * 0.85, Hex(0x6A5CF0, 0.38));
+      Glow(canvas, CGPointMake(w * 0.92, h * 0.55), h * 0.6, Hex(0xC05BD0, 0.22));
+      Draw(canvas, w, h, {0.34, 0.10, 2.0, Hex(0x1D2557), Hex(0x2A3272)});
+      Draw(canvas, w, h, {0.22, 0.09, 4.4, Hex(0x141B42), Hex(0x1E2658)});
+      Draw(canvas, w, h, {0.10, 0.07, 0.9, Hex(0x0A0F2A), Hex(0x131A40)});
+      return;
+    case RecordingBackground::kPaper:
+      Shade(canvas, top, foot, {{0, Hex(0xF7F7FA)}, {1, Hex(0xDFE2EA)}});
+      Glow(canvas, CGPointMake(w * 0.3, h * 0.85), h, Hex(0xFFFFFF, 0.9));
+      return;
+  }
+}
+
+double Brightness(const Colour& c) { return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; }
+
+// One line of text, as wide as it is. Nothing when it cannot be drawn.
+struct Line {
+  ScopedCFTypeRef<CTLineRef> line;
+  double width = 0, up = 0, down = 0;
+};
+Line TextLine(const std::string& text, double size, bool strong, const Colour& c, double widest) {
+  ScopedCFTypeRef<CTFontRef> font(CTFontCreateUIFontForLanguage(strong ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, nullptr));
+  ScopedCFTypeRef<CGColorRef> colour = ColourRef(c);
+  // One line, whatever was given.
+  NSString* shown = [[base::SysUTF8ToNSString(text) componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+  NSAttributedString* written = [[NSAttributedString alloc]
+      initWithString:shown ?: @""
+          attributes:@{(__bridge id)kCTFontAttributeName : (__bridge id)font.get(), (__bridge id)kCTForegroundColorAttributeName : (__bridge id)colour.get()}];
+  Line made;
+  made.line.reset(CTLineCreateWithAttributedString(base::apple::NSToCFPtrCast(written)));
+  CGFloat up = 0, down = 0, leading = 0;
+  made.width = CTLineGetTypographicBounds(made.line.get(), &up, &down, &leading);
+  if (made.width > widest) {
+    NSAttributedString* dots = [[NSAttributedString alloc]
+        initWithString:@"…"
+            attributes:@{(__bridge id)kCTFontAttributeName : (__bridge id)font.get(), (__bridge id)kCTForegroundColorAttributeName : (__bridge id)colour.get()}];
+    ScopedCFTypeRef<CTLineRef> end(CTLineCreateWithAttributedString(base::apple::NSToCFPtrCast(dots)));
+    ScopedCFTypeRef<CTLineRef> cut(CTLineCreateTruncatedLine(made.line.get(), widest, kCTLineTruncationEnd, end.get()));
+    if (cut) made.line = std::move(cut);
+    made.width = CTLineGetTypographicBounds(made.line.get(), &up, &down, &leading);
+  }
+  made.up = up;
+  made.down = down;
+  return made;
+}
+
+void RoundedBox(CGContextRef canvas, const CGRect& box, double radius) {
+  ScopedCFTypeRef<CGPathRef> path(CGPathCreateWithRoundedRect(box, std::min(radius, CGRectGetWidth(box) / 2), std::min(radius, CGRectGetHeight(box) / 2), nullptr));
+  CGContextAddPath(canvas, path.get());
+}
+
+CIImage* Arrow(double scale) {
+  ScopedCFTypeRef<CGContextRef> canvas = Canvas(static_cast<int>(std::ceil(34 * scale)), static_cast<int>(std::ceil(34 * scale)));
+  CGContextScaleCTM(canvas.get(), scale, scale);
+  const CGPoint corners[] = {{4, 30}, {4, 9}, {9, 13.6}, {12.4, 6}, {16, 7.6}, {12.7, 15}, {19.4, 15}};
+  CGContextSetShadowWithColor(canvas.get(), CGSizeMake(0, -1.5 * scale), 3 * scale, ColourRef({0, 0, 0, 0.35}).get());
+  CGContextAddLines(canvas.get(), corners, std::size(corners));
+  CGContextClosePath(canvas.get());
+  CGContextSetFillColorWithColor(canvas.get(), ColourRef({0.07, 0.07, 0.07}).get());
+  CGContextSetStrokeColorWithColor(canvas.get(), ColourRef({1, 1, 1}).get());
+  CGContextSetLineWidth(canvas.get(), 1.6);
+  CGContextSetLineJoin(canvas.get(), kCGLineJoinRound);
+  CGContextDrawPath(canvas.get(), kCGPathFillStroke);
+  return Picture(canvas.get());
+}
+
+CIImage* Ring(double radius, double strength) {
+  const int side = static_cast<int>(std::ceil(radius * 2 + 8));
+  ScopedCFTypeRef<CGContextRef> canvas = Canvas(side, side);
+  const CGRect circle = CGRectMake(4, 4, radius * 2, radius * 2);
+  CGContextSetFillColorWithColor(canvas.get(), ColourRef({0.9, 0.25, 0.1, 0.22 * strength}).get());
+  CGContextFillEllipseInRect(canvas.get(), circle);
+  CGContextSetStrokeColorWithColor(canvas.get(), ColourRef({0.9, 0.25, 0.1, strength}).get());
+  CGContextSetLineWidth(canvas.get(), 3);
+  CGContextStrokeEllipseInRect(canvas.get(), circle);
+  return Picture(canvas.get());
+}
+
+CIImage* CaptionPicture(const std::string& text, double width) {
+  const double size = width * 0.0205;
+  const Line line = TextLine(text, size, /*strong=*/true, {1, 1, 1}, width * 0.86);
+  const int w = static_cast<int>(line.width + size * 1.8), h = static_cast<int>(size * 2.1);
+  ScopedCFTypeRef<CGContextRef> canvas = Canvas(w, h);
+  RoundedBox(canvas.get(), CGRectMake(0, 0, w, h), h * 0.32);
+  CGContextSetFillColorWithColor(canvas.get(), ColourRef({0.07, 0.08, 0.11}).get());
+  CGContextFillPath(canvas.get());
+  CGContextSetTextPosition(canvas.get(), size * 0.9, (h - line.up - line.down) / 2 + line.down);
+  CTLineDraw(line.line.get(), canvas.get());
+  return Picture(canvas.get());
+}
+
+CIImage* Faded(CIImage* picture, double strength) {
+  if (strength >= 1) return picture;
+  CIVector* const r = [CIVector vectorWithX:strength Y:0 Z:0 W:0];
+  CIVector* const g = [CIVector vectorWithX:0 Y:strength Z:0 W:0];
+  CIVector* const b = [CIVector vectorWithX:0 Y:0 Z:strength W:0];
+  CIVector* const a = [CIVector vectorWithX:0 Y:0 Z:0 W:strength];
+  return [picture imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{@"inputRVector" : r, @"inputGVector" : g, @"inputBVector" : b, @"inputAVector" : a}];
+}
+
+CIImage* Moved(CIImage* picture, double x, double y) { return [picture imageByApplyingTransform:CGAffineTransformMakeTranslation(x, y)]; }
+
+// Where the film is in the finished picture, and what is around it. y goes up here, as in everything Apple draws.
+struct Stage {
+  double width, height;
+  CGRect film;
+  CIImage* __strong under = nil;  // in `width` by `height`
+  CIImage* __strong mask = nil;   // white where the film is
+};
+
+Stage SetStage(const RecordingLook& look, const gfx::Size& film, const Colour& top_of_film) {
+  Stage stage;
+  const double w = film.width(), h = film.height();
+  if (look.background == RecordingBackground::kNone) {
+    const double larger = std::min(kPlainLargest, std::max(1.0, kPlainWidest / w));
+    stage.width = std::floor(w * larger / 2) * 2;
+    stage.height = std::floor(h * larger / 2) * 2;
+    stage.film = CGRectMake(0, 0, stage.width, stage.height);
+    return stage;
+  }
+  stage.width = kStageWidth;
+  stage.height = kStageHeight;
+  const double bar = look.bar ? 40 : 0, room = 64;
+  const double larger = std::min({(stage.width - 2 * room - 40) / w, (stage.height - 2 * room - bar) / h, 2.0});
+  const double fw = std::round(w * larger), fh = std::round(h * larger);
+  // A little above the middle, where the shadow under it leaves it looking in the middle.
+  stage.film = CGRectMake(std::round((stage.width - fw) / 2), std::round((stage.height - fh - bar) / 2) + 6, fw, fh);
+  const CGRect window = CGRectMake(stage.film.origin.x, stage.film.origin.y, fw, fh + bar);
+  constexpr double kRadius = 13;
+
+  const int sw = static_cast<int>(stage.width * kStageScale), sh = static_cast<int>(stage.height * kStageScale);
+  ScopedCFTypeRef<CGContextRef> canvas = Canvas(sw, sh);
+  CGContextRef c = canvas.get();
+  CGContextScaleCTM(c, kStageScale, kStageScale);
+  DrawBackground(c, look.background, stage.width, stage.height);
+  const bool light = Brightness(top_of_film) > 0.5;
+  const Colour plate = light ? Hex(0xF3F3F6) : Hex(0x1F2027);
+  const double dark = look.background == RecordingBackground::kPaper ? 0.26 : 0.46;
+  for (const auto& [drop, blur, strength] : {std::tuple{26.0, 60.0, dark}, std::tuple{5.0, 12.0, dark * 0.5}}) {
+    CGContextSaveGState(c);
+    CGContextSetShadowWithColor(c, CGSizeMake(0, -drop * kStageScale), blur * kStageScale, ColourRef({0, 0, 0, strength}).get());
+    RoundedBox(c, window, kRadius);
+    CGContextSetFillColorWithColor(c, ColourRef(plate).get());
+    CGContextFillPath(c);
+    CGContextRestoreGState(c);
+  }
+  if (look.bar) {
+    const double y = CGRectGetMaxY(stage.film) + bar / 2;
+    int i = 0;
+    for (uint32_t light_of : {0xFF5F57, 0xFEBC2E, 0x28C840}) {
+      CGContextSetFillColorWithColor(c, ColourRef(Hex(light_of)).get());
+      CGContextFillEllipseInRect(c, CGRectMake(window.origin.x + 16 + 21 * i++, y - 6.5, 13, 13));
+    }
+    if (!look.title.empty()) {
+      const Line line = TextLine(look.title, 14, /*strong=*/false, light ? Hex(0x4B4D58) : Hex(0xB9BBC8), fw - 220);
+      CGContextSetTextPosition(c, window.origin.x + (fw - line.width) / 2, y - (line.up - line.down) / 2);
+      CTLineDraw(line.line.get(), c);
+    }
+  }
+  // A thin edge, so that a window as dark or as light as what is behind it has an end.
+  CGContextSetStrokeColorWithColor(c, ColourRef(light ? Colour{0, 0, 0, 0.14} : Colour{1, 1, 1, 0.16}).get());
+  CGContextSetLineWidth(c, 1);
+  RoundedBox(c, CGRectInset(window, -0.5, -0.5), kRadius + 0.5);
+  CGContextStrokePath(c);
+  const CGAffineTransform smaller = CGAffineTransformMakeScale(1 / kStageScale, 1 / kStageScale);
+  stage.under = [Picture(c) imageByApplyingTransform:smaller];
+
+  ScopedCFTypeRef<CGContextRef> hole = Canvas(sw, sh);
+  CGContextScaleCTM(hole.get(), kStageScale, kStageScale);
+  CGContextSetFillColorWithColor(hole.get(), ColourRef({0, 0, 0}).get());
+  CGContextFillRect(hole.get(), CGRectMake(0, 0, stage.width, stage.height));
+  CGContextClipToRect(hole.get(), stage.film);
+  RoundedBox(hole.get(), window, kRadius);
+  CGContextSetFillColorWithColor(hole.get(), ColourRef({1, 1, 1}).get());
+  CGContextFillPath(hole.get());
+  stage.mask = [Picture(hole.get()) imageByApplyingTransform:smaller];
+  return stage;
+}
+
+AVAssetTrack* VideoOf(AVURLAsset* asset) {
+  __block AVAssetTrack* track = nil;
+  dispatch_semaphore_t loaded = dispatch_semaphore_create(0);
+  [asset loadTracksWithMediaType:AVMediaTypeVideo
+               completionHandler:^(NSArray<AVAssetTrack*>* tracks, NSError* error) {
+                 track = tracks.firstObject;
+                 dispatch_semaphore_signal(loaded);
+               }];
+  if (dispatch_semaphore_wait(loaded, dispatch_time(DISPATCH_TIME_NOW, 20 * int64_t{NSEC_PER_SEC})) != 0) return nil;
+  return track;
+}
+
+// Goes through the pictures of a film from first to last.
+class Pictures {
+ public:
+  Pictures(AVAsset* asset, AVAssetTrack* track, bool decoded) {
+    reader_ = [AVAssetReader assetReaderWithAsset:asset error:nil];
+    output_ = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:decoded ? @{(id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)} : nil];
+    output_.alwaysCopiesSampleData = NO;
+    if (!reader_ || ![reader_ canAddOutput:output_]) return;
+    [reader_ addOutput:output_];
+    good_ = [reader_ startReading];
+  }
+  ~Pictures() { [reader_ cancelReading]; }
+
+  bool good() const { return good_; }
+  // Null at the end.
+  ScopedCFTypeRef<CMSampleBufferRef> Next() {
+    while (good_) {
+      ScopedCFTypeRef<CMSampleBufferRef> next([output_ copyNextSampleBuffer]);
+      if (!next || CMSampleBufferGetNumSamples(next.get()) > 0) return next;
+    }
+    return ScopedCFTypeRef<CMSampleBufferRef>();
+  }
+  bool Broke() const { return reader_.status == AVAssetReaderStatusFailed; }
+
+ private:
+  AVAssetReader* __strong reader_;
+  AVAssetReaderTrackOutput* __strong output_;
+  bool good_ = false;
+};
+
+// The film's pictures, coarse, at the moments the edit asks about.
+class Comparison {
+ public:
+  Comparison(const std::vector<double>& times, const gfx::Size& size, const std::vector<double>& moments) : times_(times), columns_(size.width() / kGridStep), rows_(size.height() / kGridStep) {
+    for (double moment : moments) {
+      if (wanted_.size() * columns_ * rows_ >= kGridBytes) break;
+      if (const int at = PictureAt(moment); at >= 0) wanted_.insert(at);
+    }
+  }
+  int last() const { return wanted_.empty() ? -1 : *wanted_.rbegin(); }
+  void Look(int number, CVPixelBufferRef picture) {
+    if (!wanted_.contains(number)) return;
+    CVPixelBufferLockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
+    const size_t row = CVPixelBufferGetBytesPerRow(picture), rows = CVPixelBufferGetHeight(picture), width = CVPixelBufferGetWidth(picture);
+    // SAFETY: the buffer is locked, and has `rows` rows of `row` bytes.
+    UNSAFE_BUFFERS(base::span<const uint8_t> bytes(static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(picture)), row * rows));
+    std::vector<uint8_t>& grid = grids_[number];
+    grid.resize(size_t{1} * columns_ * rows_);
+    for (int y = 0; y < rows_; ++y) {
+      for (int x = 0; x < columns_; ++x) {
+        const size_t px = size_t{1} * x * kGridStep, py = size_t{1} * y * kGridStep;
+        if (px < width && py < rows) grid[size_t{1} * y * columns_ + x] = bytes[py * row + px * 4 + 1];
+      }
+    }
+    CVPixelBufferUnlockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
+  }
+  gfx::RectF Changed(double before, double after) const {
+    const int a = PictureAt(before), b = PictureAt(after);
+    auto one = grids_.find(a), two = grids_.find(b);
+    if (b <= a || one == grids_.end() || two == grids_.end()) return gfx::RectF();
+    int left = columns_, top = rows_, right = -1, bottom = -1;
+    for (int y = 0; y < rows_; ++y) {
+      for (int x = 0; x < columns_; ++x) {
+        const size_t at = size_t{1} * y * columns_ + x;
+        if (std::abs(int{one->second[at]} - int{two->second[at]}) <= 24) continue;
+        left = std::min(left, x);
+        right = std::max(right, x);
+        top = std::min(top, y);
+        bottom = std::max(bottom, y);
+      }
+    }
+    if (right < 0) return gfx::RectF();
+    return gfx::RectF(left * kGridStep, top * kGridStep, (right - left + 1) * kGridStep, (bottom - top + 1) * kGridStep);
+  }
+
+ private:
+  int PictureAt(double t) const { return static_cast<int>(std::ranges::upper_bound(times_, t) - times_.begin()) - 1; }
+
+  const std::vector<double> times_;
+  const int columns_, rows_;
+  std::set<int> wanted_;
+  std::map<int, std::vector<uint8_t>> grids_;
+};
+
+RecordingFinished Problem(std::string why, NSError* error = nil) {
+  if (error) LOG(ERROR) << "Page recording: " << base::SysNSStringToUTF8(error.description);
+  RecordingFinished none;
+  none.problem = std::move(why);
+  return none;
+}
+
+}  // namespace
+
+std::optional<RecordingBackground> RecordingBackgroundFrom(std::string_view name) {
+  for (RecordingBackground one : {RecordingBackground::kNone, RecordingBackground::kDawn, RecordingBackground::kDusk, RecordingBackground::kNight, RecordingBackground::kPaper}) {
+    if (RecordingBackgroundName(one) == name) return one;
+  }
+  return std::nullopt;
+}
+
+std::string_view RecordingBackgroundName(RecordingBackground background) {
+  switch (background) {
+    case RecordingBackground::kNone: return "none";
+    case RecordingBackground::kDawn: return "dawn";
+    case RecordingBackground::kDusk: return "dusk";
+    case RecordingBackground::kNight: return "night";
+    case RecordingBackground::kPaper: return "paper";
+  }
+}
+
+RecordingFinished FinishRecording(const RecordingFinishRequest& request, const base::RepeatingCallback<bool(double)>& go_on) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::WILL_BLOCK);
+  @autoreleasepool {
+    std::string list;
+    base::ReadFileToStringWithMaxSize(request.list, &list, kListLargest);  // without it the film is only made larger
+    AVURLAsset* asset = [AVURLAsset URLAssetWithURL:base::apple::FilePathToNSURL(request.film) options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+    AVAssetTrack* track = VideoOf(asset);
+    if (!track) return Problem("the film does not open");
+
+    std::vector<double> times;
+    double length = 0;
+    {
+      Pictures stored(asset, track, /*decoded=*/false);
+      while (ScopedCFTypeRef<CMSampleBufferRef> next = stored.Next()) {
+        times.push_back(CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next.get())));
+        const double lasts = CMTimeGetSeconds(CMSampleBufferGetDuration(next.get()));
+        length = std::max(length, times.back() + (std::isfinite(lasts) ? lasts : 0));
+      }
+    }
+    if (times.empty()) return Problem("the film is empty");
+    std::ranges::sort(times);
+
+    Pictures first_look(asset, track, /*decoded=*/true);
+    ScopedCFTypeRef<CMSampleBufferRef> sample = first_look.Next();
+    CVPixelBufferRef first = sample ? CMSampleBufferGetImageBuffer(sample.get()) : nullptr;
+    if (!first) return Problem("the film does not play");
+    const gfx::Size film_size(static_cast<int>(CVPixelBufferGetWidth(first)), static_cast<int>(CVPixelBufferGetHeight(first)));
+    Colour top;
+    {
+      CVPixelBufferLockBaseAddress(first, kCVPixelBufferLock_ReadOnly);
+      // SAFETY: the buffer is locked; one row of it.
+      UNSAFE_BUFFERS(base::span<const uint8_t> row(static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(first)), CVPixelBufferGetBytesPerRow(first)));
+      double b = 0, g = 0, r = 0;
+      for (int x = 0; x < film_size.width(); ++x) {
+        b += row[x * 4];
+        g += row[x * 4 + 1];
+        r += row[x * 4 + 2];
+      }
+      const double all = 255.0 * film_size.width();
+      top = {r / all, g / all, b / all};
+      CVPixelBufferUnlockBaseAddress(first, kCVPixelBufferLock_ReadOnly);
+    }
+
+    RecordingEdit edit(ReadRecordingEvents(list), gfx::SizeF(film_size), length, request.edit);
+    Comparison comparison(times, film_size, edit.MomentsToCompare());
+    for (int number = 0; sample && number <= comparison.last(); ++number) {
+      @autoreleasepool {
+        if (CVPixelBufferRef picture = CMSampleBufferGetImageBuffer(sample.get())) comparison.Look(number, picture);
+        sample = first_look.Next();
+      }
+      if (number % 100 == 0 && !go_on.Run(0.2 * number / times.size())) return Problem("cancelled");
+    }
+    sample.reset();
+    edit.Plan(base::BindRepeating(&Comparison::Changed, base::Unretained(&comparison)));
+
+    const Stage stage = SetStage(request.look, film_size, top);
+    const int width = static_cast<int>(stage.width), height = static_cast<int>(stage.height);
+    const double film_scale = CGRectGetWidth(stage.film) / film_size.width();
+    const double big = std::max(1.0, film_size.width() / 1250.0) * film_scale;
+
+    NSError* error = nil;
+    // Written beside it and moved there when it is whole.
+    const base::FilePath making = request.to.AddExtensionASCII("making.mp4");
+    base::DeleteFile(making);
+    AVAssetWriter* writer = [[AVAssetWriter alloc] initWithURL:base::apple::FilePathToNSURL(making) fileType:AVFileTypeMPEG4 error:&error];
+    NSDictionary* settings = @{
+      AVVideoCodecKey : AVVideoCodecTypeH264,
+      AVVideoWidthKey : @(width),
+      AVVideoHeightKey : @(height),
+      AVVideoCompressionPropertiesKey : @{AVVideoProfileLevelKey : AVVideoProfileLevelH264HighAutoLevel, AVVideoQualityKey : @0.75, AVVideoMaxKeyFrameIntervalDurationKey : @4},
+      AVVideoColorPropertiesKey : @{
+        AVVideoColorPrimariesKey : AVVideoColorPrimaries_ITU_R_709_2,
+        AVVideoTransferFunctionKey : AVVideoTransferFunction_ITU_R_709_2,
+        AVVideoYCbCrMatrixKey : AVVideoYCbCrMatrix_ITU_R_709_2,
+      },
+    };
+    if (!writer || ![writer canApplyOutputSettings:settings forMediaType:AVMediaTypeVideo]) return Problem("the video cannot be written", error);
+    writer.shouldOptimizeForNetworkUse = YES;
+    AVAssetWriterInput* input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:settings];
+    input.mediaTimeScale = 600;
+    AVAssetWriterInputPixelBufferAdaptor* adaptor = [AVAssetWriterInputPixelBufferAdaptor
+        assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input
+                                   sourcePixelBufferAttributes:@{
+                                     (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+                                     (id)kCVPixelBufferWidthKey : @(width),
+                                     (id)kCVPixelBufferHeightKey : @(height),
+                                     (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+                                   }];
+    [writer addInput:input];
+    if (![writer startWriting]) return Problem("the video cannot be written", writer.error);
+    [writer startSessionAtSourceTime:kCMTimeZero];
+    auto give_up = [&](RecordingFinished why) {
+      [writer cancelWriting];
+      base::DeleteFile(making);
+      return why;
+    };
+
+    // Numbers in, the same numbers out, and both files say that they mean the same by them: converting there and back would change every colour of the page a little.
+    CIContext* drawing = [CIContext contextWithOptions:@{kCIContextCacheIntermediates : @NO, kCIContextWorkingColorSpace : NSNull.null, kCIContextOutputColorSpace : NSNull.null}];
+    CIImage* arrow = Arrow(1.5 * big);
+    std::vector<CIImage*> captions;
+    for (const RecordingEdit::Caption& caption : edit.captions()) captions.push_back(CaptionPicture(caption.text, width));
+
+    Pictures film(asset, track, /*decoded=*/true);
+    int number = -1, shown = -1;
+    ScopedCFTypeRef<CMSampleBufferRef> now, next = film.Next();
+    const CGRect whole = CGRectMake(0, 0, width, height);
+    // What a picture is made of. The same as the last one: no new picture is needed.
+    struct Made {
+      int film = -1;
+      gfx::RectF view;
+      std::optional<gfx::PointF> cursor;
+      std::vector<std::pair<size_t, double>> captions;
+      bool moving = false;
+      bool operator==(const Made&) const = default;
+    };
+    Made last;
+    size_t ring = 0;
+    for (int i = 0; i < edit.pictures(); ++i) {
+      @autoreleasepool {
+        const double at = i / kRecordingFinishedRate, in_film = edit.FilmTime(at);
+        while (next && (!now || CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(next.get())) <= in_film + 1e-6)) {
+          now = std::move(next);
+          shown = ++number;
+          next = film.Next();
+        }
+        CVPixelBufferRef picture = now ? CMSampleBufferGetImageBuffer(now.get()) : nullptr;
+        if (!picture || film.Broke()) return give_up(Problem("the film does not play to its end"));
+
+        Made made{shown, edit.View(i), edit.CursorAt(at), {}, false};
+        for (size_t c = 0; c < captions.size(); ++c) {
+          const RecordingEdit::Caption& caption = edit.captions()[c];
+          if (at >= caption.from && at < caption.to) made.captions.emplace_back(c, std::clamp(std::min((at - caption.from) / 0.2, (caption.to - at) / 0.2), 0.0, 1.0));
+        }
+        const std::vector<double>& presses = edit.presses();
+        while (ring < presses.size() && at - presses[ring] + 0.08 >= kRingShows) ++ring;
+        const bool rings = ring < presses.size() && at - presses[ring] + 0.08 >= 0 && made.cursor;
+        const std::optional<RecordingEdit::Carried> carried = edit.CarriedAt(at);
+        made.moving = rings || carried;
+        if (i > 0 && !made.moving && made == last) continue;
+        last = made;
+
+        CIImage* image = [CIImage imageWithCVPixelBuffer:picture options:@{kCIImageColorSpace : NSNull.null}];
+        const double fh = film_size.height();
+        if (carried) {
+          const CGRect from = CGRectMake(carried->box.x(), fh - carried->box.bottom(), carried->box.width(), carried->box.height());
+          image = [Moved(Faded([image imageByCroppingToRect:from], 0.9), carried->by.x(), -carried->by.y()) imageByCompositingOverImage:image];
+        }
+        image = [image imageByCroppingToRect:CGRectMake(0, 0, film_size.width(), fh)];
+        // Into its place on the stage. The edge is stretched first, so that no seam shows under the mask.
+        image = [[image imageByClampingToExtent] imageByApplyingTransform:CGAffineTransformMake(film_scale, 0, 0, CGRectGetHeight(stage.film) / fh, stage.film.origin.x, stage.film.origin.y)];
+        if (stage.under) {
+          image = [image imageByApplyingFilter:@"CIBlendWithMask" withInputParameters:@{kCIInputBackgroundImageKey : stage.under, kCIInputMaskImageKey : stage.mask}];
+        }
+        // The camera looks at the stage, not only at the film in it.
+        const double zoom = film_size.width() / made.view.width();
+        const double vw = width / zoom, vh = height / zoom;
+        auto on_stage = [&](const gfx::PointF& p) { return CGPointMake(stage.film.origin.x + p.x() * film_scale, CGRectGetMaxY(stage.film) - p.y() * film_scale); };
+        const CGPoint middle = on_stage(made.view.CenterPoint());
+        // Close up, it stays within the film: a strip of background beside it would look like a mistake. Further out, it has the whole stage.
+        const double close = RecordingEase(std::clamp((zoom - 1) / 0.35, 0.0, 1.0));
+        auto within = [close](double at, double view, double all, double from, double to) {
+          const double wide = std::clamp(at - view / 2, 0.0, std::max(0.0, all - view));
+          const double near = to - from > view ? std::clamp(at - view / 2, from, to - view) : std::clamp((from + to - view) / 2, 0.0, std::max(0.0, all - view));
+          return wide + (near - wide) * close;
+        };
+        const double vx = within(middle.x, vw, width, CGRectGetMinX(stage.film), CGRectGetMaxX(stage.film)), vy = within(middle.y, vh, height, CGRectGetMinY(stage.film), CGRectGetMaxY(stage.film));
+        image = [image imageByApplyingTransform:CGAffineTransformMake(zoom, 0, 0, zoom, -vx * zoom, -vy * zoom)];
+        if (made.cursor) {
+          const CGPoint on = on_stage(*made.cursor);
+          const double x = (on.x - vx) * zoom, y = (on.y - vy) * zoom;
+          for (size_t r = ring; rings && r < presses.size(); ++r) {
+            const double since = at - presses[r] + 0.08;
+            if (since < 0) break;
+            const double part = since / kRingShows, radius = (8 + 20 * RecordingEase(part)) * big;
+            image = [Moved(Ring(radius, 1 - part), x - radius - 4, y - radius - 4) imageByCompositingOverImage:image];
+          }
+          image = [Moved(arrow, x - 4 * 1.5 * big, y - 30 * 1.5 * big) imageByCompositingOverImage:image];
+        }
+        for (const auto& [c, strength] : made.captions) {
+          CIImage* const caption = captions[c];
+          image = [Moved(Faded(caption, strength), std::round((width - CGRectGetWidth(caption.extent)) / 2), std::round(height * 0.045)) imageByCompositingOverImage:image];
+        }
+
+        ScopedCFTypeRef<CVPixelBufferRef> drawn;
+        if (!adaptor.pixelBufferPool || CVPixelBufferPoolCreatePixelBuffer(nullptr, adaptor.pixelBufferPool, drawn.InitializeInto()) != kCVReturnSuccess) return give_up(Problem("no room for a picture"));
+        CVBufferSetAttachment(drawn.get(), kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(drawn.get(), kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(drawn.get(), kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, kCVAttachmentMode_ShouldPropagate);
+        [drawing render:[image imageByCroppingToRect:whole] toCVPixelBuffer:drawn.get() bounds:whole colorSpace:nullptr];
+        while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting) [NSThread sleepForTimeInterval:0.0005];
+        if (![adaptor appendPixelBuffer:drawn.get() withPresentationTime:CMTimeMake(int64_t{i} * 10, 600)]) return give_up(Problem("the video cannot be written", writer.error));
+      }
+      if (i % 30 == 0 && !go_on.Run(0.2 + 0.8 * i / edit.pictures())) return give_up(Problem("cancelled"));
+    }
+    [writer endSessionAtSourceTime:CMTimeMake(int64_t{edit.pictures()} * 10, 600)];
+    [input markAsFinished];
+    dispatch_semaphore_t closed = dispatch_semaphore_create(0);
+    [writer finishWritingWithCompletionHandler:^{
+      dispatch_semaphore_signal(closed);
+    }];
+    dispatch_semaphore_wait(closed, DISPATCH_TIME_FOREVER);
+    if (writer.status != AVAssetWriterStatusCompleted) return give_up(Problem("the video cannot be written", writer.error));
+    base::File::Error why;
+    if (!base::ReplaceFile(making, request.to, &why)) {
+      base::DeleteFile(making);
+      return Problem("the video cannot be put in its place");
+    }
+    RecordingFinished done;
+    done.length = base::Seconds(edit.pictures() / kRecordingFinishedRate);
+    done.bytes = base::GetFileSize(request.to).value_or(0);
+    done.size = gfx::Size(width, height);
+    done.zooms = edit.zooms();
+    done.presses = static_cast<int>(edit.presses().size());
+    done.captions = static_cast<int>(edit.captions().size());
+    go_on.Run(1);
+    return done;
+  }
+}
+
+}  // namespace crescent

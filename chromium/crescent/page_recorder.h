@@ -1,7 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The page recorder: films a page, or the page area of a window, into one file, and writes down what was done to the pages meanwhile (docs/plans/v0.2/page-recording.md).
 //
-// It makes the plain film and the list. It has no button, asks nobody for permission and draws no cursor: what starts it has to have asked. macOS only so far.
+// It makes the plain film and the list, and of those a finished video with cursor, zoom and more. It has no button and asks nobody for permission: what starts it has to have asked. macOS only
+// so far.
 //
 // While it films:
 // - one encoder runs on across tabs, splits and Peeks; only where the pictures come from changes;
@@ -18,6 +19,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "crescent/page_recording_finish.h"
 
 class BrowserWindowInterface;
 
@@ -61,6 +63,11 @@ class PageRecorder {
   void Cancel(Reply reply);
   // Stop, then Start: answers as Start does, with the receipt of the first under "stopped".
   void Restart(RecordingOptions options, Reply reply);
+  // Makes the finished video of a recording that ended; of the newest when `id` is empty. Answers when it is there, with "id" and "finished". Asked again it is made anew, also in another look.
+  // One at a time, and a recording may run meanwhile. "already_finishing" (with the "id"), "no_recording", "disk_low", "finish_failed" with the "problem", "cancelled".
+  void Finish(const std::string& id, RecordingEditOptions edit, RecordingLook look, Reply reply);
+  // Ends that: it answers with "cancelled". An earlier video stays. "no_recording" when none is being made.
+  base::DictValue CancelFinish();
   base::DictValue Status() const;
   // What is in the folder, newest first, also from earlier runs: {"recordings": [...]}.
   void List(Reply reply);

@@ -83,6 +83,21 @@ bool PageRecordingStore::Finish(std::string_view id, base::Time started, base::T
   return !folder.empty() && base::DirectoryExists(folder) && WriteState(folder, id, state, started, now, std::move(receipt));
 }
 
+std::optional<StoredRecording> PageRecordingStore::Find(std::string_view id) const {
+  if (!id.empty()) return IsRecordingId(id) ? Read(FolderOf(id)) : std::nullopt;
+  for (StoredRecording& one : List()) {
+    if (one.state != "recording") return std::move(one);
+  }
+  return std::nullopt;
+}
+
+bool PageRecordingStore::NoteFinished(std::string_view id, base::DictValue finished) {
+  std::optional<StoredRecording> one = id.empty() ? std::nullopt : Find(id);
+  if (!one || one->state == "recording") return false;
+  one->receipt.Set("finished", std::move(finished));
+  return WriteState(one->folder, one->id, one->state, one->started, one->since, std::move(one->receipt));
+}
+
 bool PageRecordingStore::Remove(std::string_view id) {
   const base::FilePath folder = FolderOf(id);
   // The id is no path, and a link in its place is deleted as a link.

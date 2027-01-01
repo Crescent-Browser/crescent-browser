@@ -4,6 +4,7 @@
 //   <data folder>/Page Recordings/r0123456789abcdef/
 //     film.mp4         what was filmed: clean, no cursor, no zoom
 //     events.jsonl     what was done and when, one object a line; never what was typed, and no address
+//     finished.mp4     the video made of them, when one was asked for
 //     recording.json   the state ("recording", "done", "unfinished") and the receipt
 //
 // The list and the state are written as the film goes. A folder that still says "recording" when Crescent starts is one that was cut off: its film is looked at, and it becomes "unfinished" if
@@ -51,6 +52,10 @@ class PageRecordingStore {
   bool AddEvents(std::string_view id, std::string_view lines);
   // The film is closed. The state is the receipt's own, or "done". Written whole or not at all.
   bool Finish(std::string_view id, base::Time started, base::Time now, base::DictValue receipt);
+  // One recording; nothing when there is none by this id. Empty: the newest that ended.
+  std::optional<StoredRecording> Find(std::string_view id) const;
+  // Notes the finished video in the receipt, as "finished".
+  bool NoteFinished(std::string_view id, base::DictValue finished);
   bool Remove(std::string_view id);
   // Newest first. A folder that is no recording is not listed and not touched.
   std::vector<StoredRecording> List() const;

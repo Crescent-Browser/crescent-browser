@@ -25,7 +25,9 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/platform_thread.h"
+#include "crescent/page_recording_edit.h"
 #include "crescent/page_recording_film.h"
+#include "crescent/page_recording_finish.h"
 #include "crescent/page_recording_policy.h"
 #include "crescent/page_recording_store.h"
 #include "ui/gfx/gpu_memory_buffer_handle.h"
@@ -163,6 +165,130 @@ void Films(const base::FilePath& folder, base::FilePath& cut_off) {
   Check(!RecordingFilm::Open(folder.AppendASCII("no/such/folder.mp4"), size, problem), "a folder that is not there");
 }
 
+// A tool that presses twice at once, far apart, waits for long, and then drags faster than an eye follows.
+constexpr char kToolList[] =
+    "{\"k\":\"start\",\"t\":0}\n"
+    "{\"k\":\"mark\",\"t\":0.5,\"name\":\"First\"}\n"
+    "{\"k\":\"down\",\"t\":1,\"x\":60,\"y\":50,\"r\":[40,40,40,20],\"via\":\"debugging protocol\"}\n"
+    "{\"k\":\"up\",\"t\":1.001,\"x\":60,\"y\":50,\"via\":\"debugging protocol\"}\n"
+    "{\"k\":\"down\",\"t\":1.05,\"x\":600,\"y\":440,\"r\":[580,430,40,20],\"via\":\"debugging protocol\"}\n"
+    "{\"k\":\"up\",\"t\":1.051,\"x\":600,\"y\":440,\"via\":\"debugging protocol\"}\n"
+    "not a line\n{\"k\":\"down\"}\n{\"k\":\"down\",\"t\":-4,\"x\":1,\"y\":1}\n"
+    "{\"k\":\"down\",\"t\":18,\"x\":100,\"y\":100,\"r\":[80,80,40,40],\"via\":\"debugging protocol\"}\n"
+    "{\"k\":\"move\",\"t\":18.01,\"x\":200,\"y\":180,\"via\":\"debugging protocol\"}\n"
+    "{\"k\":\"up\",\"t\":18.02,\"x\":300,\"y\":260,\"via\":\"debugging protocol\"}\n"
+    "{\"k\":\"down\",\"t\":90,\"x\":1,\"y\":1,\"via\":\"debugging protocol\"}\n";
+
+void Edits() {
+  const gfx::SizeF size(640, 480);
+  const auto nothing = base::BindRepeating([](double, double) { return gfx::RectF(); });
+  const std::vector<RecordingEvent> events = ReadRecordingEvents(kToolList);
+  Check(events.size() == 9, "what does not read is left out: " + std::to_string(events.size()));
+  {
+    RecordingEdit edit(events, size, 20, {});
+    edit.Plan(nothing);
+    Check(edit.presses().size() == 3, "three presses, and none after the end: " + std::to_string(edit.presses().size()));
+    Check(edit.length() < 12, "the wait is cut: " + std::to_string(edit.length()));
+    Check(edit.pictures() == static_cast<int>(edit.length() * kRecordingFinishedRate), "pictures for all of it");
+    Check(edit.captions().size() == 1 && edit.captions()[0].text == "First" && edit.captions()[0].to > edit.captions()[0].from, "the mark is a caption");
+    Check(edit.zooms() >= 2, "it zooms: " + std::to_string(edit.zooms()));
+    const std::vector<gfx::PointF> pressed = {{60, 50}, {600, 440}, {100, 100}};
+    double before = -1;
+    for (size_t i = 0; i < edit.presses().size() && i < pressed.size(); ++i) {
+      const double at = edit.presses()[i];
+      const std::optional<gfx::PointF> cursor = edit.CursorAt(at);
+      Check(cursor && (*cursor - pressed[i]).Length() < 2, "the cursor is there when it presses: " + std::to_string(i));
+      Check(edit.View(static_cast<int>(at * kRecordingFinishedRate)).InclusiveContains(pressed[i]), "and in the picture");
+      Check(i == 0 || at - before > 0.5, "far apart takes its time");
+      before = at;
+    }
+    Check(edit.presses().size() == 3 && edit.CarriedAt(edit.presses()[2] + 0.5) && !edit.CarriedAt(edit.presses()[1]), "a quick drag is drawn");
+    double film = 0;
+    gfx::PointF last = edit.CursorAt(edit.presses()[0]).value_or(gfx::PointF());
+    for (int i = 0; i < edit.pictures(); ++i) {
+      const double now = edit.FilmTime(i / kRecordingFinishedRate);
+      if (now < film - 1e-6) Check(false, "the film goes back at " + std::to_string(i));
+      film = now;
+      if (!gfx::RectF(size).Contains(edit.View(i))) Check(false, "the view leaves the film at " + std::to_string(i));
+      const double at = i / kRecordingFinishedRate;
+      if (at < edit.presses()[0]) continue;
+      const gfx::PointF cursor = edit.CursorAt(at).value_or(gfx::PointF());
+      if ((cursor - last).Length() > 60) Check(false, "the cursor jumps at " + std::to_string(at));
+      last = cursor;
+    }
+    Check(film > 18 && film <= 20, "and comes to the end: " + std::to_string(film));
+  }
+  {
+    RecordingEdit edit(events, size, 20, {.cursor = false, .clicks = false, .zoom = false, .captions = false, .cut_waits = false});
+    edit.Plan(nothing);
+    Check(edit.presses().empty() && edit.captions().empty() && edit.zooms() == 0 && !edit.CursorAt(2) && edit.length() >= 20, "what is switched off is not there");
+  }
+  {
+    std::vector<RecordingEvent> hand;
+    for (int i = 0; i < 40; ++i) hand.push_back({.kind = RecordingEvent::Kind::kMove, .t = 1 + i * 0.02, .at = gfx::PointF(100 + i * 5, 100), .person = true});
+    hand.push_back({.kind = RecordingEvent::Kind::kDown, .t = 1.9, .at = gfx::PointF(295, 100), .person = true});
+    hand.push_back({.kind = RecordingEvent::Kind::kUp, .t = 2, .at = gfx::PointF(295, 100), .person = true});
+    RecordingEdit edit(hand, size, 15, {});
+    edit.Plan(nothing);
+    Check(edit.length() == 15, "a person's pauses stay, and nothing is held");
+    Check(!edit.CursorAt(0.5), "no cursor before anybody knows where it is");
+    const std::optional<gfx::PointF> at = edit.CursorAt(1.41);
+    Check(at && std::abs(at->x() - 202.5) < 3, "the cursor goes the way the hand went");
+  }
+  for (double length : {0.0, 0.01, 3.0}) {
+    RecordingEdit edit({}, size, length, {});
+    edit.Plan(nothing);
+    Check(edit.pictures() >= 1 && !edit.CursorAt(0), "a film in which nothing was done");
+  }
+}
+
+void Finished(const base::FilePath& folder) {
+  const gfx::Size size(640, 480);
+  std::string problem;
+  RecordingFinishRequest request;
+  request.film = folder.AppendASCII("plain.mp4");
+  request.list = folder.AppendASCII("plain.jsonl");
+  request.to = folder.AppendASCII("done.mp4");
+  std::unique_ptr<RecordingFilm> film = RecordingFilm::Open(request.film, size, problem);
+  Check(!!film, "a film to finish: " + problem);
+  if (!film) return;
+  int let_go = 0;
+  for (int n = 0; n < 60; ++n) AddWhenReady(*film, Picture(size, n), n * base::Seconds(1) / 3, let_go);
+  Check(CloseFilm(*film, base::Seconds(20)), "it closes");
+  film.reset();
+  Check(base::WriteFile(request.list, kToolList), "its list");
+  double part = 0;
+  const auto go_on = base::BindRepeating(
+      [](double* last, double now) {
+        if (now < *last - 1e-9) Check(false, "the work goes back");
+        *last = now;
+        return true;
+      },
+      &part);
+  const RecordingFinished made = FinishRecording(request, go_on);
+  Check(made.problem.empty() && made.presses == 3 && made.zooms >= 2 && made.captions == 1 && part == 1, "a finished video: " + made.problem);
+  Check(made.size == gfx::Size(960, 720), "a little larger than the film: " + made.size.ToString());
+  const std::optional<RecordingFilmFacts> facts = ReadRecordingFilm(request.to);
+  Check(facts && facts->size == made.size && (facts->length - made.length).magnitude() < base::Milliseconds(40) && facts->bytes == made.bytes, "it plays, as long as it says");
+
+  request.look = {.background = RecordingBackground::kDusk, .title = "A name\nin two lines"};
+  const RecordingFinished framed = FinishRecording(request, base::BindRepeating([](double) { return true; }));
+  Check(framed.problem.empty() && framed.size == gfx::Size(1920, 1080) && framed.length == made.length, "the same in a window on a background: " + framed.problem);
+  const std::optional<RecordingFilmFacts> again = ReadRecordingFilm(request.to);
+  Check(again && again->size == framed.size, "it takes the place of the one before");
+
+  Check(FinishRecording(request, base::BindRepeating([](double now) { return now < 0.5; })).problem == "cancelled", "it ends when asked");
+  const std::optional<RecordingFilmFacts> kept = ReadRecordingFilm(request.to);
+  Check(kept && kept->bytes == again->bytes && !base::PathExists(request.to.AddExtensionASCII("making.mp4")), "and leaves the earlier video, and nothing else");
+  request.list = folder.AppendASCII("no.jsonl");
+  Check(FinishRecording(request, base::BindRepeating([](double) { return true; })).problem.empty(), "without a list it is only the film");
+  request.film = folder.AppendASCII("text.mp4");
+  base::WriteFile(request.film, "not a film at all");
+  Check(!FinishRecording(request, base::BindRepeating([](double) { return true; })).problem.empty(), "what is no film is not finished");
+  for (std::string_view name : {"none", "dawn", "dusk", "night", "paper"}) Check(RecordingBackgroundFrom(name) && RecordingBackgroundName(*RecordingBackgroundFrom(name)) == name, name);
+  Check(!RecordingBackgroundFrom("/etc/passwd"), "no other background");
+}
+
 void Store(const base::FilePath& root, const base::FilePath& playable) {
   const base::FilePath folder = root.AppendASCII("Page Recordings");
   const base::Time now = base::Time::Now();
@@ -194,6 +320,9 @@ void Store(const base::FilePath& root, const base::FilePath& playable) {
   Check(store.Finish(kOne, now - base::Minutes(3), now, base::DictValue().Set("durationMs", 42.0)), "it is finished");
   std::vector<StoredRecording> all = store.List();
   Check(all.size() == 1 && all[0].state == "done" && all[0].receipt.FindDouble("durationMs") == 42.0 && all[0].folder == one, "with its receipt");
+  Check(store.NoteFinished(kOne, base::DictValue().Set("width", 7)) && store.Find("")->receipt.FindDict("finished")->FindInt("width") == 7 && store.Find(kOne)->receipt.FindDouble("durationMs") == 42.0,
+        "its finished video is noted, and the rest stays");
+  Check(!store.Find("../x") && !store.Find(kTwo) && !store.NoteFinished(kTwo, base::DictValue()) && !store.NoteFinished("", base::DictValue()), "but only on one that is there");
   Check(!store.Finish("r00000000000000ff", now, now, base::DictValue()), "what was never made is not finished");
 
   // Crescent stopped in the middle of two: one film plays, the other has nothing in it. A third stopped before anything was filmed, and a fourth was done long ago.
@@ -280,6 +409,8 @@ int main(int argc, char** argv) {
     crescent::Rules();
     base::FilePath cut_off;
     crescent::Films(folder.GetPath(), cut_off);
+    crescent::Edits();
+    crescent::Finished(folder.GetPath());
     crescent::Store(folder.GetPath(), cut_off);
   }
   std::cout << "page recording: " << crescent::g_checks << " checks, " << crescent::g_failures << " failures" << std::endl;

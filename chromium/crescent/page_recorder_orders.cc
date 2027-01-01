@@ -30,6 +30,7 @@ void TakePageRecorderOrdersIfAsked() {}
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/page_recorder.h"
+#include "crescent/page_recording_policy.h"
 
 namespace crescent {
 namespace {
@@ -75,6 +76,25 @@ class Orders {
     return options;
   }
 
+  // finish [id] [background=dusk] [nobar] [nozoom] [nocursor] [noclicks] [nocaptions] [cuts|nocuts] [title=...to the end]
+  void Finish(const std::string& text, const std::vector<std::string>& words, PageRecorder::Reply answer) {
+    std::string id;
+    RecordingEditOptions edit;
+    RecordingLook look;
+    for (const std::string& word : words) {
+      if (word == "nobar") look.bar = false;
+      if (word == "nozoom") edit.zoom = false;
+      if (word == "nocursor") edit.cursor = false;
+      if (word == "noclicks") edit.clicks = false;
+      if (word == "nocaptions") edit.captions = false;
+      if (word == "cuts" || word == "nocuts") edit.cut_waits = word == "cuts";
+      if (const auto name = base::RemovePrefix(word, "background=")) look.background = RecordingBackgroundFrom(*name).value_or(RecordingBackground::kNone);
+      if (IsRecordingId(word)) id = word;
+    }
+    if (const size_t at = text.find("title="); at != std::string::npos) look.title = text.substr(at + 6);
+    recorder_.Finish(id, edit, std::move(look), std::move(answer));
+  }
+
   void Obey(const std::string& text) {
     looking_ = false;
     const std::vector<std::string> words = base::SplitString(text, " \n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
@@ -85,6 +105,8 @@ class Orders {
     if (order == "restart") return recorder_.Restart(Options(words), std::move(answer));
     if (order == "stop") return recorder_.Stop(std::move(answer));
     if (order == "cancel") return recorder_.Cancel(std::move(answer));
+    if (order == "finish") return Finish(text, words, std::move(answer));
+    if (order == "cancelfinish") return std::move(answer).Run(recorder_.CancelFinish());
     if (order == "list") return recorder_.List(std::move(answer));
     if (order == "pause") return std::move(answer).Run(recorder_.Pause());
     if (order == "resume") return std::move(answer).Run(recorder_.Resume());

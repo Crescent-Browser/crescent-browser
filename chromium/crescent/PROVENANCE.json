@@ -1923,10 +1923,25 @@
     "page_recorder_orders.h": {
       "provenance": "crescent"
     },
+    "page_recording_edit.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_edit.h": {
+      "provenance": "crescent"
+    },
     "page_recording_film.h": {
       "provenance": "crescent"
     },
     "page_recording_film_mac.mm": {
+      "provenance": "crescent"
+    },
+    "page_recording_finish.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_finish_mac.mm": {
+      "provenance": "crescent"
+    },
+    "page_recording_finish_tool.cc": {
       "provenance": "crescent"
     },
     "page_recording_policy.h": {

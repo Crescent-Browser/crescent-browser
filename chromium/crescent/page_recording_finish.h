@@ -1,0 +1,57 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Draws the finished video of a recording: the film with a cursor, rings where something is pressed, zoom and captions, and around it a window on a background when that is asked for. The
+// film stays as it is, so a video can be made again another way. macOS only so far.
+#ifndef CRESCENT_PAGE_RECORDING_FINISH_H_
+#define CRESCENT_PAGE_RECORDING_FINISH_H_
+
+#include <stdint.h>
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "base/files/file_path.h"
+#include "base/functional/callback.h"
+#include "base/time/time.h"
+#include "crescent/page_recording_edit.h"
+#include "ui/gfx/geometry/size.h"
+
+namespace crescent {
+
+// The backgrounds are drawn here, not pictures: nobody else's picture goes into a person's video.
+enum class RecordingBackground { kNone, kDawn, kDusk, kNight, kPaper };
+std::optional<RecordingBackground> RecordingBackgroundFrom(std::string_view name);  // "none", "dawn", "dusk", "night", "paper"
+std::string_view RecordingBackgroundName(RecordingBackground background);
+
+struct RecordingLook {
+  // kNone: the film fills the picture, which keeps its shape. Any other: the film is a window on it, in a wide picture.
+  RecordingBackground background = RecordingBackground::kNone;
+  // A title bar over the window.
+  bool bar = true;
+  std::string title;  // in the bar. Nothing is written there unasked: an address may be private
+};
+
+struct RecordingFinishRequest {
+  base::FilePath film;
+  base::FilePath list;
+  base::FilePath to;  // replaced when it is there
+  RecordingEditOptions edit;
+  RecordingLook look;
+};
+
+struct RecordingFinished {
+  std::string problem;  // empty when it is made
+  base::TimeDelta length;
+  int64_t bytes = 0;
+  gfx::Size size;
+  int zooms = 0;
+  int presses = 0;
+  int captions = 0;
+};
+
+// Blocks, for about a tenth of the video's length. `go_on` hears how far it is, 0 to 1, and ends the work with false: "cancelled".
+RecordingFinished FinishRecording(const RecordingFinishRequest& request, const base::RepeatingCallback<bool(double)>& go_on);
+
+}  // namespace crescent
+
+#endif  // CRESCENT_PAGE_RECORDING_FINISH_H_
