@@ -1,0 +1,664 @@
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 4c50bc2..fbc92dc 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -361,6 +361,7 @@
+ #include "components/web_distiller/core/web_distiller_switches.h"
+ #include "components/webapps/common/web_app_id.h"
+ #include "components/webui/chrome_urls/pref_names.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/browser_accessibility_state.h"
+ #include "content/public/browser/browser_child_process_host.h"
+ #include "content/public/browser/browser_context.h"
+@@ -4828,6 +4829,9 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
+     WebContents* web_contents,
+     content::SiteInstance& main_frame_site,
+     WebPreferences* web_prefs) {
++  // Crescent: a film is being made (crescent/film_trial.h).
++  web_prefs->cover_private_fields =
++      content::GetCrescentFilmHooks().cover_private_fields;
+   const bool is_initial_webui =
+       waap::IsForInitialWebUI(main_frame_site.GetSecurityPrincipal());
+   if (is_initial_webui) {
+diff --git a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
+index e5351f6..258d9c8 100644
+--- a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
++++ b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
+@@ -60,6 +60,7 @@
+ #include "components/keep_alive_registry/scoped_keep_alive.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/desktop_media_id.h"
+ #include "content/public/browser/devtools_agent_host.h"
+@@ -355,6 +356,10 @@ std::string ChromeDevToolsManagerDelegate::GetTargetType(
+   if (tabs::TabInterface::MaybeGetFromContents(web_contents)) {
+     return DevToolsAgentHost::kTypePage;
+   }
++  // Crescent: a Peek's page, before its view has it.
++  if (web_contents->GetUserData(content::kCrescentPeekPageKey)) {
++    return DevToolsAgentHost::kTypePage;
++  }
+ 
+   std::string extension_name;
+   std::string extension_type;
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 645a0a8..59cdf68 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -767,8 +767,8 @@ source_set("browser_view") {
+     sources += [ "//crescent/download_rules_mac.h", "//crescent/download_rules_mac.mm" ]
+   }
+   if (is_mac) {
+-    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
+-    frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
++    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/film_trial_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
++    frameworks = [ "AudioToolbox.framework", "AVFoundation.framework", "Carbon.framework", "CoreMedia.framework", "CoreVideo.framework", "IOSurface.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
+   }
+   if (is_win) {
+     sources += [ "//crescent/input_state_win.cc", "//crescent/quick_window_hotkey_win.cc" ]
+@@ -804,6 +804,11 @@ source_set("browser_view") {
+   }
+   public_deps = [ ":browser_view_header" ]
+   deps = [
++    # crescent/film_trial_mac.mm
++    "//components/viz/host",
++    "//media/capture/mojom:video_capture",
++    "//services/viz/privileged/mojom/compositing",
++    "//third_party/inspector_protocol:crdtp",
+     "//crescent:mod_widgets_profile",
+     "//crescent:script_marks",
+     "//crescent:sidebar_reveal_policy",
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index d01dced..8d1e108 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -72,6 +72,7 @@
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+ #if BUILDFLAG(IS_MAC)
++#include "crescent/film_trial.h"
+ #include "crescent/first_pull_gate.h"
+ #endif
+ #include "chrome/app/chrome_command_ids.h"
+@@ -709,6 +710,9 @@ class BrowserView::PipExclusionObserverImpl
+ 
+ BrowserView::BrowserView(BrowserWindowInterface* browser)
+     : views::ClientView(nullptr, nullptr), browser_(browser) {
++#if BUILDFLAG(IS_MAC)
++  crescent::StartFilmTrialIfAsked();
++#endif
+   if (auto* manager = InitialWebUIWindowMetricsManager::From(browser_.get())) {
+     manager->OnBrowserWindowCreated();
+   }
+diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
+index ff9bdd1..c049efa 100644
+--- a/content/browser/BUILD.gn
++++ b/content/browser/BUILD.gn
+@@ -829,6 +829,7 @@ source_set("browser") {
+     "devtools/devtools_preload_storage.h",
+     "devtools/devtools_renderer_channel.cc",
+     "devtools/devtools_renderer_channel.h",
++    "crescent_film_hooks.cc",
+     "devtools/devtools_session.cc",
+     "devtools/devtools_session.h",
+     "devtools/devtools_stream_blob.cc",
+diff --git b/content/browser/crescent_film_hooks.cc b/content/browser/crescent_film_hooks.cc
+new file mode 100644
+index 0000000..492b2a1
+--- /dev/null
++++ b/content/browser/crescent_film_hooks.cc
+@@ -0,0 +1,38 @@
++// Copyright 2027 Crescent Authors. MIT License.
++#include "content/public/browser/crescent_film_hooks.h"
++
++#include "base/no_destructor.h"
++#include "content/browser/renderer_host/render_widget_host_delegate.h"
++#include "content/browser/renderer_host/render_widget_host_impl.h"
++#include "content/browser/web_contents/web_contents_impl.h"
++
++namespace content {
++
++const void* const kCrescentPeekPageKey = &kCrescentPeekPageKey;
++
++CrescentFilmHooks::CrescentFilmHooks() = default;
++CrescentFilmHooks::~CrescentFilmHooks() = default;
++
++CrescentFilmHooks& GetCrescentFilmHooks() {
++  static base::NoDestructor<CrescentFilmHooks> hooks;
++  return *hooks;
++}
++
++void UpdateWebPreferencesForFilm() {
++  for (WebContentsImpl* contents : WebContentsImpl::GetAllWebContents()) {
++    contents->OnWebPreferencesChanged();
++  }
++}
++
++WebContents* GetWebContentsOfWidget(RenderWidgetHost* widget) {
++  const RenderWidgetHostDelegate* delegate =
++      static_cast<RenderWidgetHostImpl*>(widget)->delegate();
++  for (WebContentsImpl* contents : WebContentsImpl::GetAllWebContents()) {
++    if (static_cast<RenderWidgetHostDelegate*>(contents) == delegate) {
++      return contents;
++    }
++  }
++  return nullptr;
++}
++
++}  // namespace content
+diff --git a/content/browser/devtools/devtools_session.cc b/content/browser/devtools/devtools_session.cc
+index 332fc68..679347c 100644
+--- a/content/browser/devtools/devtools_session.cc
++++ b/content/browser/devtools/devtools_session.cc
+@@ -22,6 +22,7 @@
+ #include "content/browser/devtools/protocol/devtools_domain_handler.h"
+ #include "content/browser/devtools/protocol/protocol.h"
+ #include "content/browser/devtools/render_frame_devtools_agent_host.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/devtools_external_agent_proxy_delegate.h"
+ #include "content/public/browser/devtools_manager_delegate.h"
+ #include "content/public/browser/network_service_instance.h"
+@@ -574,6 +575,15 @@ void DevToolsSession::DispatchProtocolMessageInternal(
+ 
+   DevToolsManagerDelegate* delegate =
+       DevToolsManager::GetInstance()->delegate();
++  // Crescent: a film holds a tool's press until the page has drawn.
++  if (const auto& film = GetCrescentFilmHooks().on_tool_command;
++      film && delegate && !dispatchable.Method().empty()) {
++    film.Run(this, message,
++             base::BindOnce(&DevToolsSession::CrescentHandleHeldCommand,
++                            weak_factory_.GetWeakPtr(),
++                            std::vector<uint8_t>(message.begin(), message.end())));
++    return;
++  }
+   if (delegate && !dispatchable.Method().empty()) {
+     delegate->HandleCommand(this, message, handle_command_callback_);
+   } else {
+@@ -581,6 +591,13 @@ void DevToolsSession::DispatchProtocolMessageInternal(
+   }
+ }
+ 
++void DevToolsSession::CrescentHandleHeldCommand(std::vector<uint8_t> message) {
++  if (DevToolsManagerDelegate* delegate =
++          DevToolsManager::GetInstance()->delegate()) {
++    delegate->HandleCommand(this, message, handle_command_callback_);
++  }
++}
++
+ void DevToolsSession::HandleCommand(base::span<const uint8_t> message) {
+   HandleCommandInternal(
+       crdtp::Dispatchable(
+diff --git a/content/browser/devtools/devtools_session.h b/content/browser/devtools/devtools_session.h
+index 1c2cf8b..47d27b4 100644
+--- a/content/browser/devtools/devtools_session.h
++++ b/content/browser/devtools/devtools_session.h
+@@ -208,6 +208,7 @@ class DevToolsSession : public protocol::FrontendChannel,
+ 
+   void MojoConnectionDestroyed();
+   void DispatchToAgent(const PendingMessage& message);
++  void CrescentHandleHeldCommand(std::vector<uint8_t> message);
+   void HandleCommand(base::span<const uint8_t> message);
+   void HandleCommandInternal(crdtp::Dispatchable dispatchable,
+                              base::span<const uint8_t> message);
+diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
+index d3b89b6..58cde03 100644
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -197,6 +197,7 @@
+ #include "content/common/lazy_shared_url_loader_factory.h"
+ #include "content/common/navigation_client.mojom.h"
+ #include "content/common/navigation_params_utils.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/active_url_message_filter.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_task_traits.h"
+@@ -4197,6 +4198,33 @@ void RenderFrameHostImpl::AccessibilityPerformAction(
+     }
+   }
+ 
++  // Crescent: a press through accessibility is no input event, so a film hears
++  // of it here, and may hold it until the page has drawn.
++  const bool press =
++      action_data.action == ax::mojom::Action::kDoDefault ||
++      action_data.action == ax::mojom::Action::kShowContextMenu;
++  if (const auto& film = GetCrescentFilmHooks().on_accessibility_action;
++      film && (press || action_data.action == ax::mojom::Action::kFocus ||
++               action_data.action == ax::mojom::Action::kSetValue)) {
++    gfx::Rect box;
++    if (auto* manager = browser_accessibility_manager()) {
++      if (auto* node = manager->GetFromID(action_data.target_node_id)) {
++        box = node->GetBoundsRect(ui::AXCoordinateSystem::kRootFrame,
++                                  ui::AXClippingBehavior::kClipped);
++      }
++    }
++    film.Run(WebContents::FromRenderFrameHost(this), box, press,
++             base::BindOnce(
++                 [](base::WeakPtr<RenderFrameHostImpl> frame,
++                    ui::AXActionData data) {
++                   if (frame && frame->render_accessibility_) {
++                     frame->render_accessibility_->PerformAction(data);
++                   }
++                 },
++                 weak_ptr_factory_.GetWeakPtr(), action_data));
++    return;
++  }
++
+   render_accessibility_->PerformAction(action_data);
+ }
+ 
+diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
+index dffc929..b3ddbea 100644
+--- a/content/browser/renderer_host/render_widget_host_impl.cc
++++ b/content/browser/renderer_host/render_widget_host_impl.cc
+@@ -103,6 +103,7 @@
+ #include "content/common/input/synthetic_gesture.h"
+ #include "content/common/input/synthetic_gesture_controller.h"
+ #include "content/common/input/synthetic_gesture_target.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/content_browser_client.h"
+@@ -3023,6 +3024,10 @@ void RenderWidgetHostImpl::NotifyObserversOfInputEventWithSource(
+     input::InputEventSource source,
+     bool dispatched_to_renderer) {
+   auto weak_this = weak_factory_.GetWeakPtr();
++  // Crescent: a film's list of what was done.
++  if (const auto& film = GetCrescentFilmHooks().on_input) {
++    film.Run(this, event);
++  }
+   for (auto& observer : input_event_observers_) {
+     observer.OnInputEvent(*this, event, source);
+     if (!weak_this) {
+diff --git a/content/public/browser/BUILD.gn b/content/public/browser/BUILD.gn
+index d4c4e8f..2b3ccbd 100644
+--- a/content/public/browser/BUILD.gn
++++ b/content/public/browser/BUILD.gn
+@@ -141,6 +141,7 @@ source_set("browser_sources") {
+     "desktop_media_id.h",
+     "desktop_streams_registry.h",
+     "device_service.h",
++    "crescent_film_hooks.h",
+     "devtools_agent_host.h",
+     "devtools_agent_host_client.cc",
+     "devtools_agent_host_client.h",
+diff --git b/content/public/browser/crescent_film_hooks.h b/content/public/browser/crescent_film_hooks.h
+new file mode 100644
+index 0000000..d67df59
+--- /dev/null
++++ b/content/public/browser/crescent_film_hooks.h
+@@ -0,0 +1,63 @@
++// Copyright 2027 Crescent Authors. MIT License.
++// What the recorder (crescent/film_trial.h) needs to hear from content while a
++// film is being made. Every callback is null, and costs one check, otherwise.
++#ifndef CONTENT_PUBLIC_BROWSER_CRESCENT_FILM_HOOKS_H_
++#define CONTENT_PUBLIC_BROWSER_CRESCENT_FILM_HOOKS_H_
++
++#include <stdint.h>
++
++#include "base/containers/span.h"
++#include "base/functional/callback.h"
++#include "content/common/content_export.h"
++
++namespace blink {
++class WebInputEvent;
++}
++namespace gfx {
++class Rect;
++}
++
++namespace content {
++
++class DevToolsAgentHostClientChannel;
++class RenderFrameHost;
++class RenderWidgetHost;
++class WebContents;
++
++struct CONTENT_EXPORT CrescentFilmHooks {
++  CrescentFilmHooks();
++  ~CrescentFilmHooks();
++
++  // Pages leave out what private fields hold; UpdateWebPreferencesForFilm()
++  // tells the open ones.
++  bool cover_private_fields = false;
++
++  // Each event a page's widget gets, in every frame, whatever sent it.
++  base::RepeatingCallback<void(RenderWidgetHost*, const blink::WebInputEvent&)>
++      on_input;
++
++  // A press or a focus asked for through accessibility, which is no input
++  // event. `go` passes it on. The box is the element's, in the page's view.
++  base::RepeatingCallback<
++      void(WebContents*, const gfx::Rect&, bool is_press, base::OnceClosure go)>
++      on_accessibility_action;
++
++  // A debugging protocol command, before anything handles it. `go` passes it on.
++  base::RepeatingCallback<void(DevToolsAgentHostClientChannel*,
++                               base::span<const uint8_t> message,
++                               base::OnceClosure go)>
++      on_tool_command;
++};
++
++CONTENT_EXPORT CrescentFilmHooks& GetCrescentFilmHooks();
++CONTENT_EXPORT void UpdateWebPreferencesForFilm();
++// The page a widget draws for, its frames from other sites too.
++CONTENT_EXPORT WebContents* GetWebContentsOfWidget(RenderWidgetHost*);
++
++// WebContents user data that says a page is a Peek's: it is a page to tools from
++// the moment it exists.
++CONTENT_EXPORT extern const void* const kCrescentPeekPageKey;
++
++}  // namespace content
++
++#endif  // CONTENT_PUBLIC_BROWSER_CRESCENT_FILM_HOOKS_H_
+diff --git a/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc b/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc
+index b8b95e4..961d0b5 100644
+--- a/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc
++++ b/third_party/blink/common/web_preferences/web_preferences_mojom_traits.cc
+@@ -111,6 +111,7 @@ bool StructTraits<blink::mojom::WebPreferencesDataView,
+   out->highlight_ads = data.highlight_ads();
+   out->password_echo_enabled_physical = data.password_echo_enabled_physical();
+   out->password_echo_enabled_touch = data.password_echo_enabled_touch();
++  out->cover_private_fields = data.cover_private_fields();
+   out->disable_reading_from_canvas = data.disable_reading_from_canvas();
+   out->should_clear_document_background =
+       data.should_clear_document_background();
+diff --git a/third_party/blink/public/common/web_preferences/web_preferences.h b/third_party/blink/public/common/web_preferences/web_preferences.h
+index d929580..d579cbb 100644
+--- a/third_party/blink/public/common/web_preferences/web_preferences.h
++++ b/third_party/blink/public/common/web_preferences/web_preferences.h
+@@ -125,6 +125,9 @@ struct BLINK_COMMON_EXPORT WebPreferences {
+   bool block_mixed_plugin_content = false;
+   bool password_echo_enabled_physical = false;
+   bool password_echo_enabled_touch = false;
++  // Crescent: a film is being made, so pages draw a bar in place of what private
++  // fields hold (core/paint/crescent_private_cover.h).
++  bool cover_private_fields = false;
+   bool should_print_backgrounds = false;
+   bool should_clear_document_background = true;
+   bool enable_scroll_animator = false;
+diff --git a/third_party/blink/public/common/web_preferences/web_preferences_mojom_traits.h b/third_party/blink/public/common/web_preferences/web_preferences_mojom_traits.h
+index c0a6444..2d0042c 100644
+--- a/third_party/blink/public/common/web_preferences/web_preferences_mojom_traits.h
++++ b/third_party/blink/public/common/web_preferences/web_preferences_mojom_traits.h
+@@ -296,6 +296,10 @@ struct BLINK_COMMON_EXPORT StructTraits<blink::mojom::WebPreferencesDataView,
+     return r.password_echo_enabled_touch;
+   }
+ 
++  static bool cover_private_fields(const blink::web_pref::WebPreferences& r) {
++    return r.cover_private_fields;
++  }
++
+   static bool should_clear_document_background(
+       const blink::web_pref::WebPreferences& r) {
+     return r.should_clear_document_background;
+diff --git a/third_party/blink/public/mojom/webpreferences/web_preferences.mojom b/third_party/blink/public/mojom/webpreferences/web_preferences.mojom
+index 245140e..f3998f7 100644
+--- a/third_party/blink/public/mojom/webpreferences/web_preferences.mojom
++++ b/third_party/blink/public/mojom/webpreferences/web_preferences.mojom
+@@ -185,6 +185,7 @@ struct WebPreferences {
+   bool highlight_ads;
+   bool password_echo_enabled_physical;
+   bool password_echo_enabled_touch;
++  bool cover_private_fields;
+   bool should_clear_document_background;
+   bool enable_scroll_animator;
+   bool prefers_reduced_motion;
+diff --git a/third_party/blink/renderer/core/editing/caret_display_item_client.cc b/third_party/blink/renderer/core/editing/caret_display_item_client.cc
+index 3afebb0..84499d0 100644
+--- a/third_party/blink/renderer/core/editing/caret_display_item_client.cc
++++ b/third_party/blink/renderer/core/editing/caret_display_item_client.cc
+@@ -37,6 +37,7 @@
+ #include "third_party/blink/renderer/core/layout/layout_block.h"
+ #include "third_party/blink/renderer/core/layout/layout_view.h"
+ #include "third_party/blink/renderer/core/layout/physical_box_fragment.h"
++#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
+ #include "third_party/blink/renderer/core/paint/object_paint_invalidator.h"
+ #include "third_party/blink/renderer/core/paint/paint_auto_dark_mode.h"
+ #include "third_party/blink/renderer/core/paint/paint_info.h"
+@@ -450,6 +451,11 @@ void CaretDisplayItemClient::PaintCaret(
+     GraphicsContext& context,
+     const PhysicalOffset& paint_offset,
+     DisplayItem::Type display_item_type) const {
++  // Crescent: in a film, a caret over a private field's bar would give away how
++  // long the text is.
++  if (layout_block_ && IsPrivateBarWhileFilmed(layout_block_->GetNode())) {
++    return;
++  }
+   PhysicalRect drawing_rect = local_rect_;
+   drawing_rect.Move(paint_offset);
+ 
+diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
+index b197d6d..9afd85c 100644
+--- a/third_party/blink/renderer/core/exported/web_view_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
+@@ -153,6 +153,7 @@
+ #include "third_party/blink/renderer/core/loader/interactive_detector.h"
+ #include "third_party/blink/renderer/core/loader/no_state_prefetch_client.h"
+ #include "third_party/blink/renderer/core/navigation_api/navigation_api.h"
++#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
+ #include "third_party/blink/renderer/core/page/chrome_client_impl.h"
+ #include "third_party/blink/renderer/core/page/context_menu_controller.h"
+ #include "third_party/blink/renderer/core/page/context_menu_provider.h"
+@@ -1782,6 +1783,8 @@ void WebView::ApplyWebPreferences(const web_pref::WebPreferences& prefs,
+   settings->SetPasswordEchoEnabledPhysical(
+       prefs.password_echo_enabled_physical);
+   settings->SetPasswordEchoEnabledTouch(prefs.password_echo_enabled_touch);
++  CoverPrivateFieldsWhileFilmed(*web_view_impl->GetPage(),
++                                prefs.cover_private_fields);
+   settings->SetShouldPrintBackgrounds(prefs.should_print_backgrounds);
+   settings->SetShouldClearDocumentBackground(
+       prefs.should_clear_document_background);
+diff --git a/third_party/blink/renderer/core/paint/box_fragment_painter.cc b/third_party/blink/renderer/core/paint/box_fragment_painter.cc
+index 8e50774..25fed8f 100644
+--- a/third_party/blink/renderer/core/paint/box_fragment_painter.cc
++++ b/third_party/blink/renderer/core/paint/box_fragment_painter.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
+ #include "third_party/blink/renderer/core/paint/box_fragment_painter.h"
+ 
+ #include <algorithm>
+@@ -1062,6 +1063,19 @@ void BoxFragmentPainter::PaintObject(const PaintInfo& paint_info,
+     if (is_visible) {
+       PaintBoxDecorationBackground(paint_info, paint_offset,
+                                    suppress_box_decoration_background);
++      // Crescent: a bar in place of a private field's text, in a film.
++      if (!paint_info.IsPaintingBackgroundInContentsSpace() &&
++          IsPrivateBarWhileFilmed(fragment.GetNode()) &&
++          !DrawingRecorder::UseCachedDrawingIfPossible(
++              paint_info.context, GetDisplayItemClient(),
++              DisplayItem::kCapsLockIndicator)) {
++        const gfx::Rect bar =
++            ToPixelSnappedRect(PhysicalRect(paint_offset, fragment.Size()));
++        DrawingRecorder recorder(paint_info.context, GetDisplayItemClient(),
++                                 DisplayItem::kCapsLockIndicator, bar);
++        paint_info.context.FillRect(bar, Color(0xCC, 0xD1, 0xDE),
++                                    AutoDarkMode::Disabled());
++      }
+     }
+     // We're done. We don't bother painting any children.
+     if (paint_phase == PaintPhase::kSelfBlockBackgroundOnly) {
+diff --git a/third_party/blink/renderer/core/paint/build.gni b/third_party/blink/renderer/core/paint/build.gni
+index e588756..cfd7590 100644
+--- a/third_party/blink/renderer/core/paint/build.gni
++++ b/third_party/blink/renderer/core/paint/build.gni
+@@ -19,6 +19,8 @@ blink_core_sources_paint = [
+   "box_decoration_data.h",
+   "box_fragment_painter.cc",
+   "box_fragment_painter.h",
++  "crescent_private_cover.cc",
++  "crescent_private_cover.h",
+   "box_model_object_painter.cc",
+   "box_model_object_painter.h",
+   "box_paint_invalidator.cc",
+diff --git b/third_party/blink/renderer/core/paint/crescent_private_cover.cc b/third_party/blink/renderer/core/paint/crescent_private_cover.cc
+new file mode 100644
+index 0000000..1bb5567
+--- /dev/null
++++ b/third_party/blink/renderer/core/paint/crescent_private_cover.cc
+@@ -0,0 +1,105 @@
++// Copyright 2027 Crescent Authors. MIT License.
++#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
++
++#include "base/no_destructor.h"
++#include "third_party/blink/renderer/core/dom/document.h"
++#include "third_party/blink/renderer/core/dom/node.h"
++#include "third_party/blink/renderer/core/html/forms/html_input_element.h"
++#include "third_party/blink/renderer/core/html/forms/html_select_element.h"
++#include "third_party/blink/renderer/core/html/forms/text_control_element.h"
++#include "third_party/blink/renderer/core/html/forms/text_control_inner_elements.h"
++#include "third_party/blink/renderer/core/html_names.h"
++#include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
++#include "third_party/blink/renderer/platform/heap/persistent.h"
++#include "third_party/blink/renderer/platform/wtf/text/string_view.h"
++
++namespace blink {
++
++namespace {
++
++using Pages = GCedHeapHashSet<WeakMember<const Page>>;
++Pages& CoveredPages() {
++  static base::NoDestructor<Persistent<GCedHeapHashSet<WeakMember<const Page>>>>
++      pages(MakeGarbageCollected<GCedHeapHashSet<WeakMember<const Page>>>());
++  return **pages;
++}
++
++bool Covering(const Node* node) {
++  return node && !CoveredPages().empty() &&
++         CoveredPages().Contains(node->GetDocument().GetPage());
++}
++
++// The form control whose own (user agent) shadow tree `node` is in.
++const Element* ControlOf(const Node* node) {
++  const Element* host = node->OwnerShadowHost();
++  return host && (IsA<TextControlElement>(host) || IsA<HTMLSelectElement>(host))
++             ? host
++             : nullptr;
++}
++
++bool IsPrivate(const Element& control) {
++  if (const auto* input = DynamicTo<HTMLInputElement>(control);
++      input && (input->FormControlType() == mojom::blink::FormControlType::kInputPassword ||
++                input->HasBeenPasswordField())) {
++    return true;
++  }
++  const AtomicString& hint =
++      control.FastGetAttribute(html_names::kAutocompleteAttr);
++  if (hint.empty()) {
++    return false;
++  }
++  const String& tokens = hint.GetString();
++  return tokens.FindIgnoringAsciiCase("cc-") != kNotFound ||
++         tokens.FindIgnoringAsciiCase("one-time-code") != kNotFound ||
++         tokens.FindIgnoringAsciiCase("-password") != kNotFound;
++}
++
++}  // namespace
++
++void CoverPrivateFieldsWhileFilmed(Page& page, bool cover) {
++  if (CoveredPages().Contains(&page) == cover) {
++    return;
++  }
++  if (cover) {
++    CoveredPages().insert(&page);
++  } else {
++    CoveredPages().erase(&page);
++  }
++  page.InvalidatePaint();
++}
++
++bool IsPrivateTextWhileFilmed(const Node* node) {
++  if (!Covering(node)) {
++    return false;
++  }
++  const Element* control = ControlOf(node);
++  if (!control || !IsPrivate(*control)) {
++    return false;
++  }
++  const auto* text = DynamicTo<TextControlElement>(control);
++  if (!text) {
++    return true;
++  }
++  // A placeholder may show, unless it is a preview of what autofill would write.
++  const Element* editor = text->InnerEditorElement();
++  return (editor && editor->contains(node)) || !text->SuggestedValue().empty();
++}
++
++bool IsPrivateBarWhileFilmed(const Node* node) {
++  if (!Covering(node)) {
++    return false;
++  }
++  const Element* control = ControlOf(node);
++  if (!control || !IsPrivate(*control)) {
++    return false;
++  }
++  if (const auto* text = DynamicTo<TextControlElement>(control)) {
++    return node == text->InnerEditorElement() &&
++           (!text->InnerEditorValue().empty() ||
++            !text->SuggestedValue().empty());
++  }
++  return node == &To<HTMLSelectElement>(control)->InnerElement();
++}
++
++}  // namespace blink
+diff --git b/third_party/blink/renderer/core/paint/crescent_private_cover.h b/third_party/blink/renderer/core/paint/crescent_private_cover.h
+new file mode 100644
+index 0000000..75eec33
+--- /dev/null
++++ b/third_party/blink/renderer/core/paint/crescent_private_cover.h
+@@ -0,0 +1,27 @@
++// Copyright 2027 Crescent Authors. MIT License.
++#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_PRIVATE_COVER_H_
++#define THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_PRIVATE_COVER_H_
++
++namespace blink {
++
++class Node;
++class Page;
++
++// Turns the cover on or off for a page, and has the page drawn again when that
++// changes. Kept beside the page, not in Settings: a new setting makes every
++// binding compile again.
++void CoverPrivateFieldsWhileFilmed(Page&, bool cover);
++
++// While a film is being made, the text of
++// passwords, card fields and one-time codes is not painted at all, in any frame
++// or shadow root. True for a node whose text must be left out.
++bool IsPrivateTextWhileFilmed(const Node*);
++
++// True for the box that gets a plain bar instead: the editor inside a private
++// field that holds something. The bar fills the box, so it says nothing about
++// the length.
++bool IsPrivateBarWhileFilmed(const Node*);
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_PRIVATE_COVER_H_
+diff --git a/third_party/blink/renderer/core/paint/text_fragment_painter.cc b/third_party/blink/renderer/core/paint/text_fragment_painter.cc
+index 3cfacc2..31f2c91 100644
+--- a/third_party/blink/renderer/core/paint/text_fragment_painter.cc
++++ b/third_party/blink/renderer/core/paint/text_fragment_painter.cc
+@@ -22,6 +22,7 @@
+ #include "third_party/blink/renderer/core/layout/text_decoration_offset.h"
+ #include "third_party/blink/renderer/core/mobile_metrics/mobile_friendliness_checker.h"
+ #include "third_party/blink/renderer/core/paint/box_model_object_painter.h"
++#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
+ #include "third_party/blink/renderer/core/paint/highlight_painter.h"
+ #include "third_party/blink/renderer/core/paint/inline_paint_context.h"
+ #include "third_party/blink/renderer/core/paint/line_relative_rect.h"
+@@ -346,6 +347,10 @@ void TextFragmentPainter::Paint(const PaintInfo& paint_info,
+   const TextFragmentPaintInfo& fragment_paint_info =
+       cursor_.Current()->TextPaintInfo(cursor_.Items());
+   const LayoutObject* layout_object = text_item.GetLayoutObject();
++  // Crescent: a private field's text stays out of a film.
++  if (IsPrivateTextWhileFilmed(layout_object->GetNode())) {
++    return;
++  }
+   const Document& document = layout_object->GetDocument();
+   const bool is_printing = document.Printing();
+   // Don't paint selections when rendering a mask, clip-path (as a mask),

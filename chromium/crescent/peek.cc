@@ -43,6 +43,7 @@
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/crescent_film_hooks.h"
 #include "content/public/browser/file_select_listener.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
 #include "content/public/browser/navigation_controller.h"
@@ -667,6 +668,7 @@ PeekEntry& PeekController::NewEntry(tabs::TabInterface* source, std::unique_ptr<
   Close(source);  // One Peek per source tab.
   auto entry = std::make_unique<PeekEntry>();
   entry->contents = std::move(contents);
+  entry->contents->SetUserData(content::kCrescentPeekPageKey, std::make_unique<base::SupportsUserData::Data>());  // a page to tools, before its view has it
   AttachBoosts(entry->contents.get());  // the card's page gets its site's Boosts (crescent/boost_engine.h)
   entry->delegate = std::make_unique<PeekDelegate>(this, source);
   entry->contents->SetDelegate(entry->delegate.get());
