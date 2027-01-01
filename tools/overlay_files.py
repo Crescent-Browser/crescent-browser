@@ -26,6 +26,9 @@ def owned_files(root):
     # The update core's smokes read their signed fixtures from the staged test folder (CRESCENT_UPDATE_TEST_DIR).
     for p in sorted((root / 'native/core/update/test').glob('*.json')):
         files[f'native/core/update/test/{p.name}'] = p
+    # The import smokes read these made-up fixtures when run without a path (CRESCENT_FIXTURES).
+    for name in ('arc-sidebar.json', 'import/chrome-snapshot.json'):
+        files[f'testdata/fixtures/{name}'] = root / 'fixtures' / name
     # The Prism engine has one source (the approved design); onboarding serves it.
     files['onboarding/prism-engine.js'] = root / 'design/prism-engine.js'
     # Original Crescent illustrations from the approved desktop first-run design.
