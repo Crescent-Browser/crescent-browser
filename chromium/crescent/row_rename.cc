@@ -790,6 +790,14 @@ void BeginFolderNaming(Profile* profile, const std::string& folder, views::Widge
   CurrentSession()->WaitForRow();
 }
 
+bool IsSecondPressOnRow(RenameRow* row, int click_count) {
+  static base::NoDestructor<base::WeakPtr<tabs::TabInterface>> first;
+  tabs::TabInterface* const tab = row ? row->RenameTab() : nullptr;
+  if (click_count == 2) return tab && first->get() == tab;
+  *first = tab ? tab->GetWeakPtr() : base::WeakPtr<tabs::TabInterface>();
+  return false;
+}
+
 void HoldRowsForClick(views::Widget* widget, const ui::Event& press) {
   if (widget) RowsHeldForClick::Begin(widget, PresserOf(press));
 }

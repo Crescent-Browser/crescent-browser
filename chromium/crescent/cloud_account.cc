@@ -2544,6 +2544,8 @@ bool CloudAccount::MayAddHostedProfile(Profile* profile) const {
   if (!source_account ||
       !MayBeHostedSource(source_account->View().kind == AccountView::Kind::kSignedOut, source_account->View().kind == AccountView::Kind::kSignedIn, source_account->AccountId(), AccountId()) ||
       crescent::mac_sync::MacSync::Get()->IsLinkedProfile(profile)) return false;
+  // Signed out is not enough: what another account's library put in the Profile stays out of this one's.
+  if (crescent::mac_sync::HoldsAnotherAccountsLibrary(crescent::mac_sync::MacSync::Get()->SyncedAccountOf(profile->GetPath().BaseName().AsUTF8Unsafe()), AccountId())) return false;
   auto* manager = g_browser_process->profile_manager();
   auto* entry = manager ? manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath()) : nullptr;
   return entry && phone_sync::ProfileMayBePublished(profile->IsRegularProfile(),

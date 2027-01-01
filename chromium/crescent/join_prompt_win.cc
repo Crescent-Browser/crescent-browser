@@ -44,12 +44,13 @@ void Remove() {
 
 void Finish(views::Widget::ClosedReason reason) {
   if (!Current()) return;
-  base::OnceCallback<void(bool)> answer = std::move(Current()->answer);
-  Remove();
   const bool allow = reason == views::Widget::ClosedReason::kAcceptButtonClicked;
   const bool refuse = reason == views::Widget::ClosedReason::kCancelButtonClicked || reason == views::Widget::ClosedReason::kEscKeyPressed;
-  // Closed any other way (Alt+F4) is no decision: the request stays in Settings.
-  if (answer && (allow || refuse)) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(answer), allow));
+  // Closed any other way (Alt+F4) is no answer, and the window stays: whoever asked goes on to the next device only once there is one.
+  if (!allow && !refuse) return;
+  base::OnceCallback<void(bool)> answer = std::move(Current()->answer);
+  Remove();
+  if (answer) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(answer), allow));
 }
 
 }  // namespace
