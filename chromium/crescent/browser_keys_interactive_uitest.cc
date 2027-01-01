@@ -2058,13 +2058,13 @@ IN_PROC_BROWSER_TEST_F(ArchivedTabsTest, OnlyTheButtonPutsAPageBackAndTheListSta
   const std::string first = ActiveSpace(browser());
   OpenPage("stays");
   for (const char* path : {"/title2.html", "/title3.html"}) {
-    AddTab(embedded_test_server()->GetURL(path).spec());
+    chrome::AddTabAt(browser(), embedded_test_server()->GetURL(path), -1, /*foreground=*/true);
     ASSERT_TRUE(Soon([&] { return page()->GetURL().path() == path && !page()->IsLoading(); }));
     model()->CloseWebContentsAt(model()->active_index(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
   }
   const std::string second = AddSpace(u"Second");
   ASSERT_TRUE(SwitchSpace(browser(), second));
-  AddTab(PageURL("here").spec());
+  chrome::AddTabAt(browser(), PageURL("here"), -1, /*foreground=*/true);
   ASSERT_TRUE(Soon([&] { return page()->GetTitle() == u"here"; }));
   const int tabs = model()->count();
   ShowLibraryPage(browser(), LibraryPage::kArchive);
@@ -2109,7 +2109,7 @@ IN_PROC_BROWSER_TEST_F(ArchivedTabsTest, TheKeyboardGoesOnToTheNextRow) {
   ASSERT_TRUE(embedded_test_server()->Start());
   OpenPage("stays");
   for (const char* path : {"/title2.html", "/title3.html"}) {
-    AddTab(embedded_test_server()->GetURL(path).spec());
+    chrome::AddTabAt(browser(), embedded_test_server()->GetURL(path), -1, /*foreground=*/true);
     ASSERT_TRUE(Soon([&] { return page()->GetURL().path() == path && !page()->IsLoading(); }));
     model()->CloseWebContentsAt(model()->active_index(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
   }
