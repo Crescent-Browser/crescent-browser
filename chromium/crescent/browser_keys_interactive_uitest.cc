@@ -2035,6 +2035,94 @@ IN_PROC_BROWSER_TEST_F(RowRenameTest, AKeyHeldWhileAnotherWindowComesToTheFrontI
   EXPECT_TRUE(Soon([&] { return content::EvalJs(contents, "log.join()") == "keydown:Enter,keyup:Enter"; }))
       << "the page was given: " << content::EvalJs(contents, "log.join()").ExtractString();
 }
+
+class ArchivedTabsTest : public RowRenameTest {
+ protected:
+  views::View* Named(std::u16string_view prefix) {
+    views::test::RunScheduledLayout(&browser_view());
+    return FindByPrefix(browser_view().tab_strip_view(), prefix);
+  }
+  views::View* Restore(std::u16string_view title) { return Named(base::StrCat({u"Restore: ", title})); }
+  content::WebContents* Open(std::u16string_view title) {
+    for (int i = 0; i < model()->count(); ++i)
+      if (model()->GetWebContentsAt(i)->GetTitle() == title) return model()->GetWebContentsAt(i);
+    return nullptr;
+  }
+};
+
+// A row of Archived Tabs is lit wherever the pointer is on it, and does nothing when it is clicked. The button at its end puts the page back into the Space it was in; the list, the
+// Space and the page in front stay, and the next row is under the pointer.
+IN_PROC_BROWSER_TEST_F(ArchivedTabsTest, OnlyTheButtonPutsAPageBackAndTheListStays) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const std::u16string one = u"Title Of Awesomeness", two = u"Title Of More Awesomeness";
+  const std::string first = ActiveSpace(browser());
+  OpenPage("stays");
+  for (const char* path : {"/title2.html", "/title3.html"}) {
+    AddTab(embedded_test_server()->GetURL(path).spec());
+    ASSERT_TRUE(Soon([&] { return page()->GetURL().path() == path && !page()->IsLoading(); }));
+    model()->CloseWebContentsAt(model()->active_index(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+  }
+  const std::string second = AddSpace(u"Second");
+  ASSERT_TRUE(SwitchSpace(browser(), second));
+  AddTab(PageURL("here").spec());
+  ASSERT_TRUE(Soon([&] { return page()->GetTitle() == u"here"; }));
+  const int tabs = model()->count();
+  ShowLibraryPage(browser(), LibraryPage::kArchive);
+  ASSERT_TRUE(Soon([&] { return Restore(one) && Restore(two); }));
+
+  // The newest is the first row. Its icon, its two lines, what is between them and its button.
+  views::View* row = Restore(two)->parent();
+  const gfx::Rect bounds = row->GetBoundsInScreen();
+  const gfx::Point button = Restore(two)->GetBoundsInScreen().CenterPoint();
+  EXPECT_FALSE(row->background());
+  for (const gfx::Point at : {gfx::Point(bounds.x() + 22, bounds.CenterPoint().y()), gfx::Point(bounds.x() + 70, bounds.y() + 20), gfx::Point(bounds.x() + 90, bounds.bottom() - 18),
+                              gfx::Point(bounds.x() + 70, bounds.CenterPoint().y()), button}) {
+    MoveTo(at);
+    EXPECT_TRUE(row->background()) << "not lit at " << (at - bounds.origin()).ToString();
+  }
+  Click({bounds.x() + 70, bounds.CenterPoint().y()});
+  Pause(base::Milliseconds(400));
+  EXPECT_TRUE(Restore(two));
+  EXPECT_EQ(model()->count(), tabs);
+
+  const auto back = [&](std::u16string_view title) {
+    EXPECT_TRUE(Soon([&] { return Open(title) && !Restore(title); })) << title;
+    EXPECT_EQ(ActiveSpace(browser()), second);
+    EXPECT_EQ(page()->GetTitle(), u"here");
+    EXPECT_TRUE(Named(u"Search Archive")) << "the list is gone";
+    if (content::WebContents* contents = Open(title)) EXPECT_EQ(SpaceForTab(browser(), tabs::TabInterface::GetFromContents(contents)), first);
+  };
+  LetClicksExpire();
+  Click(button);
+  back(two);
+  // The pointer has not moved: the next row is under it, and lit.
+  ASSERT_TRUE(Restore(one));
+  EXPECT_TRUE(Soon([&] { return Restore(one)->parent()->background() != nullptr; }));
+  LetClicksExpire();
+  Button(ui_controls::DOWN | ui_controls::UP);
+  back(one);
+  EXPECT_EQ(model()->count(), tabs + 2);
+}
+
+// From the keyboard: Space on the button, which then is on the next row's.
+IN_PROC_BROWSER_TEST_F(ArchivedTabsTest, TheKeyboardGoesOnToTheNextRow) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  OpenPage("stays");
+  for (const char* path : {"/title2.html", "/title3.html"}) {
+    AddTab(embedded_test_server()->GetURL(path).spec());
+    ASSERT_TRUE(Soon([&] { return page()->GetURL().path() == path && !page()->IsLoading(); }));
+    model()->CloseWebContentsAt(model()->active_index(), TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+  }
+  ShowLibraryPage(browser(), LibraryPage::kArchive);
+  ASSERT_TRUE(Soon([&] { return Restore(u"Title Of Awesomeness") && Restore(u"Title Of More Awesomeness"); }));
+  Restore(u"Title Of More Awesomeness")->RequestFocus();
+  EXPECT_TRUE(Restore(u"Title Of More Awesomeness")->parent()->background()) << "the row that has the keyboard is not lit";
+  Press(ui::VKEY_SPACE);
+  EXPECT_TRUE(Soon([&] { return Open(u"Title Of More Awesomeness") && Restore(u"Title Of Awesomeness") && Restore(u"Title Of Awesomeness")->HasFocus(); }));
+  Press(ui::VKEY_SPACE);
+  EXPECT_TRUE(Soon([&] { return Open(u"Title Of Awesomeness") && Named(u"No matching archived tabs."); }));
+  EXPECT_EQ(page()->GetTitle(), u"stays");
+}
 #endif
 
 }  // namespace
