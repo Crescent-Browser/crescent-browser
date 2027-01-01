@@ -72,6 +72,10 @@ void RenameRowAdded(RenameRow* row);
 // `view_stays`: the row's view lives on, for another row (a list that gives its views back to a pool): the field is taken out of it.
 void RenameRowRemoved(RenameRow* row, bool view_stays = false);
 
+// Told of every press on a row that can be renamed: whether `click_count` makes it the second of a double click on the same tab. In a folder sorted by when its pins were opened the first click
+// moves its pin to the top, and the second one is on another.
+bool IsSecondPressOnRow(RenameRow* row, int click_count);
+
 // Keeps every folder's rows as they are until the button or finger of `press` is let go.
 void HoldRowsForClick(views::Widget* widget, const ui::Event& press);
 
