@@ -1718,6 +1718,22 @@ if (!is_win) {
     deps = [ ":config_history", ":config_service", ":smoke_files", "//base", "//base/test:test_support" ]
   }
 }
+# Page recordings without a browser: the rules, the files, and the film. The recorder itself is compiled with the browser window.
+if (is_mac) {
+  source_set("page_recording") {
+    sources = [ "page_recording_film.h", "page_recording_film_mac.mm", "page_recording_policy.h", "page_recording_store.cc", "page_recording_store.h" ]
+    public_deps = [ "//base", "//ui/gfx/geometry" ]
+    deps = [ "//ui/gfx:memory_buffer" ]
+    frameworks = [ "AVFoundation.framework", "CoreMedia.framework", "CoreVideo.framework", "Foundation.framework", "IOSurface.framework" ]
+  }
+  # Real films of made-up pictures, one of them cut off in the middle, and everything the store does with files.
+  executable("page_recording_smoke") {
+    testonly = true
+    sources = [ "page_recording_smoke.mm" ]
+    deps = [ ":page_recording", "//base", "//base/test:test_support", "//ui/gfx:memory_buffer" ]
+    frameworks = [ "CoreVideo.framework", "IOSurface.framework" ]
+  }
+}
 # The service: one per browser, files read off the UI thread, a watcher, config-status.json, the write path.
 # It also holds settings.toml's layer above every Profile's preferences (file_settings.*), which listens to the service.
 # Hooks (hooks/ in the config folder, hook_*.{h,cc}) are here too: the service lists them, the runner starts them. So is the runner of the programs that commands,

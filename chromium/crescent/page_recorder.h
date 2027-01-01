@@ -1,0 +1,75 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The page recorder: films a page, or the page area of a window, into one file, and writes down what was done to the pages meanwhile (docs/plans/v0.2/page-recording.md).
+//
+// It makes the plain film and the list. It has no button, asks nobody for permission and draws no cursor: what starts it has to have asked. macOS only so far.
+//
+// While it films:
+// - one encoder runs on across tabs, splits and Peeks; only where the pictures come from changes;
+// - what private fields hold is left out of every page's own painting, in every window, so that a page that comes into the film later was never drawn with it;
+// - a press a tool makes waits until the page it acts on is in the film as the press will find it, never longer than kRecordingLongestHold.
+#ifndef CRESCENT_PAGE_RECORDER_H_
+#define CRESCENT_PAGE_RECORDER_H_
+
+#include <memory>
+#include <string>
+
+#include "base/files/file_path.h"
+#include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
+#include "base/values.h"
+
+class BrowserWindowInterface;
+
+namespace content {
+class WebContents;
+}
+
+namespace crescent {
+
+struct RecordingOptions {
+  // True: the film goes with the page a tool acts on, on screen or not. False: what the person sees in the window.
+  bool follow_tool = false;
+  // Both may be null: the page shown in the window used last that is no private one.
+  base::WeakPtr<content::WebContents> page;
+  base::WeakPtr<BrowserWindowInterface> window;
+  base::TimeDelta longest;  // zero: the usual
+  bool cover_private_fields = true;  // only a test of the cover says false
+};
+
+// UI thread only. One recording at a time in a browser. Answers are objects with "id", "state" and more, or with "error" and nothing done.
+class PageRecorder {
+ public:
+  using Reply = base::OnceCallback<void(base::DictValue)>;
+
+  // Recordings go into `folder`.
+  explicit PageRecorder(base::FilePath folder);
+  PageRecorder(const PageRecorder&) = delete;
+  PageRecorder& operator=(const PageRecorder&) = delete;
+  ~PageRecorder();
+
+  // Answers when the first picture is in the film. "already_recording" (with the "id" of the one that runs), "no_window", "disk_low", "encoder_failed", "no_picture", "cannot_write", "cancelled".
+  void Start(RecordingOptions options, Reply reply);
+  // Both answer with the status; asked twice, nothing changes. "no_recording".
+  base::DictValue Pause();
+  base::DictValue Resume();
+  // A name for this moment. "no_recording", "too_many_marks".
+  base::DictValue Mark(const std::string& name);
+  // Answers with the receipt once the file was opened again and looked at. Asked again, the same receipt. "no_recording" when nothing was recorded in this run.
+  void Stop(Reply reply);
+  // Stops and deletes. "no_recording".
+  void Cancel(Reply reply);
+  // Stop, then Start: answers as Start does, with the receipt of the first under "stopped".
+  void Restart(RecordingOptions options, Reply reply);
+  base::DictValue Status() const;
+  // What is in the folder, newest first, also from earlier runs: {"recordings": [...]}.
+  void List(Reply reply);
+
+ private:
+  class Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace crescent
+
+#endif  // CRESCENT_PAGE_RECORDER_H_

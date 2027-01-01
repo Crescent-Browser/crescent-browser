@@ -1,0 +1,160 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/page_recording_store.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "base/files/file_enumerator.h"
+#include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/json/values_util.h"
+#include "base/logging.h"
+#include "base/system/sys_info.h"
+#include "build/build_config.h"
+#include "crescent/page_recording_policy.h"
+
+namespace crescent {
+namespace {
+
+constexpr int kVersion = 1;
+constexpr base::FilePath::CharType kState[] = FILE_PATH_LITERAL("recording.json");
+constexpr base::FilePath::CharType kFilm[] = FILE_PATH_LITERAL("film.mp4");
+constexpr base::FilePath::CharType kEvents[] = FILE_PATH_LITERAL("events.jsonl");
+constexpr size_t kLargestState = 8 * 1024 * 1024;
+
+// A folder made for the person's eyes only, and a real one: a link there leads somewhere else.
+bool MakePrivate(const base::FilePath& folder) {
+  if (!base::CreateDirectory(folder) || base::IsLink(folder)) return false;
+#if BUILDFLAG(IS_POSIX)
+  return base::SetPosixFilePermissions(folder, 0700);
+#else
+  return true;
+#endif
+}
+
+}  // namespace
+
+StoredRecording::StoredRecording() = default;
+StoredRecording::StoredRecording(StoredRecording&&) = default;
+StoredRecording& StoredRecording::operator=(StoredRecording&&) = default;
+StoredRecording::~StoredRecording() = default;
+
+PageRecordingStore::PageRecordingStore(base::FilePath folder) : folder_(std::move(folder)) {}
+PageRecordingStore::~PageRecordingStore() = default;
+
+base::FilePath PageRecordingStore::FolderOf(std::string_view id) const {
+  return IsRecordingId(id) ? folder_.AppendASCII(id) : base::FilePath();
+}
+
+base::FilePath PageRecordingStore::Make(std::string_view id, base::Time started) {
+  const base::FilePath folder = FolderOf(id);
+  if (folder.empty() || !MakePrivate(folder_) || base::PathExists(folder) || base::IsLink(folder)) return base::FilePath();
+  if (!MakePrivate(folder)) return base::FilePath();
+  if (!base::WriteFile(folder.Append(kEvents), "") || !WriteState(folder, id, "recording", started, started, base::DictValue())) {
+    base::DeletePathRecursively(folder);
+    return base::FilePath();
+  }
+  return folder;
+}
+
+bool PageRecordingStore::AddEvents(std::string_view id, std::string_view lines) {
+  const base::FilePath folder = FolderOf(id);
+  return !folder.empty() && base::AppendToFile(folder.Append(kEvents), lines);
+}
+
+bool PageRecordingStore::WriteState(const base::FilePath& folder, std::string_view id, std::string_view state, base::Time started, base::Time since, base::DictValue receipt) {
+  base::DictValue root;
+  root.Set("v", kVersion);
+  root.Set("id", id);
+  root.Set("state", state);
+  root.Set("started", base::TimeToValue(started));
+  root.Set("since", base::TimeToValue(since));
+  root.Set("receipt", std::move(receipt));
+  const std::optional<std::string> text = base::WriteJson(root);
+  return text && base::ImportantFileWriter::WriteFileAtomically(folder.Append(kState), *text);
+}
+
+bool PageRecordingStore::Finish(std::string_view id, base::Time started, base::Time now, base::DictValue receipt) {
+  const base::FilePath folder = FolderOf(id);
+  return !folder.empty() && base::DirectoryExists(folder) && WriteState(folder, id, "done", started, now, std::move(receipt));
+}
+
+bool PageRecordingStore::Remove(std::string_view id) {
+  const base::FilePath folder = FolderOf(id);
+  // The id is no path, and a link in its place is deleted as a link.
+  return !folder.empty() && base::DeletePathRecursively(folder);
+}
+
+std::optional<StoredRecording> PageRecordingStore::Read(const base::FilePath& folder) const {
+  const std::string id = folder.BaseName().MaybeAsASCII();
+  if (!IsRecordingId(id) || base::IsLink(folder)) return std::nullopt;
+  std::string text;
+  if (!base::ReadFileToStringWithMaxSize(folder.Append(kState), &text, kLargestState)) return std::nullopt;
+  std::optional<base::DictValue> root = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  if (!root || root->FindInt("v") != kVersion) return std::nullopt;
+  const std::string* said = root->FindString("id");
+  const std::string* state = root->FindString("state");
+  const std::optional<base::Time> started = base::ValueToTime(root->Find("started"));
+  const std::optional<base::Time> since = base::ValueToTime(root->Find("since"));
+  if (!said || *said != id || !state || !started || !since) return std::nullopt;
+  StoredRecording read;
+  read.id = id;
+  read.state = *state;
+  read.started = *started;
+  read.since = *since;
+  read.folder = folder;
+  if (base::DictValue* receipt = root->FindDict("receipt")) read.receipt = std::move(*receipt);
+  return read;
+}
+
+std::vector<StoredRecording> PageRecordingStore::List() const {
+  std::vector<StoredRecording> found;
+  base::FileEnumerator folders(folder_, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
+    if (std::optional<StoredRecording> read = Read(folder)) found.push_back(std::move(*read));
+  }
+  std::ranges::sort(found, [](const StoredRecording& a, const StoredRecording& b) { return a.started != b.started ? a.started > b.started : a.id < b.id; });
+  return found;
+}
+
+std::vector<std::string> PageRecordingStore::Recover(base::Time now, const LookAtFilm& look) {
+  std::vector<std::string> kept;
+  // Cut off between the folder and its state: nothing was filmed yet.
+  base::FileEnumerator folders(folder_, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
+    const std::string id = folder.BaseName().MaybeAsASCII();
+    if (IsRecordingId(id) && !base::IsLink(folder) && !base::PathExists(folder.Append(kState)) && !base::PathExists(folder.Append(kFilm))) Remove(id);
+  }
+  for (StoredRecording& one : List()) {
+    if (one.state == "recording") {
+      const std::optional<RecordingFilmFacts> film = look.Run(one.folder.Append(kFilm));
+      if (!film || !film->length.is_positive()) {
+        Remove(one.id);
+        continue;
+      }
+      base::DictValue receipt;
+      receipt.Set("reason", RecordingEndName(RecordingEnd::kStoppedWorking));
+      receipt.Set("durationMs", static_cast<double>(film->length.InMilliseconds()));
+      receipt.Set("bytes", static_cast<double>(film->bytes));
+      receipt.Set("width", film->size.width());
+      receipt.Set("height", film->size.height());
+      receipt.Set("verified", true);
+      if (WriteState(one.folder, one.id, "unfinished", one.started, now, std::move(receipt))) kept.push_back(one.id);
+      continue;
+    }
+    // A clock that was set back does not make anything older.
+    if (now - one.since > kRecordingKept) Remove(one.id);
+  }
+  return kept;
+}
+
+int64_t PageRecordingStore::FreeBytes() const {
+  // The folder may not be there yet: its nearest parent that is.
+  base::FilePath at = folder_;
+  while (!base::PathExists(at) && at != at.DirName()) at = at.DirName();
+  return base::SysInfo::AmountOfFreeDiskSpace(at).value_or(-1);
+}
+
+}  // namespace crescent

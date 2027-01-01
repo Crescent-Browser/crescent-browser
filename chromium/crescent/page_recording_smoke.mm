@@ -1,0 +1,261 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Page recordings without a browser: the clock, the limits and the rule for when a press goes on; real films of made-up pictures, one of them copied away in the middle as a crash would leave
+// it; and the store with real files. The recorder in a running browser is checked by research tools that drive a test copy through --crescent-page-recorder-orders.
+#import <CoreVideo/CoreVideo.h>
+#import <IOSurface/IOSurface.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "base/apple/scoped_cftyperef.h"
+#include "base/at_exit.h"
+#include "base/command_line.h"
+#include "base/compiler_specific.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/run_loop.h"
+#include "base/test/task_environment.h"
+#include "base/test/test_timeouts.h"
+#include "base/threading/platform_thread.h"
+#include "crescent/page_recording_film.h"
+#include "crescent/page_recording_policy.h"
+#include "crescent/page_recording_store.h"
+#include "ui/gfx/gpu_memory_buffer_handle.h"
+
+namespace crescent {
+namespace {
+
+int g_checks = 0, g_failures = 0;
+void Check(bool good, std::string_view what) {
+  ++g_checks;
+  if (good) return;
+  ++g_failures;
+  std::cerr << "FAIL " << what << std::endl;
+}
+
+base::TimeTicks At(double seconds) {
+  return base::TimeTicks() + base::Hours(1) + base::Seconds(seconds);
+}
+
+void Clock() {
+  RecordingClock clock;
+  Check(clock.At(At(5)).is_zero(), "a clock that was not started stands at zero");
+  clock.Pause(At(1));
+  Check(!clock.paused(), "nor does it pause");
+  clock.Start(At(10));
+  Check(clock.At(At(12.5)) == base::Seconds(2.5), "time runs from the start");
+  Check(clock.At(At(9)).is_zero(), "what was before the start is at zero");
+  clock.Pause(At(13));
+  Check(clock.At(At(20)) == base::Seconds(3), "it stands while paused");
+  Check(clock.At(At(12)) == base::Seconds(2), "what was before the pause keeps its time, also when it is asked later");
+  clock.Pause(At(15));
+  Check(clock.Paused(At(20)) == base::Seconds(7) && clock.ThisPause(At(20)) == base::Seconds(7), "pausing twice is one pause");
+  clock.Resume(At(23));
+  clock.Resume(At(25));
+  Check(clock.At(At(24)) == base::Seconds(4), "a pause leaves no gap");
+  Check(clock.At(At(14)) <= base::Seconds(3), "a late picture from the pause does not run ahead");
+  clock.Pause(At(30));
+  Check(clock.Paused(At(31)) == base::Seconds(11) && clock.ThisPause(At(31)) == base::Seconds(1), "two pauses add up");
+}
+
+void Rules() {
+  Check(RecordingLongestFor(base::TimeDelta()) == base::Minutes(10), "ten minutes when nothing was asked");
+  Check(RecordingLongestFor(base::Seconds(-5)) == base::Minutes(10), "nor for less than nothing");
+  Check(RecordingLongestFor(base::Hours(5)) == base::Minutes(60), "never longer than an hour");
+  Check(RecordingLongestFor(base::Milliseconds(3)) == base::Seconds(1), "nor shorter than a second");
+  Check(!RecordingPictureShows(At(1), base::TimeTicks(), false), "a page that has not drawn is in no picture");
+  Check(!RecordingPictureShows(At(1), At(1.001), false), "a picture from before it drew does not show it");
+  Check(RecordingPictureShows(At(1), At(1), false), "a new picture from then does");
+  Check(!RecordingPictureShows(At(1.010), At(1), true), "the last picture sent again right after is the one from before");
+  Check(RecordingPictureShows(At(1.020), At(1), true), "sent again a turn of the screen later, nothing had changed");
+  Check(IsRecordingId("r0123456789abcdef"), "an id");
+  for (const char* bad : {"", "r", "r0123456789abcde", "r0123456789abcdef0", "r0123456789ABCDEF", "x0123456789abcdef", "r../../../../../..", "r0123456789abcde/"})
+    Check(!IsRecordingId(bad), std::string("no id: ") + bad);
+}
+
+// A picture of one grey, with a bar that moves with `n`, as the capturer makes them.
+gfx::GpuMemoryBufferHandle Picture(const gfx::Size& size, int n) {
+  NSDictionary* wanted = @{
+    (id)kIOSurfaceWidth : @(size.width()),
+    (id)kIOSurfaceHeight : @(size.height()),
+    (id)kIOSurfacePixelFormat : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+    (id)kIOSurfacePlaneInfo : @[
+      @{(id)kIOSurfacePlaneWidth : @(size.width()), (id)kIOSurfacePlaneHeight : @(size.height()), (id)kIOSurfacePlaneBytesPerElement : @1},
+      @{(id)kIOSurfacePlaneWidth : @(size.width() / 2), (id)kIOSurfacePlaneHeight : @(size.height() / 2), (id)kIOSurfacePlaneBytesPerElement : @2},
+    ],
+  };
+  gfx::ScopedIOSurface surface(IOSurfaceCreate((__bridge CFDictionaryRef)wanted));
+  CHECK(surface);
+  IOSurfaceLock(surface.get(), 0, nullptr);
+  for (size_t plane = 0; plane < 2; ++plane) {
+    const size_t row = IOSurfaceGetBytesPerRowOfPlane(surface.get(), plane), rows = IOSurfaceGetHeightOfPlane(surface.get(), plane);
+    auto* bytes = static_cast<uint8_t*>(IOSurfaceGetBaseAddressOfPlane(surface.get(), plane));
+    for (size_t y = 0; y < rows; ++y) UNSAFE_TODO(memset(bytes + y * row, plane ? 128 : (static_cast<int>(y) / 8 == n % (size.height() / 8) ? 200 : 60), row));
+  }
+  IOSurfaceUnlock(surface.get(), 0, nullptr);
+  return gfx::GpuMemoryBufferHandle(std::move(surface));
+}
+
+RecordingFilm::Added AddWhenReady(RecordingFilm& film, const gfx::GpuMemoryBufferHandle& picture, base::TimeDelta at, int& let_go) {
+  for (int tries = 0; tries < 200; ++tries) {
+    const RecordingFilm::Added added = film.Add(picture, at, base::BindOnce([](int* count) { ++*count; }, &let_go));
+    if (added != RecordingFilm::Added::kNoRoom) return added;
+    base::PlatformThread::Sleep(base::Milliseconds(5));
+    base::RunLoop().RunUntilIdle();
+  }
+  return RecordingFilm::Added::kNoRoom;
+}
+
+bool CloseFilm(RecordingFilm& film, base::TimeDelta end) {
+  base::RunLoop loop;
+  bool good = false;
+  film.Close(end, base::BindOnce(
+                      [](bool* result, base::OnceClosure quit, bool closed) {
+                        *result = closed;
+                        std::move(quit).Run();
+                      },
+                      &good, loop.QuitClosure()));
+  loop.Run();
+  return good;
+}
+
+void Films(const base::FilePath& folder, base::FilePath& cut_off) {
+  const gfx::Size size(640, 480);
+  std::string problem;
+  const base::FilePath path = folder.AppendASCII("a.mp4");
+  std::unique_ptr<RecordingFilm> film = RecordingFilm::Open(path, size, problem);
+  Check(!!film, "a film opens: " + problem);
+  if (!film) return;
+  int let_go = 0, added = 0;
+  for (int n = 0; n < 240; ++n) added += AddWhenReady(*film, Picture(size, n), n * base::Seconds(1) / 30, let_go) == RecordingFilm::Added::kYes;
+  Check(added == 240, "every picture is taken");
+  Check(film->Add(Picture(size, 3), base::Seconds(2), base::DoNothing()) == RecordingFilm::Added::kNoRoom, "time does not go back");
+  // As a crash leaves it: what is on the disk while the film still runs.
+  base::PlatformThread::Sleep(base::Milliseconds(500));
+  cut_off = folder.AppendASCII("cut.mp4");
+  Check(base::CopyFile(path, cut_off), "the running film is copied away");
+  Check(AddWhenReady(*film, Picture(size, 1), base::Seconds(20), let_go) == RecordingFilm::Added::kYes, "a picture after a long still moment");
+  Check(CloseFilm(*film, base::Seconds(25)), "the film closes");
+  film.reset();
+  base::RunLoop().RunUntilIdle();
+  Check(let_go >= 241, "every surface was let go");
+
+  const std::optional<RecordingFilmFacts> whole = ReadRecordingFilm(path);
+  Check(whole && whole->pictures == 241, "all pictures are in the file: " + std::to_string(whole ? whole->pictures : -1));
+  Check(whole && whole->size == size && whole->bytes > 0, "and its size");
+  Check(whole && (whole->length - base::Seconds(25)).magnitude() < base::Milliseconds(50), "still time counts to the very end: " + std::to_string(whole ? whole->length.InSecondsF() : -1));
+
+  const std::optional<RecordingFilmFacts> part = ReadRecordingFilm(cut_off);
+  Check(part && part->length >= base::Seconds(5) && part->length <= base::Seconds(8.1), "a film that was cut off after eight seconds plays, and lost little: " + std::to_string(part ? part->length.InSecondsF() : -1));
+
+  Check(!RecordingFilm::Open(path, size, problem) && !problem.empty(), "a film is not written over another");
+  Check(!ReadRecordingFilm(folder.AppendASCII("none.mp4")), "no file, no film");
+  base::WriteFile(folder.AppendASCII("text.mp4"), "not a film at all");
+  Check(!ReadRecordingFilm(folder.AppendASCII("text.mp4")), "nor in a file of something else");
+  Check(!RecordingFilm::Open(folder.AppendASCII("no/such/folder.mp4"), size, problem), "a folder that is not there");
+}
+
+void Store(const base::FilePath& root, const base::FilePath& playable) {
+  const base::FilePath folder = root.AppendASCII("Page Recordings");
+  const base::Time now = base::Time::Now();
+  int looks = 0;
+  const auto look = base::BindRepeating(
+      [](int* count, const base::FilePath& path) {
+        ++*count;
+        return ReadRecordingFilm(path);
+      },
+      &looks);
+  PageRecordingStore store(folder);
+  Check(store.List().empty() && store.Recover(now, look).empty() && !base::PathExists(folder), "nothing is made before the first recording");
+  Check(store.FreeBytes() > 0, "the disk is known before the folder is there");
+
+  const char* const kOne = "r0000000000000001";
+  const char* const kTwo = "r0000000000000002";
+  const char* const kThree = "r0000000000000003";
+  const char* const kOld = "r0000000000000004";
+  const base::FilePath one = store.Make(kOne, now - base::Minutes(3));
+  Check(!one.empty() && base::DirectoryExists(one), "a folder for a recording");
+  int mode = 0;
+  Check(base::GetPosixFilePermissions(one, &mode) && mode == 0700 && base::GetPosixFilePermissions(folder, &mode) && mode == 0700, "for this person only");
+  Check(store.Make(kOne, now).empty(), "an id is used once");
+  Check(store.Make("../../elsewhere", now).empty() && !store.Remove("../../elsewhere") && !store.Remove("") && base::DirectoryExists(folder), "a path is no id");
+  Check(store.AddEvents(kOne, "{\"k\":\"start\"}\n") && store.AddEvents(kOne, "{\"k\":\"stop\"}\n"), "lines are added");
+  std::string lines;
+  Check(base::ReadFileToString(one.AppendASCII("events.jsonl"), &lines) && lines == "{\"k\":\"start\"}\n{\"k\":\"stop\"}\n", "in order");
+  Check(store.List().size() == 1 && store.List()[0].state == "recording", "it is listed while it runs");
+  Check(store.Finish(kOne, now - base::Minutes(3), now, base::DictValue().Set("durationMs", 42.0)), "it is finished");
+  std::vector<StoredRecording> all = store.List();
+  Check(all.size() == 1 && all[0].state == "done" && all[0].receipt.FindDouble("durationMs") == 42.0 && all[0].folder == one, "with its receipt");
+  Check(!store.Finish("r00000000000000ff", now, now, base::DictValue()), "what was never made is not finished");
+
+  // Crescent stopped in the middle of two: one film plays, the other has nothing in it. A third stopped before anything was filmed, and a fourth was done long ago.
+  const base::FilePath two = store.Make(kTwo, now - base::Days(30));
+  Check(base::CopyFile(playable, two.AppendASCII("film.mp4")), "a film that was cut off");
+  base::WriteFile(store.Make(kThree, now).AppendASCII("film.mp4"), "");
+  base::CreateDirectory(folder.AppendASCII("r00000000000000aa"));
+  store.Make(kOld, now - base::Days(9));
+  store.Finish(kOld, now - base::Days(9), now - base::Days(8), base::DictValue());
+  // Nothing of ours: stays.
+  base::CreateDirectory(folder.AppendASCII("My films"));
+  const base::FilePath theirs = root.AppendASCII("theirs");
+  base::CreateDirectory(theirs);
+  base::WriteFile(theirs.AppendASCII("keep.txt"), "x");
+  base::CreateSymbolicLink(theirs, folder.AppendASCII("r00000000000000bb"));
+
+  looks = 0;
+  const std::vector<std::string> kept = PageRecordingStore(folder).Recover(now, look);
+  Check(kept == std::vector<std::string>{kTwo}, "the one that plays is kept, however long ago it was cut off");
+  Check(looks == 2, "finished ones are not opened again");
+  all = store.List();
+  Check(all.size() == 2 && all[0].id == kOne && all[1].id == kTwo && all[1].state == "unfinished", "the newest first, and the old one is gone");
+  const std::string* why = all.size() == 2 ? all[1].receipt.FindString("reason") : nullptr;
+  Check(why && *why == "crescent_stopped" && all[1].receipt.FindDouble("durationMs").value_or(0) > 4000, "it says why, and how long it is");
+  Check(!base::PathExists(folder.AppendASCII(kThree)) && !base::PathExists(folder.AppendASCII("r00000000000000aa")) && !base::PathExists(folder.AppendASCII(kOld)), "what has nothing in it is gone");
+  Check(base::PathExists(folder.AppendASCII("My films")) && base::PathExists(theirs.AppendASCII("keep.txt")) && base::IsLink(folder.AppendASCII("r00000000000000bb")), "what is not ours is left alone, also behind a link");
+  Check(store.Recover(now + base::Days(6), look).empty() && store.List().size() == 2, "six days later both are there");
+  Check(store.Recover(now - base::Days(400), look).empty() && store.List().size() == 2, "and when the clock was set back");
+  store.Recover(now + base::Days(8), look);
+  Check(store.List().empty(), "after a week nobody came for them");
+
+  // A state file that somebody broke: not listed, not deleted.
+  const base::FilePath broken = store.Make(kOne, now);
+  base::WriteFile(broken.AppendASCII("film.mp4"), "x");
+  base::WriteFile(broken.AppendASCII("recording.json"), "{\"v\":1,\"id\":\"r0000000000000002\",\"state\":\"done\"}");
+  store.Recover(now, look);
+  Check(store.List().empty() && base::PathExists(broken), "a state that is another's is not believed, and nothing is deleted for it");
+  Check(store.Remove(kOne) && !base::PathExists(broken), "a recording is removed");
+}
+
+}  // namespace
+}  // namespace crescent
+
+int main(int argc, char** argv) {
+  std::thread([] {
+    std::this_thread::sleep_for(std::chrono::seconds(120));
+    std::cerr << "FAIL the smoke did not finish in 120 seconds (a hang)" << std::endl;
+    _exit(3);
+  }).detach();
+  base::AtExitManager exit_manager;
+  base::CommandLine::Init(argc, argv);
+  TestTimeouts::Initialize();
+  base::test::TaskEnvironment task_environment;
+  base::ScopedTempDir folder;
+  CHECK(folder.CreateUniqueTempDir());
+  @autoreleasepool {
+    crescent::Clock();
+    crescent::Rules();
+    base::FilePath cut_off;
+    crescent::Films(folder.GetPath(), cut_off);
+    crescent::Store(folder.GetPath(), cut_off);
+  }
+  std::cout << "page recording: " << crescent::g_checks << " checks, " << crescent::g_failures << " failures" << std::endl;
+  return crescent::g_failures == 0 ? 0 : 1;
+}

@@ -1,0 +1,118 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The rules of a page recording that need no browser: its states, its clock, its limits, and when a tool's press may go on (docs/plans/v0.2/page-recording.md).
+#ifndef CRESCENT_PAGE_RECORDING_POLICY_H_
+#define CRESCENT_PAGE_RECORDING_POLICY_H_
+
+#include <stdint.h>
+
+#include <algorithm>
+#include <string>
+#include <string_view>
+
+#include "base/time/time.h"
+
+namespace crescent {
+
+// kStarting lasts until the first picture is in the film, kFinishing until the file was opened again and looked at.
+enum class RecordingState { kIdle, kStarting, kRecording, kPaused, kFinishing };
+
+// Why a recording ended. The names are in the receipt and in the files, so they stay.
+enum class RecordingEnd { kRequested, kLongest, kPausedTooLong, kDiskLow, kWindowClosed, kEncoderFailed, kNoPicture, kStoppedWorking };
+
+constexpr std::string_view RecordingStateName(RecordingState state) {
+  switch (state) {
+    case RecordingState::kIdle: return "idle";
+    case RecordingState::kStarting: return "starting";
+    case RecordingState::kRecording: return "recording";
+    case RecordingState::kPaused: return "paused";
+    case RecordingState::kFinishing: return "finishing";
+  }
+}
+
+constexpr std::string_view RecordingEndName(RecordingEnd end) {
+  switch (end) {
+    case RecordingEnd::kRequested: return "requested";
+    case RecordingEnd::kLongest: return "max_length";
+    case RecordingEnd::kPausedTooLong: return "paused_too_long";
+    case RecordingEnd::kDiskLow: return "disk_low";
+    case RecordingEnd::kWindowClosed: return "window_closed";
+    case RecordingEnd::kEncoderFailed: return "encoder_failed";
+    case RecordingEnd::kNoPicture: return "no_picture";
+    case RecordingEnd::kStoppedWorking: return "crescent_stopped";
+  }
+}
+
+inline constexpr base::TimeDelta kRecordingUsualLongest = base::Minutes(10);
+inline constexpr base::TimeDelta kRecordingLongest = base::Minutes(60);
+inline constexpr base::TimeDelta kRecordingLongestPause = base::Minutes(60);
+// How long the first picture may take.
+inline constexpr base::TimeDelta kRecordingFirstPicture = base::Seconds(5);
+// A finished recording nobody collected is deleted after this.
+inline constexpr base::TimeDelta kRecordingKept = base::Days(7);
+// An hour of a busy page is well under the first. Below the second a running film ends while it can still be closed properly.
+inline constexpr int64_t kRecordingDiskToStart = int64_t{2} << 30;
+inline constexpr int64_t kRecordingDiskToGoOn = int64_t{1} << 29;
+// Longer names of marks are cut.
+inline constexpr size_t kRecordingMarkName = 200;
+inline constexpr size_t kRecordingMarks = 1000;
+
+// Zero or less asks for the usual length.
+inline base::TimeDelta RecordingLongestFor(base::TimeDelta asked) {
+  if (!asked.is_positive()) return kRecordingUsualLongest;
+  return std::clamp(asked, base::Seconds(1), kRecordingLongest);
+}
+
+// Time in the film: runs from the first picture and stands still while paused, so a pause leaves no gap.
+class RecordingClock {
+ public:
+  void Start(base::TimeTicks at) {
+    started_ = at;
+    paused_ = base::TimeTicks();
+    left_out_ = base::TimeDelta();
+  }
+  bool started() const { return !started_.is_null(); }
+  bool paused() const { return !paused_.is_null(); }
+  // Pausing twice, or going on twice, changes nothing.
+  void Pause(base::TimeTicks at) {
+    if (started() && !paused()) paused_ = std::max(at, started_);
+  }
+  void Resume(base::TimeTicks at) {
+    if (!paused()) return;
+    left_out_ += std::max(at - paused_, base::TimeDelta());
+    paused_ = base::TimeTicks();
+  }
+  // Never below zero: a picture or an event from before the start, or from a pause, counts as the moment the film stood at.
+  base::TimeDelta At(base::TimeTicks at) const {
+    if (!started()) return base::TimeDelta();
+    if (paused() && at > paused_) at = paused_;
+    return std::max(at - started_ - left_out_, base::TimeDelta());
+  }
+  base::TimeDelta Paused(base::TimeTicks now) const { return left_out_ + (paused() ? std::max(now - paused_, base::TimeDelta()) : base::TimeDelta()); }
+  base::TimeDelta ThisPause(base::TimeTicks now) const { return paused() ? std::max(now - paused_, base::TimeDelta()) : base::TimeDelta(); }
+
+ private:
+  base::TimeTicks started_;
+  base::TimeTicks paused_;
+  base::TimeDelta left_out_;
+};
+
+// A bit over one turn of a 60 Hz screen: what a page drew reaches the screen within it.
+inline constexpr base::TimeDelta kRecordingToScreen = base::Milliseconds(20);
+// No press waits longer.
+inline constexpr base::TimeDelta kRecordingLongestHold = base::Milliseconds(300);
+
+// True when a picture shows the page as it was when it said it had drawn, at `drawn` (null: not yet). `again` is a picture the capturer sent a second time, because nothing new had reached
+// the screen when it was asked: right after the page drew, that is the picture from before.
+inline bool RecordingPictureShows(base::TimeTicks taken, base::TimeTicks drawn, bool again) {
+  return !drawn.is_null() && taken >= drawn + (again ? kRecordingToScreen : base::TimeDelta());
+}
+
+// "r" and 16 lower-case hex digits, and nothing else: an id becomes the name of a folder.
+inline bool IsRecordingId(std::string_view id) {
+  return id.size() == 17 && id[0] == 'r' &&
+         std::ranges::all_of(id.substr(1), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+}  // namespace crescent
+
+#endif  // CRESCENT_PAGE_RECORDING_POLICY_H_

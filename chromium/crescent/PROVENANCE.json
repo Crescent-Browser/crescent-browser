@@ -1905,6 +1905,42 @@
     "page_icon.h": {
       "provenance": "crescent"
     },
+    "page_recorder.cc": {
+      "provenance": "crescent"
+    },
+    "page_recorder.h": {
+      "provenance": "crescent"
+    },
+    "page_recorder_input.h": {
+      "provenance": "crescent"
+    },
+    "page_recorder_input_mac.mm": {
+      "provenance": "crescent"
+    },
+    "page_recorder_orders.cc": {
+      "provenance": "crescent"
+    },
+    "page_recorder_orders.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_film.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_film_mac.mm": {
+      "provenance": "crescent"
+    },
+    "page_recording_policy.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_smoke.mm": {
+      "provenance": "crescent"
+    },
+    "page_recording_store.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_store.h": {
+      "provenance": "crescent"
+    },
     "pages/page.css": {
       "provenance": "crescent"
     },
@@ -3278,6 +3314,8 @@
       "0027-crash-note.patch",
       "0028-blocking-pack.patch",
       "0030-shared-files.patch",
+      "0031-page-recorder.patch",
+      "0032-private-field-cover.patch",
       "0090-windows.patch",
       "0091-windows-brand-assets.patch"
     ]
