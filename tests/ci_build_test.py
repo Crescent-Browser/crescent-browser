@@ -162,7 +162,7 @@ class WindowsReleaseIdentity(unittest.TestCase):
             (source / name).write_bytes(self.patched(name).encode())
         with patch.object(ci_build, 'SOURCE', source), patch.object(ci_build, 'require_runner'), \
                 patch.object(ci_build, 'build_env', return_value={}), patch.object(ci_build, 'run'), \
-                patch.object(ci_build, 'missing_pgo_profiles', return_value=[]), \
+                patch.object(ci_build, 'ensure_windows_sdk'), patch.object(ci_build, 'missing_pgo_profiles', return_value=[]), \
                 patch.object(ci_build, 'normalize_times', return_value=0), patch('sys.stdout', new_callable=io.StringIO):
             ci_build.command_prepare(argparse.Namespace(platform='windows', release=release, version=version))
         return source / ci_build.OUT_NAME / ci_build.WINDOWS_VERSION_FILE
@@ -197,6 +197,55 @@ class WindowsReleaseIdentity(unittest.TestCase):
         self.assertIn('flags+=(--version "$VERSION")', step)
         reader = (ROOT / 'chromium/crescent/config_service.cc').read_text(encoding='utf-8')
         self.assertIn('#if BUILDFLAG(IS_WIN)\n  constexpr int kFolder = base::DIR_MODULE;\n', reader)
+
+
+class WindowsSdk(unittest.TestCase):
+    """GitHub's image lacks the SDK the pinned Chromium names; the build installs Microsoft's, by its digest."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / 'build').mkdir()
+        self.toolchain('10.0.28000.0')
+
+    def toolchain(self, version):
+        (self.root / 'build/vs_toolchain.py').write_text(f"TOOLCHAIN_HASH = 'x'\nSDK_VERSION = '{version}'\n")
+
+    def install(self, *_, **__):
+        for name in ci_build.WINDOWS_SDK_FILES:
+            file = self.root / 'kits' / name.format(version=ci_build.WINDOWS_SDK['version'])
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+        return SimpleNamespace(returncode=3010)
+
+    def ensure(self, run, digest=ci_build.WINDOWS_SDK['sha256']):
+        with patch.object(ci_build.urllib.request, 'urlretrieve') as fetch, patch.object(ci_build, 'file_digest', return_value=digest), \
+                patch.object(ci_build.subprocess, 'run', side_effect=run) as started, patch('sys.stdout', new_callable=io.StringIO):
+            try:
+                ci_build.ensure_windows_sdk(self.root, self.root / 'kits')
+            finally:
+                self.fetched, self.started = fetch.call_count, started.call_count
+
+    def test_it_is_installed_once(self):
+        self.ensure(self.install)
+        self.assertEqual((self.fetched, self.started), (1, 1))
+        self.ensure(self.install)
+        self.assertEqual((self.fetched, self.started), (0, 0))
+
+    def test_another_file_is_not_run(self):
+        with self.assertRaisesRegex(ci_build.BuildError, 'not the pinned one'):
+            self.ensure(self.install, digest='0' * 64)
+        self.assertEqual(self.started, 0)
+
+    def test_an_installation_that_left_files_out_is_an_error(self):
+        with self.assertRaisesRegex(ci_build.BuildError, 'missing: Include'):
+            self.ensure(lambda *_, **__: SimpleNamespace(returncode=0))
+
+    def test_a_new_chromium_that_asks_for_another_sdk_is_said(self):
+        self.toolchain('10.0.30000.0')
+        with self.assertRaisesRegex(ci_build.BuildError, 'update WINDOWS_SDK'):
+            self.ensure(self.install)
+        self.assertEqual(self.fetched, 0)
 
 
 class DataDirectory(unittest.TestCase):

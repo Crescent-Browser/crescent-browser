@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -106,6 +107,16 @@ LINUX_OPTIONAL = ('libEGL.so', 'libGLESv2.so', 'libvk_swiftshader.so', 'vk_swift
 LINUX_ICON = 'chrome/app/theme/chromium/product_logo_256.png'
 # The release version, next to the program: what macOS has in its Info.plist (the browser's post-update hook compares it).
 LINUX_VERSION_FILE = 'crescent-version'
+
+# The Windows SDK the pinned Chromium asks for (SDK_VERSION in build/vs_toolchain.py), which GitHub's image does not have: Microsoft's own
+# installer, by its SHA-256 (also in winget as Microsoft.WindowsSDK.10.0.28000). It fetches the parts it installs itself and checks their signatures.
+WINDOWS_SDK = {
+    'version': '10.0.28000.0',
+    'url': 'https://download.microsoft.com/download/1212c40d-4d67-46b9-a835-3dd8e9bbfcc4/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/winsdksetup.exe',
+    'sha256': '4ba2dc07efb5e4804b37c3cf115bdec0d11aa2afd178004dcf8501ccaf74c6d3',
+}
+WINDOWS_KITS = Path(r'C:\Program Files (x86)\Windows Kits\10')
+WINDOWS_SDK_FILES = ('Include/{version}/um/Windows.h', 'Lib/{version}/um/x64/kernel32.lib', 'bin/{version}/x64/rc.exe', 'Debuggers/x64/dbghelp.dll')
 
 # What makes a Windows build a release. Patch 0020 gives every build the development names and class IDs; only a release gets these, as
 # only a release gets the production bundle identifier on macOS. They are permanent: an installed Crescent finds its data
@@ -269,6 +280,33 @@ def windows_identity_text(name, text):
             raise BuildError(f'{name} must hold {development!r} once (patch 0020); found {text.count(development)}.')
         text = text.replace(development, release)
     return text
+
+
+def missing_sdk_files(kits, version):
+    return [name for name in (item.format(version=version) for item in WINDOWS_SDK_FILES) if not (Path(kits) / name).is_file()]
+
+
+def ensure_windows_sdk(source, kits=WINDOWS_KITS):
+    """Install the SDK the pinned Chromium names, unless the machine has it, with the debugging tools the build copies files from."""
+    toolchain = (Path(source) / 'build/vs_toolchain.py').read_text(encoding='utf-8')
+    wanted = re.search(r"^SDK_VERSION = '([0-9.]+)'$", toolchain, re.M)
+    if not wanted or wanted.group(1) != WINDOWS_SDK['version']:
+        raise BuildError(f'build/vs_toolchain.py asks for Windows SDK {wanted.group(1) if wanted else "?"}, and ci_build.py installs '
+                         f'{WINDOWS_SDK["version"]}: update WINDOWS_SDK.')
+    version = WINDOWS_SDK['version']
+    if not missing_sdk_files(kits, version):
+        log(f'Windows SDK {version} is there.')
+        return
+    installer = CACHE / 'winsdksetup.exe'
+    urllib.request.urlretrieve(WINDOWS_SDK['url'], installer)
+    found = file_digest(installer, 'sha256')
+    if found != WINDOWS_SDK['sha256']:
+        raise BuildError(f'The Windows SDK installer has SHA-256 {found}, not the pinned one.')
+    log(f'Installing Windows SDK {version}.')
+    code = subprocess.run([str(installer), '/features', '+', '/quiet', '/norestart', '/ceip', 'off'], timeout=3600).returncode
+    missing = missing_sdk_files(kits, version)
+    if code not in (0, 3010) or missing:  # 3010: done, a restart is asked for
+        raise BuildError(f'The Windows SDK installer ended with {code}; missing: {", ".join(missing) or "nothing"}.')
 
 
 def state_manifest(name, stage, release, args_text, revision, commit):
@@ -842,6 +880,8 @@ def command_unpack_state(args):
 def command_prepare(args):
     require_runner(args.platform)
     env = build_env(args.platform)
+    if args.platform == 'windows':
+        ensure_windows_sdk(SOURCE)
     run([sys.executable, ROOT / 'tools/stage-chromium.py'], env=env)
     run([sys.executable, ROOT / 'tools/apply-chromium-patches.py'], env=env)
     if args.platform == 'macos':
