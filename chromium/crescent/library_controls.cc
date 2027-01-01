@@ -53,6 +53,8 @@ LibraryTextButton::LibraryTextButton(PressedCallback callback, const std::u16str
   // Only a button that is off looks off: macOS draws every button of a window in the background in its disabled look, and a button with a faint
   // disabled image (a Space card's handle, its brush) then read as off on the Spaces page.
   SetAppearDisabledInInactiveWidget(false);
+  // Its icon and its texts are parts of it: the highlight stays while the pointer goes over them.
+  SetNotifyEnterExitOnChild(true);
 }
 void LibraryTextButton::SetTextSizeDelta(int delta) {label()->SetFontList(gfx::FontList().DeriveWithSizeDelta(delta));}
 void LibraryTextButton::SetSelected(bool selected) { selected_ = selected; UpdateBackground(); }

@@ -2117,6 +2117,30 @@ index 3221007366..9c26dbcabb 100644
  
    // Wait for the drag to fully end.
    ASSERT_TRUE(
+diff --git a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+index 775a64fad9..1198660159 100644
+--- a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <memory>
+ 
++#include "build/build_config.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/tabs/tab.h"
+@@ -107,6 +108,11 @@ void TabCloseButton::SetColors(TabStyle::TabColors colors) {
+   colors_ = std::move(colors);
+   views::InkDrop::Get(this)->SetBaseColor(
+       color_utils::GetColorWithMaxContrast(colors_.background_color));
++#if BUILDFLAG(IS_WIN)
++  // Crescent: a white circle at 16% is hardly seen on a dark row.
++  views::InkDrop::Get(this)->SetHighlightOpacity(
++      color_utils::IsDark(colors_.background_color) ? 0.30f : 0.18f);
++#endif
+   views::FocusRing::Get(this)->SetColorId(
+       colors_.close_button_focus_ring_color);
+ 
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
 index a6d969df56..57c48bfd0b 100644
 --- a/chrome/install_static/chromium_install_modes.h
@@ -3661,6 +3685,63 @@ index 9551dab91d..59fe9798ab 100644
 +LINE_TO, 17.60f, 18.67f,
 +LINE_TO, 19.58f, 18.31f,
 +CLOSE
+diff --git a/services/network/mdns_responder.cc b/services/network/mdns_responder.cc
+index 94d70210f4..b979131700 100644
+--- a/services/network/mdns_responder.cc
++++ b/services/network/mdns_responder.cc
+@@ -22,6 +22,7 @@
+ #include "base/time/time.h"
+ #include "base/timer/timer.h"
+ #include "base/uuid.h"
++#include "build/build_config.h"
+ #include "net/base/address_family.h"
+ #include "net/base/io_buffer.h"
+ #include "net/base/ip_address.h"
+@@ -706,6 +707,18 @@ MdnsResponderManager::~MdnsResponderManager() {
+ }
+ 
+ void MdnsResponderManager::StartIfNeeded() {
++#if BUILDFLAG(IS_WIN)
++  // Crescent: a page that uses WebRTC gets names in place of this computer's
++  // addresses, as everywhere, but nobody on the network is answered who asks for
++  // one. Answering takes the mDNS port, and the first page that does (a check
++  // that a visitor is human is enough) has Windows ask the person whether
++  // "public and private networks" may reach the browser. A call between two
++  // computers still connects: this one looks up the other's name and goes first.
++  if (owned_socket_factory_) {
++    start_result_ = SocketHandlerStartResult::ALL_SUCCESS;
++    return;
++  }
++#endif
+   if (start_result_ == SocketHandlerStartResult::ALL_SUCCESS ||
+       start_result_ == SocketHandlerStartResult::PARTIAL_SUCCESS) {
+     // Start not needed.
+diff --git a/services/network/p2p/socket_manager.cc b/services/network/p2p/socket_manager.cc
+index ecebfc3798..71d54bf4ef 100644
+--- a/services/network/p2p/socket_manager.cc
++++ b/services/network/p2p/socket_manager.cc
+@@ -15,6 +15,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/task/thread_pool.h"
++#include "build/build_config.h"
+ #include "net/base/address_family.h"
+ #include "net/base/address_list.h"
+ #include "net/base/net_errors.h"
+@@ -115,7 +116,12 @@ class P2PSocketManager::DnsRequest {
+ 
+     net::HostResolver::ResolveHostParameters parameters;
+     if (enable_mdns_ && HasLocalTld(host_name_)) {
+-#if BUILDFLAG(ENABLE_MDNS)
++#if BUILDFLAG(IS_WIN)
++      // Crescent: Windows looks the name up itself. Chromium's own lookup takes
++      // the mDNS port, for which Windows asks the person (mdns_responder.cc).
++      host.set_host(host_name_.substr(0, host_name_.size() - 1));
++      parameters.source = net::HostResolverSource::SYSTEM;
++#elif BUILDFLAG(ENABLE_MDNS)
+       // HostResolver/MDnsClient expects a key without a trailing dot.
+       host.set_host(host_name_.substr(0, host_name_.size() - 1));
+       parameters.source = net::HostResolverSource::MULTICAST_DNS;
 diff --git a/ui/base/ui_base_features.cc b/ui/base/ui_base_features.cc
 index e519de7acc..ea3a6ca6a2 100644
 --- a/ui/base/ui_base_features.cc
