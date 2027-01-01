@@ -16,6 +16,11 @@
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/replica.h"
 
+// The values here name only the members a case is about. GCC (Linux) warns about the others, which keep their defaults; Clang and MSVC do not.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
+
 using namespace crescent::sync;
 
 namespace {
@@ -64,14 +69,8 @@ struct World {
   ArchiveRecords Read(const std::string& device) {
     State state;
     for (const auto& [key, value] : pulled[device]) state.collections["settings"][key].value = value;
-    const auto add = [&state](const std::string& id, const std::string& type, const std::string& parent) {
-      Node& node = state.nodes[id];
-      node.id = id;
-      node.type = type;
-      node.parent = parent;
-    };
-    add("space", "space", kProfile);
-    for (const Tab& tab : tabs) add(tab.id, tab.pinned ? "pin" : "tab", tab.pinned ? "space" : "today:space");
+    state.nodes["space"] = Node{.id = "space", .type = "space", .parent = kProfile};
+    for (const Tab& tab : tabs) state.nodes[tab.id] = Node{.id = tab.id, .type = tab.pinned ? "pin" : "tab", .parent = tab.pinned ? "space" : "today:space"};
     for (const Tab& tab : tabs) {
       Json held = Json::MakeObject();
       held.Set("device", kStudy);
