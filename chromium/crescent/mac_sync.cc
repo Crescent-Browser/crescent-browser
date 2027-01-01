@@ -4953,6 +4953,7 @@ void MacSync::Qa(base::DictValue event) {
 // {"op":"rename","type","id","name"|"title"},{"op":"remove","type","id"}]. They go through the browser's own executor (ApplyToBrowser), so what is made is real; the record is not told, so the next
 // look sees them as the browser's own changes and sends them.
 void MacSync::RunQaEdits() {
+  if (phone_sync::PhoneSync::Get()->SpaceMoveUnderWay()) return;  // (an edit writes the ids as they were before the move)
   if (!QaOn() || (links_.empty() && view_.phase != View::Phase::kChoose) || qa_edits_pending_) return;  // (before a link, only the answer to the choice can be made)
   const auto* command_line = base::CommandLine::ForCurrentProcess();
   if (!command_line->HasSwitch(kQaEditsSwitch) || !QaLibraryOpen()) return;
@@ -4981,7 +4982,7 @@ void MacSync::ProcessQaEdits(std::string text) {
     qa_edits_text_.clear();  // (they were for a test library, and what is open now is not one)
     return;
   }
-  if (qa_edits_text_.empty() || (links_.empty() && view_.phase != View::Phase::kChoose) || round_) return;  // a round is under way: the next look makes them
+  if (qa_edits_text_.empty() || (links_.empty() && view_.phase != View::Phase::kChoose) || round_ || phone_sync::PhoneSync::Get()->SpaceMoveUnderWay()) return;  // a round or a Space's move is under way: the next look makes them
   if (!links_.empty() && !ids_read_) return;  // (the first pull failed: they would be made with no ids, and written over the ones on disk)
   text = std::move(qa_edits_text_);
   qa_edits_text_.clear();
@@ -5173,6 +5174,12 @@ void MacSync::ProcessQaEdits(std::string text) {
         return false;
       });
       AddHubProfile(StringOf(*edit, "remote"), window);
+      continue;
+    }
+    if (op == "move-space") {
+      std::map<std::string, std::string> folder_of;
+      for (const auto& [folder, remote] : links_) folder_of[remote] = folder;
+      Qa(base::DictValue().Set("event", "qa-move-space").Set("started", phone_sync::QaMoveSpace(*edit, ids, folder_of)));
       continue;
     }
     sync::ApplyAction action = phone_sync::QaEditAction(*edit);

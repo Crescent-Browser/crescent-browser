@@ -30,6 +30,9 @@ std::vector<bool> ApplyToBrowser(const crescent::sync::ApplyPlan& plan, const cr
 
 // One change as a test run writes it in its edits file (phone_sync_qa.h): {"op":"create"|"rename"|"remove"|"move"|"order","type","id","parent","name"|"url","title","profile","order":[ids]}.
 crescent::sync::ApplyAction QaEditAction(const base::DictValue& edit);
+// A test's {"op":"move-space","id":<a Space>,"profile":<its Profile>,"to":<another Profile>}, ids as the Hub has them: the Space goes to the other Profile of this computer as from its menu.
+// `folders`: the folder of each Profile by its Hub id. False when there is no such Space or no window of its Profile.
+bool QaMoveSpace(const base::DictValue& edit, const NodeIds& ids, const std::map<std::string, std::string>& folders);
 
 }  // namespace crescent::phone_sync
 

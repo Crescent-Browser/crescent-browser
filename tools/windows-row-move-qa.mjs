@@ -14,18 +14,13 @@
 // A build that is not official: `--crescent-row-move-qa` is compiled into no other. TEMP is where the run's folder is made (it must be a path of ASCII letters: the switch's file names are read as ASCII).
 // Usage: node tools/windows-row-move-qa.mjs <chrome.exe> [case,case]     The run's folder is left, to look at. (`case` may be given up to any colon: "kill:pin" runs the four steps of a pin.)
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {createWriteStream, existsSync} from 'node:fs';
 import {chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile} from 'node:fs/promises';
-import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {connectCDP} from './chromium-cdp-client.mjs';
-import {UiaServer} from './chromium-archive-elsewhere-window.mjs';
 import {findTestBrowser} from './chromium-test-process.mjs';
-import {oneFeatureList, WINDOWS_OFFLINE} from './windows-archive-elsewhere-hub.mjs';
-import {holdFile, killTree, leftOver} from './windows-qa-processes.mjs';
+import {holdFile} from './windows-qa-processes.mjs';
+import {isPageRow, pageServer, say, TestBrowser, uia, until} from './windows-two-profiles.mjs';
 
 if (process.platform !== 'win32' || !process.argv[2]) throw Error('Usage (Windows): node tools/windows-row-move-qa.mjs <chrome.exe> [case,case]');
 const binary = await findTestBrowser(process.argv[2]);
@@ -33,19 +28,11 @@ const wanted = process.argv[3]?.split(',').filter(Boolean);
 const run = await mkdtemp(join(tmpdir(), 'crescent-row-move-'));
 assert.ok(/^[\x20-\x7e]+$/.test(run) && !run.includes(','), 'TEMP must be a plain ASCII path: ' + run);
 const root = join(run, 'Zoë’s moves ☂ ünï'), flags = join(run, 'flags');
-const started = Date.now();
-const say = text => console.log(`[${((Date.now() - started) / 1000).toFixed(0).padStart(4)} s] ${text}`);
 const results = [];
 
 // ---- the pages ----
-const server = createServer((request, response) => {
-  const name = decodeURIComponent(request.url.slice(1));
-  response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store'});
-  response.end(`<!doctype html><title>${name}</title><p>Synthetic page.</p><textarea id="t" rows="4" cols="40"></textarea>`);
-});
-await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
-const origin = `http://127.0.0.1:${server.address().port}/`;
-const nameOf = url => url.startsWith(origin) ? url.slice(origin.length) : null;
+const pages = await pageServer();
+const {origin, nameOf} = pages;
 
 // ---- the two Profiles ----
 const uuid = n => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
@@ -78,26 +65,14 @@ async function seed(data) {
   await writeFile(join(data, 'Local State'), JSON.stringify({browser: {confirm_to_quit: false}, profile: {info_cache: cache}}));
 }
 
-async function until(look, why, ms = 30000, step = 200) {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    const value = await look();
-    if (value) return value;
-    if (Date.now() > deadline) throw Error('Timed out: ' + (typeof why === 'function' ? await why() : why));
-    await pause(step);
-  }
-}
-
 // ---- one browser ----
-const QUIT_MS = 150000;
-const uia = {server: null, ask(request) { if (!this.server || this.server.gone) this.server = new UiaServer(); return this.server.ask(request); }, end() { this.server?.end(); this.server = null; }};
 const open = new Set();
 let folderNumber = 0;
 
-class Browser {
+class Browser extends TestBrowser {
   static async fresh(label) {
     const dir = join(root, `${++folderNumber} ${label.replaceAll(':', ' ')}`), browser = new Browser();
-    Object.assign(browser, {dir, data: join(dir, 'data'), config: join(dir, 'config'), log: join(dir, 'browser.log'), flags: join(flags, String(folderNumber))});
+    Object.assign(browser, {dir, name: dir.slice(root.length + 1), data: join(dir, 'data'), config: join(dir, 'config'), log: join(dir, 'browser.log'), flags: join(flags, String(folderNumber))});
     await mkdir(join(dir, 'no other browsers'), {recursive: true});
     await mkdir(browser.flags, {recursive: true});
     await seed(browser.data);
@@ -105,7 +80,6 @@ class Browser {
     return browser;
   }
   prefsFile(side) { return join(this.data, SIDES[side].folder, 'Preferences'); }
-  flag(what) { return join(this.flags, what); }
 
   // `qa`: what --crescent-row-move-qa says, as {step: true, slow: ms, time: true}. Both Profiles get their window.
   async start(qa = {}) {
@@ -114,55 +88,15 @@ class Browser {
     (state.profile ??= {}).last_active_profiles = [SIDES.B.folder, SIDES.A.folder];
     state.profile.last_used = SIDES.A.folder;
     await writeFile(join(this.data, 'Local State'), JSON.stringify(state));
-    await rm(join(this.data, 'DevToolsActivePort'), {force: true});
-    const parts = Object.entries(qa).map(([what, value]) => what === 'slow' ? `slow:${value}` : `${what}:${this.flag(what)}`);
-    for (const what of Object.keys(qa)) await rm(this.flag(what), {force: true});
     this.holding = Object.keys(qa).some(what => what in TABLE);
-    this.child = spawn(binary, oneFeatureList(['--user-data-dir=' + this.data, '--use-mock-keychain', '--headless=new', '--disable-gpu', '--window-size=1200,900', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
-      '--crescent-safe-browsing-proxy=off', '--disable-features=SystemNotifications', ...WINDOWS_OFFLINE, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr',
-      '--crescent-config-dir=' + this.config, '--crescent-import-source-root=' + join(this.dir, 'no other browsers'), ...(parts.length ? ['--crescent-row-move-qa=' + parts.join(',')] : [])]),
-      {stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: {...process.env, CRESCENT_CONFIG_DIR: this.config}});
-    const log = createWriteStream(this.log, {flags: 'a'});
-    this.child.stdout.pipe(log, {end: false});
-    this.child.stderr.pipe(log, {end: false});
-    this.exited = new Promise(done => { this.child.once('exit', done); this.child.once('error', done); });
-    this.cdp = await until(async () => {
-      assert.ok(this.child.exitCode === null, 'the browser ended as it started: ' + this.log);
-      const [port, path] = (await readFile(join(this.data, 'DevToolsActivePort'), 'utf8').catch(() => '')).trim().split('\n');
-      return path && connectCDP(`ws://127.0.0.1:${port}${path}`).catch(() => null);
-    }, 'no debugger: ' + this.log, 60000);
-    this.sessions = new Map();
-    this.windowIds = {};
+    await this.launch(binary, qa);
     await until(async () => (await this.windowOf('A')) && (await this.windowOf('B')), async () => 'the two Profiles have no window each: ' + JSON.stringify(await this.windows()), 60000, 500);
     await this.settled();
     this.slow('start', began, 30000);
   }
-  slow(what, began, ms) { if (Date.now() - began > ms) say(`     (the ${what} of ${this.dir.slice(root.length + 1)} took ${Math.round((Date.now() - began) / 1000)} s)`); }
-  async quit() {
-    if (!this.child) return;
-    const child = this.child, began = Date.now();
-    this.cdp.send('Browser.close').catch(() => {});
-    const gone = await Promise.race([this.exited.then(() => true), pause(QUIT_MS, false, {ref: false})]);
-    this.slow('quit', began, 10000);
-    this.cdp.close();
-    const left = gone ? await leftOver(this.data) : [];
-    await killTree(child, this.data);
-    this.child = undefined;
-    assert.ok(gone && !left.length, gone ? `${left.length} processes were left after a quit` : `the browser did not quit in ${QUIT_MS / 1000} s`);
-  }
-  // As a crash does: TerminateProcess, and nothing is saved on the way out. Returns when none of its processes is left, so that its files are free.
-  async kill() {
-    if (!this.child) return;
-    const child = this.child;
-    this.cdp.close();
-    this.child = undefined;
-    assert.ok(await killTree(child, this.data), 'processes of the killed browser are still there');
-  }
   async end() { await this.kill().catch(() => {}); open.delete(this); }
 
   // ---- what is there ----
-  async windows() { return uia.ask({do: 'windows', pid: this.child.pid}); }
-  async elements(window) { return uia.ask({do: 'elements', window, query: ''}).catch(() => []); }  // (a window that has just gone)
   // The window of a Profile: the one whose sidebar has one of the pages that never leave it.
   async windowOf(side) {
     const own = side === 'A' ? ['a-stays', 'gamma-stays'] : ['b-stays', 'delta-stays'];
@@ -173,7 +107,6 @@ class Browser {
     }
     return null;
   }
-  async pages() { return (await this.cdp.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page'); }
   async contexts() {
     const pages = await this.pages();
     const of = own => pages.find(t => own.includes(nameOf(t.url)))?.browserContextId;
@@ -211,14 +144,6 @@ class Browser {
     assert.ok(found, `${page} has no tab in Profile ${side}`);
     return found;
   }
-  async session(target) {
-    if (!this.sessions.has(target.targetId)) this.sessions.set(target.targetId, (await this.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true})).sessionId);
-    return this.sessions.get(target.targetId);
-  }
-  async evaluate(target, expression) {
-    const answer = await this.cdp.send('Runtime.evaluate', {expression, returnByValue: true, userGesture: true}, await this.session(target));
-    return answer.result?.value;
-  }
   // The page in front in its window, loaded.
   async show(side, page) {
     const target = await this.target(side, page);
@@ -237,23 +162,9 @@ class Browser {
     await this.show('A', 'a-stays');
     await pause(1500);  // (the session is written half a second after a change)
   }
-  async invoke(name, role, windows, ms = 8000) {
-    let refused = '';
-    return until(async () => {
-      for (const window of windows ?? (await this.windows()).map(w => w.id))
-        if (await uia.ask({do: 'invoke', window, name, role}).then(() => true, error => { refused = error.message; return false; })) return window;
-      return null;
-    }, () => `“${name}” could not be pressed: ${refused}`, ms);
-  }
-  async menuItems() {
-    const own = Object.values(this.windowIds), out = [];
-    for (const w of await this.windows()) if (!own.includes(w.id)) out.push(...(await this.elements(w.id)).filter(e => e.role === 'MenuItem').map(e => ({window: w.id, label: e.label})));
-    return out;
-  }
   // Move To, from the menu of the row of `page` in Profile A: the Space of the other Profile, and the place in it. Returns when the menu has gone: the move has begun.
   async moveTo(page, {space = 'Beta', place = 'Pin at Top Level'} = {}) {
     const window = await this.windowOf('A');
-    const item = async (test, what) => until(async () => (await this.menuItems()).find(i => test(i.label)), async () => `the menu has no ${what}: ${(await this.menuItems()).map(i => i.label).join(', ')}`, 8000);
     for (let tries = 1; ; tries++) {
       // A window follows a moved page to the other Profile's window, which is then the one in use. A person clicks into this one again; a posted message does not make it the one in use.
       if (tries > 1) {
@@ -271,50 +182,17 @@ class Browser {
       }
       say(`     (no menu after a right-click on ${page}: its window is made the one in use, and once more)`);
     }
-    let found = await item(label => label.startsWith('Move To'), 'Move To');
+    let found = await this.item(label => label.startsWith('Move To'), 'Move To');
     await uia.ask({do: 'open', window: found.window, name: found.label, role: 'MenuItem'});  // (a submenu is opened, not invoked)
-    found = await item(label => label.startsWith(space + '  '), 'Space ' + space);
+    found = await this.item(label => label.startsWith(space + '  '), 'Space ' + space);
     await uia.ask({do: 'open', window: found.window, name: found.label, role: 'MenuItem'});
-    found = await item(label => label.includes(place), place);
+    found = await this.item(label => label.includes(place), place);
     await uia.ask({do: 'invoke', window: found.window, name: found.label, role: 'MenuItem'});
     // (A browser that will stand at a step answers nothing while it stands: a look for the menu would wait until the hold is over, and the kill would come too late.)
     if (!this.holding) await until(async () => !(await this.menuItems().catch(() => [])).length, 'the menu did not close', 8000).catch(() => {});
   }
-  // The windows that say `words`: a question or a note. Its window, and all it says.
-  async said(words) {
-    const own = Object.values(this.windowIds), all = await this.windows();
-    for (const w of [...all.filter(w => !own.includes(w.id)), ...all.filter(w => own.includes(w.id))]) {
-      const labels = (await this.elements(w.id)).map(e => e.label ?? '');
-      if (labels.some(label => label.includes(words))) return {window: w.id, text: [...new Set(labels)].join(' | ')};
-    }
-    return null;
-  }
-  // A button of a question or a note, and it goes. (One just shown takes no press for half a second, so that none is made unawares.)
-  async answer(words, button) {
-    const shown = await until(() => this.said(words), `nothing says “${words}”`, 10000);
-    await pause(900);
-    await this.invoke(button, 'Button', [shown.window]);
-    await until(async () => !(await this.said(words)), `“${words}” did not go`, 10000);
-  }
-  // Keys, as the debugger presses them.
-  async type(side, page, text) {
-    const target = await this.show(side, page), session = await this.session(target);
-    await this.evaluate(target, "document.getElementById('t').focus()");
-    for (const char of text) {
-      const code = char === ' ' ? 32 : char.toUpperCase().charCodeAt(0);
-      await this.cdp.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', windowsVirtualKeyCode: code, key: char}, session);
-      await this.cdp.send('Input.dispatchKeyEvent', {type: 'char', text: char, key: char}, session);
-      await this.cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', windowsVirtualKeyCode: code, key: char}, session);
-    }
-    await until(async () => (await this.typed(side, page)).endsWith(text), 'the text was not typed');
-  }
-  async typed(side, page) { return this.evaluate(await this.target(side, page), "document.getElementById('t')?.value ?? ''"); }
-
-  // ---- the move under way ----
-  async held(step) { await until(() => existsSync(this.flag(step)), `the move never stood at “${step}”`, 30000, 50); }
-  async stepped(step, count = 1) {
-    await until(async () => (await readFile(this.flag('time'), 'utf8').catch(() => '')).split('\n').filter(l => l.startsWith(step + ' ')).length >= count, `the move never came to “${step}”`, 30000, 50);
-  }
+  async type(side, page, text) { await this.keys(await this.show(side, page), text); }
+  async typed(side, page) { return this.textOf(await this.target(side, page)); }
 
   // ---- the files, while the browser is not running ----
   async disk() {
@@ -329,14 +207,9 @@ class Browser {
   }
 }
 
-// A row of a sidebar is called after its page, with what else is said of it after a comma or a dash ("pin-one - Pinned"); a pin in a folder is "Open pin: soup", a folder "Folder: Recipes". (A Today tab that came back
-// after a kill and is not loaded yet, or a page still loading after a start, may be called by its address.)
+// A folder's row is "Folder: Recipes"; a page's row is told as the shared part tells it.
 function isRow(element, name) {
-  const label = element.label ?? '';
-  if (Object.values(FOLDERS).includes(name)) return label === 'Folder: ' + name;
-  if (element.role !== 'TabItem') return false;
-  const address = origin.slice('http://'.length) + name;
-  return [name, address, 'Open pin: ' + name, 'Open pin: ' + address].some(start => label === start || label.startsWith(start + ',') || label.startsWith(start + ' - ') || label.startsWith(start + ' ('));
+  return Object.values(FOLDERS).includes(name) ? (element.label ?? '') === 'Folder: ' + name : isPageRow(element, name, origin);
 }
 
 // ---- what must hold ----
@@ -623,7 +496,7 @@ const chosen = Object.keys(cases).filter(name => !wanted || wanted.some(w => nam
 for (const w of wanted ?? []) assert.ok(chosen.some(name => name === w || name.startsWith(w + ':')), `no case "${w}": ${Object.keys(cases).join(', ')}`);
 
 console.log('Run folder: ' + run);
-const close = async () => { for (const b of [...open]) await b.end(); uia.end(); server.close(); server.closeAllConnections(); };
+const close = async () => { for (const b of [...open]) await b.end(); uia.end(); pages.close(); };
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, () => close().finally(() => process.exit(130)));
 try {
   for (const name of chosen) {
