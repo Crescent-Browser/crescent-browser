@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "base/files/file_path.h"
@@ -51,6 +52,15 @@ bool StartSwapHelper(const base::FilePath& running, const base::FilePath& staged
 // takes the request back. Exactly one of them is in force when the process exits.
 bool RequestRelaunch(const base::FilePath& staged, const std::string& switches_text);
 void CancelRelaunch(const base::FilePath& staged);
+
+// An update an earlier run staged next to the running app, whose helper now waits for this browser to quit (the app was opened again between that run's quit
+// and the swap): the staging folder names this process in .staging.pid, and the app in it has this app's identifier and a newer version. Nothing when there
+// is none. Off the main thread. The helper checks the signature again before the swap.
+struct PendingUpdate {
+  base::FilePath staged_app;
+  std::string version;
+};
+std::optional<PendingUpdate> FindPendingUpdate(const base::FilePath& running, const std::string& bundle_id, const std::string& running_version);
 
 // At launch: removes staging folders (".CrescentUpdate-*") left next to the running app by an earlier run, unless a process named in the folder's
 // .swap.pid or .staging.pid is still alive (another instance, or a swap that is pending), and download folders ("CrescentUpdate..." in the temporary folder) whose owner process is gone: a disk image still mounted in one is detached at once (a folder without an owner file goes by age).

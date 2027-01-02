@@ -17,9 +17,9 @@
 #              identifier); "plain" for a plain deep strict verification only; "skip" for none (the tests)
 #
 # STAGEDIR (the folder holding STAGED) also holds .swap.pid (this script's process id, so that another browser does not delete the folder while
-# the swap is pending) and the file `relaunch`. When it is done the script removes STAGEDIR.
+# the swap is pending), .staging.pid (the browser whose quit it waits for) and the file `relaunch`. When it is done the script removes STAGEDIR.
 #
-# Timing knobs (CRESCENT_SWAP_LAUNCH_POLLS, CRESCENT_SWAP_STAY_UP, CRESCENT_SWAP_BACKUP_POLLS, CRESCENT_SWAP_QUIET_POLLS) are read only when MODE is
+# Timing knobs (CRESCENT_SWAP_LAUNCH_POLLS, CRESCENT_SWAP_STAY_UP, CRESCENT_SWAP_BACKUP_POLLS) are read only when MODE is
 # not "normal": the helper inherits the browser's environment, and the release must not be steered by it.
 #
 # Exit 0: the new app is in place. 1: nothing was changed, or CURRENT was put back. 2: it could not even put CURRENT back (the log names both bundles).
@@ -42,18 +42,19 @@ case "$(basename "$BACKUP")" in
 esac
 LOCK="$STAGEDIR/.swap.pid"
 MARKER="$STAGEDIR/relaunch"
+WAITS_FOR="$STAGEDIR/.staging.pid"
 printf '%s\n' "$$" >"$LOCK" 2>/dev/null
 
 if [ "$MODE" = normal ]; then
-  LAUNCH_POLLS=150; STAY_UP=5; BACKUP_POLLS=150; QUIET_POLLS=150
+  LAUNCH_POLLS=150; STAY_UP=5; BACKUP_POLLS=150
 else
   LAUNCH_POLLS="${CRESCENT_SWAP_LAUNCH_POLLS:-150}"; STAY_UP="${CRESCENT_SWAP_STAY_UP:-5}"; BACKUP_POLLS="${CRESCENT_SWAP_BACKUP_POLLS:-150}"
-  QUIET_POLLS="${CRESCENT_SWAP_QUIET_POLLS:-150}"
 fi
 
 # Whether a process was started from inside the folder $1, by its arguments (pgrep never lists itself, which a ps | grep would). It cannot find a
 # process that runs from a folder that has been renamed since (its arguments keep the old path).
-running_from() { /usr/bin/pgrep -f -- "$(printf '%s/' "$1" | sed 's/[][\\.*^$+?(){}|/]/\\&/g')" >/dev/null 2>&1; }
+pids_from() { /usr/bin/pgrep "$1" -f -- "$(printf '%s/' "$2" | sed 's/[][\\.*^$+?(){}|/]/\\&/g')" 2>/dev/null; }
+running_from() { [ -n "$(pids_from -o "$1")" ]; }
 # Whether any process has a file of the bundle $1 open (its executables, frameworks and helpers; mapped code counts), which holds after the bundle
 # was renamed. Without lsof this falls back to the arguments.
 LSOF=
@@ -88,30 +89,25 @@ open_app() {
   /usr/bin/open "$CURRENT" --args --restore-last-session "$@" >>"$LOG" 2>&1
 }
 
-log "waiting for process $PID to quit"
-polls=0
-while kill -0 "$PID" 2>/dev/null; do
-  if [ ! -d "$STAGED" ]; then
-    log "the staged bundle is gone: nothing to do"
-    rm -f "$LOCK" 2>/dev/null
-    exit 1
-  fi
-  polls=$((polls + 1))
-  if [ "$polls" -gt 50 ]; then sleep 2; else sleep 0.2; fi
-done
-RELAUNCH=no
-[ -e "$MARKER" ] && RELAUNCH=yes
-log "the browser quit (relaunch: $RELAUNCH)"
-
-# The quit browser's own processes outlive it for a moment: its crash reporter (chrome_crashpad_handler, in Contents/Frameworks) stays a few
-# seconds after the browser has gone, and a helper may still be finishing. They ran from CURRENT before the quit; none of them is a launch since. They
-# are waited for, a while. A launch since the quit (a click on the Dock, Chromium's own relaunch) shows as the app's executable running from
-# CURRENT/Contents/MacOS: that ends the wait at once (below).
-quiet=0
-while running_from "$CURRENT/Contents" && ! running_from "$CURRENT/Contents/MacOS" && [ "$quiet" -lt "$QUIET_POLLS" ]; do
-  sleep 0.2
-  quiet=$((quiet + 1))
-done
+# A person who clicked "Restart to update" looks at an empty screen from the quit to the new window, so nothing below waits for anything it does not
+# need. The quit browser's own processes (its crash reporter, a helper that is still finishing) are not waited for: a rename does not disturb them, and
+# the previous bundle is deleted only once nothing has its files open. (Until 0.1.6 they were waited for, up to 30 seconds and more: in the release one of
+# them outlived that, and a click on the Dock meanwhile opened the old app and threw the update away.)
+wait_for_quit() {
+  log "waiting for process $PID to quit"
+  printf '%s\n' "$PID" >"$WAITS_FOR" 2>/dev/null
+  polls=0
+  while kill -0 "$PID" 2>/dev/null; do
+    if [ ! -d "$STAGED" ]; then
+      log "the staged bundle is gone: nothing to do"
+      rm -f "$LOCK" 2>/dev/null
+      exit 1
+    fi
+    polls=$((polls + 1))
+    # Slowly while the browser is in use, which can be for days; quickly at first and once a restart is asked for.
+    if [ "$polls" -gt 50 ] && [ ! -e "$MARKER" ]; then sleep 1; else sleep 0.1; fi
+  done
+}
 
 # From here a failure that changed nothing still opens the old app again when the person asked for a restart.
 fail_unchanged() {
@@ -121,31 +117,33 @@ fail_unchanged() {
   exit 1
 }
 
-if [ ! -d "$STAGED" ] || [ ! -d "$CURRENT" ]; then fail_unchanged "the staged or the current bundle is missing"; fi
-if [ -L "$STAGED" ] || [ -L "$CURRENT" ]; then fail_unchanged "a bundle is a symbolic link"; fi
-if [ -e "$BACKUP" ]; then fail_unchanged "the backup path is in the way"; fi
-case "$REQUIREMENT" in
-  skip) ;;
-  plain)
-    /usr/bin/codesign --verify --deep --strict "$STAGED" >>"$LOG" 2>&1 || fail_unchanged "the staged bundle no longer verifies"
-    ;;
-  =*)
-    /usr/bin/codesign --verify --deep --strict "-R$REQUIREMENT" "$STAGED" >>"$LOG" 2>&1 || fail_unchanged "the staged bundle no longer satisfies the release's requirement"
-    ;;
-  *) fail_unchanged "unknown requirement" ;;
-esac
-# A launch of the old app since the browser quit runs from CURRENT: moving it aside and deleting it would pull the files from under that
-# browser. Leave the app as it is. The browser that runs now finds the update again and stages its own copy, so this one is removed (another
-# helper waiting for that browser would race this one). The app is not opened: the person has it open already.
-if running_from "$CURRENT/Contents/MacOS"; then
-  log "the app was opened again from the current bundle: nothing changed, the browser that runs now downloads the update again"
-  finish
-  rm -rf "$STAGEDIR" 2>>"$LOG"
-  exit 1
-fi
-# What still runs from CURRENT now is what the quit browser left (the wait above ran out): a rename does not disturb it, and the previous bundle is
-# deleted only once nothing has its files open (below).
-if running_from "$CURRENT/Contents"; then log "processes of the quit browser still run from the current bundle after the wait: swapping all the same"; fi
+while :; do
+  wait_for_quit
+  RELAUNCH=no
+  [ -e "$MARKER" ] && RELAUNCH=yes
+  log "the browser quit (relaunch: $RELAUNCH)"
+  if [ ! -d "$STAGED" ] || [ ! -d "$CURRENT" ]; then fail_unchanged "the staged or the current bundle is missing"; fi
+  if [ -L "$STAGED" ] || [ -L "$CURRENT" ]; then fail_unchanged "a bundle is a symbolic link"; fi
+  if [ -e "$BACKUP" ]; then fail_unchanged "the backup path is in the way"; fi
+  case "$REQUIREMENT" in
+    skip) ;;
+    plain)
+      /usr/bin/codesign --verify --deep --strict "$STAGED" >>"$LOG" 2>&1 || fail_unchanged "the staged bundle no longer verifies"
+      ;;
+    =*)
+      /usr/bin/codesign --verify --deep --strict "-R$REQUIREMENT" "$STAGED" >>"$LOG" 2>&1 || fail_unchanged "the staged bundle no longer satisfies the release's requirement"
+      ;;
+    *) fail_unchanged "unknown requirement" ;;
+  esac
+  # The app was opened again since the browser quit (a click on the Dock, Chromium's own relaunch, another browser of this app): moving it aside would pull
+  # the files from under that browser. The update stays as it is and waits for that browser instead, which offers the restart again without another
+  # download (FindPendingUpdate in updater_install_mac.mm). Nothing is opened: the person has the app open.
+  OPENED=$(pids_from -o "$CURRENT/Contents/MacOS")
+  [ -n "$OPENED" ] || break
+  log "the app was opened again from the current bundle (process $OPENED): the update stays ready and waits for it"
+  rm -f "$MARKER" 2>/dev/null
+  PID="$OPENED"
+done
 # Nothing may end the script between the two renames (it would leave nothing at CURRENT).
 trap '' TERM HUP INT
 if ! mv "$CURRENT" "$BACKUP" 2>>"$LOG"; then fail_unchanged "could not move the current bundle aside"; fi

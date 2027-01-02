@@ -279,6 +279,27 @@ void TestUpdater() {
   CHECK(u.phase() == Phase::kReady);
   CHECK(u.Message().find("could not be installed") != std::string::npos);
 
+  // An update an earlier run staged is ready at once; a check that was running is dropped, and a download in hand is not disturbed.
+  Updater adopted(options, 0);
+  adopted.CheckStarted();
+  adopted.Adopt("0.1.2");
+  CHECK(adopted.phase() == Phase::kReady && adopted.RowVisible() && adopted.RowClickable());
+  CHECK_EQ(adopted.RowText(), std::string("Restart to update to v0.1.2"));
+  CHECK(adopted.CheckFinished(10, Offered("0.1.3")) == Effect::kNone);
+  CHECK(adopted.phase() == Phase::kReady);
+  CHECK(adopted.Restart() == Effect::kRestart);
+  Updater busy(options, 0);
+  busy.CheckStarted();
+  busy.CheckFinished(10, Offered("0.1.3"));
+  CHECK(busy.StartDownload() == Effect::kDownload);
+  busy.Adopt("0.1.2");
+  CHECK(busy.phase() == Phase::kDownloading);
+  Options off = options;
+  off.enabled = false;
+  Updater disabled(off, 0);
+  disabled.Adopt("0.1.2");
+  CHECK(disabled.phase() == Phase::kDisabled);
+
   // A check while an update is on offer keeps the row in view; a failed one changes nothing.
   Updater k(options, 0);
   k.CheckStarted();

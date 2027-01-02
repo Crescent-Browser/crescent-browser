@@ -82,6 +82,8 @@ class UpdaterService {
   void ScheduleNextCheck(base::TimeDelta at_least = base::TimeDelta());
   void Tick();
   void BeginCheck();
+  void LookForPendingUpdate();
+  void OnPendingUpdate(std::optional<PendingUpdate> pending);
   bool UsesTestEndpoints(const GURL& url) const;
   void Fetch(const GURL& url, size_t max_bytes, base::OnceCallback<void(Fetched)> done);
   update::CheckResult Failure(const Fetched& fetched) const;
@@ -116,6 +118,8 @@ class UpdaterService {
   std::optional<update::Manifest> offered_;  // the verified manifest of the offer
   std::string offered_tag_, offered_arch_;
   base::FilePath staged_app_, staged_dmg_;
+  bool pending_looked_ = false;  // whether an update of an earlier run that waits for this browser was looked for (soon after the start)
+  bool check_waits_ = false;     // a check was asked for before that
   bool relaunch_requested_ = false;
   bool quit_in_progress_ = false;  // the browser is closing its windows (it may wait on a "Leave site?" prompt)
   // The request file is written and taken back on this one sequence, so a withdrawal always comes after its request, and it is not skipped at shutdown.
@@ -124,6 +128,7 @@ class UpdaterService {
   std::unique_ptr<network::SimpleURLLoader> loader_;
   base::WallClockTimer check_timer_;
   base::OneShotTimer relaunch_timer_;
+  base::OneShotTimer pending_timer_;
   base::CallbackListSubscription closing_subscription_;
   base::ObserverList<Observer> observers_;
   // An observer may act on the service while it is told of a change (About starts the download when an update is offered); the change that causes
