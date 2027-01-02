@@ -1786,7 +1786,7 @@ void Dispatch() {
     Check(ask.what == RecordAsk::What::kStop && ask.background == "night" && ask.margin == "wide" && !ask.zoom && ask.captions && ask.bar && ask.title == "T" && !ask.raw, "what is asked for is read");
     request.args = Json::MakeObject();
     Check(ReadRecordAsk(request).background == "none" && ReadRecordAsk(request).margin == "medium" && ReadRecordAsk(request).zoom, "and what is not asked for is the usual");
-    Check(WorkLimitMs(request) >= 600000, "a long film may take its time at the end");
+    Check(kRecordFinishLimitMs >= 600000, "a long film may take its time at the end");
     for (const char* why : {"already_recording", "already_finishing", "no_recording", "no_window", "disk_low", "no_picture", "too_many_marks", "cancelled", "unsupported", "finish_failed"}) {
       const Error error = RecordError(why, "");
       Check(!error.code.empty() && !error.message.empty() && !Has(error.message, "_"), std::string(why) + " is said in words");

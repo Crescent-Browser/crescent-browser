@@ -1,8 +1,8 @@
 diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
-index 4b34b91..e650b61 100644
+index bea03f0..dc9c1b9 100644
 --- a/chrome/browser/BUILD.gn
 +++ b/chrome/browser/BUILD.gn
-@@ -1846,6 +1846,7 @@ source_set("core") {
+@@ -1829,6 +1829,7 @@ source_set("core") {
        ":global_keyboard_shortcuts_mac",
        "//crescent:shortcut_prefs",
        "//crescent:keychain_startup",
@@ -11,10 +11,10 @@ index 4b34b91..e650b61 100644
        ":shutdown_watchdog_mac",
        "//chrome/app_shim",
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
-index 0b5b8f3..e562810 100644
+index 0c1375e..26e2b48 100644
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
-@@ -137,6 +137,9 @@
+@@ -134,6 +134,9 @@
  #include "crescent/blocking_pack_service.h"
  #include "crescent/config_service.h"
  #include "crescent/control_browser.h"
@@ -24,7 +24,7 @@ index 0b5b8f3..e562810 100644
  #include "crescent/updater/updater_service.h"
  #include "media/audio/audio_manager.h"
  #include "media/base/localized_strings.h"
-@@ -1861,6 +1864,8 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+@@ -1851,6 +1854,8 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
  #if BUILDFLAG(IS_MAC)
    // Crescent: the in-app updater (crescent/updater/updater_service.h): a check a little after launch and every day, in the release only.
    crescent::updater::UpdaterService::Start(user_data_dir_);
@@ -33,7 +33,7 @@ index 0b5b8f3..e562810 100644
    // Crescent: the blocking pack (crescent/blocking_pack_service.h). Does nothing while no pack is pinned.
    crescent::BlockingPackService::Start(
        crescent::updater::UpdaterService::Get()->crescent_version());
-@@ -2339,6 +2344,9 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+@@ -2325,6 +2330,9 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
    // Crescent: the control channel closes and removes its files first, since it reads the config service.
    crescent::StopControlService();
  #endif
@@ -44,7 +44,7 @@ index 0b5b8f3..e562810 100644
    // Crescent: stop watching the config folder (a write that already runs
    // finishes whole).
 diff --git a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
-index e5351f6..258d9c8 100644
+index 76c0b65..eefc22a 100644
 --- a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
 +++ b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
 @@ -60,6 +60,7 @@
@@ -55,7 +55,7 @@ index e5351f6..258d9c8 100644
  #include "content/public/browser/browser_thread.h"
  #include "content/public/browser/desktop_media_id.h"
  #include "content/public/browser/devtools_agent_host.h"
-@@ -355,6 +356,10 @@ std::string ChromeDevToolsManagerDelegate::GetTargetType(
+@@ -354,6 +355,10 @@ std::string ChromeDevToolsManagerDelegate::GetTargetType(
    if (tabs::TabInterface::MaybeGetFromContents(web_contents)) {
      return DevToolsAgentHost::kTypePage;
    }
@@ -67,7 +67,7 @@ index e5351f6..258d9c8 100644
    std::string extension_name;
    std::string extension_type;
 diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
-index aef877f..bfab253 100644
+index aae7ee4..c03c0a6 100644
 --- a/chrome/browser/prefs/BUILD.gn
 +++ b/chrome/browser/prefs/BUILD.gn
 @@ -59,6 +59,7 @@ source_set("impl") {
@@ -79,7 +79,7 @@ index aef877f..bfab253 100644
      "//crescent:shortcut_prefs",
      "//crescent:sidebar_commands",
 diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
-index 663c077..f76ae1c 100644
+index 4502a65..e14c2fd 100644
 --- a/chrome/browser/prefs/browser_prefs.cc
 +++ b/chrome/browser/prefs/browser_prefs.cc
 @@ -7,6 +7,7 @@
@@ -90,7 +90,7 @@ index 663c077..f76ae1c 100644
  #include "crescent/settings_shortcuts.h"
  #include "crescent/space_row_order_policy.h"
  #include "crescent/tabs_left_tip_policy.h"
-@@ -1840,6 +1841,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+@@ -1797,6 +1798,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
    crescent::RegisterBlockingLocalStatePrefs(registry);
    // Crescent: the in-app updater's salt, dismissed version and installed build (crescent/updater/updater_prefs.h).
    crescent::updater::RegisterUpdaterLocalStatePrefs(registry);
@@ -124,18 +124,18 @@ index b31706b..f85816a 100644
    };
    for (const auto& entry : kCrescentFileTitles) {
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 9efe29f..36fa8c5 100644
+index 08b9a38..f2d3f5b 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -765,6 +765,7 @@ source_set("browser_view") {
+@@ -764,6 +764,7 @@ source_set("browser_view") {
    sources += [ "//crescent/download_rules.cc", "//crescent/download_rules.h" ]
    if (is_mac) {
      sources += [ "//crescent/download_rules_mac.h", "//crescent/download_rules_mac.mm" ]
 +    sources += [ "//crescent/page_recorder.cc", "//crescent/page_recorder.h", "//crescent/page_recorder_input.h", "//crescent/page_recorder_input_mac.mm", "//crescent/page_recorder_orders.cc", "//crescent/page_recorder_orders.h", "//crescent/page_recording_service.cc", "//crescent/page_recording_service.h", "//crescent/page_recording_sound.cc", "//crescent/page_recording_sound.h", "//crescent/record_page_indicator.h", "//crescent/record_page_indicator_mac.mm", "//crescent/record_setup_card.cc", "//crescent/record_setup_card.h" ]
    }
    if (is_mac) {
-     sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
-@@ -781,6 +782,8 @@ source_set("browser_view") {
+     sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
+@@ -780,6 +781,8 @@ source_set("browser_view") {
      sources += [ "//crescent/code_trust_prompt.cc", "//crescent/control_browser.cc", "//crescent/control_prompt.cc", "//crescent/page_devtools_client.cc" ]
      sources += [ "//crescent/script_contexts.cc" ]  # the browser contexts of scripts' throwaway sessions
    }
@@ -144,7 +144,7 @@ index 9efe29f..36fa8c5 100644
    # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
    sources += [ "//crescent/script_row.cc" ]
    # Crescent: the widget lines of the sidebar (crescent/sidebar_widgets.h).
-@@ -1138,6 +1141,18 @@ source_set("browser_view") {
+@@ -1136,6 +1139,18 @@ source_set("browser_view") {
    deps += [ "//crescent:key_trigger_hooks", "//crescent:key_triggers" ]
    if (is_mac) {
      deps += [ "//chrome/browser/lifetime:termination_notification", "//crescent:key_sequences_mac" ]
@@ -164,10 +164,10 @@ index 9efe29f..36fa8c5 100644
    if (!is_win) {
      deps += [ "//crescent:control_service" ]
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index deaecee..68c83e7 100644
+index 6629e8e..e3dbbcb 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -72,6 +72,7 @@
+@@ -73,6 +73,7 @@
  #include "build/build_config.h"
  #if BUILDFLAG(IS_MAC)
  #include "crescent/first_pull_gate.h"
@@ -175,10 +175,10 @@ index deaecee..68c83e7 100644
  #endif
  #include "chrome/app/chrome_command_ids.h"
  #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
-@@ -708,6 +709,9 @@ class BrowserView::PipExclusionObserverImpl
- 
- BrowserView::BrowserView(BrowserWindowInterface* browser)
-     : views::ClientView(nullptr, nullptr), browser_(browser) {
+@@ -941,6 +942,9 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+       exclusive_access_context_(
+           std::make_unique<ExclusiveAccessContextImpl>(*this)),
+       browser_(browser) {
 +#if BUILDFLAG(IS_MAC)
 +  crescent::TakePageRecorderOrdersIfAsked();
 +#endif
@@ -186,7 +186,7 @@ index deaecee..68c83e7 100644
      manager->OnBrowserWindowCreated();
    }
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index e6f8f97..33ca1a5 100644
+index 3900391..1f57369 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -8,6 +8,7 @@
@@ -197,7 +197,7 @@ index e6f8f97..33ca1a5 100644
  #include "crescent/script_row.h"
  #include "crescent/sidebar_commands.h"
  #include "crescent/sidebar_list_scroll.h"
-@@ -318,6 +319,10 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+@@ -240,6 +241,10 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
    content_area_view_->AddChildView(crescent::CreateScriptRow())
        ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
                                                            region_horizontal_padding));
@@ -209,10 +209,10 @@ index e6f8f97..33ca1a5 100644
  
    // Views that go into the content area above
 diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
-index ff9bdd1..c049efa 100644
+index dfb3b59..c7451b2 100644
 --- a/content/browser/BUILD.gn
 +++ b/content/browser/BUILD.gn
-@@ -829,6 +829,7 @@ source_set("browser") {
+@@ -832,6 +832,7 @@ source_set("browser") {
      "devtools/devtools_preload_storage.h",
      "devtools/devtools_renderer_channel.cc",
      "devtools/devtools_renderer_channel.h",
@@ -220,7 +220,7 @@ index ff9bdd1..c049efa 100644
      "devtools/devtools_session.cc",
      "devtools/devtools_session.h",
      "devtools/devtools_stream_blob.cc",
-diff --git b/content/browser/crescent_film_hooks.cc b/content/browser/crescent_film_hooks.cc
+diff --git a/content/browser/crescent_film_hooks.cc b/content/browser/crescent_film_hooks.cc
 new file mode 100644
 index 0000000..ffc9a81
 --- /dev/null
@@ -274,10 +274,10 @@ index 0000000..ffc9a81
 +
 +}  // namespace content
 diff --git a/content/browser/devtools/devtools_session.cc b/content/browser/devtools/devtools_session.cc
-index 332fc68..679347c 100644
+index 447b4a1..5a04c77 100644
 --- a/content/browser/devtools/devtools_session.cc
 +++ b/content/browser/devtools/devtools_session.cc
-@@ -22,6 +22,7 @@
+@@ -19,6 +19,7 @@
  #include "content/browser/devtools/protocol/devtools_domain_handler.h"
  #include "content/browser/devtools/protocol/protocol.h"
  #include "content/browser/devtools/render_frame_devtools_agent_host.h"
@@ -285,7 +285,7 @@ index 332fc68..679347c 100644
  #include "content/public/browser/devtools_external_agent_proxy_delegate.h"
  #include "content/public/browser/devtools_manager_delegate.h"
  #include "content/public/browser/network_service_instance.h"
-@@ -574,6 +575,15 @@ void DevToolsSession::DispatchProtocolMessageInternal(
+@@ -421,6 +422,15 @@ void DevToolsSession::DispatchProtocolMessageInternal(
  
    DevToolsManagerDelegate* delegate =
        DevToolsManager::GetInstance()->delegate();
@@ -301,7 +301,7 @@ index 332fc68..679347c 100644
    if (delegate && !dispatchable.Method().empty()) {
      delegate->HandleCommand(this, message, handle_command_callback_);
    } else {
-@@ -581,6 +591,13 @@ void DevToolsSession::DispatchProtocolMessageInternal(
+@@ -428,6 +438,13 @@ void DevToolsSession::DispatchProtocolMessageInternal(
    }
  }
  
@@ -316,10 +316,10 @@ index 332fc68..679347c 100644
    HandleCommandInternal(
        crdtp::Dispatchable(
 diff --git a/content/browser/devtools/devtools_session.h b/content/browser/devtools/devtools_session.h
-index 1c2cf8b..47d27b4 100644
+index a4f4337..935eee0 100644
 --- a/content/browser/devtools/devtools_session.h
 +++ b/content/browser/devtools/devtools_session.h
-@@ -208,6 +208,7 @@ class DevToolsSession : public protocol::FrontendChannel,
+@@ -196,6 +196,7 @@ class DevToolsSession : public protocol::FrontendChannel,
  
    void MojoConnectionDestroyed();
    void DispatchToAgent(const PendingMessage& message);
@@ -328,10 +328,10 @@ index 1c2cf8b..47d27b4 100644
    void HandleCommandInternal(crdtp::Dispatchable dispatchable,
                               base::span<const uint8_t> message);
 diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
-index d3b89b6..a3c3aed 100644
+index 434ddba..2d7c351 100644
 --- a/content/browser/renderer_host/render_frame_host_impl.cc
 +++ b/content/browser/renderer_host/render_frame_host_impl.cc
-@@ -197,6 +197,7 @@
+@@ -198,6 +198,7 @@
  #include "content/common/lazy_shared_url_loader_factory.h"
  #include "content/common/navigation_client.mojom.h"
  #include "content/common/navigation_params_utils.h"
@@ -339,7 +339,7 @@ index d3b89b6..a3c3aed 100644
  #include "content/public/browser/active_url_message_filter.h"
  #include "content/public/browser/browser_context.h"
  #include "content/public/browser/browser_task_traits.h"
-@@ -4197,6 +4198,50 @@ void RenderFrameHostImpl::AccessibilityPerformAction(
+@@ -4195,6 +4196,50 @@ void RenderFrameHostImpl::AccessibilityPerformAction(
      }
    }
  
@@ -391,10 +391,10 @@ index d3b89b6..a3c3aed 100644
  }
  
 diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
-index dffc929..b3ddbea 100644
+index de7d66f..3ab8670 100644
 --- a/content/browser/renderer_host/render_widget_host_impl.cc
 +++ b/content/browser/renderer_host/render_widget_host_impl.cc
-@@ -103,6 +103,7 @@
+@@ -101,6 +101,7 @@
  #include "content/common/input/synthetic_gesture.h"
  #include "content/common/input/synthetic_gesture_controller.h"
  #include "content/common/input/synthetic_gesture_target.h"
@@ -402,19 +402,19 @@ index dffc929..b3ddbea 100644
  #include "content/public/browser/browser_context.h"
  #include "content/public/browser/browser_thread.h"
  #include "content/public/browser/content_browser_client.h"
-@@ -3023,6 +3024,10 @@ void RenderWidgetHostImpl::NotifyObserversOfInputEventWithSource(
+@@ -3007,6 +3008,10 @@ void RenderWidgetHostImpl::NotifyObserversOfInputEventWithSource(
+     const WebInputEvent& event,
      input::InputEventSource source,
      bool dispatched_to_renderer) {
-   auto weak_this = weak_factory_.GetWeakPtr();
 +  // Crescent: a film's list of what was done.
 +  if (const auto& film = GetCrescentFilmHooks().on_input) {
 +    film.Run(this, event);
 +  }
    for (auto& observer : input_event_observers_) {
      observer.OnInputEvent(*this, event, source);
-     if (!weak_this) {
+   }
 diff --git a/content/public/browser/BUILD.gn b/content/public/browser/BUILD.gn
-index d4c4e8f..2b3ccbd 100644
+index 873df4a..ed99787 100644
 --- a/content/public/browser/BUILD.gn
 +++ b/content/public/browser/BUILD.gn
 @@ -141,6 +141,7 @@ source_set("browser_sources") {
@@ -425,7 +425,7 @@ index d4c4e8f..2b3ccbd 100644
      "devtools_agent_host.h",
      "devtools_agent_host_client.cc",
      "devtools_agent_host_client.h",
-diff --git b/content/public/browser/crescent_film_hooks.h b/content/public/browser/crescent_film_hooks.h
+diff --git a/content/public/browser/crescent_film_hooks.h b/content/public/browser/crescent_film_hooks.h
 new file mode 100644
 index 0000000..82c5bc9
 --- /dev/null

@@ -1197,8 +1197,15 @@ std::optional<std::string> CopyVideo(const std::string& from, const PicturePlace
 std::optional<int> AskRecord(const std::string& route, control::Request& request, const Invocation& invocation, Context& context, CallResult& call) {
   // Said here, before any browser is looked for: the browser would refuse the same.
   if (const std::optional<control::Error> wrong = control::CheckRecordArgs(request)) return Fail(route, *wrong, nullptr, invocation, context);
+  // The video of a long recording takes longer than a reply does otherwise.
+  const bool video = request.verb == "record.stop" || request.verb == "record.finish";
+  const bool start = request.verb == "record.start" || request.verb == "record.restart";
+  const int saved = context.control_timeouts.reply_ms;
+  context.control_timeouts.reply_ms = saved + static_cast<int>(video ? control::kRecordFinishLimitMs : start ? control::kRecordStartLimitMs : 0);
   Browser browser;
-  return Ask(route, request, invocation, context, browser, call);
+  const std::optional<int> failed = Ask(route, request, invocation, context, browser, call);
+  context.control_timeouts.reply_ms = saved;
+  return failed;
 }
 
 // A number as a person types it: digits alone, and no more than a small number has.
