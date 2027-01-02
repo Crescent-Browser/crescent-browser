@@ -60,6 +60,9 @@ constexpr char kTestKeySwitch[] = "crescent-update-test-key";
 constexpr size_t kMaxJsonBytes = 64 * 1024;
 constexpr base::TimeDelta kRequestTimeout = base::Seconds(30);
 constexpr base::TimeDelta kDownloadTimeout = base::Minutes(30);
+// How long after the start the folder next to the app is looked at for an update that waits for this browser: its helper notices a new browser within a
+// fraction of a second. No check asks the network before that.
+constexpr base::TimeDelta kPendingLookDelay = base::Seconds(2);
 
 constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation = net::DefineNetworkTrafficAnnotation("crescent_updater", R"(
     semantics {
@@ -222,6 +225,7 @@ UpdaterService::UpdaterService(const base::FilePath& /*user_data_dir*/, TestSwit
   // A staging folder an earlier run left next to the app is stale unless a swap or another browser still holds it (the folder's pid files).
   base::ThreadPool::PostTask(FROM_HERE, kCleanupTraits, base::BindOnce([](base::FilePath bundle) { RemoveStaleStaging(bundle); }, running_bundle_));
   // A quit that is called off (a "Leave site?" answered Stay) takes the relaunch request back.
+  pending_timer_.Start(FROM_HERE, kPendingLookDelay, base::BindOnce(&UpdaterService::LookForPendingUpdate, base::Unretained(this)));
   closing_subscription_ = chrome::AddClosingAllBrowsersCallback(base::BindRepeating(&UpdaterService::OnClosingAllBrowsers, base::Unretained(this)));
   ScheduleNextCheck();
 }
@@ -291,7 +295,29 @@ void UpdaterService::CheckNow() {
 void UpdaterService::BeginCheck() {
   updater_.CheckStarted();
   Changed();
+  if (!pending_looked_) {  // (asked for in the first seconds: OnPendingUpdate goes on)
+    check_waits_ = true;
+    return;
+  }
   Fetch(pointer_url_, kMaxJsonBytes, base::BindOnce(&UpdaterService::OnPointer, weak_factory_.GetWeakPtr()));
+}
+
+// The app was quit for an update and opened again before the swap: the update is still there, checked and ready, and its helper waits for this browser now.
+void UpdaterService::LookForPendingUpdate() {
+  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kBlockingTraits,
+                                               base::BindOnce(&FindPendingUpdate, running_bundle_, running_bundle_id_, running_version_),
+                                               base::BindOnce(&UpdaterService::OnPendingUpdate, weak_factory_.GetWeakPtr()));
+}
+
+void UpdaterService::OnPendingUpdate(std::optional<PendingUpdate> pending) {
+  pending_looked_ = true;
+  const bool check = std::exchange(check_waits_, false);
+  if (pending) {
+    staged_app_ = pending->staged_app;
+    updater_.Adopt(pending->version);
+    return Changed();
+  }
+  if (check) Fetch(pointer_url_, kMaxJsonBytes, base::BindOnce(&UpdaterService::OnPointer, weak_factory_.GetWeakPtr()));
 }
 
 // A test copy started for an updater test may talk to its loopback server; the release identity never does.
@@ -583,7 +609,7 @@ void UpdaterService::RestartToUpdate() {
     OpenInstaller(staged_dmg_);
     return;
   }
-  if (!offered_ || staged_app_.empty() || relaunch_requested_) return;
+  if (staged_app_.empty() || relaunch_requested_) return;
   // The new app starts with this one's switches, filtered as Chromium filters its own restarts.
   base::CommandLine::SwitchMap switch_map = base::CommandLine::ForCurrentProcess()->GetSwitches();
   switches::RemoveSwitchesForAutostart(&switch_map);

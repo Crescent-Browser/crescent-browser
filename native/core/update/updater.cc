@@ -104,6 +104,17 @@ void Updater::Staged() {
   if (phase_ == Phase::kPreparing || phase_ == Phase::kDownloading) phase_ = Phase::kReady;
 }
 
+void Updater::Adopt(std::string version) {
+  if (phase_ == Phase::kDisabled || phase_ == Phase::kDownloading || phase_ == Phase::kPreparing || phase_ == Phase::kReady || version.empty()) return;
+  phase_ = Phase::kReady;  // (a check that is running finds the phase changed and is dropped)
+  version_ = std::move(version);
+  error_ = ErrorKind::kNone;
+  detail_.clear();
+  offer_kept_ = false;
+  manual_ = false;
+  progress_ = 100;
+}
+
 void Updater::StagedForManualInstall() {
   if (phase_ == Phase::kPreparing || phase_ == Phase::kDownloading) {
     phase_ = Phase::kReady;

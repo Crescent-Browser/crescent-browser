@@ -88,6 +88,8 @@ class Updater {
   void DownloadProgress(int64_t received, int64_t total);
   void DownloadDone();    // all bytes are in: verifying and staging begin
   void Staged();          // the verified app is next to the running one
+  // An update that an earlier run of the browser downloaded, checked and staged still waits next to this app: it is ready, and nothing is downloaded.
+  void Adopt(std::string version);
   // The verified installer could not be swapped in (the app's folder is not writable): it is left for the person to open and drag to Applications.
   void StagedForManualInstall();
   bool manual_install() const { return manual_; }

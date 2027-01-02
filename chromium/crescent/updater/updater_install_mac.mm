@@ -302,6 +302,23 @@ bool RequestRelaunch(const base::FilePath& staged, const std::string& switches_t
 
 void CancelRelaunch(const base::FilePath& staged) { base::DeleteFile(staged.DirName().Append(kRelaunchFile)); }
 
+std::optional<PendingUpdate> FindPendingUpdate(const base::FilePath& running, const std::string& bundle_id, const std::string& running_version) {
+  base::apple::ScopedNSAutoreleasePool pool;
+  const auto installed = update::ParseVersion(running_version);
+  if (!installed) return std::nullopt;
+  base::FileEnumerator folders(running.DirName(), /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath path = folders.Next(); !path.empty(); path = folders.Next()) {
+    if (!IsStagingFolderName(path.BaseName().value()) || base::IsLink(path)) continue;
+    if (!ProcessIsAlive(PidFrom(path.Append(kSwapPidFile))) || PidFrom(path.Append(kStagingPidFile)) != base::GetCurrentProcId()) continue;
+    const base::FilePath app = path.Append(kInstallerBundleName);
+    if (base::IsLink(app) || !base::DirectoryExists(app)) continue;
+    const AppFacts facts = ReadAppFacts(app);
+    const auto version = update::ParseVersion(facts.version);
+    if (facts.bundle_id == bundle_id && version && *installed < *version) return PendingUpdate{app, facts.version};
+  }
+  return std::nullopt;
+}
+
 void RemoveStaleStaging(const base::FilePath& running) {
   base::FileEnumerator folders(running.DirName(), /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
   for (base::FilePath path = folders.Next(); !path.empty(); path = folders.Next()) {

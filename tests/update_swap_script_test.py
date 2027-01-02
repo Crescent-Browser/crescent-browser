@@ -193,24 +193,34 @@ class SwapScript(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.version(), 'old')
 
-    def test_a_launch_of_the_current_app_since_the_quit_stops_the_swap(self):
-        # The app's executable running from the current bundle (Chromium's own relaunch, a Dock click): nothing may move, and nothing is opened.
-        # The browser that runs now stages the update again, so this staging goes (two helpers waiting for one browser would race).
+    def running_app(self, seconds):
+        """The app's own executable running from the current bundle, as after a click on the Dock."""
+        process = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep %s; true' % seconds, str(self.current / 'Contents/MacOS/Crescent')])
+        threading.Thread(target=process.wait, daemon=True).start()
+        time.sleep(0.3)
+        return process
+
+    def test_the_app_opened_again_keeps_the_update_and_gets_it_at_its_quit(self):
+        # In the release (v0.1.5 to v0.1.6) a click on the Dock between the quit and the swap threw the finished update away: it was downloaded again.
         script, launched = self.opener(starts=False)
-        running = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 30; true', str(self.current / 'Contents/MacOS/Crescent')])
+        running = self.running_app(4)
+        (self.stage / 'relaunch').write_text('')
+        helper = subprocess.Popen(['/bin/sh', str(SCRIPT), str(self.dead_pid()), str(self.current), str(self.staged), str(self.backup), str(self.log), 'test-open', 'skip'],
+                                  env={**os.environ, 'CRESCENT_SWAP_TEST_OPEN': str(script)})
         try:
-            time.sleep(0.3)
-            start = time.time()
-            result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script)}, relaunch=True)
-            self.assertLess(time.time() - start, 10, 'a launch ends the wait for the quit browser at once')
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertEqual(self.version(), 'old')
-            self.assertFalse(self.stage.exists(), 'the staging is removed')
-            self.assertFalse(launched.exists(), 'the app is not opened')
-            self.assertIn('the app was opened again from the current bundle', self.log.read_text())
+            time.sleep(2)
+            self.assertIsNone(helper.poll(), 'the helper goes on waiting')
+            self.assertEqual(self.version(), 'old', 'nothing moves under the browser that runs')
+            self.assertTrue(self.staged.exists(), 'the update stays')
+            self.assertEqual((self.stage / '.staging.pid').read_text().strip(), str(running.pid), 'the browser that runs now is the one it waits for')
+            self.assertFalse((self.stage / 'relaunch').exists(), 'the restart is asked for anew, or not at all')
+            self.assertEqual(helper.wait(timeout=20), 0, self.log.read_text())
+            self.assertEqual(self.version(), 'new')
+            self.assertFalse(launched.exists(), 'that browser just quit: nothing is opened')
+            self.assertFalse(self.stage.exists())
         finally:
             running.kill()
-            running.wait()
+            helper.kill()
 
     def leftover(self, seconds):
         """A process of the quit browser that outlives it, as chrome_crashpad_handler does for a few seconds: started from the bundle's Frameworks."""
@@ -218,67 +228,58 @@ class SwapScript(unittest.TestCase):
         time.sleep(0.3)
         return process
 
-    def test_the_quit_browsers_crash_reporter_is_waited_for(self):
-        # Found in the live test of 0.1.3 to 0.1.4: the crash reporter stays about 2.5 seconds after the browser, and the swap took it for a launch.
+    def test_a_restart_does_not_wait_for_what_the_quit_browser_left(self):
+        # The crash reporter outlives the browser, in the release by more than the 30 seconds the script then waited: the person looked at nothing for 44.
         script, launched = self.opener(starts=True)
-        crashpad = self.leftover(2)
+        crashpad = self.leftover(30)
         try:
-            result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script), 'CRESCENT_SWAP_STAY_UP': '1'}, relaunch=True)
-            self.assertEqual(result.returncode, 0, result.stderr + self.log.read_text())
-            self.assertIsNotNone(crashpad.poll(), 'the swap waited for it to end')
+            (self.stage / 'relaunch').write_text('')
+            start = time.time()
+            helper = subprocess.Popen(['/bin/sh', str(SCRIPT), str(self.dead_pid()), str(self.current), str(self.staged), str(self.backup), str(self.log), 'test-open', 'skip'],
+                                      env={**os.environ, 'CRESCENT_SWAP_TEST_OPEN': str(script), 'CRESCENT_SWAP_STAY_UP': '1'})
+            while not launched.exists() and time.time() - start < 20:
+                time.sleep(0.05)
+            opened = time.time() - start
+            self.assertLess(opened, 2, 'the new app is opened at once: ' + self.log.read_text())
             self.assertEqual(self.version(), 'new')
-            self.assertEqual(len(launched.read_text().splitlines()), 1, 'the new app is opened once')
-            self.assertFalse(self.stage.exists())
+            self.assertEqual(helper.wait(timeout=60), 0, self.log.read_text())
+            self.assertEqual(len(launched.read_text().splitlines()), 1, 'once')
+            self.assertIsNone(crashpad.poll(), 'the left process was not disturbed')
         finally:
             crashpad.kill()
             crashpad.wait()
             subprocess.run(['/usr/bin/pkill', '-f', 'Crescent-test-sleep'])
 
-    def test_an_ordinary_quit_waits_for_the_crash_reporter_too(self):
-        crashpad = self.leftover(1.5)
+    def test_an_ordinary_quit_does_not_wait_for_it_either(self):
+        crashpad = self.leftover(30)
         try:
+            start = time.time()
             result = self.run_with('no-open')
+            self.assertLess(time.time() - start, 3)
             self.assertEqual(result.returncode, 0, result.stderr + self.log.read_text())
             self.assertEqual(self.version(), 'new')
         finally:
             crashpad.kill()
             crashpad.wait()
 
-    def test_a_leftover_that_does_not_end_does_not_stop_the_swap(self):
-        crashpad = self.leftover(30)
-        try:
-            start = time.time()
-            result = self.run_with('no-open', env={'CRESCENT_SWAP_QUIET_POLLS': '5'})
-            self.assertLess(time.time() - start, 20)
-            self.assertEqual(result.returncode, 0, result.stderr + self.log.read_text())
-            self.assertEqual(self.version(), 'new')
-            self.assertIn('swapping all the same', self.log.read_text())
-        finally:
-            crashpad.kill()
-            crashpad.wait()
-
-    def test_a_launch_during_the_wait_for_the_crash_reporter_stops_the_swap(self):
+    def test_a_restart_asked_for_after_days_is_noticed_within_a_second_or_so(self):
+        browser = subprocess.Popen(['/bin/sleep', '60'])
+        threading.Thread(target=browser.wait, daemon=True).start()
         script, launched = self.opener(starts=False)
-        crashpad = self.leftover(30)
-        running = None
+        helper = subprocess.Popen(['/bin/sh', str(SCRIPT), str(browser.pid), str(self.current), str(self.staged), str(self.backup), str(self.log), 'test-open', 'skip'],
+                                  env={**os.environ, 'CRESCENT_SWAP_TEST_OPEN': str(script), 'CRESCENT_SWAP_LAUNCH_POLLS': '1'})
         try:
-            def launch():
-                nonlocal running
-                time.sleep(1)
-                running = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 30; true', str(self.current / 'Contents/MacOS/Crescent')])
-            threading.Thread(target=launch).start()
+            time.sleep(8)  # past the quick polls: the slow ones
+            (self.stage / 'relaunch').write_text('')
+            time.sleep(0.2)
+            browser.kill()
             start = time.time()
-            result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script)}, relaunch=True)
-            self.assertLess(time.time() - start, 15, 'the launch ends the wait')
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertEqual(self.version(), 'old')
-            self.assertFalse(launched.exists())
+            while not launched.exists() and time.time() - start < 20:
+                time.sleep(0.05)
+            self.assertLess(time.time() - start, 2.5)
         finally:
-            crashpad.kill()
-            crashpad.wait()
-            if running:
-                running.kill()
-                running.wait()
+            browser.kill()
+            helper.kill()
 
     @unittest.skipUnless(any(os.access(p, os.X_OK) for p in ('/usr/sbin/lsof', '/usr/bin/lsof')), 'needs lsof')
     def test_the_previous_app_stays_while_a_process_has_its_files_open(self):
@@ -300,10 +301,10 @@ class SwapScript(unittest.TestCase):
 
     def test_timing_knobs_are_ignored_in_normal_mode(self):
         text = SCRIPT.read_text()
-        self.assertIn('if [ "$MODE" = normal ]; then\n  LAUNCH_POLLS=150; STAY_UP=5; BACKUP_POLLS=150; QUIET_POLLS=150\nelse', text)
+        self.assertIn('if [ "$MODE" = normal ]; then\n  LAUNCH_POLLS=150; STAY_UP=5; BACKUP_POLLS=150\nelse', text)
         self.assertEqual(text.count('CRESCENT_SWAP_LAUNCH_POLLS:-'), 1)
         self.assertEqual(text.count('CRESCENT_SWAP_STAY_UP:-'), 1)
-        self.assertEqual(text.count('CRESCENT_SWAP_QUIET_POLLS:-'), 1)
+        self.assertNotIn('QUIET_POLLS', text)  # nothing is waited for but the browser
 
     def test_the_helpers_own_folder_goes_after_a_success_only(self):
         # The name base::CreateNewTempDirectory("CrescentSwap") gives on macOS (found in the live test: the plain prefix never matched it).
