@@ -49,6 +49,7 @@
 #include "base/message_loop/message_pump_type.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/run_loop.h"
+#include "base/strings/string_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/synchronization/lock.h"
@@ -5228,6 +5229,7 @@ void RecordingsAllowed() {
   // Once is once: the next film is asked for again.
   asking = AskFor(world, record("record.start", "demo"));
   Check(Until([&] { return world.host.prompt.has_value(); }), "the next film is asked for");
+  Check(world.host.prompt && !world.host.prompt->text.lines.empty() && Has(base::JoinString(world.host.prompt->text.lines, " "), "with the sound they play") && Has(base::JoinString(world.host.prompt->text.lines, " "), "microphone is not used"), "the question says what may be heard");
   if (!world.host.prompt) return;
   world.host.Press(control::PromptChoice::kUntilQuit);
   Check(asking->Outcome().empty() && world.host.filming, "allowed until the browser quits");
@@ -5238,7 +5240,7 @@ void RecordingsAllowed() {
   Check(!world.host.filming && world.host.film_stops == 1 && Has(said, "ended its recording"), "Stop this script ends its film: " + said);
   Raw next(world.SocketFile());
   Check(!next.Greet(world.Token()).empty(), "hello again");
-  Check(Has(ReplyBytes(next, record("record.start", "default", "r-next")), "\"ok\":true") && world.host.records.back().live.empty(), "with no session, what the person sees");
+  Check(Has(ReplyBytes(next, record("record.start", "default", "r-next")), "\"ok\":true") && world.host.records.back().live.empty() && !world.host.records.back().sound, "with no session, what the person sees, and no sound unasked");
   Settle(base::Milliseconds(300));
   world.service->StopScript({"r-other", 0});
   Check(world.host.filming, "another script's Stop leaves it");
@@ -5250,7 +5252,9 @@ void RecordingsAllowed() {
   Check(!third.Greet(world.Token()).empty(), "hello once more");
   line = ReplyBytes(third, of("r-third", PageRequest("open", Args("url", Json("https://b.example/")), std::string(), "third")));
   const std::string live = world.host.held.empty() ? std::string() : world.host.held.back();
-  Check(Has(ReplyBytes(third, record("record.start", "third", "r-third")), "\"ok\":true") && world.host.records.back().live == live && !live.empty(), "filmed");
+  Check(Has(ReplyBytes(third, of("r-third", PageRequest("record.start", Args("sound", Json(true)), std::string(), "third"))), "\"ok\":true") && world.host.records.back().live == live && !live.empty() &&
+            world.host.records.back().sound,
+        "filmed, with sound when it asks");
   world.service->StopTab("live-none", std::string());
   Check(world.host.filming, "Stop on another tab leaves it");
   world.service->StopTab(live, std::string());

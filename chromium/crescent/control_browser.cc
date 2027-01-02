@@ -657,6 +657,8 @@ void AnswerVideo(RecordReply done, bool raw, base::DictValue answer) {
   if (const std::string* const file = video.FindString(made && !raw ? "file" : "film")) data.Set("file", *file);
   PutText(video, "background", &data);
   for (const char* key : {"durationMs", "bytes", "width", "height", "zooms", "presses", "captions"}) PutWhole(video, key, &data);
+  // The plain film is silent: what was heard is in a file of its own.
+  data.Set("sound", made && !raw && video.FindBool("sound").value_or(false));
   std::move(done).Run(std::nullopt, std::move(data));
 }
 
@@ -1382,6 +1384,7 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
         RecordingOptions options;
         options.follow_tool = !ask.window;
         options.longest = base::Seconds(ask.longest_s);
+        options.sound = options.pages_sound = ask.sound;
         if (!ask.live.empty()) {
           if (const ReachedTab held = FindLiveIn(ask.profile_dir, ask.live); held.tab) {
             options.page = held.tab->GetContents()->GetWeakPtr();

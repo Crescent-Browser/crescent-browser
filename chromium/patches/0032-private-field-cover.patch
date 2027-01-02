@@ -272,26 +272,30 @@ index 8e50774..6039160 100644
    // Only paint backplates behind text when forced-color-adjust is auto and the
    // element is visible.
 diff --git a/third_party/blink/renderer/core/paint/build.gni b/third_party/blink/renderer/core/paint/build.gni
-index e588756..cfd7590 100644
+index e588756..4660bc1 100644
 --- a/third_party/blink/renderer/core/paint/build.gni
 +++ b/third_party/blink/renderer/core/paint/build.gni
-@@ -19,6 +19,8 @@ blink_core_sources_paint = [
+@@ -19,6 +19,9 @@ blink_core_sources_paint = [
    "box_decoration_data.h",
    "box_fragment_painter.cc",
    "box_fragment_painter.h",
 +  "crescent_private_cover.cc",
 +  "crescent_private_cover.h",
++  "crescent_secret_finder.h",
    "box_model_object_painter.cc",
    "box_model_object_painter.h",
    "box_paint_invalidator.cc",
 diff --git b/third_party/blink/renderer/core/paint/crescent_private_cover.cc b/third_party/blink/renderer/core/paint/crescent_private_cover.cc
 new file mode 100644
-index 0000000..9325e5a
+index 0000000..5c5f6d9
 --- /dev/null
 +++ b/third_party/blink/renderer/core/paint/crescent_private_cover.cc
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,206 @@
 +// Copyright 2027 Crescent Authors. MIT License.
 +#include "third_party/blink/renderer/core/paint/crescent_private_cover.h"
++
++#include <algorithm>
++#include <array>
 +
 +#include "base/no_destructor.h"
 +#include "third_party/blink/renderer/core/dom/document.h"
@@ -305,6 +309,7 @@ index 0000000..9325e5a
 +#include "third_party/blink/renderer/core/html_names.h"
 +#include "third_party/blink/renderer/core/layout/layout_object.h"
 +#include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/renderer/core/paint/crescent_secret_finder.h"
 +#include "third_party/blink/renderer/core/style/computed_style.h"
 +#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
 +#include "third_party/blink/renderer/platform/heap/persistent.h"
@@ -367,6 +372,43 @@ index 0000000..9325e5a
 +         tokens.FindIgnoringAsciiCase("-password") != kNotFound;
 +}
 +
++using Places = Vector<std::pair<wtf_size_t, wtf_size_t>>;
++
++// The lines of a paragraph are painted one after the other, and each asks about
++// the same text; those of a few that are inside one another by turns. The text
++// is held, so another cannot be taken for it.
++struct Looked {
++  String text;
++  Places secrets;
++};
++std::array<Looked, 4>& LookedThrough() {
++  static base::NoDestructor<std::array<Looked, 4>> looked;
++  return *looked;
++}
++
++const Places& SecretsIn(const String& text) {
++  std::array<Looked, 4>& looked = LookedThrough();
++  const auto at = std::ranges::find(looked, text.Impl(),
++                                    [](const Looked& one) { return one.text.Impl(); });
++  if (at != looked.end()) {
++    // The one used last is the first, and the last one goes.
++    std::rotate(looked.begin(), at, at + 1);
++    return looked.front().secrets;
++  }
++  std::rotate(looked.begin(), looked.end() - 1, looked.end());
++  Looked& one = looked.front();
++  one.text = text;
++  one.secrets.clear();
++  VisitCharacters(text, [&one](auto characters) {
++    secret_finder::Find(characters, characters.size(),
++                        [&one](size_t from, size_t to) {
++                          one.secrets.emplace_back(static_cast<wtf_size_t>(from),
++                                                   static_cast<wtf_size_t>(to));
++                        });
++  });
++  return one.secrets;
++}
++
 +}  // namespace
 +
 +void CoverPrivateFieldsWhileFilmed(Page& page, bool cover) {
@@ -377,6 +419,9 @@ index 0000000..9325e5a
 +    CoveredPages().insert(&page);
 +  } else {
 +    CoveredPages().erase(&page);
++    if (CoveredPages().empty()) {
++      LookedThrough().fill(Looked());
++    }
 +  }
 +  page.InvalidatePaint();
 +}
@@ -434,19 +479,42 @@ index 0000000..9325e5a
 +         box == &select->InnerElement();
 +}
 +
++Vector<std::pair<wtf_size_t, wtf_size_t>> SecretsWhileFilmed(
++    const Document& document,
++    const String& text,
++    wtf_size_t start,
++    wtf_size_t end) {
++  Vector<std::pair<wtf_size_t, wtf_size_t>> here;
++  if (!Covering(&document) || text.empty()) {
++    return here;
++  }
++  for (const auto& [from, to] : SecretsIn(text)) {
++    if (from < end && to > start) {
++      here.emplace_back(std::max(from, start), std::min(to, end));
++    }
++  }
++  return here;
++}
++
 +}  // namespace blink
 diff --git b/third_party/blink/renderer/core/paint/crescent_private_cover.h b/third_party/blink/renderer/core/paint/crescent_private_cover.h
 new file mode 100644
-index 0000000..6b85ed3
+index 0000000..57d5b5d
 --- /dev/null
 +++ b/third_party/blink/renderer/core/paint/crescent_private_cover.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,50 @@
 +// Copyright 2027 Crescent Authors. MIT License.
 +#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_PRIVATE_COVER_H_
 +#define THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_PRIVATE_COVER_H_
 +
++#include <utility>
++
++#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++#include "third_party/blink/renderer/platform/wtf/vector.h"
++
 +namespace blink {
 +
++class Document;
 +class Element;
 +class Node;
 +class Page;
@@ -471,11 +539,355 @@ index 0000000..6b85ed3
 +// the length.
 +bool IsPrivateBarWhileFilmed(const Node*);
 +
++// What a document shows as plain text and is surely a secret all the same: a
++// card's number, a key (crescent_secret_finder.h). `text` is that of the whole
++// paragraph, so that one is found also where it goes over several lines or
++// elements. Answers with the parts of it between `start` and `end`, each as its
++// own start and end; with nothing when no film is being made.
++Vector<std::pair<wtf_size_t, wtf_size_t>> SecretsWhileFilmed(
++    const Document& document,
++    const String& text,
++    wtf_size_t start,
++    wtf_size_t end);
++
 +}  // namespace blink
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_PRIVATE_COVER_H_
+diff --git b/third_party/blink/renderer/core/paint/crescent_secret_finder.h b/third_party/blink/renderer/core/paint/crescent_secret_finder.h
+new file mode 100644
+index 0000000..d6d251b
+--- /dev/null
++++ b/third_party/blink/renderer/core/paint/crescent_secret_finder.h
+@@ -0,0 +1,327 @@
++// Copyright 2027 Crescent Authors. MIT License.
++#ifndef THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_SECRET_FINDER_H_
++#define THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_SECRET_FINDER_H_
++
++#include <stddef.h>
++
++#include <array>
++#include <string_view>
++
++// Finds what is surely a secret in the text of a page: a payment card's number,
++// a key that says what it is by how it begins, a signed token, and a private
++// key. It would rather miss one than cover a page's ordinary words, so a
++// password written out as text is not found. Needs nothing of the browser, so
++// that it can be tried alone. `Text` is anything with operator[] and characters.
++namespace blink::secret_finder {
++
++constexpr bool IsDigit(unsigned c) {
++  return c >= '0' && c <= '9';
++}
++constexpr bool IsUpper(unsigned c) {
++  return c >= 'A' && c <= 'Z';
++}
++constexpr bool IsWord(unsigned c) {
++  return IsDigit(c) || IsUpper(c) || (c >= 'a' && c <= 'z') || c == '_';
++}
++constexpr bool IsToken(unsigned c) {
++  return IsWord(c) || c == '-';
++}
++// What stands between the groups of a card's number.
++constexpr bool IsGap(unsigned c) {
++  return c == ' ' || c == '-' || c == 0xA0 || c == 0x2009 || c == 0x202F;
++}
++
++// Takes no room, and says where a long word may break.
++constexpr bool IsUnseen(unsigned c) {
++  return c == 0xAD || c == 0x200B || c == 0x2060 || c == 0xFEFF;
++}
++// What the lines of a private key are made of.
++constexpr bool IsKeyLine(unsigned c) {
++  return (IsWord(c) && c != '_') || c == '+' || c == '/';
++}
++
++struct KeyKind {
++  std::string_view begins;
++  size_t least;        // characters after that
++  bool dots = false;   // has parts with a dot between them
++  bool upper = false;  // only capitals and digits
++  // So many in a row without a "-" or a "_", and a digit among them all. For
++  // those that a page's own names begin with too: "npm_package_name".
++  size_t run = 0;
++};
++inline constexpr KeyKind kKeyKinds[] = {
++    {"sk_live_", 12},
++    {"sk_test_", 12},
++    {"rk_live_", 12},
++    {"rk_test_", 12},
++    {"whsec_", 16},
++    {"sk-", 30, false, false, 16},
++    {"ghp_", 30},
++    {"gho_", 30},
++    {"ghu_", 30},
++    {"ghs_", 30},
++    {"ghr_", 30},
++    {"github_pat_", 30},
++    {"glpat-", 16},
++    {"xoxb-", 16},
++    {"xoxp-", 16},
++    {"xoxa-", 16},
++    {"xoxe-", 16},
++    {"xoxr-", 16},
++    {"xoxs-", 16},
++    {"xapp-", 16},
++    {"AIza", 30},
++    {"ya29.", 20, true},
++    {"npm_", 30, false, false, 30},
++    {"pypi-", 30, false, false, 16},
++    {"SG.", 30, true},
++    {"dop_v1_", 40},
++    {"shpat_", 24},
++    {"hf_", 30, false, false, 30},
++    {"eyJ", 40, true},
++    {"AKIA", 16, false, true},
++    {"ASIA", 16, false, true},
++};
++
++template <typename Text>
++bool At(const Text& text, size_t size, size_t at, std::string_view word) {
++  if (size - at < word.size()) {
++    return false;
++  }
++  for (size_t i = 0; i < word.size(); ++i) {
++    if (text[at + i] != static_cast<unsigned char>(word[i])) {
++      return false;
++    }
++  }
++  return true;
++}
++
++// The next character that is seen, after `at`.
++template <typename Text>
++size_t Next(const Text& text, size_t size, size_t at) {
++  do {
++    ++at;
++  } while (at < size && IsUnseen(text[at]));
++  return at;
++}
++
++// Where the key that begins at `at` ends, or `at`.
++template <typename Text>
++size_t KeyEnd(const Text& text, size_t size, size_t at) {
++  for (const KeyKind& kind : kKeyKinds) {
++    size_t i = at;
++    size_t same = 0;
++    while (i < size && same < kind.begins.size() &&
++           text[i] == static_cast<unsigned char>(kind.begins[same])) {
++      i = Next(text, size, i);
++      ++same;
++    }
++    if (same < kind.begins.size()) {
++      continue;
++    }
++    size_t end = at, count = 0, dots = 0, run = 0, longest = 0;
++    bool digit = false, more = false;
++    while (i < size) {
++      const unsigned c = text[i];
++      const size_t next = Next(text, size, i);
++      // A dot that ends the sentence is not the key's.
++      const bool dot =
++          kind.dots && c == '.' && next < size && IsToken(text[next]);
++      if (kind.upper ? !IsUpper(c) && !IsDigit(c) : !IsToken(c) && !dot) {
++        more = IsToken(c);
++        break;
++      }
++      digit |= IsDigit(c);
++      dots += dot;
++      run = IsWord(c) && c != '_' ? run + 1 : 0;
++      longest = longest < run ? run : longest;
++      ++count;
++      end = i + 1;
++      i = next;
++    }
++    if (count < kind.least) {
++      continue;
++    }
++    if (kind.run && (!digit || longest < kind.run)) {
++      continue;
++    }
++    // A signed token has three parts; the third may be empty.
++    if (kind.begins == "eyJ" && !dots) {
++      continue;
++    }
++    if (kind.upper && (count != kind.least || more)) {
++      continue;
++    }
++    return end;
++  }
++  return at;
++}
++
++// One line of a private key, where a page puts each in a place of its own: 64
++// or 70 characters, with many of every kind. Other secrets look so too. What is
++// written in hexadecimal does not, nor does the way to a file.
++template <typename Text>
++size_t KeyLineEnd(const Text& text, size_t size, size_t at) {
++  size_t i = at, count = 0, digits = 0, capitals = 0, slashes = 0, other = 0;
++  for (; i < size && IsKeyLine(text[i]); ++i) {
++    const unsigned c = text[i];
++    ++count;
++    digits += IsDigit(c);
++    capitals += IsUpper(c);
++    slashes += c == '/';
++    other += c == '+';
++  }
++  const size_t small = count - digits - capitals - slashes - other;
++  const bool line = (count == 64 || count == 70) && digits >= 3 &&
++                    capitals >= 8 && small >= 8 && slashes <= 5;
++  return line && (i == size || !IsToken(text[i])) ? i : at;
++}
++
++template <typename Text>
++size_t PrivateKeyEnd(const Text& text, size_t size, size_t at) {
++  constexpr std::string_view kBegin = "-----BEGIN ", kName = "PRIVATE KEY",
++                             kEnd = "-----END ", kDashes = "-----";
++  if (!At(text, size, at, kBegin)) {
++    return at;
++  }
++  // "-----BEGIN OPENSSH PRIVATE KEY-----"
++  size_t i = at + kBegin.size();
++  const size_t name_ends = i + 40 < size ? i + 40 : size;
++  while (i < name_ends && !At(text, size, i, kName)) {
++    if (!IsUpper(text[i]) && text[i] != ' ') {
++      return at;
++    }
++    ++i;
++  }
++  if (i >= name_ends) {
++    return at;
++  }
++  for (i += kName.size(); i < size; ++i) {
++    if (!At(text, size, i, kEnd)) {
++      continue;
++    }
++    for (i += kEnd.size(); i < size; ++i) {
++      if (At(text, size, i, kDashes)) {
++        return i + kDashes.size();
++      }
++    }
++  }
++  return size;  // not all of it is here
++}
++
++using Digits = std::array<unsigned char, 20>;
++// Whether these digits, `count` of them, can be a payment card's.
++constexpr bool IsCard(const Digits& digits, size_t count) {
++  const int two = digits[0] * 10 + digits[1];
++  const int four = two * 100 + digits[2] * 10 + digits[3];
++  const bool issued =
++      (digits[0] == 4 && (count == 16 || count == 19)) ||
++      (two >= 51 && two <= 55 && count == 16) ||
++      (four >= 2221 && four <= 2720 && count == 16) ||
++      ((two == 34 || two == 37) && count == 15) ||
++      ((two == 36 || two == 38 || (two == 30 && digits[2] <= 5)) &&
++       count == 14) ||
++      (four >= 3528 && four <= 3589 && count == 16) ||
++      ((four == 6011 || two == 65 || (two == 64 && digits[2] >= 4) ||
++        two == 62) &&
++       count >= 16);
++  if (!issued) {
++    return false;
++  }
++  int sum = 0;
++  for (size_t i = 0; i < count; ++i) {
++    int d = digits[count - 1 - i];
++    if (i % 2) {
++      d = d * 2 > 9 ? d * 2 - 9 : d * 2;
++    }
++    sum += d;
++  }
++  return sum % 10 == 0;
++}
++
++// Where the card's number that begins at `at` ends, or `at`. Written in one
++// piece, or in groups as on a card: fours, or 4-6-5 and 4-6-4.
++template <typename Text>
++size_t CardEnd(const Text& text, size_t size, size_t at) {
++  Digits digits = {};
++  size_t count = 0, group = 0, groups = 0, end = at, i = at;
++  unsigned gap = 0;
++  bool fours = true, six = true;
++  for (; i < size; i = Next(text, size, i)) {
++    const unsigned c = text[i];
++    if (IsDigit(c)) {
++      if (count == 19) {
++        break;
++      }
++      digits[count++] = static_cast<unsigned char>(c - '0');
++      ++group;
++      // The end of a group: is it all of a number?
++      const size_t next = Next(text, size, i);
++      if (next >= size || !IsDigit(text[next])) {
++        const bool whole =
++            groups == 0 || (fours && group <= 4) ||
++            (six && groups == 2 && (group == 4 || group == 5));
++        if (count >= 14 && whole && IsCard(digits, count)) {
++          end = i + 1;
++        }
++      }
++      continue;
++    }
++    if (!IsGap(c) || group == 0 || (groups > 0 && c != gap)) {
++      break;
++    }
++    gap = c;
++    fours = fours && group == 4;
++    six = six && group == (groups == 0 ? 4u : 6u) && groups < 2;
++    if (!fours && !six) {
++      break;
++    }
++    ++groups;
++    group = 0;
++  }
++  // More digits than any card has: some other number.
++  if (i < size && IsDigit(text[i]) && groups == 0) {
++    return at;
++  }
++  return end;
++}
++
++// Calls `found(start, end)` for each, in order; they do not overlap. A key only
++// begins where a run of such characters does, so that a page cannot have the
++// same long run looked through again and again.
++template <typename Text, typename Found>
++void Find(const Text& text, size_t size, Found found) {
++  unsigned before = 0;  // the last character that is seen
++  for (size_t i = 0; i < size;) {
++    const unsigned c = text[i];
++    if (IsUnseen(c)) {
++      ++i;
++      continue;
++    }
++    size_t end = i;
++    if (c == '-') {
++      end = PrivateKeyEnd(text, size, i);
++    } else if (IsDigit(c) && !IsWord(before)) {
++      // Not the cents of a sum.
++      if (before != '.' && before != ',') {
++        end = CardEnd(text, size, i);
++      }
++    } else if (IsWord(c) && !IsToken(before)) {
++      end = KeyEnd(text, size, i);
++    }
++    if (end == i && IsKeyLine(c) && !IsKeyLine(before) && !IsToken(before)) {
++      end = KeyLineEnd(text, size, i);
++    }
++    if (end > i) {
++      found(i, end);
++      i = end;
++    } else {
++      ++i;
++    }
++    before = text[i - 1];
++  }
++}
++
++}  // namespace blink::secret_finder
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_SECRET_FINDER_H_
 diff --git a/third_party/blink/renderer/core/paint/text_fragment_painter.cc b/third_party/blink/renderer/core/paint/text_fragment_painter.cc
-index 3cfacc2..31f2c91 100644
+index 3cfacc2..f7919e4 100644
 --- a/third_party/blink/renderer/core/paint/text_fragment_painter.cc
 +++ b/third_party/blink/renderer/core/paint/text_fragment_painter.cc
 @@ -22,6 +22,7 @@
@@ -486,7 +898,7 @@ index 3cfacc2..31f2c91 100644
  #include "third_party/blink/renderer/core/paint/highlight_painter.h"
  #include "third_party/blink/renderer/core/paint/inline_paint_context.h"
  #include "third_party/blink/renderer/core/paint/line_relative_rect.h"
-@@ -346,6 +347,10 @@ void TextFragmentPainter::Paint(const PaintInfo& paint_info,
+@@ -346,6 +347,25 @@ void TextFragmentPainter::Paint(const PaintInfo& paint_info,
    const TextFragmentPaintInfo& fragment_paint_info =
        cursor_.Current()->TextPaintInfo(cursor_.Items());
    const LayoutObject* layout_object = text_item.GetLayoutObject();
@@ -494,6 +906,42 @@ index 3cfacc2..31f2c91 100644
 +  if (IsPrivateTextWhileFilmed(layout_object->GetNode())) {
 +    return;
 +  }
++  // So does a secret in the page's own text. Where it cannot be cut out of the
++  // line, all of the line stays out.
++  const Vector<std::pair<wtf_size_t, wtf_size_t>> secrets =
++      text_item.IsLayoutGeneratedText()  // it has a text of its own: "…"
++          ? Vector<std::pair<wtf_size_t, wtf_size_t>>()
++          : SecretsWhileFilmed(
++                layout_object->GetDocument(),
++                cursor_.Items().Text(text_item.UsesFirstLineStyle()),
++                fragment_paint_info.from, fragment_paint_info.to);
++  if (!secrets.empty() &&
++      (text_item.IsSvgText() || style.TextShadow() ||
++       paint_info.phase == PaintPhase::kTextClip ||
++       IsA<LayoutTextCombine>(layout_object->Parent()))) {
++    return;
++  }
    const Document& document = layout_object->GetDocument();
    const bool is_printing = document.Printing();
    // Don't paint selections when rendering a mask, clip-path (as a mask),
+@@ -710,6 +730,20 @@ void TextFragmentPainter::Paint(const PaintInfo& paint_info,
+     }
+   }
+ 
++  if (!secrets.empty()) [[unlikely]] {
++    // Crescent: a bar for each secret, and nothing else is painted there.
++    state_saver.SaveIfNeeded();
++    for (const auto& [secret_start, secret_end] : secrets) {
++      PhysicalRect secret_rect =
++          cursor_.CurrentLocalRect(secret_start, secret_end);
++      secret_rect.Move(physical_box.offset);
++      const gfx::Rect bar = gfx::ToEnclosingRect(
++          gfx::RectF(LineRelativeRect::Create(secret_rect, rotation)));
++      context.FillRect(bar, Color(0xCC, 0xD1, 0xDE), AutoDarkMode::Disabled());
++      context.ClipOut(bar);
++    }
++  }
++
+   if (highlight_painter.Selection()) [[unlikely]] {
+     PhysicalRect physical_selection =
+         highlight_painter.Selection()->PhysicalSelectionRect();

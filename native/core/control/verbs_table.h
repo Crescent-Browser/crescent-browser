@@ -62,7 +62,7 @@ CRESCENT_VERB("folders.move", "folders move", kWrite, "organize", "", "node.move
 
 // ---- Recording (record.h) ----
 // Starting one is asked for; in a throwaway session it needs only page.isolated. The rest is for a recording that a script was allowed to start, and no other.
-CRESCENT_VERB("record.start", "record start", kWrite, "page.record", "", "", "Film the pages a script works in, or the window", Args(May("window", kBool), May("longest", kInt)))
+CRESCENT_VERB("record.start", "record start", kWrite, "page.record", "", "", "Film the pages a script works in, or the window", Args(May("window", kBool), May("sound", kBool), May("longest", kInt)))
 CRESCENT_VERB("record.pause", "record pause", kWrite, "record.control", "", "", "Leave out what comes until it resumes", Args())
 CRESCENT_VERB("record.resume", "record resume", kWrite, "record.control", "", "", "Go on filming", Args())
 CRESCENT_VERB("record.mark", "record mark", kWrite, "record.control", "", "", "Name this moment, as a caption of the video", Args(Need("name", kString)))

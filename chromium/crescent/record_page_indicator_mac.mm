@@ -38,7 +38,7 @@ class MacIndicator : public RecordPageIndicator {
       [top.submenu itemWithTag:kRecordPageCommand].title = base::SysUTF16ToNSString(RecordPageCommandName());
     }
     const std::optional<RecordPageState> state = GetRecordPageState();
-    if (!state) return Hide();
+    if (!state || state->saved) return Hide();
     if (!item_) {
       item_ = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
       target_ = [[CrescentRecordingItem alloc] init];

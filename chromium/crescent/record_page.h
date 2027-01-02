@@ -33,16 +33,19 @@ struct RecordPageState {
   bool paused = false;
   base::TimeDelta length;
   std::optional<int> making;  // the film has ended and the person's video is being made, in percent
+  bool saved = false;         // the person's video is saved, and can still be given another look
 };
-// What is shown in the sidebar and in the menu bar. Nothing when nothing is recorded.
+// What is shown in the sidebar, and in the menu bar until the video is saved. Nothing when nothing is recorded.
 std::optional<RecordPageState> GetRecordPageState();
-// "Recording 1:05", "Paused 1:05", "A script is recording 1:05", "Making the video 40%".
+// "Recording 1:05", "Paused 1:05", "A script is recording 1:05", "Making the video 40%", "Recording saved".
 std::u16string RecordPageWords(const RecordPageState& state);
 // Runs when that changes, each second while it runs.
 base::CallbackListSubscription AddRecordPageChanged(base::RepeatingClosure changed);
-// Stop, and for the person's own: pause, delete, the background, the sounds.
+// Stop, and for the person's own: pause, delete, the background, the sounds. Of a saved one: where it is, and another background.
 std::unique_ptr<ui::SimpleMenuModel> CreateRecordPageMenu();
 void StopRecordingPage();
+// The saved one is no longer shown.
+void DismissSavedRecording();
 
 // With the service it uses (page_recording_service.h).
 void StartRecordPageForBrowser();

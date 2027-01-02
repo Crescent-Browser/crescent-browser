@@ -16,12 +16,13 @@ Pictures go from the compositor to the hardware encoder in the same graphics mem
 ## What is kept out
 
 - What is in passwords, card fields, one-time codes and fields the page shows as dots is not painted while a recording runs, in any page of any window. Covering only the filmed page would be too late for a page that comes into the film already drawn.
+- So are card numbers and keys that a page shows as plain text, in any frame: `crescent_secret_finder.h` finds them in the text of a whole paragraph, so also where one goes over several lines or elements, and the painter puts a bar there and cuts the rest away. It finds what is surely one: a number with a card's first digits, length, groups and check digit; a key with a well-known beginning; a signed token; a private key, also when a page puts each of its lines in a block of its own. It would rather miss one than cover ordinary words.
 - A page that was open at the start is held out of the pictures until it has drawn again, so what it showed before is not in the first one. Going back to a page that was kept as it was left does the same. A frame that the page does not show cannot draw, so the page waits again when that frame is shown.
 - "It has drawn" can come a little before the picture is on the screen. The recorder allows 150 ms for that, which is the one place where the cover rests on a time.
 - The list never has what was typed, an address or a page's title. It has where and when something was pressed, and the names of Enter, Tab and Escape.
 - A tool's screenshots and its highlights of elements do not show in the film.
 
-Known gaps, all filmed as they are: a number that a page shows as plain text, a field that says nothing about what it is for (the boxes of a code after the first one often do not), editable page content, canvas and PDF fields. In a list of several rows the chosen row can be seen, without its text. In a text area the bar is as tall as the text.
+Known gaps, all filmed as they are: a secret in plain text that is none of these kinds, one that a page cuts into pieces with something between them, one that is typed and not complete yet, a field that says nothing about what it is for (the boxes of a code after the first one often do not), editable page content, canvas and PDF fields. In a list of several rows the chosen row can be seen, without its text. In a text area the bar is as tall as the text.
 
 - A page that may not be captured (an organization's rule, or a page that forbids it) cannot begin a recording: `capture_blocked`. While one is among the filmed pages, no picture is taken and it is not heard; the last picture stands.
 
@@ -37,8 +38,10 @@ The film stays clean. `finish` makes a second file of it, `finished.mp4`, 60 pic
 
 - **Cursor.** A tool presses without moving a pointer, and faster than an eye follows. So its cursor is made up, and the film is held still where there is no time for the way. A person's own way is taken as it was, and nothing is held.
 - **Rings** where something is pressed, also when no cursor is asked for, **zoom** to what is used (at most 1.7 times), and the names of marks as **captions**.
-- **Waits** of a tool in which nothing is done are left out. Those of a person stay unless asked: they may be explaining.
-- **Frame and background.** Without one (the usual), the page fills the video. With one (`dawn`, `dusk`, `night`, `paper`) the page is a window with a slim title bar, rounded corners and a shadow, in a 1920 by 1080 picture. Close up, the camera stays within the page, so the last picture stays 1.6 s longer while the camera goes back to show all of it. The backgrounds are drawn by Crescent: no picture of Apple's or of anybody else's is shipped. The title bar is empty unless a title is given, because an address may be private.
+- **Waits** of a tool in which nothing is done are left out, unless the film has sound. Those of a person stay unless asked: they may be explaining.
+- **Frame and background.** Without one (the usual), the page fills the video. With one (`dawn`, `dusk`, `night`, `paper`) the page is a window with a slim title bar, rounded corners and a shadow, in a 1920 by 1080 picture. Close up, the camera stays within the page, so the last picture stays 1.6 s longer while the camera goes back to show all of it. The backgrounds are drawn by Crescent: no picture of Apple's or of anybody else's is shipped. A person can also have their own picture (`picture`) or the one on their desktop (`desktop`) there; scripts cannot, since a desktop may show somebody's family. What cannot be read becomes Dusk, and the receipt says what was drawn.
+- **The desktop's picture** (`desktop_picture*`) is asked of `NSWorkspace`, which needs no permission. For a colour, an album and every desktop of Apple's that moves or is drawn it names a stand-in, so then the system's own list (`com.apple.wallpaper/Store/Index.plist`) says what is shown. That list is not documented: nothing in it is taken for granted, and a desktop that is not understood has no picture. A file with a light and a dark version gives the one of the moment.
+- **No Dock, menu bar or desktop icons.** In 91 published demo videos, looked at in three places each, five showed a Dock or taskbar, left over from a recording of the whole screen, and none had one added. Recorders offer to hide them. The title bar is empty unless a title is given, because an address may be private.
 
 `page_recording_edit.*` plans (numbers only), `page_recording_finish.*` draws with Core Image and the hardware encoder. The numbers of the film's colours go through unchanged.
 
@@ -46,13 +49,13 @@ The film stays clean. `finish` makes a second file of it, `finished.mp4`, 60 pic
 
 **Record Page** (`capture.record_page`) starts and stops, from the File menu, the command bar, or a key the person gives it. No script can run that command. It films the window, for an hour at most.
 
-- **While it runs** there is a row at the foot of the sidebar and an item in the menu bar of the screen, both with the time and a menu: stop, pause, delete, the page's sound, the microphone, the background. They show for a script's recording too, whose menu can only stop it. The choices are kept for the whole browser (`record_page_prefs.h`), not synced.
+- **While it runs** there is a row at the foot of the sidebar and an item in the menu bar of the screen, both with the time and a menu: stop, pause, delete, the page's sound, the microphone, the background. They show for a script's recording too, whose menu can only stop it. The row stays for ten minutes after the video was saved, for another background: the video is made again and takes the place of the first, unless somebody changed that file. The choices are kept for the whole browser (`record_page_prefs.h`), not synced.
 - **After it** the video is made at once, with no time cut out, and copied to the downloads folder. Finder shows it only when the person stopped the recording themselves. The receipt says `saved` once the copy is there. 45 seconds after a start, what is from before that start and not saved is made up for: a video that is there is copied, one that is not is made. It goes to the downloads folder of the Profile used last. One that fails then as well is left alone.
 - `record_page.*` is the logic, `record_row.*` the row, `record_page_indicator*` the item in the menu bar.
 
 ## Sound
 
-Only the person's recordings have it. A script's film has none: nobody asked it to listen.
+The person's recordings have it, and a script's when it asks with `--sound`: what the filmed pages play, never the microphone. The question to the person says so for every script.
 
 - The pages that are filmed are heard, each through the audio service by the group its streams have, as Chromium does when it casts a tab. They go on playing. Other tabs are not heard, nor is a page that is muted: the audio service would give what it plays all the same.
 - The microphone is the computer's usual one, with echo cancellation, so that the loudspeakers are not heard twice. It opens when it is chosen, and only after macOS allowed it. While the recording is paused nothing listens.
@@ -97,9 +100,8 @@ It ends by itself after 10 minutes unless another length was asked for (60 at mo
 
 ## Still to do
 
-- The person's own picture, or the desktop picture of their Mac, as a background. It would be read on this computer and never shipped.
-- Changing the look of a video after it was made, by hand. Scripts can (`record finish`).
-- Windows and Linux.
+- Windows and Linux. What is missing there is what macOS does for it here: writing H.264 (`page_recording_film_mac.mm`), drawing the finished video (`page_recording_finish_mac.mm`) and the item in the menu bar. The plan of a video, the files, the mix of sounds and the capture are portable. `desktop_picture_win.cc` already finds the desktop's picture on Windows; it has been compiled and linked against the Windows headers, and has not run.
+- A real microphone and a person's own "Allow once" have not been tried.
 
 ## Tests
 

@@ -21,6 +21,7 @@ struct RecordAsk {
 
   // start
   bool window = false;      // what the person sees, instead of the pages a tool works in
+  bool sound = false;       // also what the filmed pages play; never a microphone
   int64_t longest_s = 0;    // 0: the usual
   std::string profile_dir;  // the browser's, filled in by the dispatcher, like `live`
   std::string live;         // the tab of the caller's page session (TabFacts::live); empty: the page shown in the Profile's front window

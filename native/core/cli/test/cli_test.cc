@@ -6112,6 +6112,9 @@ void ControlRecord() {
   CheckCode(ran.result.code, 0, "start: " + ran.result.err);
   CheckEq(ran.result.out, "Recording, 0:00.0 so far (r0123456789abcdef).\n", "what it says");
   Check(ran.seen.size() == 2 && ran.seen[1].find("\"window\":true") != std::string::npos && ran.seen[1].find("\"longest\":90") != std::string::npos, "what is asked for");
+  Check(ran.seen[1].find("sound") == std::string::npos, "no sound that was not asked for");
+  ran = run({"record", "start", "--sound"}, reply("\"state\":\"recording\",\"id\":\"r0123456789abcdef\",\"durationMs\":40"));
+  Check(ran.result.code == 0 && ran.seen.size() == 2 && ran.seen[1].find("\"sound\":true") != std::string::npos, "with the pages' sound");
   for (const char* longest : {"0", "3601", "ten", "-1", "1.5", "99999999999999999999"}) {
     ran = run({"record", "start", "--longest", longest}, made);
     Check(ran.result.code == 2 && ran.seen.empty(), std::string("no length: ") + longest);

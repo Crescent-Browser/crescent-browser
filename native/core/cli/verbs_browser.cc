@@ -1282,6 +1282,7 @@ int RunRecordVideo(const char* route, const char* verb, Json args, const std::op
 int RunRecordStart(const Invocation& invocation, Context& context) {
   Json args = Json::MakeObject();
   if (invocation.Flag("window")) args.Set("window", true);
+  if (invocation.Flag("sound")) args.Set("sound", true);
   if (const std::optional<std::string> longest = invocation.Option("longest")) {
     const std::optional<int64_t> seconds = WholeNumber(*longest);
     if (!seconds) return Fail("record start", control::MakeError(ErrorCode::kBadArgs, "--longest is a number of seconds, 1 to 3600."), nullptr, invocation, context);

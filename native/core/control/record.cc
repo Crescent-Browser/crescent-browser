@@ -89,6 +89,7 @@ RecordAsk ReadRecordAsk(const Request& request) {
   RecordAsk ask;
   ask.what = WhatOf(request.verb).value_or(What::kStatus);
   ask.window = Flag(request, "window");
+  ask.sound = Flag(request, "sound");
   if (const Json* longest = Arg(request, "longest"); longest && longest->is_int()) ask.longest_s = longest->as_int();
   ask.name = Text(request, "name");
   ask.id = Text(request, "id");

@@ -247,7 +247,7 @@ Some things need no permission: `status`, the lists without addresses, opening a
 | Move or mute tabs, move pins and folders, pin a tab | Once, for all of these |
 | Run one of Crescent's commands that acts on what you have open | Once, for all commands of that kind |
 | Put a mod where you review it | Once |
-| Film your pages (`record start`) | Once, and never for always |
+| Film your pages, with the sound they play (`record start`) | Once, and never for always |
 | Read a site's pages or take pictures of them | For each site, in each Profile |
 | Click, type or submit on a site, or go back, forward or reload there | For each site, in each Profile |
 | Use a tab that you have open | When a session first takes that tab |

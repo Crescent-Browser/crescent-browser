@@ -5,6 +5,7 @@
 #import <CoreImage/CoreImage.h>
 #import <CoreText/CoreText.h>
 #import <CoreVideo/CoreVideo.h>
+#import <ImageIO/ImageIO.h>
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
@@ -113,7 +114,9 @@ void Draw(CGContextRef canvas, double w, double h, const Hills& hills) {
 void DrawBackground(CGContextRef canvas, RecordingBackground background, double w, double h) {
   const CGPoint top = CGPointMake(w * 0.45, h), foot = CGPointMake(w * 0.55, 0);
   switch (background) {
-    case RecordingBackground::kNone: return;
+    case RecordingBackground::kNone:
+    case RecordingBackground::kDesktop:
+    case RecordingBackground::kPicture: return;  // DrawPicture()
     case RecordingBackground::kDawn:
       Shade(canvas, top, foot, {{0, Hex(0x7FB2E5)}, {0.38, Hex(0xBCD7F0)}, {0.62, Hex(0xFBE3D2)}, {1, Hex(0xF6C9B8)}});
       Glow(canvas, CGPointMake(w * 0.72, h * 0.5), h * 0.75, Hex(0xFFF3DC, 0.85));
@@ -144,6 +147,65 @@ void DrawBackground(CGContextRef canvas, RecordingBackground background, double 
       Glow(canvas, CGPointMake(w * 0.3, h * 0.85), h, Hex(0xFFFFFF, 0.9));
       return;
   }
+}
+
+// Which picture of a file is shown now: Apple's own hold one for light and one for dark, and say which is which. 0 for all others.
+size_t PictureFor(CGImageSourceRef source, bool dark) {
+  ScopedCFTypeRef<CGImageMetadataRef> says(CGImageSourceCopyMetadataAtIndex(source, 0, nullptr));
+  if (!says) return 0;
+  // "apr": the two. "solr" and "h24": by the sun or the clock, with the two among them as "ap".
+  for (NSString* kind in @[ @"apple_desktop:apr", @"apple_desktop:solr", @"apple_desktop:h24" ]) {
+    ScopedCFTypeRef<CFStringRef> text(CGImageMetadataCopyStringValueWithPath(says.get(), nullptr, base::apple::NSToCFPtrCast(kind)));
+    if (!text) continue;
+    NSData* const data = [[NSData alloc] initWithBase64EncodedString:base::apple::CFToNSPtrCast(text.get()) options:0];
+    NSDictionary* const all = data ? base::apple::ObjCCast<NSDictionary>([NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:nil error:nil]) : nil;
+    NSDictionary* const two = base::apple::ObjCCast<NSDictionary>(all[@"ap"]) ?: all;
+    NSNumber* const which = base::apple::ObjCCast<NSNumber>(two[dark ? @"d" : @"l"]);
+    if (which && which.unsignedIntegerValue < CGImageSourceGetCount(source)) return which.unsignedIntegerValue;
+  }
+  return 0;
+}
+
+// A picture, or the first one of a film. Nothing when it cannot be read.
+ScopedCFTypeRef<CGImageRef> ReadPicture(const base::FilePath& file, bool dark) {
+  // As many points as the stage has when it is closest, in any shape that is no strip.
+  constexpr int kLongest = 6000;
+  if (file.empty()) return ScopedCFTypeRef<CGImageRef>();
+  NSURL* const url = base::apple::FilePathToNSURL(file);
+  if (file.MatchesExtension(".mov") || file.MatchesExtension(".mp4")) {
+    AVAssetImageGenerator* const pictures = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset URLAssetWithURL:url options:nil]];
+    pictures.appliesPreferredTrackTransform = YES;
+    __block ScopedCFTypeRef<CGImageRef> first;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [pictures generateCGImageAsynchronouslyForTime:kCMTimeZero
+                                 completionHandler:^(CGImageRef image, CMTime, NSError*) {
+                                   first.reset(image, base::scoped_policy::RETAIN);
+                                   dispatch_semaphore_signal(done);
+                                 }];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return first;
+  }
+  ScopedCFTypeRef<CGImageSourceRef> source(CGImageSourceCreateWithURL(base::apple::NSToCFPtrCast(url), nullptr));
+  if (!source) return ScopedCFTypeRef<CGImageRef>();
+  return ScopedCFTypeRef<CGImageRef>(CGImageSourceCreateThumbnailAtIndex(source.get(), PictureFor(source.get(), dark), base::apple::NSToCFPtrCast(@{
+                                                                           (__bridge id)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+                                                                           (__bridge id)kCGImageSourceCreateThumbnailWithTransform : @YES,
+                                                                           (__bridge id)kCGImageSourceThumbnailMaxPixelSize : @(kLongest),
+                                                                         })));
+}
+
+// It fills the stage, as on a desktop, and what is too much is cut off at both sides.
+bool DrawPicture(CGContextRef canvas, CGImageRef picture, double w, double h) {
+  if (!picture) return false;
+  const double pw = CGImageGetWidth(picture), ph = CGImageGetHeight(picture);
+  if (pw < 1 || ph < 1) return false;
+  const double larger = std::max(w / pw, h / ph);
+  // Under one that can be seen through.
+  CGContextSetFillColorWithColor(canvas, ColourRef(Hex(0x2B2E3A)).get());
+  CGContextFillRect(canvas, CGRectMake(0, 0, w, h));
+  CGContextSetInterpolationQuality(canvas, kCGInterpolationHigh);
+  CGContextDrawImage(canvas, CGRectMake((w - pw * larger) / 2, (h - ph * larger) / 2, pw * larger, ph * larger), picture);
+  return true;
 }
 
 double Brightness(const Colour& c) { return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; }
@@ -241,6 +303,7 @@ struct Stage {
   CGRect film;
   CIImage* __strong under = nil;  // in `width` by `height`
   CIImage* __strong mask = nil;   // white where the film is
+  RecordingBackground drawn = RecordingBackground::kNone;
 };
 
 Stage SetStage(const RecordingLook& look, const gfx::Size& film, const Colour& top_of_film) {
@@ -267,7 +330,12 @@ Stage SetStage(const RecordingLook& look, const gfx::Size& film, const Colour& t
   ScopedCFTypeRef<CGContextRef> canvas = Canvas(sw, sh);
   CGContextRef c = canvas.get();
   CGContextScaleCTM(c, kStageScale, kStageScale);
-  DrawBackground(c, look.background, stage.width, stage.height);
+  stage.drawn = look.background;
+  if (look.background == RecordingBackground::kDesktop || look.background == RecordingBackground::kPicture) {
+    const base::FilePath file = look.background == RecordingBackground::kPicture ? look.picture : FindDesktopPicture(look.desktop, DesktopPictureFolder());
+    if (!DrawPicture(c, ReadPicture(file, look.desktop.dark).get(), stage.width, stage.height)) stage.drawn = RecordingBackground::kDusk;
+  }
+  DrawBackground(c, stage.drawn, stage.width, stage.height);
   const bool light = Brightness(top_of_film) > 0.5;
   const Colour plate = light ? Hex(0xF3F3F6) : Hex(0x1F2027);
   const double dark = look.background == RecordingBackground::kPaper ? 0.26 : 0.46;
@@ -519,7 +587,7 @@ RecordingFinished Problem(std::string why, NSError* error = nil) {
 }  // namespace
 
 std::optional<RecordingBackground> RecordingBackgroundFrom(std::string_view name) {
-  for (RecordingBackground one : {RecordingBackground::kNone, RecordingBackground::kDawn, RecordingBackground::kDusk, RecordingBackground::kNight, RecordingBackground::kPaper}) {
+  for (RecordingBackground one : {RecordingBackground::kNone, RecordingBackground::kDawn, RecordingBackground::kDusk, RecordingBackground::kNight, RecordingBackground::kPaper, RecordingBackground::kDesktop, RecordingBackground::kPicture}) {
     if (RecordingBackgroundName(one) == name) return one;
   }
   return std::nullopt;
@@ -532,6 +600,8 @@ std::string_view RecordingBackgroundName(RecordingBackground background) {
     case RecordingBackground::kDusk: return "dusk";
     case RecordingBackground::kNight: return "night";
     case RecordingBackground::kPaper: return "paper";
+    case RecordingBackground::kDesktop: return "desktop";
+    case RecordingBackground::kPicture: return "picture";
   }
 }
 
@@ -562,8 +632,8 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     }
     if (times.empty()) return Problem("the film is empty");
     std::ranges::sort(times);
-    // The last picture is said to last as long as the one before it. The film may end sooner.
-    if (const double ends = CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)); std::isfinite(ends) && ends > times.back()) length = std::min(length, ends);
+    // The last picture is said to last as long as the one before it, and a film's only one no time at all. The film knows where it ends, so a still end counts.
+    if (const double ends = CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)); std::isfinite(ends) && ends > times.back()) length = ends;
     length = std::min(length, kRecordingFinishedLongest);
 
     std::optional<Pictures> first_look(std::in_place, asset, track, /*decoded=*/true);
@@ -588,6 +658,8 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     }
 
     RecordingEditOptions wanted = request.edit;
+    // Cut with the picture, a song or a voice would jump.
+    if (!wanted.cut_waits && !request.sound.empty() && base::PathExists(request.sound)) wanted.cut_waits = false;
     wanted.ends_wide = wanted.ends_wide || request.look.background != RecordingBackground::kNone;
     RecordingEdit edit(ReadRecordingEvents(list), gfx::SizeF(film_size), length, wanted);
     Comparison comparison(times, film_size, edit.MomentsToCompare());
@@ -803,6 +875,7 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
     done.presses = static_cast<int>(edit.presses().size());
     done.captions = static_cast<int>(edit.captions().size());
     done.sound = sounds;
+    done.background = stage.drawn;
     return done;
   }
 }

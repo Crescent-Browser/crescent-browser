@@ -5,16 +5,19 @@
 
 #include <string>
 
+#include "base/files/file_path.h"
 #include "components/prefs/pref_registry_simple.h"
 
 namespace crescent {
 
 inline constexpr char kRecordBackgroundPref[] = "crescent.record.background";  // a name of RecordingBackground
+inline constexpr char kRecordPicturePref[] = "crescent.record.picture";        // the file of the person's own picture, for "picture"
 inline constexpr char kRecordPageSoundPref[] = "crescent.record.page_sound";
 inline constexpr char kRecordMicrophonePref[] = "crescent.record.microphone";
 
 inline void RegisterRecordPagePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kRecordBackgroundPref, "none");
+  registry->RegisterFilePathPref(kRecordPicturePref, base::FilePath());
   registry->RegisterBooleanPref(kRecordPageSoundPref, true);
   registry->RegisterBooleanPref(kRecordMicrophonePref, false);
 }

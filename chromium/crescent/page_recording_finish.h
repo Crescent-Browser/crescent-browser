@@ -13,14 +13,15 @@
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/time/time.h"
+#include "crescent/desktop_picture.h"
 #include "crescent/page_recording_edit.h"
 #include "ui/gfx/geometry/size.h"
 
 namespace crescent {
 
-// The backgrounds are drawn here, not pictures: nobody else's picture goes into a person's video.
-enum class RecordingBackground { kNone, kDawn, kDusk, kNight, kPaper };
-std::optional<RecordingBackground> RecordingBackgroundFrom(std::string_view name);  // "none", "dawn", "dusk", "night", "paper"
+// Those that Crescent brings are drawn here and are no pictures: nobody else's picture goes into a person's video unasked. kDesktop and kPicture are for what the person chose themselves.
+enum class RecordingBackground { kNone, kDawn, kDusk, kNight, kPaper, kDesktop, kPicture };
+std::optional<RecordingBackground> RecordingBackgroundFrom(std::string_view name);  // "none", "dawn", "dusk", "night", "paper", "desktop", "picture"
 std::string_view RecordingBackgroundName(RecordingBackground background);
 
 struct RecordingLook {
@@ -28,6 +29,8 @@ struct RecordingLook {
   RecordingBackground background = RecordingBackground::kNone;
   // A title bar over the window.
   bool bar = true;
+  DesktopPictureAsk desktop;  // for kDesktop
+  base::FilePath picture;     // for kPicture
   std::string title;  // in the bar. Nothing is written there unasked: an address may be private
 };
 
@@ -49,6 +52,8 @@ struct RecordingFinished {
   int presses = 0;
   int captions = 0;
   bool sound = false;
+  // What was drawn. kDusk in place of a picture that could not be read.
+  RecordingBackground background = RecordingBackground::kNone;
 };
 
 // Blocks, for about an eighth of the video's length, longer when the film is large. `go_on` hears how far it is, 0 to 1, and ends the work with false: "cancelled". What was there before then

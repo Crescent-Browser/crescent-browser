@@ -67,9 +67,9 @@ Words WordsFor(const Capability& capability) {
   }
   if (capability.name == "page.record") {
     return {"Allow a script to film your pages?",
-            "It could make a video of the pages you have open and of what is done in them, for 10 minutes unless it asks for more (60 at most). What is in password, card and code "
-            "fields is left out. Crescent shows that it is filming, and you can stop it there.",
-            "Film your pages"};
+            "It could make a video of the pages you have open and of what is done in them, with the sound they play, for 10 minutes unless it asks for more (60 at most). Your "
+            "microphone is not used. What is in password, card and code fields is left out. Crescent shows that it is filming, and you can stop it there.",
+            "Film your pages, with the sound they play"};
   }
   if (capability.name == "page.read") {
     return {"A script wants to use pages on " + site, "It could read whatever you can see on " + site + " while you are signed in.", "Read pages on " + site};

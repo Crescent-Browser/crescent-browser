@@ -806,6 +806,15 @@
     "defaults/themes/prism/crescent.toml": {
       "provenance": "crescent"
     },
+    "desktop_picture.h": {
+      "provenance": "crescent"
+    },
+    "desktop_picture_mac.mm": {
+      "provenance": "crescent"
+    },
+    "desktop_picture_win.cc": {
+      "provenance": "crescent"
+    },
     "desktop_sync_join.cc": {
       "provenance": "crescent"
     },

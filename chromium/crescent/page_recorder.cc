@@ -435,7 +435,6 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       return std::move(reply).Run(Problem("cancelled").Set("id", found.first));
     }
     RecordingFinishRequest request{found.second.AppendASCII("film.mp4"), found.second.AppendASCII("events.jsonl"), found.second.Append(kSoundFile), found.second.AppendASCII("finished.mp4"), edit, std::move(look)};
-    const std::string background(RecordingBackgroundName(request.look.background));
     // Quitting does not wait for it; the film and the list are still there.
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
@@ -449,10 +448,10 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
                                                shared));
             },
             request, finish_),
-        base::BindOnce(&Impl::FinishMade, weak_.GetWeakPtr(), request.to, background, base::TimeTicks::Now(), std::move(reply)));
+        base::BindOnce(&Impl::FinishMade, weak_.GetWeakPtr(), request.to, base::TimeTicks::Now(), std::move(reply)));
   }
 
-  void FinishMade(base::FilePath path, std::string background, base::TimeTicks asked, Reply reply, RecordingFinished made) {
+  void FinishMade(base::FilePath path, base::TimeTicks asked, Reply reply, RecordingFinished made) {
     const std::string id = std::exchange(finish_, nullptr)->id;
     Tell();
     if (made.problem == "cancelled") return std::move(reply).Run(Problem("cancelled").Set("id", id));
@@ -464,7 +463,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     finished.Set("bytes", static_cast<double>(made.bytes));
     finished.Set("width", made.size.width());
     finished.Set("height", made.size.height());
-    finished.Set("background", background);
+    finished.Set("background", RecordingBackgroundName(made.background));
     finished.Set("zooms", made.zooms);
     finished.Set("presses", made.presses);
     finished.Set("captions", made.captions);

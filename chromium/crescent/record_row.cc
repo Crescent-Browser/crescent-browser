@@ -38,8 +38,7 @@ class RecordRow : public views::BoxLayoutView {
     words_->SetPreferredSize(gfx::Size(0, kRecordRowHeight));
     words_->GetViewAccessibility().SetHasPopup(ax::mojom::HasPopup::kMenu);
     SetFlexForView(words_, 1);
-    stop_ = AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&StopRecordingPage), u"Stop"));
-    stop_->GetViewAccessibility().SetName(u"Stop Recording");
+    stop_ = AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&RecordRow::Press, base::Unretained(this)), u"Stop"));
     changed_ = AddRecordPageChanged(base::BindRepeating(&RecordRow::Refresh, base::Unretained(this)));
     Refresh();
   }
@@ -52,13 +51,21 @@ class RecordRow : public views::BoxLayoutView {
     const std::optional<RecordPageState> state = GetRecordPageState();
     if (state) {
       const std::u16string words = RecordPageWords(*state);
-      words_->SetText(u"\u25CF  " + words);
+      words_->SetText((state->saved ? u"" : u"\u25CF  ") + words);
       words_->GetViewAccessibility().SetName(words);
       stop_->SetVisible(!state->making);
+      stop_->SetText(state->saved ? u"Done" : u"Stop");
+      stop_->GetViewAccessibility().SetName(state->saved ? u"Done with This Recording" : u"Stop Recording");
     }
     if (GetVisible() == state.has_value()) return;
     SetVisible(state.has_value());
     PreferredSizeChanged();
+  }
+
+  void Press() {
+    const std::optional<RecordPageState> state = GetRecordPageState();
+    if (!state) return;
+    state->saved ? DismissSavedRecording() : StopRecordingPage();
   }
 
   void OpenMenu() {

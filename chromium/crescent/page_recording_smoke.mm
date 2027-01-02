@@ -4,6 +4,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurface.h>
+#import <ImageIO/ImageIO.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -16,6 +17,8 @@
 #include <thread>
 #include <vector>
 
+#include "base/apple/bridging.h"
+#include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
 #include "base/at_exit.h"
 #include "base/command_line.h"
@@ -25,15 +28,18 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/run_loop.h"
+#include "base/strings/sys_string_conversions.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/platform_thread.h"
+#include "crescent/desktop_picture.h"
 #include "crescent/page_recording_edit.h"
 #include "crescent/page_recording_film.h"
 #include "crescent/page_recording_finish.h"
 #include "crescent/page_recording_mix.h"
 #include "crescent/page_recording_policy.h"
 #include "crescent/page_recording_store.h"
+#include "third_party/blink/renderer/core/paint/crescent_secret_finder.h"  // nogncheck
 #include "ui/gfx/gpu_memory_buffer_handle.h"
 
 namespace crescent {
@@ -314,7 +320,7 @@ void Finished(const base::FilePath& folder) {
   request.film = folder.AppendASCII("text.mp4");
   base::WriteFile(request.film, "not a film at all");
   Check(!FinishRecording(request, base::BindRepeating([](double) { return true; })).problem.empty(), "what is no film is not finished");
-  for (std::string_view name : {"none", "dawn", "dusk", "night", "paper"}) Check(RecordingBackgroundFrom(name) && RecordingBackgroundName(*RecordingBackgroundFrom(name)) == name, name);
+  for (std::string_view name : {"none", "dawn", "dusk", "night", "paper", "desktop", "picture"}) Check(RecordingBackgroundFrom(name) && RecordingBackgroundName(*RecordingBackgroundFrom(name)) == name, name);
   Check(!RecordingBackgroundFrom("/etc/passwd"), "no other background");
 }
 
@@ -465,7 +471,27 @@ void Sounds(const base::FilePath& folder) {
     int good = 0;
     for (int n = 0; n < 60; ++n) good += FinishRecording(again, go_on).sound;
     Check(good == 60, "its video is made every time: " + std::to_string(good));
+    // What stands still at the end is part of it, and so is what was said then.
+    const base::TimeDelta all = FinishRecording(again, go_on).length;
+    Check((all - base::Seconds(7)).magnitude() < base::Milliseconds(60), "the still end of a film that moved counts: " + std::to_string(all.InSecondsF()));
+    RecordingFinishRequest one = again;
+    one.film = folder.AppendASCII("one.mp4");
+    one.to = folder.AppendASCII("one-made.mp4");
+    one.sound = base::FilePath();
+    one.list = folder.AppendASCII("nothing.jsonl");
+    std::unique_ptr<RecordingFilm> only = RecordingFilm::Open(one.film, gfx::Size(640, 480), problem);
+    if (!only) return Check(false, "a film of one picture: " + problem);
+    AddWhenReady(*only, Picture(gfx::Size(640, 480), 1), base::TimeDelta(), let_go);
+    Check(CloseFilm(*only, base::Seconds(3)), "it closes as well");
+    const base::TimeDelta still = FinishRecording(one, go_on).length;
+    Check((still - base::Seconds(3)).magnitude() < base::Milliseconds(60), "a page that never changed is shown for as long as it was filmed: " + std::to_string(still.InSecondsF()));
   }
+  // A script's waits are left out of its video, but not when its film has sound: that would jump.
+  base::WriteFile(request.list, "{\"k\":\"down\",\"t\":2,\"x\":100,\"y\":100}\n{\"k\":\"down\",\"t\":41,\"x\":300,\"y\":100}\n");
+  Check(FinishRecording(request, go_on).length > base::Seconds(59), "a script's film with sound keeps its waits");
+  request.sound = base::FilePath();
+  Check(FinishRecording(request, go_on).length < base::Seconds(30), "and without it does not");
+  request.sound = folder.AppendASCII("still.m4a");
   // Waits left out take the sound with them.
   request.edit.cut_waits = true;
   const RecordingFinished shorter = FinishRecording(request, go_on);
@@ -479,6 +505,190 @@ void Sounds(const base::FilePath& folder) {
   base::WriteFile(request.sound, "no sound at all");
   const RecordingFinished odd = FinishRecording(request, go_on);
   Check(odd.problem.empty() && !odd.sound, "one that does not open is left out, and the video is made");
+}
+
+// The colour of a corner of a video's first picture, as 0xRRGGBB.
+uint32_t Corner(const base::FilePath& video) {
+  __block uint32_t colour = 0;
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  AVAssetImageGenerator* const pictures = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset URLAssetWithURL:base::apple::FilePathToNSURL(video) options:nil]];
+  [pictures generateCGImageAsynchronouslyForTime:kCMTimeZero
+                               completionHandler:^(CGImageRef image, CMTime, NSError*) {
+                                 uint8_t one[4] = {};
+                                 base::apple::ScopedCFTypeRef<CGColorSpaceRef> space(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+                                 base::apple::ScopedCFTypeRef<CGContextRef> canvas(CGBitmapContextCreate(one, 1, 1, 8, 4, space.get(), static_cast<uint32_t>(kCGImageAlphaPremultipliedLast)));
+                                 if (image) CGContextDrawImage(canvas.get(), CGRectMake(-10, 11.0 - CGImageGetHeight(image), CGImageGetWidth(image), CGImageGetHeight(image)), image);
+                                 colour = one[0] << 16 | one[1] << 8 | one[2];
+                                 dispatch_semaphore_signal(done);
+                               }];
+  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  return colour;
+}
+bool Like(uint32_t a, uint32_t b) {
+  for (int shift : {0, 8, 16}) {
+    if (std::abs(static_cast<int>(a >> shift & 255) - static_cast<int>(b >> shift & 255)) > 12) return false;
+  }
+  return true;
+}
+
+// A picture file with one plain colour for light and one for dark, which says so as Apple's do.
+void WriteDesktop(const base::FilePath& file, uint32_t light, uint32_t dark) {
+  base::apple::ScopedCFTypeRef<CGImageDestinationRef> to(CGImageDestinationCreateWithURL(base::apple::NSToCFPtrCast(base::apple::FilePathToNSURL(file)), CFSTR("public.heic"), 2, nullptr));
+  base::apple::ScopedCFTypeRef<CGMutableImageMetadataRef> says(CGImageMetadataCreateMutable());
+  CGImageMetadataRegisterNamespaceForPrefix(says.get(), CFSTR("http://ns.apple.com/namespace/1.0/"), CFSTR("apple_desktop"), nullptr);
+  NSData* const which = [NSPropertyListSerialization dataWithPropertyList:@{@"l" : @0, @"d" : @1} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+  CGImageMetadataSetValueWithPath(says.get(), nullptr, CFSTR("apple_desktop:apr"), base::apple::NSToCFPtrCast([which base64EncodedStringWithOptions:0]));
+  base::apple::ScopedCFTypeRef<CGColorSpaceRef> space(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+  for (uint32_t colour : {light, dark}) {
+    base::apple::ScopedCFTypeRef<CGContextRef> canvas(CGBitmapContextCreate(nullptr, 800, 500, 8, 0, space.get(), static_cast<uint32_t>(kCGImageAlphaPremultipliedLast)));
+    CGContextSetRGBFillColor(canvas.get(), (colour >> 16 & 255) / 255.0, (colour >> 8 & 255) / 255.0, (colour & 255) / 255.0, 1);
+    CGContextFillRect(canvas.get(), CGRectMake(0, 0, 800, 500));
+    base::apple::ScopedCFTypeRef<CGImageRef> image(CGBitmapContextCreateImage(canvas.get()));
+    CGImageDestinationAddImageAndMetadata(to.get(), image.get(), colour == light ? says.get() : nullptr, nullptr);
+  }
+  CHECK(CGImageDestinationFinalize(to.get()));
+}
+
+void WritePlist(const base::FilePath& file, id what) {
+  CHECK(base::CreateDirectory(file.DirName()));
+  CHECK([[NSPropertyListSerialization dataWithPropertyList:what format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil] writeToURL:base::apple::FilePathToNSURL(file) atomically:YES]);
+}
+
+void Desktops(const base::FilePath& folder) {
+  const base::FilePath support = folder.AppendASCII("Application Support"), store = support.AppendASCII("com.apple.wallpaper"), list = store.AppendASCII("Store").AppendASCII("Index.plist");
+  const base::FilePath own = folder.AppendASCII("own.heic");
+  WriteDesktop(own, 0xF0C030, 0x2030A0);
+
+  // A file that is named is the one that is shown.
+  DesktopPictureAsk ask{.file = own, .display = "11111111-2222-3333-4444-555555555555"};
+  Check(FindDesktopPicture(ask, support) == own, "a picture of one's own");
+  ask.file = folder.AppendASCII("gone.jpg");
+  Check(FindDesktopPicture(ask, support).empty() && FindDesktopPicture({}, support).empty(), "none that is not there");
+  ask.file = folder;
+  Check(FindDesktopPicture(ask, support).empty(), "nor a folder");
+
+  // The stand-in: what is shown is in the system's own list.
+  ask.file = base::FilePath("/System/Library/CoreServices/DefaultDesktop.heic");
+  const auto place = [](NSString* kind, NSDictionary* choice) { return @{kind : @{@"Content" : @{@"Choices" : @[ choice ]}}, @"Type" : @"x"}; };
+  const auto moving = [](NSString* name) {
+    return @{@"Provider" : @"com.apple.wallpaper.choice.aerials", @"Files" : @[], @"Configuration" : [NSPropertyListSerialization dataWithPropertyList:@{@"assetID" : name} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil]};
+  };
+  NSDictionary* const nobody = @{@"Provider" : @"default", @"Files" : @[], @"Configuration" : NSData.data};
+  Check(FindDesktopPicture(ask, support).empty(), "no list, no picture");
+  WritePlist(list, @{@"AllSpacesAndDisplays" : place(@"Linked", nobody)});
+  Check(FindDesktopPicture(ask, support) == ask.file || !base::PathExists(ask.file), "nobody chose anything: the system's first one");
+  const std::string kAerial = "4207734D-74FE-4F92-B5E1-6EC8DEE24A15";
+  const base::FilePath film = store.AppendASCII("aerials").AppendASCII("videos").AppendASCII(kAerial + ".mov");
+  WritePlist(list, @{@"AllSpacesAndDisplays" : place(@"Linked", nobody), @"Displays" : @{@"11111111-2222-3333-4444-555555555555" : place(@"Desktop", moving(base::SysUTF8ToNSString(kAerial)))}});
+  Check(FindDesktopPicture(ask, support).empty(), "a moving one that was not fetched");
+  CHECK(base::CreateDirectory(film.DirName()) && base::CopyFile(folder.AppendASCII("moves.mp4"), film));
+  Check(FindDesktopPicture(ask, support) == film, "a moving one, on this screen");
+  ask.display = "99999999-2222-3333-4444-555555555555";
+  Check(FindDesktopPicture(ask, support) != film, "and not on another");
+  ask.display.clear();
+  for (NSString* name in @[ @"../../../own", @"", @"/etc/passwd" ]) {
+    WritePlist(list, @{@"SystemDefault" : place(@"Linked", moving(name))});
+    Check(FindDesktopPicture(ask, support).empty(), "a name that is none: " + base::SysNSStringToUTF8(name));
+  }
+  WritePlist(list, @{@"AllSpacesAndDisplays" : place(@"Linked", @{@"Provider" : @"com.apple.wallpaper.choice.image", @"Files" : @[ @{@"relative" : base::apple::FilePathToNSURL(own).absoluteString} ]})});
+  Check(FindDesktopPicture(ask, support) == own, "a picture the system names only there");
+  // What this list may look like one day.
+  for (id odd in @[ @{@"AllSpacesAndDisplays" : @"$null"}, @[ @1 ], @{@"AllSpacesAndDisplays" : @{@"Linked" : @{@"Content" : @{@"Choices" : @{}}}}}, @{@"Displays" : @[], @"SystemDefault" : place(@"Linked", @{@"Provider" : @7})},
+                    @{@"SystemDefault" : place(@"Linked", @{@"Provider" : @"com.apple.wallpaper.choice.image", @"Files" : @[ @"x" ]})}, @{@"SystemDefault" : place(@"Linked", @{@"Provider" : @"com.apple.wallpaper.choice.image", @"Files" : @[ @{@"relative" : @"https://a.example/x.jpg"} ]})},
+                    @{@"SystemDefault" : place(@"Desktop", @{@"Provider" : @"com.apple.wallpaper.choice.color"})} ]) {
+    WritePlist(list, odd);
+    Check(FindDesktopPicture(ask, support).empty(), "a list nobody knows: " + base::SysNSStringToUTF8([odd description]));
+  }
+  base::WriteFile(list, "not a list");
+  Check(FindDesktopPicture(ask, support).empty(), "nor what is no list");
+
+  // One of Apple's that is fetched when it is chosen.
+  ask.file = folder.AppendASCII("Dome.madesktop");
+  WritePlist(ask.file, @{@"mobileAssetID" : @"Dome", @"thumbnailPath" : @"/x.heic"});
+  Check(FindDesktopPicture(ask, support).empty(), "not fetched");
+  const base::FilePath fetched = support.AppendASCII("com.apple.mobileAssetDesktop").AppendASCII("Dome.heic");
+  CHECK(base::CreateDirectory(fetched.DirName()) && base::CopyFile(own, fetched));
+  Check(FindDesktopPicture(ask, support) == fetched, "fetched");
+  WritePlist(ask.file, @{@"mobileAssetID" : @"../../own"});
+  Check(FindDesktopPicture(ask, support).empty(), "not out of its folder");
+
+  // And the video on it.
+  RecordingFinishRequest request;
+  request.film = folder.AppendASCII("moves.mp4");
+  request.to = folder.AppendASCII("on a picture.mp4");
+  request.look = {.background = RecordingBackground::kPicture, .picture = own};
+  const auto go_on = base::BindRepeating([](double) { return true; });
+  RecordingFinished made = FinishRecording(request, go_on);
+  Check(made.problem.empty() && made.background == RecordingBackground::kPicture && Like(Corner(request.to), 0xF0C030), "on a picture: " + std::to_string(Corner(request.to)));
+  request.look.desktop.dark = true;
+  made = FinishRecording(request, go_on);
+  Check(Like(Corner(request.to), 0x2030A0), "its dark one when it is dark: " + std::to_string(Corner(request.to)));
+  request.look.picture = film;
+  Check(FinishRecording(request, go_on).background == RecordingBackground::kPicture, "on the first picture of a film");
+  for (const base::FilePath& none : {base::FilePath(), folder.AppendASCII("gone.jpg"), list, folder}) {
+    request.look.picture = none;
+    made = FinishRecording(request, go_on);
+    Check(made.problem.empty() && made.background == RecordingBackground::kDusk, "one that cannot be read: on Dusk, and it says so");
+  }
+  base::WriteFile(folder.AppendASCII("text.mov"), "no film");
+  request.look.picture = folder.AppendASCII("text.mov");
+  Check(FinishRecording(request, go_on).background == RecordingBackground::kDusk, "nor a film that is none");
+}
+
+// What a page shows as plain text and is covered all the same (crescent_secret_finder.h). The keys are made up, and put together here so that nobody takes this file for a leak.
+void Secrets() {
+  const auto covered = [](std::string text) {
+    std::string out = text;
+    blink::secret_finder::Find(base::span(text), text.size(), [&](size_t from, size_t to) { std::fill(out.begin() + from, out.begin() + to, '#'); });
+    return out;
+  };
+  const auto hidden = [&](const std::string& before, const std::string& secret, const std::string& after) {
+    Check(covered(before + secret + after) == before + std::string(secret.size(), '#') + after, "covered: " + covered(before + secret + after));
+  };
+  const auto plain = [&](const std::string& text) { Check(covered(text) == text, "left alone: " + covered(text)); };
+  const std::string r24 = "4eC39HqLyjWDarjtT1zdp7dc", r36 = "abcdefghij0123456789ABCDEFGHIJ012345", dash = "-----";
+  for (const char* begins : {"sk_" "live_", "sk_" "test_", "rk_" "live_", "wh" "sec_"}) hidden("Key: ", begins + r24, ", keep it.");
+  for (const char* begins : {"gh" "p_", "github" "_pat_", "np" "m_", "h" "f_", "AI" "za", "py" "pi-", "sk" "-proj-", "sk" "-ant-"}) hidden("(", begins + r36, ")");
+  hidden("", std::string("AKI") + "AIOSFODNN7EXAMPLE", "");
+  plain(std::string("AKI") + "AIOSFODNN7EXAMPLEX");
+  hidden("token=", std::string("ey") + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", ".");
+  hidden("Card ", "4242 4242 4242 4242", " 12/28 123");
+  hidden("", "4242424242424242", "");
+  hidden("", "3782-822463-10005", "");
+  hidden("", "3056 930902 5904", "");
+  hidden("a\n", dash + "BEGIN OPENSSH PRIVATE KEY" + dash + "\nabc\n" + dash + "END OPENSSH PRIVATE KEY" + dash, "\nafter");
+  hidden("", dash + "BEGIN PRIVATE KEY" + dash + "\nthe rest is elsewhere", "");
+  // Where a page says that a long word may break, and a private key whose lines are in places of their own.
+  const auto hidden_wide = [](const std::u16string& text) {
+    size_t from = 1, to = 0;
+    blink::secret_finder::Find(base::span(text), text.size(), [&](size_t a, size_t b) { from = a, to = b; });
+    Check(from == 0 && to == text.size(), "covered with what is not seen in it: " + std::to_string(from) + "-" + std::to_string(to));
+  };
+  hidden_wide(u"4242\u00AD4242\u00AD4242\u00AD4242");
+  hidden_wide(u"4242\u200B 4242 \u200B4242 4242");
+  hidden_wide(u"gh" u"p\u200B_abcdefghi\u200Bj0123456789ABC\u2060DEFGHIJ012345");
+  const std::string line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+  hidden("", line, "");
+  hidden("3  ", line, "");
+  plain(line + "x");
+  plain("sha384-" + line);
+  plain("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08");
+  plain("/Users/Shared/Projects/Orders2027/Sources/Views/Main/OrderRow1.sw");
+  for (const char* text : {"4242 4242 4242 4241", "4901234567894", "np" "m_package_config_node_version_20", "sk" "-2024-annual-report-final-v2-for-the-board", "•••• •••• •••• 4242", "sk_live_...p7dc", "sk-button-primary-large-outline-hover", "+1 415 555 2671", "1767312000000", "Order 4000 1234 items 5678 2027", "0.4242424242424242",
+                           "424242424242424242424242", "2027-01-02 10:54:55", "550e8400-e29b-41d4-a716-446655440000", "npm_config_registry", "978-3-16-148410-0", "-----BEGIN PUBLIC KEY-----\nabc", "-------------------", "-----BEGIN", "ada@example.com", ""}) {
+    plain(text);
+  }
+  // No page may make the browser slow with a text made for it.
+  for (const char* part : {"-", "4", "4242 ", "eyJabcdefgh-", "-----BEGIN PRIVATE KE", "sk-a-sk-", "eyJa.b", "4~", "~", "eyJ~", "4242 ~~~~", "aB3+", "aB3/ "}) {
+    std::u16string text;
+    // "~" is a place where a word may break.
+    while (text.size() < 1'000'000) {
+      for (const char* c = part; *c; UNSAFE_TODO(++c)) text += *c == '~' ? u'\u200B' : static_cast<char16_t>(*c);
+    }
+    const base::TimeTicks began = base::TimeTicks::Now();
+    blink::secret_finder::Find(base::span(text), text.size(), [](size_t, size_t) {});
+    Check(base::TimeTicks::Now() - began < base::Milliseconds(500), std::string("a long text of ") + part);
+  }
 }
 
 void Store(const base::FilePath& root, const base::FilePath& playable) {
@@ -625,6 +835,8 @@ int main(int argc, char** argv) {
     crescent::Finished(folder.GetPath());
     crescent::Mixes();
     crescent::Sounds(folder.GetPath());
+    crescent::Desktops(folder.GetPath());
+    crescent::Secrets();
     crescent::Store(folder.GetPath(), cut_off);
   }
   std::cout << "page recording: " << crescent::g_checks << " checks, " << crescent::g_failures << " failures" << std::endl;

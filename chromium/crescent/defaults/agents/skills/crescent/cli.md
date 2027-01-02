@@ -120,7 +120,7 @@ crescent click @e3 --session work
 crescent record stop demo.mp4             # prints where the video is
 ```
 
-`record start` answers when the first picture is taken. Waits are cut, and a cursor, zoom and captions are drawn for you, so do not add pauses. Name each step with `record mark` just before you do it, in a few words. `--background dusk --title "My app"` on `stop` shows the page as a window on a background, for a demo; leave it out for a bug report. `crescent record finish --background night --out night.mp4` makes the same recording again in another look. Always end with `stop` or `cancel`. Look at the page for secrets in plain text before you film it: only password, card and code fields are left out.
+`record start` answers when the first picture is taken. Waits are cut, and a cursor, zoom and captions are drawn for you, so do not add pauses. Name each step with `record mark` just before you do it, in a few words. `--background dusk --title "My app"` on `stop` shows the page as a window on a background, for a demo; leave it out for a bug report. `crescent record finish --background night --out night.mp4` makes the same recording again in another look. Always end with `stop` or `cancel`. `record start --sound` keeps what the pages play too, never the microphone, and then no wait is cut. Look at the page for secrets in plain text before you film it: password, card and code fields are covered, and so are card numbers and the usual shapes of keys in text, but not a name, an address or a password written out.
 
 ## A throwaway session
 

@@ -1015,6 +1015,7 @@ CommandTable DefaultCommands() {
   add_action("record start", "Film pages into a video, with what is done in them",
              {{"window", Arg::Kind::kFlag, "", "Film what you see in Crescent's window. Without it the film goes with the pages that a script or another tool works in, also behind your tab."},
               {"longest", Arg::Kind::kOption, "seconds", "End by itself after this long; 600 without it, 3600 at most."},
+              {"sound", Arg::Kind::kFlag, "", "Keep the sound that the pages play too, never the microphone. The question you are asked names it."},
               session},
              {{"crescent record start", "The session's tab, or the page you see when the session has none. Crescent asks you first."}, {"crescent record start --window --longest 60", "A minute of your window."}},
              "It is filming: the first picture is taken.", record_failed, wrong_use, RunRecordStart);
