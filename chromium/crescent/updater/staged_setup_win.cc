@@ -39,9 +39,8 @@ constexpr base::TimeDelta kQuitGrace = base::Seconds(15);
 bool InUse(const base::FilePath& file) {
   base::win::ScopedHandle handle(::CreateFileW(file.value().c_str(), FILE_WRITE_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                                OPEN_EXISTING, 0, nullptr));
-  if (handle.is_valid()) return false;
-  const DWORD error = ::GetLastError();
-  return error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND;
+  // (Any other refusal is no sign of a running program, and may never end: the installation then says what is wrong, and the browser comes back as it was.)
+  return !handle.is_valid() && ::GetLastError() == ERROR_SHARING_VIOLATION;
 }
 
 // The program that `pid` runs, or an empty path.

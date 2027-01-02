@@ -1396,6 +1396,24 @@ void SpaceRowShared() {
   const std::vector<SpaceRowProfile> shows = {Expanded("Default", {"w-a"}), Expanded("Profile 4", {"w-b"}), {.profile = "Profile 7", .spaces = {}, .collapsed = true}};
   CHECK_EQ(RowText(BuildSpaceRow(shows, kept)), "Profile 7 Default/w-a Profile 4/w-b");  // its one icon shows at the first of them
   CHECK_EQ(KeysText(SettleSharedRowKeys(kept, pc)), "Profile 7/w-c Default/w-a Profile 4/w-b");
+  // An icon is dragged while a place is still kept for a Space that is not known yet: the place stays, and with it the record's.
+  {
+    const std::vector<SpaceRowItem> row = BuildSpaceRow(shows, kept);
+    const auto drop = PlanSpaceRowDrop(shows, kept, row, row, 2, 1);
+    CHECK(drop && KeysText(drop->keys) == "Profile 7/~" + part('c') + " Profile 4/w-b Default/w-a");
+    const auto its_own = PlanSpaceRowDrop(shows, kept, row, row, 0, 2);
+    CHECK(its_own && KeysText(its_own->keys) == "Default/w-a Profile 4/w-b Profile 7/~" + part('c'));
+    // (one that has not arrived in a Profile that is open)
+    const std::vector<SpaceRowProfile> open = {Expanded("Default", {"w-a"}), Expanded("Profile 4", {"w-b"})};
+    const std::vector<std::string> waits = {"Default/w-a", "Default/~" + part('e'), "Profile 4/w-b"};
+    const std::vector<SpaceRowItem> shown = BuildSpaceRow(open, waits);
+    CHECK_EQ(RowText(shown), "Default/w-a Profile 4/w-b");
+    const auto across = PlanSpaceRowDrop(open, waits, shown, shown, 1, 0);
+    CHECK(across.has_value());
+    CHECK_EQ(KeysText(WithUnsettledPlaces(across->keys, waits)), "Profile 4/w-b Default/w-a Default/~" + part('e'));
+    CHECK_EQ(RowText(BuildSpaceRow(open, WithUnsettledPlaces(across->keys, waits))), "Profile 4/w-b Default/w-a");
+    CHECK(WithUnsettledPlaces(drop->keys, kept) == drop->keys);
+  }
   CHECK(SettleSharedRowKeys(kept, asleep) == kept);
   // A Profile that is this computer's alone is not in the record, and keeps its place beside what it was beside.
   const std::vector<std::string> with_own = {"Default/w-a", "Work here/x", "Profile 4/w-b", "Profile 7/w-c"};

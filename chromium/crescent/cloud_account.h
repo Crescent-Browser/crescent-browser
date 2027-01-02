@@ -363,7 +363,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   void TurnDeviceAway(std::string id, std::vector<HostedJoinRequest> waiting, base::OnceClosure done);
   // The question about one waiting device. It holds nothing up: the answer starts another look (LetDevicesIn), which carries it out.
   void AskAboutDevice(const HostedJoinRequest& request, size_t waiting);
-  void AnswerAboutDevice(std::string id, std::string device, bool allow);
+  void AnswerAboutDevice(std::string id, std::string device, std::string key, bool allow);
   void ForgetJoinQuestions();
   void WithdrawHostedEnrollment();
   void AbandonHosted(std::string next, SetupReply done);
@@ -484,7 +484,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   int hosted_joined_ = 0;       // how many devices this Mac let in since the note about it was dismissed
   // Devices that ask to join here (AskAboutDevice): the request on screen, the requests the person allowed or turned away, and how often each device was turned away since Crescent started.
   std::string hosted_asking_;
-  std::set<std::string> hosted_allowed_, hosted_refused_;
+  HostedJoinAllowed hosted_allowed_;
+  std::set<std::string> hosted_refused_;
   std::map<std::string, int> hosted_turned_away_;
   std::unique_ptr<network::SimpleURLLoader> hosted_loader_;
   std::unique_ptr<network::SimpleURLLoader> withdraw_loader_;  // DELETE /api/hosted-hub/enroll/<id>

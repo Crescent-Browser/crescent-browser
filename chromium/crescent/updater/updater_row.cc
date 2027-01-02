@@ -21,9 +21,11 @@
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/border.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/box_layout_view.h"
@@ -49,6 +51,7 @@ class UpdateRow : public views::BoxLayoutView, public UpdaterService::Observer {
     main_ = main;
     auto* close = AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&UpdateRow::OnClosePressed, base::Unretained(this)), u"×"));
     close->SetPreferredSize(gfx::Size(kCloseWidth, kRowHeight));
+    close->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(6, 2)));  // (with a button's usual sides Windows' wider × has no room and is not drawn)
     close->GetViewAccessibility().SetName(u"Hide this update until the next version");
     close->SetTooltipText(u"Hide this update until the next version");
     close_ = close;

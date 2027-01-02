@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -302,6 +304,15 @@ struct HostedJoinRequest {
   std::string id;
   base::DictValue device;
 };
+
+// What the person allowed: the request, and the key whose number they compared (HostedJoinNumber). The list is read again before the device is let in, and the service that gives it is not
+// trusted with the library: the same request with another key is another device, which was never allowed.
+using HostedJoinAllowed = std::map<std::string, std::string, std::less<>>;  // request id -> public key
+inline bool HostedJoinIsAllowed(const HostedJoinAllowed& allowed, const HostedJoinRequest& request) {
+  const auto found = allowed.find(request.id);
+  const std::string* const key = request.device.FindString("publicKey");
+  return found != allowed.end() && key && !key->empty() && found->second == *key;
+}
 
 inline std::vector<HostedJoinRequest> ParseHostedJoinRequests(int status, std::string_view body) {
   std::vector<HostedJoinRequest> requests;

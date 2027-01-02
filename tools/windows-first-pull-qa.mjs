@@ -2,9 +2,9 @@
 // Windows only. The end of setup on a PC that joins a library (docs/plans/onboarding-first-pull.md), with everything on this computer: the accounts and the sync Worker run under local workerd on 127.0.0.1, with an
 // account made up for the run, and a native driver stands for the computer the library is from (windows-cloud-qa-services.mjs). The library is large enough to arrive in several parts.
 // What it checks:
-//   1. after Welcome's last step the PC shows "Bringing in your library" and nothing else: no browser window, whatever is asked of the browser meanwhile (a second start with a link);
+//   1. after Welcome's last step the PC shows "Bringing in your library" and nothing else: no browser window, whatever is asked of the browser meanwhile (second starts with links);
 //   2. closing that window quits: the next start comes back to it, and nothing of the library is lost or doubled;
-//   3. when everything is here one window shows, with all of it in it, and the link that was asked for meanwhile is a tab there;
+//   3. when everything is here one window shows, with all of it in it, and the links that were opened meanwhile are tabs there;
 //   4. nothing was sent that changes the library: every thing is where it was, in the same order (native/core/sync/publisher.cc, LinkBaseline);
 //   5. the Spaces have their icons and colours, and the row of Spaces is in the library's order (SPEC 6.13: order.spaces);
 //   6. the PC, now a computer of the library, asks its person about the next device within seconds.
@@ -215,7 +215,7 @@ async function check(name, body) {
 }
 
 let before;
-const LINK = 'http://127.0.0.1:9/asked-for-meanwhile';
+const LINKS = ['http://127.0.0.1:9/asked-for-meanwhile', 'http://127.0.0.1:9/and-one-more'];
 
 // Goes on with each step's own button until the library comes in.
 async function toThePull() {
@@ -279,9 +279,12 @@ async function main() {
     await pageUntil('window.crescentWelcome?.step === 14', 'the next start is not at the arrival', 60000);
   });
 
-  await check('a second start with a link opens nothing before the library is there', async () => {
-    const second = spawn(binary, [...switches(), LINK], {stdio: 'ignore', env: environment});
-    await Promise.race([new Promise(done => second.once('exit', done)), pause(20000)]);
+  await check('links that are opened meanwhile, each a second start, open nothing before the library is there', async () => {
+    for (const link of LINKS) {
+      const second = spawn(binary, [...switches(), link], {stdio: 'ignore', env: environment});
+      await Promise.race([new Promise(done => second.once('exit', done)), pause(20000)]);
+      await pause(500);
+    }
   });
 
   let shownAt;
@@ -297,7 +300,7 @@ async function main() {
     const missing = before.filter(one => KINDS.has(one.type) && !there.has(one.id));
     assert.deepEqual(missing, [], `${missing.length} things were not there when the window showed`);
     const targets = (await pc.devtools.send('Target.getTargets')).targetInfos.filter(t => t.type === 'page');
-    assert.ok(targets.some(t => t.url.includes('asked-for-meanwhile')), 'the link that was asked for meanwhile is no tab: ' + JSON.stringify(targets.map(t => t.url)));
+    for (const link of LINKS) assert.equal(targets.filter(t => t.url === link).length, 1, `a link that was opened meanwhile is not one tab: ${link}: ${JSON.stringify(targets.map(t => t.url))}`);
   });
 
   await check('nothing of it was changed: everything is where it was, in the same order, on both computers', async () => {

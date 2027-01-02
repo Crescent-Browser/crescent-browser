@@ -4825,10 +4825,11 @@ bool MacSync::SwallowCommand(int command) {
 
 // Chromium's original startup request, kept where the first-run flow drops it (a reveal ends the flow without its continuation): the command line's pages and files are read as Chromium reads them
 // (StartupTabProviderImpl::GetCommandLineTabs), with the first-run pages, and put in FRONT of the queue for the reveal: the launch was asked before anything the person opened during setup. Only the pull that
-// owns the continuation keeps it (TakeRevealOwed); any other flow that ends without one (a quit, a flow with no pull) keeps nothing. Opened for an untrusted launch only when they are web pages
+// owns the continuation keeps it (TakeRevealOwed), and while it goes on (Windows: a second start of the program ends the first one's request); any other flow that ends without one (a flow with no pull) keeps nothing. Opened for an untrusted launch only when they are web pages
 // (first_pull::UrlMayOpen). Each keeps the Profile it was launched in.
 void MacSync::KeepStartup(const base::CommandLine& command_line, const base::FilePath& cur_dir, Profile* profile, const std::vector<GURL>& first_run_urls) {
-  if (!std::exchange(startup_owed_, false)) return;
+  // (Not owed: nobody waits for it, unless a later start of the program took its place while the library still arrives: each start's pages are kept.)
+  if (!std::exchange(startup_owed_, false) && !PullHoldsWindows()) return;
   const std::string folder = profile ? FolderOf(profile) : std::string();
   std::vector<first_pull::Request> startup;
   StartupTabs tabs;

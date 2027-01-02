@@ -123,6 +123,15 @@ inline std::vector<std::string> RowFromShared(const std::vector<std::string>& re
   });
 }
 
+// The list a drag leaves (PlanSpaceRowDrop keeps the Spaces that are known here), with the places that `saved` keeps for Spaces that are not known yet: the record would lose them with the next order
+// this computer sends.
+inline std::vector<std::string> WithUnsettledPlaces(std::vector<std::string> keys, const std::vector<std::string>& saved) {
+  return WithTheirPlaces(std::move(keys), saved, [](const std::string& key) {
+    const auto item = ParseSpaceRowKey(key);
+    return item && !item->space.empty() && item->space.front() == kUnsettledSpace;
+  });
+}
+
 // The list with each place that was kept for a Space given to it, now that it is known.
 inline std::vector<std::string> SettleSharedRowKeys(const std::vector<std::string>& saved, const std::vector<SharedRowProfile>& profiles) {
   std::vector<std::string> out;

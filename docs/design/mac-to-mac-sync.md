@@ -628,4 +628,4 @@ Found when the owner's Windows PC joined their library: pins came in over more t
 
 Tests: `tools/windows-first-pull-qa.mjs` (a real browser on Windows, a library of 875 things in three Profiles, local services), `two_desktop_test.cc`, `look_sync_test.cc`, `mac_sync_smoke`, `sidebar_policy_smoke`.
 
-**Known limits.** Deleting a whole Space while it is still filling deletes everything that is in it in the library, as a deletion of a Space always does; the arrival screen prevents that for a new computer, and a join from Settings has no such screen.
+**Known limits.** Deleting a whole Space while it is still filling deletes everything that is in it in the library, as a deletion of a Space always does; the arrival screen prevents that for a new computer, and a join from Settings has no such screen. On a computer that is its library's Hub, a Profile that was not opened since the browser started keeps its place in the row when another computer changes the order, until the order changes again.

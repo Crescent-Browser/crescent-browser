@@ -2434,7 +2434,7 @@ void CloudAccount::LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int t
     return;
   }
   // A pull is under way: the core does one thing at a time. (The person is asked meanwhile, and a refusal is told: neither needs it.)
-  if (hosted_allowed_.contains(waiting.front().id) && !hosted_refused_.contains(waiting.front().id) && DesktopSyncJoin::Get()->view().busy) {
+  if (HostedJoinIsAllowed(hosted_allowed_, waiting.front()) && !hosted_refused_.contains(waiting.front().id) && DesktopSyncJoin::Get()->view().busy) {
     if (tries >= 40) {
       std::move(done).Run();  // (the next look is at most a minute away)
       return;
@@ -2449,7 +2449,7 @@ void CloudAccount::LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int t
     TurnDeviceAway(std::move(request.id), std::move(waiting), std::move(done));
     return;
   }
-  if (!hosted_allowed_.contains(request.id)) {
+  if (!HostedJoinIsAllowed(hosted_allowed_, request)) {
     AskAboutDevice(request, waiting.size() + 1);
     LetNextDeviceIn(std::move(waiting), 0, std::move(done));
     return;
@@ -2504,18 +2504,18 @@ void CloudAccount::AskAboutDevice(const HostedJoinRequest& request, size_t waiti
   }
   hosted_asking_ = request.id;
   if (const std::optional<bool> qa = phone_sync::QaJoinAnswer()) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device, *qa), base::Seconds(1));
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device, *key, *qa), base::Seconds(1));
   }
   const HostedJoinQuestion question = HostedJoinQuestionText(base::UTF8ToUTF16(session_->email), HostedJoinNumber(*key), waiting);
-  phone_sync::ShowJoinPrompt({question.title, question.text, question.caption, question.number}, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device));
+  phone_sync::ShowJoinPrompt({question.title, question.text, question.caption, question.number}, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device, *key));
 }
 
-void CloudAccount::AnswerAboutDevice(std::string id, std::string device, bool allow) {
+void CloudAccount::AnswerAboutDevice(std::string id, std::string device, std::string key, bool allow) {
   if (hosted_asking_ != id) return;  // (it ended while the window was on screen)
   hosted_asking_.clear();
   phone_sync::CloseJoinPrompt();
   if (allow) {
-    hosted_allowed_.insert(std::move(id));
+    hosted_allowed_.insert_or_assign(std::move(id), std::move(key));
   } else {
     hosted_refused_.insert(std::move(id));
     ++hosted_turned_away_[device];

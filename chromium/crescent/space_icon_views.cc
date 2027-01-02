@@ -14,6 +14,7 @@
 #include "crescent/space_operations.h"
 #include "crescent/space_move_row.h"
 #include "crescent/space_row.h"
+#include "crescent/space_row_shared_policy.h"
 #include "crescent/library_controls.h"
 #include "crescent/library_profile_observer.h"
 #include "crescent/prism_views.h"
@@ -202,7 +203,7 @@ void SaveSpaceRowOrder(base::WeakPtr<BrowserWindowInterface> window,std::vector<
   registry=profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).Clone();
   if(!MoveSpaceTo(registry,plan->registry_space,plan->registry_place)) return done();
  }
- WriteSpaceRowOrder(plan->keys);
+ WriteSpaceRowOrder(WithUnsettledPlaces(plan->keys,SavedSpaceRowOrder()));
  if(profile) profile->GetPrefs()->SetDict(kWorkspaceRegistryPref,std::move(registry));
  done();
 }

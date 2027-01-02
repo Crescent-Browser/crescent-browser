@@ -73,7 +73,13 @@ bool StartHelper(const base::FilePath& folder) {
   base::LaunchOptions options;
   options.current_directory = folder;  // (not a folder that it is going to move)
   options.feedback_cursor_off = true;
-  const base::Process process = base::LaunchProcess(command, options);
+  // It outlives this browser, also where the browser runs in a job that ends with it, if that job lets it.
+  options.force_breakaway_from_job_ = true;
+  base::Process process = base::LaunchProcess(command, options);
+  if (!process.IsValid()) {
+    options.force_breakaway_from_job_ = false;
+    process = base::LaunchProcess(command, options);
+  }
   if (!process.IsValid()) return false;
   int exit_code = 0;
   return !process.WaitForExitWithTimeout(base::Milliseconds(500), &exit_code);  // it runs on: it waits
@@ -162,6 +168,7 @@ bool StartSwapHelper(const base::FilePath& running, const base::FilePath& staged
 
 bool RequestRelaunch(const base::FilePath& staged, const std::string& switches_text) {
   const base::FilePath folder = staged.DirName();
+  if (!ReadStagedFacts(folder)) return false;  // (installed by hand meanwhile, or removed: nobody would open the browser again)
   if (!HelperRuns(folder) && !StartHelper(folder)) return false;  // (ended by someone: without it the browser would quit and not come back)
   // The browser that has the person's attention lets its helper pass that on to the browser it opens.
   ::AllowSetForegroundWindow(ReadPidFile(folder.AppendASCII(kSwapPidFile)));

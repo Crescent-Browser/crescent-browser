@@ -2534,7 +2534,7 @@ index a8e1e6e394..6652e53bfb 100644
  
    // Compress the locale packs now that they are in their final location.
 diff --git a/chrome/installer/setup/setup_main.cc b/chrome/installer/setup/setup_main.cc
-index eff88d9a60..7fd621cda9 100644
+index eff88d9a60..9aa46c697d 100644
 --- a/chrome/installer/setup/setup_main.cc
 +++ b/chrome/installer/setup/setup_main.cc
 @@ -89,6 +89,7 @@
@@ -2647,7 +2647,7 @@ index eff88d9a60..7fd621cda9 100644
    if (!setup_singleton) {
      installer_state.WriteInstallerResult(
          installer::SETUP_SINGLETON_ACQUISITION_FAILED,
-@@ -1716,6 +1780,13 @@ int SetupMain() {
+@@ -1716,6 +1780,17 @@ int SetupMain() {
      return installer::SETUP_SINGLETON_ACQUISITION_FAILED;
    }
  
@@ -2657,11 +2657,15 @@ index eff88d9a60..7fd621cda9 100644
 +    staged_update.set_installed(true);
 +    return 0;
 +  }
++  // Or the browser was opened while this one waited for it.
++  if (staged_update.active() && staged_update.BrowserRuns()) {
++    return 0;
++  }
 +
    installer::InstallStatus install_status = installer::UNKNOWN_STATUS;
    // If --uninstall option is given, uninstall the identified product(s)
    if (is_uninstall) {
-@@ -1725,6 +1796,16 @@ int SetupMain() {
+@@ -1725,6 +1800,16 @@ int SetupMain() {
      // If --uninstall option is not specified, we assume it is install case.
      install_status = InstallProducts(original_state, setup_exe, cmd_line, prefs,
                                       &installer_state);

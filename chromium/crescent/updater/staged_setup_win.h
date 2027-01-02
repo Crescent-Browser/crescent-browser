@@ -71,6 +71,8 @@ class StagedUpdate {
   bool WaitForTurn();
   // Asked again once this is the only setup.exe at work.
   bool StillDue() const;
+  // Also asked then: whether the browser was opened in the meantime. This setup.exe then ends, and the destructor starts one that waits again.
+  bool BrowserRuns() const { return ApplicationInUse(application_); }
   // After an installation that failed: whether to try again, after a short pause (a virus scanner that looks into the new files holds them for a moment).
   bool MayTryAgain();
   void set_installed(bool installed) { installed_ = installed; }
