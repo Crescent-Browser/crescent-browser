@@ -193,13 +193,18 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
   }
 }
 
+// It comes by itself, over whatever is in front: a click that was already on its way to something else is no answer.
+- (BOOL)justShown {
+  return base::TimeTicks::Now() - _shown < base::Seconds(1);
+}
+
 - (void)allow:(id)sender {
-  // It comes by itself, over whatever is in front: a click that was already on its way to something else is no answer.
-  if (base::TimeTicks::Now() - _shown < base::Seconds(1)) return;
+  if ([self justShown]) return;
   [self finish:true];
 }
 
 - (void)refuse:(id)sender {
+  if ([self justShown]) return;
   [self finish:false];
 }
 
