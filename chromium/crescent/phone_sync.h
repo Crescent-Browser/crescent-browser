@@ -199,7 +199,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   void Revoke(const std::string& device);
   // (Whether this computer shares its open tabs, and its name, are ShareStore's: the same for a Hub computer and a joined one.)
   // Linking a device through the person's Crescent account (crescent/cloud_account_policy.h). A one-time pairing code made for a device signed
-  // in to the same account as a Profile here. The device that uses it is let in by the person, in the small window that opens here by itself (join_prompt.h; owner decision 2026-12-19, before
+  // in to the same account as a Profile here. The device that uses it is let in by the person, in the window that opens here by itself (join_prompt.h; owner decision 2026-12-19, before
   // that it was let in without asking) or in Settings. The code ends after kLinkCodeLife when nothing used it. `done` gets the attempt's id and the code, or nullopt when none can be made now (phone sync off, a code the person is
   // showing or asked for, a link code already out, the Recovery Kit not saved yet).
   void MintLinkCode(const std::string& phone_name, base::OnceCallback<void(uint64_t attempt, std::optional<std::string>)> done);

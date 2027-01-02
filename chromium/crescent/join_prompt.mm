@@ -10,9 +10,11 @@
 #include "base/location.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 
 // A window of its own, as large as Welcome (until 0.1.6 it was an NSAlert, 260 points wide, which is easily overlooked on a large screen). It is not modal: the browser goes on, and the person
-// answers when they like. It never takes the keyboard by itself; a click in it gives it the keys, and then Return is Allow and Esc is Don’t Allow.
+// answers when they like. It never takes the keyboard by itself. A click in it, or moving it aside, gives it the keys:
+// Esc is then Don’t Allow, and Return does nothing, so that a Return meant for something else does not hand the library over.
 @interface CrescentJoinPrompt : NSObject
 - (instancetype)initWithText:(const crescent::phone_sync::JoinPromptText&)text answer:(base::OnceCallback<void(bool)>)answer;
 - (void)show;
@@ -89,15 +91,18 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
 
 @implementation CrescentJoinPrompt {
   NSPanel* __strong _panel;
+  NSRect _free;  // the free area of the screen it is for: the one the person works on
+  base::TimeTicks _shown;
   base::OnceCallback<void(bool)> _answer;
 }
 
 - (instancetype)initWithText:(const crescent::phone_sync::JoinPromptText&)text answer:(base::OnceCallback<void(bool)>)answer {
   if ((self = [super init])) {
     _answer = std::move(answer);
-    const NSRect free = NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame : NSMakeRect(0, 0, 1280, 800);
-    const CGFloat width = MIN(crescent::phone_sync::kJoinPromptWidth, free.size.width * crescent::phone_sync::kJoinPromptShareOfScreen);
-    const CGFloat height = MIN(crescent::phone_sync::kJoinPromptHeight, free.size.height * crescent::phone_sync::kJoinPromptShareOfScreen);
+    NSScreen* const screen = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
+    _free = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1280, 800);
+    const CGFloat width = MIN(crescent::phone_sync::kJoinPromptWidth, _free.size.width * crescent::phone_sync::kJoinPromptShareOfScreen);
+    const CGFloat height = MIN(crescent::phone_sync::kJoinPromptHeight, _free.size.height * crescent::phone_sync::kJoinPromptShareOfScreen);
     _panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
                                         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView
                                           backing:NSBackingStoreBuffered
@@ -133,7 +138,7 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
     words.translatesAutoresizingMaskIntoConstraints = NO;
 
     NSButton* refuse = Button(@"Don’t Allow", self, @selector(refuse:), @"\e");
-    NSButton* allow = Button(@"Allow", self, @selector(allow:), @"\r");
+    NSButton* allow = Button(@"Allow", self, @selector(allow:), @"");
     // AppKit colours the default button only in the window that has the keys, which this one does not take: the two would look the same.
     allow.bezelColor = NSColor.controlAccentColor;
     allow.attributedTitle = [[NSAttributedString alloc] initWithString:allow.title
@@ -166,8 +171,11 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
   _panel.hidesOnDeactivate = NO;
   _panel.releasedWhenClosed = NO;
   [_panel layoutIfNeeded];
-  [_panel center];
+  // (not -center, which takes the screen the window happens to be on)
+  const NSSize size = _panel.frame.size;
+  [_panel setFrameOrigin:NSMakePoint(round(NSMidX(_free) - size.width / 2), round(NSMidY(_free) - size.height / 2))];
   [_panel orderFrontRegardless];
+  _shown = base::TimeTicks::Now();
   [NSApp requestUserAttention:NSInformationalRequest];
 }
 
@@ -186,6 +194,8 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
 }
 
 - (void)allow:(id)sender {
+  // It comes by itself, over whatever is in front: a click that was already on its way to something else is no answer.
+  if (base::TimeTicks::Now() - _shown < base::Seconds(1)) return;
   [self finish:true];
 }
 

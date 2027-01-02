@@ -3770,7 +3770,7 @@ void PhoneSync::UpdateJoinPrompt() {
   }
 #endif
 #else
-  chrome::ShowQuestionMessageBoxAsync(gfx::NativeWindow(), ask.title, ask.text + u"\n\nAllow it?",
+  chrome::ShowQuestionMessageBoxAsync(gfx::NativeWindow(), ask.title, ask.text + u"\n\n" + ask.caption + u" " + ask.number + u".\n\nAllow it?",
                                       base::BindOnce([](base::OnceCallback<void(bool)> answer, chrome::MessageBoxResult result) {
                                         std::move(answer).Run(result == chrome::MESSAGE_BOX_RESULT_YES);
                                       }, std::move(answer)));
