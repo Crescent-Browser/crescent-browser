@@ -490,23 +490,39 @@ action("updater_resources") {
   outputs = [ "$target_gen_dir/updater_resources.h" ]
   args = rebase_path(outputs, root_build_dir) + [ "--namespace=updater_resources" ] + rebase_path(inputs, root_build_dir)
 }
-# What other targets include: the service, its policy and the macOS half. The sources are compiled in //chrome/browser/ui/views/frame:browser_view
+# What other targets include: the service, its policy and the half of each platform. The sources are compiled in //chrome/browser/ui/views/frame:browser_view
 # (they use the browser process), like crescent/cloud_account.cc.
 source_set("updater_public") {
   public = [
     "updater/updater_endpoints.h",
-    "updater/updater_install_mac.h",
-    "updater/updater_policy.h",
+    "updater/updater_install.h",
     "updater/updater_prefs.h",
     "updater/updater_row.h",
     "updater/updater_service.h",
   ]
-  public_deps = [ ":update_core", "//base", "//components/prefs", "//url" ]
+  public_deps = [ ":update_core", ":updater_policy", "//base", "//components/prefs", "//url" ]
+}
+# The half of a Windows update that runs in Chromium's setup.exe; the browser shares its file names (updater/updater_install_win.cc).
+if (is_win) {
+  source_set("staged_setup") {
+    sources = [ "updater/staged_setup_win.cc", "updater/staged_setup_win.h" ]
+    public = [ "updater/staged_setup_win.h" ]
+    public_deps = [ ":update_core", ":updater_policy", "//base" ]
+  }
+  executable("staged_setup_smoke") {
+    testonly = true
+    sources = [ "updater/staged_setup_smoke.cc" ]
+    deps = [ ":staged_setup", ":updater_policy", "//base" ]
+  }
+}
+source_set("updater_policy") {
+  public = [ "updater/updater_policy.h" ]
+  public_deps = [ ":update_core" ]
 }
 executable("updater_smoke") {
   testonly = true
   sources = [ "updater/updater_smoke.cc" ]
-  deps = [ ":update_core", "//base", "//url" ]
+  deps = [ ":update_core", ":updater_policy", "//base", "//url" ]
 }
 # Windows finds native messaging hosts in the registry: the folder lookup order is for macOS (and builds on Linux).
 if (!is_win) {
@@ -2040,6 +2056,7 @@ group("sync_core_smokes") {
   if (is_win) {
     deps += [
       ":private_folder_smoke",
+      ":staged_setup_smoke",
       ":sync_bonjour_win_smoke",  # stand-ins for windns.h: nothing is asked of the network
       ":sync_qa_folder_smoke",
       ":windows_firewall_smoke",

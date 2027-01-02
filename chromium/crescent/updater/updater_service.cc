@@ -1,6 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The in-app updater's browser service (updater_service.h). Not yet compiled: written against the pinned Chromium's headers and to be built
-// and fixed in phase 2 of docs/plans/in-app-updater.md.
+// The in-app updater's browser service (updater_service.h).
 #include "crescent/updater/updater_service.h"
 
 #include <algorithm>
@@ -24,16 +23,18 @@
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/switch_utils.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/updater/updater_endpoints.h"
-#include "crescent/updater/updater_install_mac.h"
+#include "crescent/updater/updater_install.h"
 #include "crescent/updater/updater_prefs.h"
 #include "native/core/update/offer.h"
 #include "native/core/update/sha256.h"
@@ -56,6 +57,17 @@ namespace {
 constexpr char kPointerSwitch[] = "crescent-update-pointer-url";
 constexpr char kTestSwitch[] = "crescent-update-test";
 constexpr char kTestKeySwitch[] = "crescent-update-test-key";
+
+#if BUILDFLAG(IS_WIN)
+constexpr char kPlatform[] = "windows";
+constexpr char kInstallerFile[] = "Crescent-Browser.exe";
+// A helper of the last run may still be ending when this one starts: what it left behind is removed a little later.
+constexpr base::TimeDelta kCleanupDelay = base::Seconds(30);
+#else
+constexpr char kPlatform[] = "macos";
+constexpr char kInstallerFile[] = "Crescent-Browser.dmg";
+constexpr base::TimeDelta kCleanupDelay;
+#endif
 
 constexpr size_t kMaxJsonBytes = 64 * 1024;
 constexpr base::TimeDelta kRequestTimeout = base::Seconds(30);
@@ -223,7 +235,8 @@ UpdaterService::UpdaterService(const base::FilePath& /*user_data_dir*/, TestSwit
   if (auto* prefs = g_browser_process->local_state()) updater_.SetDismissedVersion(prefs->GetString(kDismissedVersionPref));
   if (!UpdatesRun(identity_, test_)) return;
   // A staging folder an earlier run left next to the app is stale unless a swap or another browser still holds it (the folder's pid files).
-  base::ThreadPool::PostTask(FROM_HERE, kCleanupTraits, base::BindOnce([](base::FilePath bundle) { RemoveStaleStaging(bundle); }, running_bundle_));
+  base::ThreadPool::PostDelayedTask(FROM_HERE, kCleanupTraits, base::BindOnce([](base::FilePath bundle) { RemoveStaleStaging(bundle); }, running_bundle_),
+                                    kCleanupDelay);
   // A quit that is called off (a "Leave site?" answered Stay) takes the relaunch request back.
   pending_timer_.Start(FROM_HERE, kPendingLookDelay, base::BindOnce(&UpdaterService::LookForPendingUpdate, base::Unretained(this)));
   closing_subscription_ = chrome::AddClosingAllBrowsersCallback(base::BindRepeating(&UpdaterService::OnClosingAllBrowsers, base::Unretained(this)));
@@ -236,7 +249,7 @@ UpdaterService::~UpdaterService() {
 
 update::Context UpdaterService::ContextNow(const std::string& arch) const {
   update::Context context;
-  context.expect = {"Crescent Browser", "stable", "macos", arch};
+  context.expect = {"Crescent Browser", "stable", kPlatform, arch};
   context.now = base::Time::Now().ToTimeT();
   context.installed_build = InstalledBuild();
   return context;
@@ -273,7 +286,7 @@ void UpdaterService::Changed() {
 }
 
 // The next check is one timer set for its time (the first one a minute after launch, the others a day after a check finished), on the wall clock so
-// that a Mac that slept is checked when it wakes.
+// that a computer that slept is checked when it wakes.
 void UpdaterService::ScheduleNextCheck(base::TimeDelta at_least) {
   if (updater_.phase() == update::Phase::kDisabled) return;
   const base::Time when = std::max(base::Time::FromTimeT(updater_.next_check_at()), base::Time::Now() + at_least);
@@ -402,11 +415,11 @@ void UpdaterService::OnPointer(Fetched fetched) {
   const auto installed = update::ParseVersion(running_version_);
   const auto offered = update::ParseVersion(pointer->version);
   if (installed && offered && *offered <= *installed) return FinishCheck(update::CheckResult());
-  const auto installer = update::FindInstallerName(*pointer, "macos", architecture_);
+  const auto installer = update::FindInstallerName(*pointer, kPlatform, architecture_);
   const auto arch = installer ? update::InstallerArch(*installer) : std::nullopt;
   if (!installer || !arch) {
     failed.error = update::ErrorKind::kNoUpdateInfo;
-    failed.detail = "no installer for this Mac in the latest release";
+    failed.detail = "no installer for this computer in the latest release";
     return FinishCheck(failed);
   }
   offered_arch_ = *arch;  // "universal" when the pointer offered only the universal installer: the manifest then names that arch
@@ -476,9 +489,11 @@ void UpdaterService::BeginDownload() {
       FROM_HERE, kCleanupTraits,
       base::BindOnce([]() {
         base::FilePath dir;
-        if (!base::CreateNewTempDirectory("CrescentUpdate", &dir)) return base::FilePath();
+        if (!base::CreateNewTempDirectory(FILE_PATH_LITERAL("CrescentUpdate"), &dir)) return base::FilePath();
+#if BUILDFLAG(IS_POSIX)
         base::SetPosixFilePermissions(dir, 0700);
-        base::WriteFile(dir.Append(kDownloadOwnerFile), base::NumberToString(base::GetCurrentProcId()));
+#endif
+        base::WriteFile(dir.AppendASCII(kDownloadOwnerFile), base::NumberToString(base::GetCurrentProcId()));
         return dir;
       }),
       base::BindOnce(&UpdaterService::OnDownloadFolder, weak_factory_.GetWeakPtr()));
@@ -514,7 +529,7 @@ void UpdaterService::OnDownloadFolder(base::FilePath dir) {
   // byte over is saved and the size check names it.
   loader_->DownloadToFile(g_browser_process->shared_url_loader_factory().get(),
                           base::BindOnce(&UpdaterService::OnDownloaded, weak_factory_.GetWeakPtr()),
-                          dir.Append("Crescent-Browser.dmg"), total + 1);
+                          dir.AppendASCII(kInstallerFile), total + 1);
 }
 
 void UpdaterService::OnDownloaded(base::FilePath file) {
@@ -613,7 +628,12 @@ void UpdaterService::RestartToUpdate() {
   // The new app starts with this one's switches, filtered as Chromium filters its own restarts.
   base::CommandLine::SwitchMap switch_map = base::CommandLine::ForCurrentProcess()->GetSwitches();
   switches::RemoveSwitchesForAutostart(&switch_map);
-  std::vector<std::pair<std::string, std::string>> switch_list(switch_map.begin(), switch_map.end());
+  std::vector<std::pair<std::string, std::string>> switch_list;
+#if BUILDFLAG(IS_WIN)
+  for (const auto& [name, value] : switch_map) switch_list.emplace_back(name, base::WideToUTF8(value));
+#else
+  switch_list.assign(switch_map.begin(), switch_map.end());
+#endif
   relaunch_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&RequestRelaunch, staged_app_, RelaunchSwitchesText(switch_list)),
                                                base::BindOnce(&UpdaterService::OnRelaunchRequested, weak_factory_.GetWeakPtr()));
 }

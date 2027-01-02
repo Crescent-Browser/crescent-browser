@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The macOS half of the updater (updater_install_mac.h). Not yet compiled: the Chromium APIs named here are the ones in the pinned tree's
+// The macOS half of the updater (updater_install.h). Not yet compiled: the Chromium APIs named here are the ones in the pinned tree's
 // base/apple, base/process and base/files, and phase 2 of docs/plans/in-app-updater.md builds and fixes it.
-#include "crescent/updater/updater_install_mac.h"
+#include "crescent/updater/updater_install.h"
 
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>

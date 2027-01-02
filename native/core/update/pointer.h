@@ -29,14 +29,14 @@ struct Pointer {
 // may add some. Nothing for anything else, and for a document over 64 KiB.
 std::optional<Pointer> ParsePointer(std::string_view json);
 
-// "macos-arm64", "macos-x64" or "macos-universal" for a manifest arch.
+// "macos-arm64", "macos-x64", "macos-universal" or "windows-x64" for a manifest platform and arch.
 std::string DownloadTarget(std::string_view platform, std::string_view arch);
 
 // The installer's file name in the pointer for `target` (or for the universal installer of the same platform when `target` has none): it is the
-// one the tag's release must carry, "Crescent-Browser-v<version>-<target>.dmg". Nothing when the pointer has no such download.
+// one the tag's release must carry, "Crescent-Browser-v<version>-<target>.dmg" (".exe" on Windows). Nothing when the pointer has no such download.
 std::optional<std::string> FindInstallerName(const Pointer& pointer, std::string_view platform, std::string_view arch);
 
-// The arch a manifest for this installer carries: "arm64", "x64" or "universal" from the name's "-macos-<arch>.dmg" ending; nothing for any other name.
+// The arch a manifest for this installer carries: "arm64", "x64" or "universal" from the name's "-macos-<arch>.dmg" or "-windows-<arch>.exe" ending; nothing for any other name.
 std::optional<std::string> InstallerArch(std::string_view installer_name);
 
 // https://github.com/Crescent-Browser/crescent-browser/releases/download/<tag>/<installer>.update.json

@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_args_preset  # noqa: E402
 import tags  # noqa: E402
-from verify import CONTRACT, inspect  # noqa: E402
+from verify import CONTRACT, UPDATED_PLATFORMS, UPDATE_MANIFEST_SUFFIX, inspect  # noqa: E402
 
 # The installer each platform job builds today (release/contract.json recognizes more targets than are built).
 PLATFORM_TARGETS = {'macos': 'macos-arm64', 'windows': 'windows-x64', 'linux': 'linux-x64'}
@@ -63,9 +63,9 @@ def file_name(target, tag):
 
 
 def companions(target, name):
-    """Files that travel with an installer: the macOS update manifest, the Linux detached signature."""
+    """Files that travel with an installer: the update manifest (macOS, Windows), the Linux detached signature."""
     os_name = CONTRACT['targets'][target]['os']
-    return {'macos': [name + '.update.json'], 'linux': [name + '.asc']}.get(os_name, [])
+    return [name + UPDATE_MANIFEST_SUFFIX] if os_name in UPDATED_PLATFORMS else [name + '.asc']
 
 
 def sha256(path):

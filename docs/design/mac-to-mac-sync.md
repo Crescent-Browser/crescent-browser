@@ -609,3 +609,23 @@ Tests on one computer: `tools/check-policy-smokes.sh` (the pure rules, compiled 
 **Looks** (SPEC 6.13, `look_sync.h`, `look_sync_browser.cc`): a Profile's theme, its Spaces' looks and colours, and where its tabs are travel as records in the vault, sealed as everything in it. A Mac that joins takes them, so Welcome goes from the Hub step to Privacy: Appearance is not shown. After that a look changed on one Mac changes on the others; where the tabs are is taken once and is each Mac's own afterwards. A theme of the person's own that is not on the other Mac is kept by its id and drawn with its built-in rules, as one whose folder was removed is (its files travel with **Sync my themes**, 6.11).
 
 **Known limits.** A Mac joined to a Hub on another Mac does not add its own extra Profiles to that Hub (only Crescent Cloud takes new Profiles from a joined Mac). A Profile's emoji stays per Mac.
+
+## 20. A library that arrives in parts, and Windows (2027-01-02)
+
+Found when the owner's Windows PC joined their library: pins came in over more than a minute in an open window, the Spaces had no colours and stood in another order than on the Macs, and the question whether the PC may join came late on the Mac.
+
+**Can an edit during the first sync delete something of the library? No.** A thing counts as deleted only when a person deleted it on that computer, which leaves a marker; what has not arrived yet is never read as deleted; and nothing is sent before everything the library has is in the browser. `two_desktop_test.cc` (`ALibraryThatArrivesInParts`) runs random edits, in windows that are open all the time, into libraries that arrive in several parts, and ends the browser at random moments in between: 600 histories, 126,159 checks, nothing lost.
+
+**But its order could change for everybody.** Changes are applied in parts of 150. A list (a folder, a Space) whose things came in two parts got positions for the later ones that did not fit the ones already known, so the computer read them as moved here by its person, and sent that order to the library: folders and pins of a list ended up mixed. `LinkBaseline` (`publisher.cc`) now gives things of a later part positions in step with their neighbours. A library whose order was changed by this before the fix keeps the changed order; nothing in it is lost.
+
+**Nothing can be edited meanwhile on Windows either.** The arrival screen of section 18 (`docs/plans/onboarding-first-pull.md`) held windows back on macOS only. It does on Windows now: no browser window shows before the library is there, closing the screen quits, and the next start comes back to it. The sync also starts again after such a restart, which it did not on either system. The arrival itself takes less than half the time (rounds follow one another at once while it is pending).
+
+**The order of the Spaces is the library's.** Each computer kept its own row. It is now one record, `order.spaces` ([space-row-shuffle.md](../plans/space-row-shuffle.md), SPEC 6.13). A Mac has to run a version with this to send its order.
+
+**Looks, themes, Space colours and site icons reach Windows.** Their code ran on macOS only.
+
+**The question about a new device comes within seconds.** The accounts service already says at once that a device waits. The computer that is asked now looks only at the list of waiting devices, without the whole account check, without waiting for a running round and without the random pause; and it looks by itself when its person comes back to it (every 10 seconds for 2 minutes, then every 30 while it is used), for a computer that slept through the hint.
+
+Tests: `tools/windows-first-pull-qa.mjs` (a real browser on Windows, a library of 875 things in three Profiles, local services), `two_desktop_test.cc`, `look_sync_test.cc`, `mac_sync_smoke`, `sidebar_policy_smoke`.
+
+**Known limits.** Deleting a whole Space while it is still filling deletes everything that is in it in the library, as a deletion of a Space always does; the arrival screen prevents that for a new computer, and a join from Settings has no such screen.

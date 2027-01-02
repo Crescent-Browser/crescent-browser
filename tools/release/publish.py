@@ -5,7 +5,7 @@ Before it creates the draft it checks, in this order:
      name and both families are the same product): ONE outstanding draft at a time. Two drafts could be published in
      either order, and the older one published after the newer would put a lower build number after a higher one; with one
      at a time the owner's order is simply "publish it or delete it, then dispatch the next release" (docs/releases.md);
-  2. that each macOS build number is above every build already spoken for, the last published release's and any draft's
+  2. that each macOS and Windows build number is above every build already spoken for, the last published release's and any draft's
      (the second guard: a draft that this tool's listing could not see is not a reason to risk a duplicate).
 The workflow runs this job one run at a time (release.yml, the `draft` job's concurrency group), so these checks and the creation
 of the draft are not interleaved with another run's.
@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import previous_manifest  # noqa: E402
 import tags  # noqa: E402
 import update_manifest  # noqa: E402
-from verify import inspect, verify_update_manifests, CONTRACT, UPDATE_KEYS, UPDATE_MANIFEST_SUFFIX  # noqa: E402
+from verify import inspect, verify_update_manifests, CONTRACT, UPDATED_PLATFORMS, UPDATE_KEYS, UPDATE_MANIFEST_SUFFIX  # noqa: E402
 
 
 def check_one_draft(drafts):
@@ -33,11 +33,11 @@ def check_one_draft(drafts):
 
 
 def check_build_numbers(directory, data, keys, fetch=previous_manifest.fetch):
-    """Refuse a release whose macOS build is not above the highest build of any published release or draft of the same
+    """Refuse a release whose macOS or Windows build is not above the highest build of any published release or draft of the same
     target. `fetch` is previous_manifest.fetch (a parameter for the tests). Returns [(target, build, reserved)]."""
     checked = []
     for target, item in data['targets'].items():
-        if CONTRACT['targets'][target]['os'] != 'macos':
+        if CONTRACT['targets'][target]['os'] not in UPDATED_PLATFORMS:
             continue
         manifest = update_manifest.parse_strict((directory / (item['file'] + UPDATE_MANIFEST_SUFFIX)).read_bytes())['manifest']
         build = int(manifest['build'])
@@ -53,7 +53,7 @@ def check_build_numbers(directory, data, keys, fetch=previous_manifest.fetch):
 
 
 UNSIGNED_WINDOWS = """**Windows: this installer is not signed.** Windows shows "Windows protected your PC" when you open it. Compare its SHA-256 with `SHA256SUMS.txt` below,
-then choose More info and Run anyway. Crescent for Windows does not update itself yet: install the next version over this one. It cannot be made the default browser yet."""
+then choose More info and Run anyway. An installed Crescent since v0.1.7 updates itself; v0.1.6 needs this installer once, run over it. It cannot be made the default browser yet."""
 
 
 def release_notes(version, commit, targets, unsigned_windows=False):

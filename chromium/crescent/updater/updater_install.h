@@ -1,9 +1,14 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The macOS half of the updater (docs/plans/in-app-updater.md, "Install"): look at the running app, check and stage a downloaded installer, start the
-// swap helper. Everything here but DescribeRunningApp and AboutVersionText blocks (hdiutil, codesign, spctl, ditto, file I/O): call it from a thread
-// pool task with base::MayBlock() and base::WithBaseSyncPrimitives().
-#ifndef CRESCENT_UPDATER_UPDATER_INSTALL_MAC_H_
-#define CRESCENT_UPDATER_UPDATER_INSTALL_MAC_H_
+// The half of the updater that each platform has its own of (docs/plans/in-app-updater.md, "Install" and "Windows"): look at the running app, check and
+// stage a downloaded installer, start the helper that installs it. updater_install_mac.mm and updater_install_win.cc. Everything here but
+// DescribeRunningApp and AboutVersionText blocks (tools, file I/O): call it from a thread pool task with base::MayBlock() and
+// base::WithBaseSyncPrimitives().
+//
+// The comments describe macOS. On Windows the "bundle" is the folder Application of the installed browser, the identifier is the application id
+// ("CrescentBrowser.Crescent"; empty for a copy that was not installed), the installer is the release's .exe, and the swap helper is that release's own
+// setup.exe (staged_setup_win.h), which needs no signature check again: the whole installer was checked against the signed manifest.
+#ifndef CRESCENT_UPDATER_UPDATER_INSTALL_H_
+#define CRESCENT_UPDATER_UPDATER_INSTALL_H_
 
 #include <atomic>
 #include <memory>
@@ -54,12 +59,13 @@ bool RequestRelaunch(const base::FilePath& staged, const std::string& switches_t
 void CancelRelaunch(const base::FilePath& staged);
 
 // An update an earlier run staged next to the running app, whose helper now waits for this browser to quit (the app was opened again between that run's quit
-// and the swap): the staging folder names this process in .staging.pid, and the app in it has this app's identifier and a newer version. Nothing when there
+// and the swap; on Windows also one whose helper ended with a shutdown of the PC, which is started again): the staging folder names this process in .staging.pid, and the app in it has this app's identifier and a newer version. Nothing when there
 // is none. Off the main thread. The helper checks the signature again before the swap.
 struct PendingUpdate {
   base::FilePath staged_app;
   std::string version;
 };
+// (Windows: another Crescent, with a user data folder of its own, may run from the same files; the update of a browser that still runs is left to it.)
 std::optional<PendingUpdate> FindPendingUpdate(const base::FilePath& running, const std::string& bundle_id, const std::string& running_version);
 
 // At launch: removes staging folders (".CrescentUpdate-*") left next to the running app by an earlier run, unless a process named in the folder's
@@ -75,4 +81,4 @@ void OpenInstaller(const base::FilePath& dmg);
 
 }  // namespace crescent::updater
 
-#endif  // CRESCENT_UPDATER_UPDATER_INSTALL_MAC_H_
+#endif  // CRESCENT_UPDATER_UPDATER_INSTALL_H_

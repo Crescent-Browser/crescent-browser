@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The sidebar's update row (updater_row.h). Not yet compiled: phase 2 of docs/plans/in-app-updater.md builds it and looks at it.
+// The sidebar's update row (updater_row.h).
 #include "crescent/updater/updater_row.h"
 
 #include <memory>
@@ -7,7 +7,7 @@
 #include "build/build_config.h"
 #include "ui/views/view.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 
 #include <string>
 #include <utility>
@@ -104,9 +104,9 @@ std::unique_ptr<views::View> CreateUpdateRow(BrowserWindowInterface*) { return s
 
 }  // namespace crescent::updater
 
-#else  // BUILDFLAG(IS_MAC)
+#else  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 
-// No updater outside macOS yet: the sidebar still takes a view, which is never visible.
+// No updater on other systems: the sidebar still takes a view, which is never visible.
 namespace crescent::updater {
 
 std::unique_ptr<views::View> CreateUpdateRow(BrowserWindowInterface*) {
@@ -117,4 +117,4 @@ std::unique_ptr<views::View> CreateUpdateRow(BrowserWindowInterface*) {
 
 }  // namespace crescent::updater
 
-#endif  // BUILDFLAG(IS_MAC)
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)

@@ -190,7 +190,7 @@ class UnsignedWindows(unittest.TestCase):
         self.assertIn('unsigned: ${{ inputs.windows_unsigned }}', found['windows'])
         for name in ('signatures', 'draft'):
             self.assertIn('WINDOWS_UNSIGNED: ${{ inputs.windows_unsigned }}', found[name])
-        self.assertIn('if [[ "$TARGET_PLATFORM" == windows && "$WINDOWS_UNSIGNED" == true ]]; then flags=(--unsigned-windows); fi', found['signatures'])
+        self.assertIn('if [[ "$WINDOWS_UNSIGNED" == true ]]; then flags+=(--unsigned-windows); fi', found['signatures'])
         for name in ('macos', 'linux'):
             self.assertNotIn('unsigned', found[name])
 
@@ -203,6 +203,33 @@ class UnsignedWindows(unittest.TestCase):
         self.assertIn("-ne 'NotSigned'", unsigned)
         signed = package.split('- name: Sign the installer', 1)[1].split('- name:', 1)[0]
         self.assertIn('if: ${{ !inputs.unsigned }}\n', signed)
+
+
+class WindowsUpdateManifest(unittest.TestCase):
+    """What an installed browser trusts an update by, whether or not the installer carries a Windows signature."""
+    def test_it_is_made_of_the_very_file_that_is_released(self):
+        package = jobs(text(PLATFORM_WORKFLOWS['windows']))['package']
+        step = package.split('- name: Write the signed update manifest', 1)[1].split('- uses:', 1)[0]
+        self.assertNotIn('if:', step.split('run: |', 1)[0])  # for a signed installer and for an unsigned one
+        self.assertIn('UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY_PEM }}', step)
+        self.assertEqual(text(PLATFORM_WORKFLOWS['windows']).count('UPDATE_SIGNING_KEY_PEM'), 2)  # the secret, and the message that it is missing
+        for part in ('--dmg "staged/$name"', '--platform windows --arch x64', '--build "$BUILD_NUMBER"', '--keys release/update-signing-keys.json',
+                     '--output "staged/$name.update.json"', '--url "$release/download/$TAG/$name"', '--minimum-system-version 10.0'):
+            self.assertIn(part, step)
+        self.assertIn("trap 'rm -f \"$key\"' EXIT", step)
+        self.assertLess(package.index('signtool.FullName sign'), package.index('update_manifest.py create'))  # signing changes the file
+        self.assertLess(package.index('assemble.py fragment'), package.index('update_manifest.py create'))
+        self.assertLess(package.index('update_manifest.py create'), package.index('path: staged'))
+
+    def test_the_build_number_is_compared_before_any_secret_and_reaches_the_installer(self):
+        windows = jobs(text(PLATFORM_WORKFLOWS['windows']))
+        lookup = 'previous_manifest.py --target windows-x64 --build "$BUILD_NUMBER"'
+        self.assertIn('build: ${{ inputs.build }}', windows['build'])
+        self.assertLess(windows['package'].index(lookup), windows['package'].index('secrets.'))
+        signatures = jobs(text(WORKFLOWS / 'release.yml'))['signatures']
+        self.assertIn(lookup, signatures)
+        self.assertIn("matrix.platform == 'windows'", signatures)
+        self.assertIn('if [[ -f "$RUNNER_TEMP/previous.update.json" ]]; then flags=(--previous-manifest "$RUNNER_TEMP/previous.update.json"); fi', signatures)
 
 
 class BuildRecordIsChecked(unittest.TestCase):

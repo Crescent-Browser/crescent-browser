@@ -50,6 +50,7 @@ jobs:
       commit: ${{ inputs.commit || github.sha }}
       release: ${{ inputs.tag != '' }}
       version: ${{ inputs.version }}
+      build: ${{ inputs.build }}
 
   package:
     name: Sign and stage
@@ -78,6 +79,15 @@ jobs:
         run: |
           python tools/release/assemble.py check-build --target windows-x64 --product-dir build-product --tag "$TAG" \
             --commit "$COMMIT"
+      # Before any secret is used: the new build number must be above the last published release's.
+      - name: Fetch the last release's update manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ inputs.build }}
+        run: |
+          python tools/release/previous_manifest.py --target windows-x64 --build "$BUILD_NUMBER" \
+            --output "$RUNNER_TEMP/previous.update.json"
       - name: Leave the installer unsigned
         if: inputs.unsigned
         shell: pwsh
@@ -124,6 +134,32 @@ jobs:
           python tools/release/assemble.py fragment --target windows-x64 --installer build-product/mini_installer.exe \
             --tag "$TAG" --commit "$COMMIT" --build-args build-product/args.gn --build-record build-product/build.json \
             --out-dir staged
+      # What an installed browser trusts an update by, signed or not by a Windows certificate (docs/releases.md): made last, of the very file
+      # that is released.
+      - name: Write the signed update manifest
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build }}
+          UPDATE_KEY: ${{ secrets.UPDATE_SIGNING_KEY_PEM }}
+          UPDATE_KEY_ID: ${{ vars.UPDATE_KEY_ID || 'crescent-update-key' }}
+        run: |
+          if [[ -z "$UPDATE_KEY" ]]; then
+            echo "::error::UPDATE_SIGNING_KEY_PEM is missing from the browser-release environment (docs/releases.md)."
+            exit 1
+          fi
+          python tools/release/update_manifest.py backend
+          key="$RUNNER_TEMP/update-key.pem"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s\n' "$UPDATE_KEY" > "$key"
+          name="Crescent-Browser-v$VERSION-windows-x64.exe"
+          release="https://github.com/$GITHUB_REPOSITORY/releases"
+          python tools/release/update_manifest.py create --dmg "staged/$name" --version "$VERSION" --build "$BUILD_NUMBER" \
+            --channel stable --platform windows --arch x64 --url "$release/download/$TAG/$name" --minimum-system-version 10.0 \
+            --release-notes "$release/tag/$TAG" --rollout 1 --key-id "$UPDATE_KEY_ID" --private-key "$key" \
+            --keys release/update-signing-keys.json --output "staged/$name.update.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: installer-windows-x64

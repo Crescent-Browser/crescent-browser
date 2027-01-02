@@ -12,6 +12,9 @@ namespace {
 constexpr size_t kMaxPointer = 64 * 1024;
 constexpr size_t kMaxDownloads = 32;
 constexpr std::string_view kTagPrefix = "desktop-v";
+
+// What a release's installer is called on each platform that updates itself.
+std::string_view InstallerEnding(std::string_view platform) { return platform == "windows" ? ".exe" : ".dmg"; }
 }  // namespace
 
 std::optional<Pointer> ParsePointer(std::string_view text) {
@@ -45,16 +48,18 @@ std::optional<std::string> FindInstallerName(const Pointer& pointer, std::string
     for (const Download& download : pointer.downloads) {
       if (download.target != target) continue;
       // The file must be the one the tag's release is named for: nothing else is looked up under that tag.
-      if (download.name == "Crescent-Browser-v" + pointer.version + "-" + target + ".dmg") return download.name;
+      if (download.name == "Crescent-Browser-v" + pointer.version + "-" + target + std::string(InstallerEnding(platform))) return download.name;
     }
   }
   return std::nullopt;
 }
 
 std::optional<std::string> InstallerArch(std::string_view name) {
-  for (const char* arch : {"arm64", "x64", "universal"}) {
-    const std::string ending = std::string("-macos-") + arch + ".dmg";
-    if (name.size() > ending.size() && name.substr(name.size() - ending.size()) == ending) return std::string(arch);
+  for (const char* platform : {"macos", "windows"}) {
+    for (const char* arch : {"arm64", "x64", "universal"}) {
+      const std::string ending = "-" + DownloadTarget(platform, arch) + std::string(InstallerEnding(platform));
+      if (name.size() > ending.size() && name.substr(name.size() - ending.size()) == ending) return std::string(arch);
+    }
   }
   return std::nullopt;
 }

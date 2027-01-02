@@ -191,7 +191,7 @@ std::string ErrorMessage(ErrorKind error, std::string_view detail) {
       return reason.empty() ? std::string("Couldn't check for updates (the server gave an error).")
                             : "Couldn't check for updates (the server answered " + reason + ").";
     case ErrorKind::kClock:
-      return "Couldn't check for updates: the update information is out of date for this Mac's clock. Check the date and time in System Settings.";
+      return "Couldn't check for updates: the update information is out of date for this computer's clock. Check the date and time in its settings.";
     case ErrorKind::kNoUpdateInfo: return with("Couldn't read the update information.");
     case ErrorKind::kManifestRejected: return with("The update information could not be verified, so it was ignored.");
     case ErrorKind::kDownloadFailed: return with("The update could not be downloaded.");

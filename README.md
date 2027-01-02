@@ -11,14 +11,17 @@ Website: <https://crescentbrowser.com> · Downloads: [Releases](https://github.c
 
 ## Download
 
-The current release is **v0.1.5** for **macOS 15.4 or later on Apple silicon**. The
-installer is signed with a Developer ID and notarized by Apple. Open the DMG, drag
-**Crescent Browser** into Applications, and compare the file's SHA-256 with
-`SHA256SUMS.txt` on the release page. Crescent checks for updates itself and installs
-them when you restart.
+The current release is **v0.1.6**, for macOS and for Windows. Compare the file's SHA-256
+with the checksums on the release page. Crescent checks for updates itself and installs
+them when you restart (on Windows from the release after v0.1.6 on).
 
-Windows and Linux versions are not available yet. Each release's notes list what
-changed.
+- **macOS 15.4 or later on Apple silicon:** the installer is signed with a Developer ID
+  and notarized by Apple. Open the DMG and drag **Crescent Browser** into Applications.
+- **Windows 10 and 11 (x64):** run the `.exe`. It installs for your account only. It is not
+  signed yet, so Windows shows "Windows protected your PC": choose More info, then Run
+  anyway. It can't be made the default browser yet.
+
+A Linux version is not available yet. Each release's notes list what changed.
 
 ## What it does today
 

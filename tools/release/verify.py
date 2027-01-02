@@ -15,6 +15,8 @@ import stable_signature  # noqa: E402
 # public keys belong here; the file is committed by the owner once the real key exists.
 UPDATE_KEYS = ROOT / 'release/update-signing-keys.json'
 UPDATE_MANIFEST_SUFFIX = '.update.json'
+# The platforms whose browser updates itself: each installer of theirs is released with a signed update manifest beside it.
+UPDATED_PLATFORMS = ('macos', 'windows')
 
 # The published test keys (the update vectors print their seeds; the filter-list vectors' keys are marked test-only):
 # none of them may ever be pinned. They are held in excluded_keys.py, so that a checkout without the fixtures (or with
@@ -116,23 +118,23 @@ def previous_build(previous, keys, expect=None, allow_test_keys=False):
         raise ValueError('The previous release manifest does not verify: ' + str(error))
     return result['manifest']['build']
 
-def verify_update_manifests(directory, data, keys_path=None, now=None, previous=None, allow_test_keys=False):
-    """Each macOS installer needs `<file>.update.json`: a manifest signed by a pinned,
+def verify_update_manifests(directory, data, keys_path=None, now=None, previous=None, allow_test_keys=False, platform=None):
+    """Each installer of a platform that updates itself needs `<file>.update.json`: a manifest signed by a pinned,
     active key, unexpired, for this exact tag, target and download URL, whose size
     and SHA-256 equal the installer's. With `previous` (the last published release's manifest of the
-    same target) its build must be higher. Returns the manifest paths."""
+    same target) its build must be higher. With `platform`, only that platform's. Returns the manifest paths."""
     keys_path = Path(keys_path or UPDATE_KEYS)
     checked = []
     for target, item in data['targets'].items():
         spec = CONTRACT['targets'][target]
-        if spec['os'] != 'macos':
+        if spec['os'] not in UPDATED_PLATFORMS or platform not in (None, spec['os']):
             continue
         if keys_path.is_symlink() or not keys_path.is_file():
-            raise ValueError('Commit the reviewed update-manifest public keys as release/update-signing-keys.json before releasing macOS targets.')
+            raise ValueError('Commit the reviewed update-manifest public keys as release/update-signing-keys.json before releasing macOS or Windows targets.')
         path = directory / (item['file'] + UPDATE_MANIFEST_SUFFIX)
         if path.is_symlink() or not path.is_file():
             raise ValueError('Missing regular update manifest: ' + path.name)
-        expect = {'product': update_manifest.PRODUCT, 'channel': 'stable', 'platform': 'macos', 'arch': spec['arch'],
+        expect = {'product': update_manifest.PRODUCT, 'channel': 'stable', 'platform': spec['os'], 'arch': spec['arch'],
                   'version': tags.new_bare_version(data['tag']), 'url': update_manifest_url(data['tag'], item['file'])}
         try:
             keys = update_manifest.load_keys(keys_path)
@@ -323,12 +325,12 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.unsigned_windows and args.platform != 'windows':
         parser.error('--unsigned-windows is for --platform windows')
-    if args.platform == 'macos' and not (args.previous_manifest or args.first_release):
-        parser.error('--platform macos needs --previous-manifest or --first-release: the build number must be above the last release\'s')
+    if args.platform in UPDATED_PLATFORMS and not (args.previous_manifest or args.first_release):
+        parser.error(f'--platform {args.platform} needs --previous-manifest or --first-release: the build number must be above the last release\'s')
     try:
         data = inspect(args.directory, args.tag, args.commit)
-        if args.platform == 'macos':
-            manifests = verify_update_manifests(args.directory, data, args.update_keys, previous=args.previous_manifest)
+        if args.platform in UPDATED_PLATFORMS:
+            manifests = verify_update_manifests(args.directory, data, args.update_keys, previous=args.previous_manifest, platform=args.platform)
             print('Verified update manifest signatures and installer hashes: ' + ', '.join(p.name for p in manifests))
         if args.platform:
             verify_platform(args.directory, data, args.platform, args.unsigned_windows)

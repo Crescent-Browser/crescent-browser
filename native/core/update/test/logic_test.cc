@@ -107,6 +107,15 @@ void TestPointer() {
   // A download whose file is not named for the tag is not looked up.
   auto odd = ParsePointer(PointerWith(repo, "desktop-v0.1.2"));
   CHECK(odd.has_value() && !FindInstallerName(*odd, "macos", "arm64"));
+  const auto both = ParsePointer(R"({"schemaVersion":1,"repository":"Crescent-Browser/crescent-browser","release":{"tag":"desktop-v0.1.7"},"downloads":[
+      {"target":"macos-arm64","name":"Crescent-Browser-v0.1.7-macos-arm64.dmg"},{"target":"windows-x64","name":"Crescent-Browser-v0.1.7-windows-x64.exe"}]})");
+  CHECK(both.has_value());
+  if (both) {
+    CHECK(FindInstallerName(*both, "windows", "x64") == std::optional<std::string>("Crescent-Browser-v0.1.7-windows-x64.exe"));
+    CHECK(FindInstallerName(*both, "macos", "arm64") == std::optional<std::string>("Crescent-Browser-v0.1.7-macos-arm64.dmg"));
+    CHECK(!FindInstallerName(*both, "windows", "arm64"));
+    CHECK(!FindInstallerName(*both, "macos", "x64"));
+  }
   CHECK(IsReleaseAssetUrl("https://github.com/Crescent-Browser/crescent-browser/releases/download/desktop-v0.1.1/Crescent-Browser-v0.1.1-macos-arm64.dmg", "desktop-v0.1.1"));
   CHECK(!IsReleaseAssetUrl("https://github.com/Crescent-Browser/crescent-browser/releases/download/desktop-v0.1.1/Crescent-Browser-v0.1.1-macos-arm64.dmg", "desktop-v0.1.2"));
   CHECK(!IsReleaseAssetUrl("https://github.com/Other/crescent-browser/releases/download/desktop-v0.1.1/a.dmg", "desktop-v0.1.1"));
@@ -199,8 +208,11 @@ void TestUrlsAndInstallers() {
   CHECK(InstallerArch("Crescent-Browser-v0.1.1-macos-arm64.dmg") == std::optional<std::string>("arm64"));
   CHECK(InstallerArch("Crescent-Browser-v0.1.1-macos-x64.dmg") == std::optional<std::string>("x64"));
   CHECK(InstallerArch("Crescent-Browser-v0.1.1-macos-universal.dmg") == std::optional<std::string>("universal"));
-  CHECK(!InstallerArch("Crescent-Browser-v0.1.1-windows-x64.exe"));
+  CHECK(!InstallerArch("Crescent-Browser-v0.1.1-linux-x64.tar.gz"));
   CHECK(!InstallerArch("macos-arm64.dmg.zip"));
+  CHECK(InstallerArch("Crescent-Browser-v0.1.7-windows-x64.exe") == std::optional<std::string>("x64"));
+  CHECK(!InstallerArch("Crescent-Browser-v0.1.7-windows-x64.dmg"));  // each platform's own kind of file
+  CHECK(!InstallerArch("Crescent-Browser-v0.1.7-macos-x64.exe"));
 }
 
 void TestUpdater() {
@@ -220,6 +232,8 @@ void TestUpdater() {
   CHECK(!IsReleaseBundleId("com.crescentbrowser.macos.dev"));
   CHECK(!IsReleaseBundleId("com.crescentbrowser.macos.qa"));
   CHECK(!IsReleaseBundleId("com.crescentbrowser.macos.qa.run7"));
+  CHECK(IsReleaseBundleId("CrescentBrowser.Crescent"));  // Windows
+  CHECK(!IsReleaseBundleId("CrescentBrowser.Dev"));
   CHECK(!IsReleaseBundleId("com.crescentbrowser.ios"));
   CHECK(!IsReleaseBundleId(""));
 

@@ -18,9 +18,11 @@
 
 namespace crescent::update {
 
-// Only the release's own bundle identifier updates itself: its development and QA copies (`.dev`, `.qa`, `.qa.<run>`) never do.
+// Only the release itself updates itself: on macOS by its bundle identifier, on Windows by its application id (AppUserModelID). Development and QA copies
+// (`.dev`, `.qa`, `.qa.<run>`; "CrescentBrowser.Dev") never do.
 inline constexpr char kReleaseBundleId[] = "com.crescentbrowser.macos";
-inline bool IsReleaseBundleId(std::string_view bundle_id) { return bundle_id == kReleaseBundleId; }
+inline constexpr char kReleaseWindowsAppId[] = "CrescentBrowser.Crescent";
+inline bool IsReleaseBundleId(std::string_view id) { return id == kReleaseBundleId || id == kReleaseWindowsAppId; }
 
 enum class Phase { kDisabled, kIdle, kChecking, kUpToDate, kAvailable, kDownloading, kPreparing, kReady, kError };
 
@@ -29,7 +31,7 @@ enum class ErrorKind {
   kNone,
   kOffline,           // no answer from the network
   kServerAnswered,    // a server answered with an error status (detail: the status, "404")
-  kClock,             // the manifest is not yet valid or has expired: this Mac's clock may be wrong
+  kClock,             // the manifest is not yet valid or has expired: this computer's clock may be wrong
   kNoUpdateInfo,      // the pointer or the manifest could not be read
   kManifestRejected,  // the manifest did not verify (detail: the reason code)
   kDownloadFailed,

@@ -121,9 +121,7 @@ class WindowsReleaseIdentity(unittest.TestCase):
     MODES = 'chrome/install_static/chromium_install_modes.h'
 
     def patched(self, name):
-        """The lines of `name` after patch 0020, as far as the patch shows them (chrome.release is Chromium's own)."""
-        if name.endswith('chrome.release'):
-            return 'chrome.dll: %(VersionDir)s\\\nchrome_elf.dll: %(VersionDir)s\\\n'
+        """The lines of `name` after patch 0020, as far as the patch shows them."""
         section = self.PATCH.split(f'+++ b/{name}\n', 1)[1].split('\ndiff --git ', 1)[0]
         lines = ''.join(line[1:] + '\n' for line in section.splitlines() if line[:1] in ('+', ' '))
         return lines + ('        .supports_system_level = true,\n' if '.supports_system_level' not in lines and name == self.MODES else '')
@@ -156,7 +154,7 @@ class WindowsReleaseIdentity(unittest.TestCase):
             with self.subTest(), self.assertRaisesRegex(ci_build.BuildError, 'patch 0020'):
                 ci_build.windows_identity_text(self.MODES, changed)
 
-    def prepare(self, source, release, version):
+    def prepare(self, source, release, version, build=8):
         for name in ci_build.WINDOWS_RELEASE_IDENTITY:
             (source / name).parent.mkdir(parents=True, exist_ok=True)
             (source / name).write_bytes(self.patched(name).encode())
@@ -164,7 +162,7 @@ class WindowsReleaseIdentity(unittest.TestCase):
                 patch.object(ci_build, 'build_env', return_value={}), patch.object(ci_build, 'run'), \
                 patch.object(ci_build, 'ensure_windows_sdk'), patch.object(ci_build, 'missing_pgo_profiles', return_value=[]), \
                 patch.object(ci_build, 'normalize_times', return_value=0), patch('sys.stdout', new_callable=io.StringIO):
-            ci_build.command_prepare(argparse.Namespace(platform='windows', release=release, version=version))
+            ci_build.command_prepare(argparse.Namespace(platform='windows', release=release, version=version, update_build=build))
         return source / ci_build.OUT_NAME / ci_build.WINDOWS_VERSION_FILE
 
     def test_prepare_names_a_release_and_writes_its_version_once(self):
@@ -173,28 +171,40 @@ class WindowsReleaseIdentity(unittest.TestCase):
             file = self.prepare(source, True, '0.2.1')
             self.assertEqual(file.read_bytes(), b'0.2.1')
             self.assertIn('L"CrescentHTM"', (source / self.MODES).read_text())
-            self.assertIn('crescent-version: %(VersionDir)s', (source / 'chrome/installer/mini_installer/chrome.release').read_text())
+            number = file.with_name(ci_build.WINDOWS_BUILD_FILE)
+            self.assertEqual(number.read_bytes(), b'8')
+            packed = self.patched('chrome/installer/mini_installer/chrome.release')
+            for name in (ci_build.WINDOWS_VERSION_FILE, ci_build.WINDOWS_BUILD_FILE):  # beside chrome.dll, in every build that has them
+                self.assertIn(f'\n{name}: %(VersionDir)s\\\n', packed)
             os.utime(file, (1, 1))
             self.prepare(source, True, '0.2.1')  # a later stage: the file keeps its time, or the installer would be packed again
             self.assertEqual(file.stat().st_mtime, 1)
             with self.assertRaisesRegex(ci_build.BuildError, 'another version'):
                 self.prepare(source, True, '0.2.2')
+            with self.assertRaisesRegex(ci_build.BuildError, 'another version'):
+                self.prepare(source, True, '0.2.1', build=9)
 
     def test_a_test_build_keeps_the_development_names_and_has_no_version(self):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / 'src'
-            self.assertFalse(self.prepare(source, False, '').exists())
+            file = self.prepare(source, False, '', build=None)
+            self.assertFalse(file.exists() or file.with_name(ci_build.WINDOWS_BUILD_FILE).exists())
             self.assertIn('L"CrescDevHTM"', (source / self.MODES).read_text())
 
     def test_a_release_without_a_version_is_refused(self):
         with tempfile.TemporaryDirectory() as temp, self.assertRaises(ci_build.BuildError):
             self.prepare(Path(temp) / 'src', True, '')
+        for build in (None, 0):
+            with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(ci_build.BuildError, '--update-build'):
+                self.prepare(Path(temp) / 'src', True, '0.2.1', build=build)
 
     def test_the_stage_hands_the_version_to_prepare_and_the_browser_reads_it_beside_its_library(self):
         action = (ROOT / '.github/actions/chromium-stage/action.yml').read_text(encoding='utf-8')
         step = action[:action.index('ci_build.py prepare')].rsplit('- name:', 1)[1]
         self.assertIn('VERSION: ${{ inputs.version }}', step)
         self.assertIn('flags+=(--version "$VERSION")', step)
+        command = action.split('ci_build.py prepare', 1)[0].rsplit('run: |', 1)[1]
+        self.assertIn('[[ "$RELEASE" == true && -n "$BUILD" ]] && flags+=(--update-build "$BUILD")', command)
         reader = (ROOT / 'chromium/crescent/config_service.cc').read_text(encoding='utf-8')
         self.assertIn('#if BUILDFLAG(IS_WIN)\n  constexpr int kFolder = base::DIR_MODULE;\n', reader)
 

@@ -5,6 +5,7 @@
 #define CRESCENT_UPDATER_UPDATER_POLICY_H_
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "native/core/update/updater.h"
+#include "native/core/update/version.h"
 
 namespace crescent::updater {
 
@@ -52,6 +54,11 @@ struct Expectation {
 };
 inline Expectation ExpectationFor(Identity identity, std::string_view running_bundle_id, std::string_view manifest_version) {
   Expectation e;
+  if (running_bundle_id == update::kReleaseWindowsAppId) {  // Windows: the installer carries no signature of its own; the signed manifest's SHA-256 vouches for it
+    e.bundle_id = std::string(running_bundle_id);
+    e.version = std::string(manifest_version);
+    return e;
+  }
   e.bundle_id = identity == Identity::kRelease ? update::kReleaseBundleId : std::string(running_bundle_id);
   e.version = std::string(manifest_version);
   e.team_id = identity == Identity::kRelease ? kReleaseTeamId : "";
@@ -88,6 +95,59 @@ inline constexpr char kStagingPidFile[] = ".staging.pid";
 // a dead process (detached at once) from one in use by another running browser.
 inline constexpr char kDownloadOwnerFile[] = ".owner.pid";
 inline constexpr char kRelaunchFile[] = "relaunch";
+
+// Windows (staged_setup_win.h). The staging folder also holds the unpacked browser, the new release's own setup.exe, and a file of facts that setup.exe
+// writes last: a folder without it was not finished.
+inline constexpr char kStagedSourceDir[] = "source";
+inline constexpr char kStagedSetup[] = "setup.exe";
+inline constexpr char kStagedFactsFile[] = "staged";
+// What the release tools put beside chrome.dll: the release ("0.1.7") and its update build number.
+inline constexpr char kReleaseVersionFile[] = "crescent-version";
+inline constexpr char kReleaseBuildFile[] = "crescent-update-build";
+struct StagedFacts {
+  std::string app_id;    // "CrescentBrowser.Crescent": a release never installs itself over another identity
+  std::string version;   // "0.1.7"
+  int64_t build = 0;     // 0 when it names none
+};
+inline std::string StagedFactsText(const StagedFacts& facts) {
+  return "app " + facts.app_id + "\nversion " + facts.version + "\nbuild " + std::to_string(facts.build) + "\n";
+}
+// A build number as the tools write it: digits only, at most 9 of them, and not zero; 0 for anything else.
+inline int64_t ParseBuildNumber(std::string_view text) {
+  while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) text.remove_suffix(1);
+  if (text.empty() || text.size() > 9) return 0;
+  int64_t value = 0;
+  for (const char c : text) {
+    if (c < '0' || c > '9') return 0;
+    value = value * 10 + (c - '0');
+  }
+  return value;
+}
+inline std::optional<StagedFacts> ParseStagedFacts(std::string_view text) {
+  StagedFacts facts;
+  while (!text.empty()) {
+    const size_t end = text.find('\n');
+    if (end == std::string_view::npos) return std::nullopt;  // cut off
+    const std::string_view line = text.substr(0, end);
+    text.remove_prefix(end + 1);
+    const size_t space = line.find(' ');
+    if (space == std::string_view::npos) return std::nullopt;
+    const std::string_view key = line.substr(0, space), value = line.substr(space + 1);
+    if (key == "app") facts.app_id = std::string(value);
+    if (key == "version") facts.version = std::string(value);
+    if (key == "build") facts.build = ParseBuildNumber(value);
+  }
+  if (facts.app_id.empty() || !update::ParseVersion(facts.version)) return std::nullopt;
+  return facts;
+}
+// Whether a staged release is newer than the installed one, by the rule of the offer (native/core/update/offer.h): a higher version, or the same one with a
+// higher build when both are known. An installed copy that names no release (none of the releases since 0.1.6) takes any.
+inline bool StagedIsNewer(const StagedFacts& staged, std::string_view installed_version, int64_t installed_build) {
+  const auto next = update::ParseVersion(staged.version), now = update::ParseVersion(installed_version);
+  if (!next) return false;
+  if (!now) return true;
+  return *next > *now || (*next == *now && installed_build > 0 && staged.build > installed_build);
+}
 
 // The relaunch request file's text: the running browser's switches (after Chromium's autostart filter, which the caller applies), one "--name" or
 // "--name=value" per line, so the helper starts the new app the way this one was started (with its --user-data-dir, say). --restore-last-session is
