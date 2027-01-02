@@ -973,6 +973,15 @@ void HostedCrescentCloud() {
       {"id":"not-a-uuid","device":"d2","publicKey":"k2"},{"id":"4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9f","device":"d3"},7]})");
   CHECK(joins.size() == 1 && joins[0].id == "4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9e");
   CHECK(joins[0].device.size() == 2 && *joins[0].device.FindString("device") == "d1" && *joins[0].device.FindString("publicKey") == "k1");
+  // What is allowed is the key whose number the person compared, not the request's name alone: the service could put another key under it.
+  HostedJoinAllowed allowed;
+  CHECK(!HostedJoinIsAllowed(allowed, joins[0]));
+  allowed.insert_or_assign(joins[0].id, "k1");
+  CHECK(HostedJoinIsAllowed(allowed, joins[0]));
+  const auto swapped = ParseHostedJoinRequests(200, R"({"requests":[{"id":"4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9e","device":"d1","publicKey":"k9"}]})");
+  CHECK(swapped.size() == 1 && !HostedJoinIsAllowed(allowed, swapped[0]));
+  allowed.insert_or_assign(joins[0].id, "");
+  CHECK(!HostedJoinIsAllowed(allowed, ParseHostedJoinRequests(200, R"({"requests":[{"id":"4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9e","device":"d1","publicKey":""}]})")[0]));
   CHECK(ParseHostedJoinRequests(403, R"({"error":"not_approver"})").empty());
   CHECK(ParseHostedJoinRequests(0, "").empty());
   CHECK(HostedJoinStillWaiting(200, R"({"state":"pending"})"));

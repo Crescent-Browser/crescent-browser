@@ -19,6 +19,7 @@
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -55,6 +56,9 @@
 #include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
 #include "url/gurl.h"
+#if !BUILDFLAG(IS_MAC)
+#include "ui/aura/window_occlusion_tracker.h"
+#endif
 
 namespace crescent::phone_sync {
 namespace {
@@ -118,6 +122,14 @@ class Executor {
   Executor(const ApplyPlan& plan, NodeIds* ids, crescent::mass_removal::ArchivedSpaces* archived, const std::set<std::string>* excluded_folders, removals::Why why)
       : ids_(ids), archived_(archived), why_(why), places_(Places(excluded_folders)) {
     PauseSpaceRefresh(true);
+    // A library that comes in is hundreds of pages, and with each of them the tab strip laid itself out and the windows were looked at again for what covers what: once for the whole batch now. (Not with a Space that
+    // goes: its window may be handed to another Profile, which needs its views as they are.)
+    if (std::ranges::none_of(plan.actions, [](const ApplyAction& a) { return a.type == "space" && (a.kind == Kind::kRemove || a.kind == Kind::kRemoveEmpty); })) {
+      layouts_.emplace();
+#if !BUILDFLAG(IS_MAC)
+      occlusion_.emplace();
+#endif
+    }
     for (const ApplyAction& a : plan.actions) {
       if (a.kind != Kind::kMove || a.type != "pin") continue;
       if (const std::optional<std::string> raw = Raw(a, a.id)) going_[a.profile][*raw] = a.parent;
@@ -939,6 +951,10 @@ class Executor {
     return true;
   }
 
+#if !BUILDFLAG(IS_MAC)
+  std::optional<aura::WindowOcclusionTracker::ScopedPause> occlusion_;
+#endif
+  std::optional<TabLayoutBatch> layouts_;
   raw_ptr<NodeIds> ids_;
   raw_ptr<crescent::mass_removal::ArchivedSpaces> archived_;
   const removals::Why why_;  // whose removals these are: the apply round's (kApplied: no marker), or, for the QA edits that stand for the person, the person's

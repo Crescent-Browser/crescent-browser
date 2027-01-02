@@ -1,6 +1,8 @@
-# Plan: the in-app updater (macOS, first release train)
+# Plan: the in-app updater (macOS and Windows)
 
-Status: phase 1 written 2026-12-16, revised the same day after review. The portable core (`native/core/update`) and the swap script are tested. The Chromium half (`chromium/crescent/updater`, `chromium/patches/0011-in-app-updater.patch`) is written but has **never been compiled or run**. Phase 2 compiles it and runs the live test below.
+Status: phase 1 written 2026-12-16, revised the same day after review. The portable core (`native/core/update`) and the swap script are tested. The Chromium half (`chromium/crescent/updater`, `chromium/patches/0011-in-app-updater.patch`) is written but has **never been compiled or run**. Phase 2 compiles it and runs the live test below. (Done: every macOS release since v0.1.2 updates itself.)
+
+**Windows** was added on 2027-01-02 ([Windows](#windows), below). What the rest of this plan says about finding, checking and offering a release holds there too; only the installer and how it is put in place differ.
 
 Owner decisions (2026-12-16): this in-house updater stands and Sparkle does not (`updater.md` is superseded); manifests are valid for 90 days; the release tool writes the manifest build number into the app as `CrescentUpdateBuild`; a staged update is applied on an ordinary quit, without relaunching.
 
@@ -64,7 +66,7 @@ Everything the core decides (manifest, pointer, offer, state machine) is indepen
 
 Then, in the service: the manifest's `version` equals the pointer's tag version; its `url` is `https://github.com/Crescent-Browser/crescent-browser/releases/download/<tag>/<file>` (a later manifest that points elsewhere needs a new browser first); then the offer: newer than the installed version, the running macOS at least `minimumSystemVersion`, and `bucket < rollout` (`bucket` = first 8 bytes of SHA-256(per-installation salt ‖ version) / 2^64; the salt is made once and never synced).
 
-**Order.** "Is it newer" is decided before "is it in date" (`update::Evaluate`): a signed manifest that is not newer than this app, or needs a newer macOS, is "up to date" even when its time has run out (a release's manifest expires 90 days after it was signed, and the running release is the usual case). Only a manifest that would be offered goes through the time and rollback rules. A manifest that is expired or not yet valid gives "the update information is out of date for this Mac's clock; check the date and time". When the pointer names the running version (or an older one) no manifest is fetched at all.
+**Order.** "Is it newer" is decided before "is it in date" (`update::Evaluate`): a signed manifest that is not newer than this app, or needs a newer macOS, is "up to date" even when its time has run out (a release's manifest expires 90 days after it was signed, and the running release is the usual case). Only a manifest that would be offered goes through the time and rollback rules. A manifest that is expired or not yet valid gives "the update information is out of date for this computer's clock; check the date and time". When the pointer names the running version (or an older one) no manifest is fetched at all.
 
 **Installed build.** The release tool writes the manifest build number into the app's `Info.plist` as `CrescentUpdateBuild` (a plist integer, by `ci_build.py product --update-build N`, before the app is signed, so the signature covers it; `build_release.py` refuses an app that names another build than `--build`). The updater prefers that signed value; for a build without it (v0.1.1 has none) it falls back to Local State, which the updater fills in when it stages an update (the version and the build it belongs to).
 
@@ -98,6 +100,35 @@ Nothing is set in Local State for the relaunch (the earlier plan set Chromium's 
 
 If the app's folder is not writable by this person (or the app is not at a path named `Crescent Browser.app`, for a test copy `Crescent Dev.app` or `Crescent QA.app`, or is mounted or translocated), the verified DMG is left in the download folder and **opened in Finder**; the row says "Open the installer for v0.1.2" and Settings says to drag Crescent Browser to Applications.
 
+## Windows
+
+The release is installed per user, in `%LOCALAPPDATA%\Crescent\Application`, by Chromium's own installer (`mini_installer.exe`, which unpacks `setup.exe` and runs it). Chromium's installer does its work in two parts of very different length: unpacking, about half a minute, and putting the files and registry entries in place, about a second. So the update runs the first part while the person browses and only the second after the browser has quit.
+
+**Staging** (`updater_install_win.cc`): the release's `.exe` is downloaded and its size and SHA-256 are compared with the signed manifest, as on macOS. The browser makes a folder `%LOCALAPPDATA%\Crescent\.CrescentUpdate-<random>` (on the volume of the installation, so that the later moves are renames) and runs the installer with `--crescent-stage=<folder>`, at a lower priority, in a job that ends with the browser. `setup.exe` unpacks into `<folder>\source`, copies itself to `<folder>\setup.exe` and writes the file `staged` last: the application id, the release and its build number. A folder without that file was not finished. The browser compares these facts with its own application id and with the manifest's version. Nothing that is installed is touched, and nothing is written to the installation's registry entries.
+
+**The installation** (`staged_setup_win.cc`, in `setup.exe`): the staged `setup.exe` starts at once with `--crescent-apply=<folder>` and waits for the browser's process to end, then until no program runs from the installed files (Windows refuses to open a program in use for writing). It then runs Chromium's ordinary installation from the unpacked files, with its checks, its registry entries and its way back when a step fails, and, only if the request file exists, opens the browser once with `--restore-last-session` and the switches the last one had. An installation that fails (a virus scanner holds a new file for a moment) is tried again for a few seconds; then the browser opens as it was.
+
+| Case | Result |
+| --- | --- |
+| The browser is opened again before its files are replaced | nothing is changed; the update waits for that browser, which offers the restart two seconds after its start (`FindPendingUpdate`) |
+| Windows shuts down | nothing is begun while it does (`SM_SHUTTINGDOWN`); the next start finds the finished folder, starts its `setup.exe` again and offers the restart, without a download |
+| Another Crescent with its own data folder runs from the same files | the person who asked for the restart gets the browser back, not updated, after 15 seconds; the update goes on waiting |
+| Two browsers staged the same release | the second `setup.exe` finds it installed and ends |
+| The browser is uninstalled while an update waits | the uninstaller removes the staging folders first, and a waiting `setup.exe` ends |
+| Less than 2 GB free | "The update could not be installed. (there is not enough free disk space: it needs 2 GB)" |
+
+**Two traps in Chromium's installer**, both changed by patch 0020. It compares the new version folder with the installed one by file names and sizes only, and does nothing when they match; two Crescent releases often share Chromium's version, and with it the folder's name, so an update could have been skipped without a word. The comparison is now made only between copies of the same release (`crescent-version` and `crescent-update-build` in the two folders). And it calls an installation of the same Chromium version a repair that the person asked for, which makes every shortcut again, also those they deleted; an in-app update does not.
+
+**Who is the release.** The application id (AppUserModelID) takes the place of the bundle identifier: `CrescentBrowser.Crescent` updates itself. A development build, installed or run from its build folder, does not, and honors the three test switches as on macOS. The release tools write the two files beside `chrome.dll`; the browser reads its version and build number there.
+
+**Trust.** There is no Windows signing certificate yet, so Windows itself vouches for nothing. An update is trusted by the signed manifest alone (its Ed25519 signature and the SHA-256 of the whole installer), which is checked before anything of the file runs. With a certificate nothing here changes: the manifest is made after the installer is signed.
+
+**What macOS has and Windows does not:** the previous version is not kept until the new one has started. Chromium's own updates on Windows do not do that either.
+
+**v0.1.6 has no updater on Windows**: the release after it must be installed by hand once, over v0.1.6.
+
+**Tests:** `staged_setup_smoke` (whose turn it is, reopening, uninstalling, a second browser; in temporary folders), `updater_smoke` and `update_logic_smoke` (the rules), and `tools/windows-updater-qa.mjs`, which installs one release, updates it to the next by About's button, by a plain quit, by ending the browser and after a shutdown in between, and uninstalls.
+
 ## Only the release updates itself
 
 `com.crescentbrowser.macos` updates. `.dev`, `.qa` and `.qa.<run>` copies show "Updates are off for test copies" and never fetch. For tests, a non-release copy honors `--crescent-update-test` (turn it on), `--crescent-update-pointer-url=<url>` (a local server; the manifest and the installer are read next to it) and `--crescent-update-test-key=<id>:<base64>` (one more active key, for a throwaway signer). **The release identity ignores all three.**
@@ -113,8 +144,8 @@ The policy otherwise only restricts Google-owned hosts, so these hosts were alre
 
 ## UI
 
-- **Sidebar row** (`updater_row.cc`, added in `vertical_tab_strip_region_view.cc` below Now Playing and above the Space bar; an empty never-visible view off macOS): visible for `available`, `downloading`, `preparing`, `ready`, and during a re-check while an update is on offer. A found update downloads by itself: "Downloading v0.1.2 (45%)" → "Preparing v0.1.2" → "Restart to update to v0.1.2" → click restarts. "Update available · v0.1.2" is what a download that failed leaves; a click retries. A small × hides it until a newer version. It is a button with an accessible name equal to its text; the × has its own name.
-- **Settings > About** (`version_updater_mac.mm` replaces the Keystone version): the status maps onto Chromium's own strings, so no WebUI edit. "Checking for updates…" (spinner), "Crescent Browser is up to date", "Updating Crescent Browser (45%)" (spinner) while downloading, "Nearly up to date! Relaunch Crescent Browser to finish updating" with the Relaunch button (which restarts to update) once staged. An update that is on offer is shown as `DEFERRED`: its message ("Crescent Browser v0.1.2 is available"), **no spinner and no icon**; About starts the download itself when a check it asked for finds one (once, `install_when_found_`), and the sidebar row offers the click. When only the installer could be staged the message is "Open the installer and drag Crescent Browser to Applications to update to v0.1.2" with no Relaunch button. Test copies show "Updates are off for test copies" as a plain message, not the enterprise icon `DISABLED_BY_ADMIN` draws. Errors use `FAILED_HTTP`/`FAILED_DOWNLOAD`, which have no icon and no "Learn more" link to Chrome's help. A "Download v0.1.2" button in About would need a change in the WebUI page (`about_page.ts`): not done. The version line reads "0.1.1 · Chromium 160.0.8171.0 (…)".
+- **Sidebar row** (`updater_row.cc`, added in `vertical_tab_strip_region_view.cc` below Now Playing and above the Space bar; an empty never-visible view on Linux): visible for `available`, `downloading`, `preparing`, `ready`, and during a re-check while an update is on offer. A found update downloads by itself: "Downloading v0.1.2 (45%)" → "Preparing v0.1.2" → "Restart to update to v0.1.2" → click restarts. "Update available · v0.1.2" is what a download that failed leaves; a click retries. A small × hides it until a newer version. It is a button with an accessible name equal to its text; the × has its own name.
+- **Settings > About** (`crescent/updater/version_updater.cc`, in place of Chromium's files for each platform): the status maps onto Chromium's own strings, so no WebUI edit. "Checking for updates…" (spinner), "Crescent Browser is up to date", "Updating Crescent Browser (45%)" (spinner) while downloading, "Nearly up to date! Relaunch Crescent Browser to finish updating" with the Relaunch button (which restarts to update) once staged. An update that is on offer is shown as `DEFERRED`: its message ("Crescent Browser v0.1.2 is available"), **no spinner and no icon**; About starts the download itself when a check it asked for finds one (once, `install_when_found_`), and the sidebar row offers the click. When only the installer could be staged the message is "Open the installer and drag Crescent Browser to Applications to update to v0.1.2" with no Relaunch button. Test copies show "Updates are off for test copies" as a plain message, not the enterprise icon `DISABLED_BY_ADMIN` draws. Errors use `FAILED_HTTP`/`FAILED_DOWNLOAD`, which have no icon and no "Learn more" link to Chrome's help. A "Download v0.1.2" button in About would need a change in the WebUI page (`about_page.ts`): not done. The version line reads "0.1.1 · Chromium 160.0.8171.0 (…)".
 
 ## Failure cases
 
@@ -126,7 +157,7 @@ The policy otherwise only restricts Google-owned hosts, so these hosts were alre
 | Pointer not schema 1, wrong repository, wrong tag shape, or over 64 KiB | "Couldn't read the update information." |
 | No installer for this Mac's arch in the pointer | the same, with the reason |
 | Manifest does not verify (any reason code) | "The update information could not be verified, so it was ignored (bad-signature)." Nothing is offered |
-| Manifest expired or not yet valid, and newer than this app | "... out of date for this Mac's clock. Check the date and time in System Settings." |
+| Manifest expired or not yet valid, and newer than this app | "... out of date for this computer's clock. Check the date and time in its settings." |
 | Manifest expired but not newer than this app | up to date, no message |
 | Manifest older or equal (`rollback`) | treated as up to date |
 | macOS too old, or not in the rollout yet | nothing offered, no error |

@@ -124,7 +124,10 @@ WINDOWS_SDK_FILES = ('Include/{version}/um/Windows.h', 'Lib/{version}/um/x64/ker
 # - For the person's account only: the class IDs of the elevation and tracing services are still Chromium's own, and only an install for
 #   the whole computer registers them.
 # - Not to be made the default browser yet: the program is called chrome.exe, and Windows registers a browser by that name.
+# What the release tools write beside chrome.dll, in the folder of the version, as patch 0020's chrome.release packs them: the release (BrowserVersion() in
+# config_service.cc) and its update build number (crescent/updater). No other build has these files.
 WINDOWS_VERSION_FILE = 'crescent-version'
+WINDOWS_BUILD_FILE = 'crescent-update-build'
 WINDOWS_RELEASE_IDENTITY = {
     'chrome/install_static/chromium_install_modes.h': (
         ('kProductPathName[] = L"Crescent Dev";', 'kProductPathName[] = L"Crescent";'),
@@ -149,9 +152,6 @@ WINDOWS_RELEASE_IDENTITY = {
     'chrome/installer/setup/uninstall.cc': (('L"CrescDevExt"', 'L"CrescentExt"'),),
     'chrome/browser/default_browser/default_browser_manager.cc': (('u"CrescDevHTM"', 'u"CrescentHTM"'),),
     'components/policy/tools/generate_policy_source.py': (("Policies\\\\\\\\Crescent Dev'", "Policies\\\\\\\\Crescent'"),),
-    # The release version, beside chrome.dll in the folder of the version (BrowserVersion() in config_service.cc).
-    'chrome/installer/mini_installer/chrome.release': (
-        ('chrome.dll: %(VersionDir)s\\\n', 'chrome.dll: %(VersionDir)s\\\n' + WINDOWS_VERSION_FILE + ': %(VersionDir)s\\\n'),),
 }
 
 # Preinstalled software a Chromium build does not use, removed to make room. Missing paths are skipped.
@@ -895,12 +895,15 @@ def command_prepare(args):
         for name in WINDOWS_RELEASE_IDENTITY:
             file = SOURCE / name
             file.write_bytes(windows_identity_text(name, file.read_bytes().decode('utf-8').replace('\r\n', '\n')).encode('utf-8'))
-        version_file = out / WINDOWS_VERSION_FILE
-        if not version_file.exists():
-            out.mkdir(parents=True, exist_ok=True)
-            version_file.write_bytes(args.version.encode())
-        elif version_file.read_text(encoding='utf-8') != args.version:
-            raise BuildError('The restored output folder was built for another version; start the release again.')
+        if not args.update_build or args.update_build < 1:
+            raise BuildError('A Windows release needs its update build number (--update-build): the browser compares updates by it.')
+        for name, value in ((WINDOWS_VERSION_FILE, args.version), (WINDOWS_BUILD_FILE, str(args.update_build))):
+            file = out / name
+            if not file.exists():
+                out.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(value.encode())
+            elif file.read_text(encoding='utf-8') != value:
+                raise BuildError('The restored output folder was built for another version; start the release again.')
     text = release_args(args.platform, args.release)
     settings = out / 'args.gn'
     if settings.exists():
@@ -1074,6 +1077,7 @@ def main(argv=None):
         sub.add_argument('--file', required=True)
     sub = command('prepare', release=True)
     sub.add_argument('--version', default='', help='the release version (Windows: written beside the program, into the installer)')
+    sub.add_argument('--update-build', type=int, help='the release\'s update-manifest build number (Windows: written beside the version)')
     sub = command('build')
     sub.add_argument('--stop-at', type=float, required=True, help='seconds since the epoch')
     sub.add_argument('--last', action='store_true', help='fail when the build is not done (the last stage)')

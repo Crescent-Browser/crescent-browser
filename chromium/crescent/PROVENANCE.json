@@ -2065,6 +2065,9 @@
     "space_row_order_policy.h": {
       "provenance": "crescent"
     },
+    "space_row_shared_policy.h": {
+      "provenance": "crescent"
+    },
     "space_switch_policy.h": {
       "provenance": "crescent"
     },
@@ -2386,16 +2389,28 @@
     "unplaced_policy.h": {
       "provenance": "crescent"
     },
+    "updater/staged_setup_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "updater/staged_setup_win.cc": {
+      "provenance": "crescent"
+    },
+    "updater/staged_setup_win.h": {
+      "provenance": "crescent"
+    },
     "updater/swap_app.sh": {
       "provenance": "crescent"
     },
     "updater/updater_endpoints.h": {
       "provenance": "crescent"
     },
-    "updater/updater_install_mac.h": {
+    "updater/updater_install.h": {
       "provenance": "crescent"
     },
     "updater/updater_install_mac.mm": {
+      "provenance": "crescent"
+    },
+    "updater/updater_install_win.cc": {
       "provenance": "crescent"
     },
     "updater/updater_policy.h": {
@@ -2420,6 +2435,9 @@
       "provenance": "crescent"
     },
     "updater/updater_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "updater/version_updater.cc": {
       "provenance": "crescent"
     },
     "url_display.h": {

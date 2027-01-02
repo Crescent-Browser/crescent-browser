@@ -115,7 +115,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   bool HostedJoinWaiting() const { return !hosted_enrollment_.empty(); }
   // The number the other computer shows beside Allow while this Mac waits ("" when it does not wait).
   std::u16string HostedJoinNumberHere() const { return HostedJoinWaiting() ? hosted_join_number_ : std::u16string(); }
-  // A device asks to join the vault (the sync service's hint, hosted_watch_socket.h): the computers of the vault look now instead of at their next minute. Each asks the person, and the one where
+  // A device asks to join the vault (the sync service's hint, hosted_watch_socket.h), or the person came to this computer (mac_sync_policy.h: DeviceLookDue): it looks now instead of at its next minute. Each asks the person, and the one where
   // Allow is chosen lets it in, as long as the plan has room: the key stays with the person's devices, so one of them has to do it. (From 2026-12-19 to 2026-12-29 nobody was asked.)
   static void LookForJoiningDevices();
   // Said in Settings on the Mac that let a device in, until it is dismissed. "" when there is nothing to say.
@@ -356,13 +356,14 @@ class CloudAccount : public base::SupportsUserData::Data {
   void SetupHostedFounder(std::string action, SetupReply done);
   void StartHostedEnrollment(base::DictValue identity, SetupReply done);
   void PollHostedEnrollment(SetupReply done);
+  void LookForDevices(int tries);
   void LetDevicesIn(base::OnceClosure done);
   void LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int tries, base::OnceClosure done);
   void LetDeviceIn(HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done);
   void TurnDeviceAway(std::string id, std::vector<HostedJoinRequest> waiting, base::OnceClosure done);
   // The question about one waiting device. It holds nothing up: the answer starts another look (LetDevicesIn), which carries it out.
   void AskAboutDevice(const HostedJoinRequest& request, size_t waiting);
-  void AnswerAboutDevice(std::string id, std::string device, bool allow);
+  void AnswerAboutDevice(std::string id, std::string device, std::string key, bool allow);
   void ForgetJoinQuestions();
   void WithdrawHostedEnrollment();
   void AbandonHosted(std::string next, SetupReply done);
@@ -483,7 +484,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   int hosted_joined_ = 0;       // how many devices this Mac let in since the note about it was dismissed
   // Devices that ask to join here (AskAboutDevice): the request on screen, the requests the person allowed or turned away, and how often each device was turned away since Crescent started.
   std::string hosted_asking_;
-  std::set<std::string> hosted_allowed_, hosted_refused_;
+  HostedJoinAllowed hosted_allowed_;
+  std::set<std::string> hosted_refused_;
   std::map<std::string, int> hosted_turned_away_;
   std::unique_ptr<network::SimpleURLLoader> hosted_loader_;
   std::unique_ptr<network::SimpleURLLoader> withdraw_loader_;  // DELETE /api/hosted-hub/enroll/<id>

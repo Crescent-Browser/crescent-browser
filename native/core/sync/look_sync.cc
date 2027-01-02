@@ -46,6 +46,7 @@ std::string LookKey(const Crypto& crypto, std::string_view node_id) { return Key
 std::string LayoutKey(const Crypto& crypto, std::string_view profile_id) { return KeyOf(crypto, kLayoutPrefix, profile_id); }
 
 bool IsLookKey(std::string_view key) {
+  if (key == kSpaceRowKey) return true;
   for (const std::string_view prefix : {std::string_view(kLookPrefix), std::string_view(kLayoutPrefix)}) {
     if (key.size() != prefix.size() + 32 || key.substr(0, prefix.size()) != prefix) continue;
     const std::string_view id = key.substr(prefix.size());

@@ -210,11 +210,12 @@ jobs:
         with:
           name: release-installers
           path: release-input
-      # macOS installers ship with a signed update manifest (<installer>.update.json). verify.py --platform macos checks
+      # macOS and Windows installers ship with a signed update manifest (<installer>.update.json). verify.py --platform checks
       # its Ed25519 signature against release/update-signing-keys.json; this fails early without an Ed25519 backend.
-      - if: matrix.platform == 'macos'
+      - if: matrix.platform != 'linux'
         name: Check the Ed25519 backend for update manifests
-        run: python3 tools/release/update_manifest.py backend
+        shell: bash
+        run: python tools/release/update_manifest.py backend
       # The build number must be above the last published release's (an expired manifest still counts).
       - if: matrix.platform == 'macos'
         name: Fetch the last release's update manifest
@@ -227,6 +228,16 @@ jobs:
           if [[ "$FIRST_RELEASE" == true ]]; then flags=(--first-release); fi
           python3 tools/release/previous_manifest.py --target macos-arm64 --build "$BUILD_NUMBER" \
             --output "$RUNNER_TEMP/previous.update.json" "${flags[@]}"
+      # (Windows releases had no manifest up to v0.1.6: until one has, the number is compared here and there is no file.)
+      - if: matrix.platform == 'windows'
+        name: Fetch the last Windows release's update manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ needs.source.outputs.build }}
+        run: |
+          python tools/release/previous_manifest.py --target windows-x64 --build "$BUILD_NUMBER" \
+            --output "$RUNNER_TEMP/previous.update.json"
       - env:
           RELEASE_TAG: ${{ inputs.tag }}
           SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
@@ -242,7 +253,11 @@ jobs:
             flags=(--previous-manifest "$RUNNER_TEMP/previous.update.json")
             if [[ "$FIRST_RELEASE" == true ]]; then flags=(--first-release); fi
           fi
-          if [[ "$TARGET_PLATFORM" == windows && "$WINDOWS_UNSIGNED" == true ]]; then flags=(--unsigned-windows); fi
+          if [[ "$TARGET_PLATFORM" == windows ]]; then
+            flags=(--first-release)
+            if [[ -f "$RUNNER_TEMP/previous.update.json" ]]; then flags=(--previous-manifest "$RUNNER_TEMP/previous.update.json"); fi
+            if [[ "$WINDOWS_UNSIGNED" == true ]]; then flags+=(--unsigned-windows); fi
+          fi
           python tools/release/verify.py release-input --tag "$RELEASE_TAG" --commit "$SOURCE_COMMIT" \
             --platform "$TARGET_PLATFORM" "${flags[@]}"
 

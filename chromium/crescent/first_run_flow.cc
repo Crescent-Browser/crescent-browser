@@ -12,7 +12,7 @@
 #include "chrome/browser/ui/views/profiles/profile_management_step_controller.h"
 #include "chrome/browser/ui/views/profiles/profile_picker_web_contents_host.h"
 #include "crescent/appearance.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/first_pull_gate.h"
 #endif
 #include "crescent/onboarding.h"
@@ -58,7 +58,7 @@ class FirstRunFlow final : public ProfileManagementFlowController {
   void OnWindowClosing() override {
     // Closing the window during a Mac's first pull is quitting (first_pull_policy.h): the flow is not finished, nothing is lost, and the next start goes straight back to the pull screen. Finishing
     // the flow here would end setup with a half-pulled library and open the browser on it.
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (FirstPullHoldsClose()) {
       exited_.Reset();
       chrome::AttemptUserExit();
@@ -87,12 +87,12 @@ class FirstRunFlow final : public ProfileManagementFlowController {
     // This is reached only when a window can be shown for the reveal: while none can (a policy forbids browser windows), the pull screen holds Finish (MacSync::PullHoldsFinish) and setup stays open on it, with
     // the queued pages kept in Local State; if the window goes away between that check and here, TakeRevealOwed answers no and Chromium's own continuation runs below, with the pages kept for it.
     bool reveal = false;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     reveal = FirstPullTakeRevealOwed();
 #endif
     std::move(exited).Run(reveal ? ProfilePicker::FirstRunExitStatus::kAbandonedFlow : ProfilePicker::FirstRunExitStatus::kCompleted,
                           ProfilePicker::FirstRunFinishReason::kFinishedFlow);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (reveal) {
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([] { FirstPullReveal(); }));
     }

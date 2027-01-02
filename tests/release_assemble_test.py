@@ -84,6 +84,7 @@ class Assemble(unittest.TestCase):
         self.stage_macos(self.release)
         assemble.fragment('windows-x64', self.write('mini_installer.exe', b'MZ'), TAG, COMMIT, self.args, self.release,
                           build_record=self.record('windows-x64'))
+        (self.release / (assemble.file_name('windows-x64', TAG) + '.update.json')).write_text('{}')  # (release-windows.yml signs it after this step)
         assemble.fragment('linux-x64', self.write('a.AppImage', b'ELF'), TAG, COMMIT, self.args, self.release,
                           signature=self.write('a.asc', b'sig'), build_record=self.record('linux-x64'))
 
@@ -119,7 +120,7 @@ class Assemble(unittest.TestCase):
         self.assertEqual(json.loads((self.release / 'release-input.json').read_text()), merged)
         self.assertEqual(sorted(p.name for p in self.release.iterdir()), sorted([
             'release-input.json', 'Crescent-Browser-v0.1.0-macos-arm64.dmg', 'Crescent-Browser-v0.1.0-macos-arm64.dmg.update.json',
-            'Crescent-Browser-v0.1.0-windows-x64.exe', 'Crescent-Browser-v0.1.0-linux-x64.AppImage',
+            'Crescent-Browser-v0.1.0-windows-x64.exe', 'Crescent-Browser-v0.1.0-windows-x64.exe.update.json', 'Crescent-Browser-v0.1.0-linux-x64.AppImage',
             'Crescent-Browser-v0.1.0-linux-x64.AppImage.asc']))
 
     def test_merge_needs_exactly_the_requested_platforms(self):
@@ -142,6 +143,10 @@ class Assemble(unittest.TestCase):
         (self.release / 'notes.txt').unlink()
         (self.release / 'Crescent-Browser-v0.1.0-linux-x64.AppImage.asc').unlink()
         with self.assertRaisesRegex(assemble.AssembleError, r'\.asc is missing'):
+            assemble.merge(self.release, TAG, COMMIT, 'macos,windows,linux')
+        (self.release / 'Crescent-Browser-v0.1.0-linux-x64.AppImage.asc').write_bytes(b'sig')
+        (self.release / 'Crescent-Browser-v0.1.0-windows-x64.exe.update.json').unlink()
+        with self.assertRaisesRegex(assemble.AssembleError, r'windows-x64\.exe\.update\.json is missing'):
             assemble.merge(self.release, TAG, COMMIT, 'macos,windows,linux')
 
     def test_merge_refuses_another_tag_commit_or_build(self):

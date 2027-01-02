@@ -59,6 +59,7 @@ void Keys() {
   Check(look.size() == 37 && look.rfind("look.", 0) == 0 && IsLookKey(look), "a Space's look");
   Check(layout.size() == 39 && IsLookKey(layout) && layout.substr(7) != look.substr(5), "a Profile's layout");
   Check(LookKey(g_crypto, kProfile) != look, "each node has its own");
+  Check(IsLookKey(kSpaceRowKey) && !IsLookKey("order.") && !IsLookKey("order.spaces2") && !IsLookKey("order.folders"), "the order of the Space row");
   for (const std::string& bad : {std::string("look."), std::string("look.xyz"), look + "0", std::string("theme.mine"), std::string("hub.mac"), "look." + std::string(32, 'A')}) Check(!IsLookKey(bad), bad);
 }
 
@@ -84,6 +85,7 @@ void Guard() {
   g_section = "guard";
   const std::string key = LookKey(g_crypto, kSpace);
   Check(LookOpsAllowed(Ops({Put(key, kBlue), Put(LayoutKey(g_crypto, kProfile), R"({"tabs":"side","v":1})")})), "puts of look records");
+  Check(LookOpsAllowed(Ops({Put(kSpaceRowKey, R"({"row":["0123456789ab.0123456789ab"],"v":1})")})), "the order of the Space row");
   Check(!LookOpsAllowed(Ops({})), "nothing");
   Check(!LookOpsAllowed(Ops({Put("hub.mac", kBlue)})), "another key");
   Check(!LookOpsAllowed(Ops({Put(key, R"({"v":2})")})), "a later format");
@@ -162,6 +164,19 @@ void Layout() {
   Check(PlanLooks(g_crypto, {{key, top, true}}, Vault(key, side), {{key, Agreed(top, top)}}, false).take.empty(), "a later change stays on the computer it was made on");
 }
 
+// The order of the Space row goes by the rules of a look: the leading computer's first, the last change afterwards.
+void SpaceRow() {
+  g_section = "space row";
+  const std::string mine = R"({"row":["aaaaaaaaaaaa","bbbbbbbbbbbb"],"v":1})", theirs = R"({"row":["bbbbbbbbbbbb","aaaaaaaaaaaa"],"v":1})";
+  Check(PlanLooks(g_crypto, {{kSpaceRowKey, mine}}, Vault(kSpaceRowKey, ""), {}, true).send.size() == 1, "an order the person made is sent");
+  Check(PlanLooks(g_crypto, {{kSpaceRowKey, ""}}, Vault(kSpaceRowKey, ""), {}, true).send.empty(), "the order nobody made is not");
+  Check(PlanLooks(g_crypto, {{kSpaceRowKey, ""}}, Vault(kSpaceRowKey, mine), {}, false).take.size() == 1, "a computer that joins has the library's");
+  Check(PlanLooks(g_crypto, {{kSpaceRowKey, theirs}}, Vault(kSpaceRowKey, mine), {{kSpaceRowKey, Agreed(mine, mine)}}, false).send.size() == 1, "a drag on any computer is sent");
+  Check(PlanLooks(g_crypto, {{kSpaceRowKey, mine}}, Vault(kSpaceRowKey, theirs), {{kSpaceRowKey, Agreed(mine, mine)}}, true).take.size() == 1, "and followed by the others");
+  const std::vector<LookCommand> commands = LookCommands({{kSpaceRowKey, mine}});
+  Check(commands.size() == 1 && commands[0].keys == std::vector<std::string>{kSpaceRowKey}, "one command");
+}
+
 void Writing() {
   g_section = "writing";
   std::vector<LookItem> many;
@@ -190,6 +205,7 @@ int main() {
   FirstContact();
   Afterwards();
   Layout();
+  SpaceRow();
   Writing();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

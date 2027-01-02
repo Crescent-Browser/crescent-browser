@@ -67,7 +67,7 @@ const char* OfferReason(Offer offer) {
   switch (offer) {
     case Offer::kOffer: return "";
     case Offer::kNotNewer: return "Crescent Browser is up to date";
-    case Offer::kSystemTooOld: return "A newer Crescent Browser needs a newer macOS than this one";
+    case Offer::kSystemTooOld: return "A newer Crescent Browser needs a newer operating system than this one";
     case Offer::kOutsideRollout: return "Crescent Browser is up to date";
   }
   return "";

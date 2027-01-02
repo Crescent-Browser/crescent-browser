@@ -40,6 +40,7 @@ icon the person has placed:
 The base name (`Default`, `Profile 3`) is stable for the Profile's lifetime and
 is not personal data. Space ids are UUIDs already.
 
+(Since 2027-01-02 the computers of one library share it, SPEC 6.13 `order.spaces`; what follows is how it was built.)
 The interleaving of Profiles is per computer and is not synced: the Hub syncs
 each Profile's own data, and another computer may not have the same Profiles.
 The order of Spaces *inside* one Profile stays the synced registry order, as

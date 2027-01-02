@@ -94,7 +94,7 @@ index 31cb949b87..464d986d91 100644
 +LINE_TO, 13.05f, 12.20f,
  CLOSE
 diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
-index e0e4d78a08..be9137224f 100644
+index e0e4d78a08..b178cc17a6 100644
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
 @@ -136,6 +136,7 @@
@@ -119,28 +119,40 @@ index e0e4d78a08..be9137224f 100644
    const int apply_first_run_result = ApplyFirstRunPrefs();
    if (apply_first_run_result != content::RESULT_CODE_NORMAL_EXIT) {
      return apply_first_run_result;
-@@ -1880,6 +1888,11 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+@@ -1857,9 +1865,11 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+   // watched; one service for the whole browser (crescent/config_service.h).
+   crescent::ConfigService::StartBrowserService(user_data_dir_);
+ 
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: the in-app updater (crescent/updater/updater_service.h): a check a little after launch and every day, in the release only.
+   crescent::updater::UpdaterService::Start(user_data_dir_);
++#endif
++#if BUILDFLAG(IS_MAC)
+   // Crescent: the blocking pack (crescent/blocking_pack_service.h). Does nothing while no pack is pinned.
+   crescent::BlockingPackService::Start(
+       crescent::updater::UpdaterService::Get()->crescent_version());
+@@ -1880,6 +1890,11 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
  
    ui::SelectFileDialog::SetFactory(
        std::make_unique<ChromeSelectFileDialogFactory>());
 +
-+  // Crescent: the blocking pack, as on macOS above. (There is no in-app updater
-+  // here yet, so the version is read where the hooks read it.)
++  // Crescent: the blocking pack, as on macOS above. (The version is read where
++  // the hooks read it: a copy that was not installed may have one too.)
 +  crescent::BlockingPackService::Start(
 +      crescent::ConfigService::CrescentVersion());
  #endif
  
    // In headless mode provide alternate SelectFileDialog factory overriding
-@@ -2335,6 +2348,9 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+@@ -2331,7 +2346,7 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+   // Crescent: stop watching the config folder (a write that already runs
+   // finishes whole).
+   crescent::ConfigService::StopBrowserService();
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
    crescent::BlockingPackService::Stop();
    crescent::updater::UpdaterService::Stop();
  #endif
-+#if BUILDFLAG(IS_WIN)
-+  crescent::BlockingPackService::Stop();
-+#endif
- 
-   for (auto& chrome_extra_part : chrome_extra_parts_) {
-     chrome_extra_part->PostMainMessageLoopRun();
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
 index 9bf9d52971..a15778879e 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
@@ -362,6 +374,28 @@ index e5ec35a6b5..4c52de8aa4 100644
    // Timer for the total time spent running beforeunload handlers across all
    // browsers during a shutdown attempt.
    // This is emplaced when TryToCloseBrowsers() begins processing and is reset
+diff --git a/chrome/browser/notifications/notification_common.cc b/chrome/browser/notifications/notification_common.cc
+index a66a2c8596..8838d1961f 100644
+--- a/chrome/browser/notifications/notification_common.cc
++++ b/chrome/browser/notifications/notification_common.cc
+@@ -10,7 +10,7 @@
+ #include "chrome/browser/ui/scoped_tabbed_browser_displayer.h"
+ #include "content/public/browser/browser_context.h"
+ #include "ui/message_center/public/cpp/notifier_id.h"
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ #include "crescent/first_pull_gate.h"
+ #endif
+ 
+@@ -59,7 +59,7 @@ void NotificationCommon::OpenNotificationSettings(Profile* profile,
+   // through the tray's setting panel.
+   NOTREACHED();
+ #else
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: while a Mac's first pull holds the browser's windows, this must
+   // not show one: the settings page waits for the reveal (first_pull_gate.h).
+   if (crescent::FirstPullQueueNotificationSettings()) {
 diff --git a/chrome/browser/password_manager/password_manager_util_win.cc b/chrome/browser/password_manager/password_manager_util_win.cc
 index 0d21181df9..90e197efed 100644
 --- a/chrome/browser/password_manager/password_manager_util_win.cc
@@ -671,12 +705,38 @@ index 7d6931f17e..17f116c627 100644
    WaitForViewportSizeToMatchDisplay(new_browser);
  }
  #endif  // BUILDFLAG(IS_WIN)
+diff --git a/chrome/browser/ui/startup/first_run_service.cc b/chrome/browser/ui/startup/first_run_service.cc
+index e6a03c9081..86af12aca7 100644
+--- a/chrome/browser/ui/startup/first_run_service.cc
++++ b/chrome/browser/ui/startup/first_run_service.cc
+@@ -32,7 +32,7 @@
+ #include "components/signin/public/identity_manager/identity_manager.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_thread.h"
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ #include "crescent/first_pull_gate.h"
+ #endif
+ 
+@@ -182,7 +182,7 @@ void FirstRunService::OnFirstRunHasExited(
+ 
+ void FirstRunService::FinishFirstRun(
+     ProfilePicker::FirstRunFinishReason reason) {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: the picker's Quit shortcut reports an abandoned flow before its
+   // window closes. While a Mac's first pull holds the flow (or a Mac that joined
+   // a Hub has not begun it) setup is not finished: first run stays unfinished
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
-index 2de1dc7813..ce0b5397e9 100644
+index 2de1dc7813..90aaa53e29 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
-@@ -44,6 +44,9 @@
- #if BUILDFLAG(IS_MAC)
+@@ -41,9 +41,12 @@
+ #include "base/trace_event/trace_event.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
  #include "crescent/first_pull_gate.h"
  #endif
 +#if BUILDFLAG(IS_WIN)
@@ -685,6 +745,15 @@ index 2de1dc7813..ce0b5397e9 100644
  #include "chrome/browser/app_mode/app_mode_utils.h"
  #include "chrome/browser/apps/app_service/app_service_proxy.h"
  #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
+@@ -559,7 +562,7 @@ void OpenNewWindowForFirstRun(const base::CommandLine& command_line,
+                               chrome::startup::IsFirstRun is_first_run,
+                               bool proceed) {
+   if (!proceed) {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+     // Crescent: a Mac whose first pull ends with its prepared window revealed
+     // ends the flow without this continuation (an abandoned flow). What it was
+     // going to open (the command line's pages and files, the first-run pages)
 @@ -1595,6 +1598,10 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
      // Crescent: its windows were open when the browser last ran; the ones a
      // Space switch had hidden are hidden again (crescent/crash_recovery.h).
@@ -930,21 +999,38 @@ index 2692110fe1..869c484676 100644
  }
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 9d3c7200f4..7aeb023cac 100644
+index 9d3c7200f4..e3efbcd528 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -765,6 +765,10 @@ source_set("browser_view") {
+@@ -765,14 +765,25 @@ source_set("browser_view") {
      sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
      frameworks = [ "AudioToolbox.framework", "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
    }
+-  # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
 +  if (is_win) {
 +    sources += [ "//crescent/input_state_win.cc", "//crescent/quick_window_hotkey_win.cc" ]
 +    libs = [ "comctl32.lib" ]  # (row_rename.cc, plan_end_cover_win.cc: SetWindowSubclass)
 +  }
-   # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
++  # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view on Linux), its service with each platform's own half
    # (crescent/updater, docs/plans/in-app-updater.md).
    sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
-@@ -1112,16 +1116,25 @@ source_set("browser_view") {
+   if (is_mac) {
+     sources += [ "//crescent/updater/updater_install_mac.mm", "//crescent/updater/updater_service.cc" ]
+   }
++  if (is_win) {
++    sources += [ "//crescent/updater/updater_install_win.cc", "//crescent/updater/updater_service.cc" ]
++  }
+   public_deps = [ ":browser_view_header" ]
+-  deps = [
++  deps = []
++  if (is_win) {
++    deps += [ "//chrome/install_static:install_static_util", "//crescent:staged_setup" ]
++  }
++  deps += [
+     "//crescent:sidebar_reveal_policy",
+     "//crescent:updater_public",
+     "//crescent:updater_resources",
+@@ -1112,16 +1123,25 @@ source_set("browser_view") {
        "//chromeos/ui/wm",
      ]
    }
@@ -975,7 +1061,7 @@ index 9d3c7200f4..7aeb023cac 100644
        ":immersive_mode_overlay_views_mac",
        "//chrome/browser:app_controller_mac",
        "//chrome/browser/ui/cocoa",
-@@ -1134,6 +1147,7 @@ source_set("browser_view") {
+@@ -1134,6 +1154,7 @@ source_set("browser_view") {
    if (is_win) {
      deps += [
        "//chrome/browser/taskbar",
@@ -983,7 +1069,7 @@ index 9d3c7200f4..7aeb023cac 100644
        "//chrome/browser/win:jumplist",
        "//ui/native_theme",
      ]
-@@ -3227,6 +3241,7 @@ source_set("browser_view_tabbed_layout_impl") {
+@@ -3227,6 +3248,7 @@ source_set("browser_view_tabbed_layout_impl") {
    deps = [
      "//crescent:page_bar_public",
      "//crescent:onboarding_public",
@@ -1449,7 +1535,7 @@ index 2f31b7b4b6..ea2669597e 100644
      return base::DoNothing();
    }
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 1632eccbb2..9e596aa05f 100644
+index 1632eccbb2..863dee9ed8 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1460,6 +1546,42 @@ index 1632eccbb2..9e596aa05f 100644
  #include "crescent/plan_end_gate.h"
  #include "crescent/quick_window.h"
  #include "base/task/single_thread_task_runner.h"
+@@ -67,7 +68,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ #include "crescent/first_pull_gate.h"
+ #endif
+ #include "chrome/app/chrome_command_ids.h"
+@@ -1472,7 +1473,7 @@ void BrowserView::Show() {
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: while a Mac's first pull holds the browser's windows, none shows
+   // or comes to the front (crescent/first_pull_gate.h).
+   if (crescent::FirstPullHoldsWindow(browser())) {
+@@ -1545,7 +1546,7 @@ void BrowserView::ShowInactive() {
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: while a Mac's first pull holds the browser's windows, none shows
+   // or comes to the front (crescent/first_pull_gate.h).
+   if (crescent::FirstPullHoldsWindow(browser())) {
+@@ -1619,7 +1620,7 @@ void BrowserView::Activate() {
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: while a Mac's first pull holds the browser's windows, none shows
+   // or comes to the front (crescent/first_pull_gate.h).
+   if (crescent::FirstPullHoldsWindow(browser())) {
 @@ -1634,6 +1635,16 @@ void BrowserView::Activate() {
      }
    }
@@ -2163,6 +2285,90 @@ index 775a64fad9..1198660159 100644
    views::FocusRing::Get(this)->SetColorId(
        colors_.close_button_focus_ring_color);
  
+diff --git a/chrome/browser/ui/webui/help/BUILD.gn b/chrome/browser/ui/webui/help/BUILD.gn
+index a6ba04438c..3787cf92d9 100644
+--- a/chrome/browser/ui/webui/help/BUILD.gn
++++ b/chrome/browser/ui/webui/help/BUILD.gn
+@@ -40,18 +40,10 @@ source_set("help") {
+     ]
+   }
+ 
+-  if (is_mac) {
+-    sources = [ "version_updater_mac.mm" ]
+-    deps += [
+-      "//base:i18n",
+-      "//chrome/app:branded_strings",
+-      "//chrome/app:generated_resources_grit",
+-      "//chrome/browser/updater",
+-      "//chrome/updater:browser_sources",
+-      "//crescent:updater_public",
+-      "//ui/base",
+-    ]
+-    frameworks = [ "Foundation.framework" ]
++  # Crescent: its own updater in place of Keystone and the upgrade detector.
++  if (is_mac || (is_win && !is_chrome_branded)) {
++    sources = [ "//crescent/updater/version_updater.cc" ]
++    deps += [ "//crescent:updater_public" ]
+   }
+ 
+   if (is_win) {
+@@ -67,8 +59,6 @@ source_set("help") {
+         "//ui/base",
+         "//ui/gfx",
+       ]
+-    } else {
+-      sources = [ "version_updater_basic.cc" ]
+     }
+   }
+ 
+diff --git a/chrome/browser/ui/webui/settings/browser_lifetime_handler.cc b/chrome/browser/ui/webui/settings/browser_lifetime_handler.cc
+index 7f7dae409a..51f929076b 100644
+--- a/chrome/browser/ui/webui/settings/browser_lifetime_handler.cc
++++ b/chrome/browser/ui/webui/settings/browser_lifetime_handler.cc
+@@ -28,7 +28,7 @@
+ #include "ui/base/l10n/l10n_util.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ #include "crescent/updater/updater_service.h"
+ #endif
+ 
+@@ -106,7 +106,7 @@ void BrowserLifetimeHandler::HandleRestart(const base::ListValue& args) {
+ }
+ 
+ void BrowserLifetimeHandler::HandleRelaunch(const base::ListValue& args) {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: with an update staged, "Relaunch" is "Restart to update" (crescent/updater/updater_service.h).
+   if (auto* updater = crescent::updater::UpdaterService::Get()) {
+     if (updater->state().phase() == crescent::update::Phase::kReady) {
+diff --git a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+index 9456bd0020..a8477c9554 100644
+--- a/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
++++ b/chrome/browser/ui/webui/settings/settings_localized_strings_provider.cc
+@@ -4,8 +4,8 @@
+ 
+ #include "chrome/browser/ui/webui/settings/settings_localized_strings_provider.h"
+ 
+-#if BUILDFLAG(IS_MAC)
+-#include "crescent/updater/updater_install_mac.h"
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++#include "crescent/updater/updater_install.h"
+ #endif
+ 
+ #include <algorithm>
+@@ -355,8 +355,8 @@ void AddAboutStrings(content::WebUIDataSource* html_source, Profile* profile) {
+ #endif
+ 
+   std::u16string browser_version = VersionUI::GetAnnotatedVersionStringForUi();
+-#if BUILDFLAG(IS_MAC)
+-  // Crescent: the app's own version first, then Chromium's (crescent/updater/updater_install_mac.h).
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++  // Crescent: the app's own version first, then Chromium's (crescent/updater/updater_install.h).
+   browser_version = crescent::updater::AboutVersionText(browser_version);
+ #endif
+ 
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
 index a6d969df56..57c48bfd0b 100644
 --- a/chrome/install_static/chromium_install_modes.h
@@ -2236,11 +2442,259 @@ index a6d969df56..57c48bfd0b 100644
      },
  });
  
+diff --git a/chrome/installer/mini_installer/chrome.release b/chrome/installer/mini_installer/chrome.release
+index 33e8546206..e243db8e67 100644
+--- a/chrome/installer/mini_installer/chrome.release
++++ b/chrome/installer/mini_installer/chrome.release
+@@ -19,6 +19,10 @@ chrome_proxy.exe: %(ChromeDir)s\
+ # Chrome version dir entries, sorted alphabetically.
+ #
+ chrome.dll: %(VersionDir)s\
++# Crescent: the release and its update build number, written by
++# tools/release/ci_build.py for a release; no other build has them.
++crescent-update-build: %(VersionDir)s\
++crescent-version: %(VersionDir)s\
+ chrome_100_percent.pak: %(VersionDir)s\
+ chrome_child.dll: %(VersionDir)s\
+ chrome_elf.dll: %(VersionDir)s\
+diff --git a/chrome/installer/setup/BUILD.gn b/chrome/installer/setup/BUILD.gn
+index e7e695f652..5ad13673a7 100644
+--- a/chrome/installer/setup/BUILD.gn
++++ b/chrome/installer/setup/BUILD.gn
+@@ -43,6 +43,7 @@ if (is_win) {
+       "//components/crash/core/app:crash_export_thunks",
+       "//components/crash/core/app:run_as_crashpad_handler",
+       "//content/public/common:static_switches",
++      "//crescent:staged_setup",
+       "//rlz:rlz_lib_no_network",
+       "//services/webnn:buildflags",
+       "//url",
+@@ -127,6 +128,7 @@ if (is_win) {
+       "//components/metrics:client_info",
+       "//components/metrics:metrics_pref_names",
+       "//components/version_info:channel",
++      "//crescent:staged_setup",
+       "//crypto",
+       "//third_party/crashpad/crashpad/client",
+       "//third_party/crashpad/crashpad/util",
+diff --git a/chrome/installer/setup/install.cc b/chrome/installer/setup/install.cc
+index a1e330eba1..3de0c46fe7 100644
+--- a/chrome/installer/setup/install.cc
++++ b/chrome/installer/setup/install.cc
+@@ -45,6 +45,7 @@
+ #include "chrome/installer/util/util_constants.h"
+ #include "chrome/installer/util/work_item.h"
+ #include "chrome/installer/util/work_item_list.h"
++#include "crescent/updater/staged_setup_win.h"
+ 
+ namespace installer {
+ 
+@@ -484,6 +485,10 @@ InstallStatus InstallOrUpdateProduct(const InstallParams& install_params,
+       // product is being added to the current install.
+       install_operation = INSTALL_SHORTCUT_CREATE_ALL;
+     } else if (result == INSTALL_REPAIRED &&
++               // Crescent: an in-app update to a release with the same Chromium
++               // version is no repair: shortcuts the person deleted stay away.
++               !base::CommandLine::ForCurrentProcess()->HasSwitch(
++                   crescent::updater::kApplySwitch) &&
+                InstallUtil::IsRunningAsInteractiveUser()) {
+       // If the install was a user initiated repair, create the shortcuts.
+       VLOG(1) << "User initiated repair, will create shortcuts.";
+diff --git a/chrome/installer/setup/install_worker.cc b/chrome/installer/setup/install_worker.cc
+index a8e1e6e394..6652e53bfb 100644
+--- a/chrome/installer/setup/install_worker.cc
++++ b/chrome/installer/setup/install_worker.cc
+@@ -71,6 +71,7 @@
+ #include "chrome/installer/util/shell_util.h"
+ #include "chrome/installer/util/util_constants.h"
+ #include "chrome/installer/util/work_item_list.h"
++#include "crescent/updater/staged_setup_win.h"
+ 
+ #if BUILDFLAG(USE_GOOGLE_UPDATE_INTEGRATION)
+ #include "chrome/installer/setup/channel_override_work_item.h"
+@@ -298,12 +299,17 @@ void AddChromeWorkItems(const InstallParams& install_params,
+   // version directory already exists.
+   const base::FilePath target_version_dir =
+       target_path.AppendASCII(new_version.GetString());
++  // Crescent: two releases may share Chromium's version, and the check compares
++  // only names and sizes, so it is for a repair of the same release only.
++  const base::FilePath source_version_dir =
++      src_path.AppendASCII(new_version.GetString());
++  const bool same_release = !crescent::updater::HoldsAnotherRelease(
++      source_version_dir, target_version_dir);
+   // Allow items in `src_path` to be left behind. It is in a temporary directory
+   // that will eventually be cleaned up.
+   install_list->AddMoveTreeWorkItem(
+-      src_path.AppendASCII(new_version.GetString()), target_version_dir,
+-      temp_path,
+-      WorkItem::MoveTreeOptions{.check_for_duplicates = true,
++      source_version_dir, target_version_dir, temp_path,
++      WorkItem::MoveTreeOptions{.check_for_duplicates = same_release,
+                                 .lenient_deletion = true});
+ 
+   // Compress the locale packs now that they are in their final location.
+diff --git a/chrome/installer/setup/setup_main.cc b/chrome/installer/setup/setup_main.cc
+index eff88d9a60..9aa46c697d 100644
+--- a/chrome/installer/setup/setup_main.cc
++++ b/chrome/installer/setup/setup_main.cc
+@@ -89,6 +89,7 @@
+ #include "chrome/installer/setup/setup_util.h"
+ #include "chrome/installer/setup/uninstall.h"
+ #include "chrome/installer/setup/unpack_archive.h"
++#include "chrome/installer/setup/wof_compression.h"
+ #include "chrome/installer/util/app_command.h"
+ #include "chrome/installer/util/conditional_work_item.h"
+ #include "chrome/installer/util/delete_after_reboot_helper.h"
+@@ -114,6 +115,7 @@
+ #include "components/crash/core/app/crash_switches.h"
+ #include "components/crash/core/app/run_as_crashpad_handler_win.h"
+ #include "content/public/common/content_switches.h"
++#include "crescent/updater/staged_setup_win.h"
+ #include "services/webnn/buildflags.h"
+ #include "url/gurl.h"
+ 
+@@ -1348,8 +1350,15 @@ InstallStatus InstallProductsHelper(InstallationState& original_state,
+   const base::FilePath prefs_source_path = CopyInitialPreferencesToTempDir(
+       cmd_line.GetSwitchValuePath(switches::kInstallerData), temp_path.path());
+ 
+-  RETURN_IF_ERROR(
+-      UnpackChromeArchive(unpack_path, setup_exe, cmd_line, installer_state));
++  // Crescent: an in-app update unpacked its release before the browser quit
++  // (crescent/updater/staged_setup_win.h).
++  if (cmd_line.HasSwitch(crescent::updater::kApplySwitch)) {
++    unpack_path = cmd_line.GetSwitchValuePath(crescent::updater::kApplySwitch)
++                      .AppendASCII(crescent::updater::kStagedSourceDir);
++  } else {
++    RETURN_IF_ERROR(
++        UnpackChromeArchive(unpack_path, setup_exe, cmd_line, installer_state));
++  }
+ 
+   VLOG(1) << "unpacked to " << unpack_path.value();
+ 
+@@ -1563,6 +1572,17 @@ int SetupMain() {
+   InstallerState installer_state;
+   installer_state.Initialize(cmd_line, prefs, original_state);
+ 
++  // Crescent: the second half of an in-app update waits here until no browser
++  // runs from the installed files. Whatever way this function ends, the browser
++  // is opened again if the person had asked for a restart.
++  crescent::updater::StagedUpdate staged_update(
++      cmd_line.GetSwitchValuePath(crescent::updater::kApplySwitch),
++      installer_state.target_path());
++  if (staged_update.active() && !staged_update.WaitForTurn()) {
++    persistent_histogram_storage.Disable();
++    return 0;
++  }
++
+   persistent_histogram_storage.set_storage_base_dir(
+       installer_state.target_path());
+ 
+@@ -1674,6 +1694,45 @@ int SetupMain() {
+     persistent_histogram_storage.Disable();
+   }
+ 
++  // Crescent: the first half of an in-app update only unpacks the release into
++  // the folder it is given, while the browser runs. Nothing installed changes.
++  if (cmd_line.HasSwitch(crescent::updater::kStageSwitch)) {
++    persistent_histogram_storage.Disable();
++    const base::FilePath folder =
++        cmd_line.GetSwitchValuePath(crescent::updater::kStageSwitch);
++    const base::FilePath source =
++        folder.AppendASCII(crescent::updater::kStagedSourceDir);
++    // The person goes on browsing meanwhile.
++    ::SetPriorityClass(::GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
++    if (!crescent::updater::MayStageInto(folder) ||
++        !base::CreateDirectory(source)) {
++      return installer::TEMP_DIR_FAILED;
++    }
++    if (auto unpacked = installer::UnpackChromeArchive(source, setup_exe,
++                                                       cmd_line,
++                                                       installer_state);
++        !unpacked.has_value()) {
++      return unpacked.error();
++    }
++    // The installation has Windows compress the locale files, which takes longer
++    // than everything else it does: here, so that it finds them compressed.
++    const base::FilePath files =
++        source.Append(installer::kInstallSourceChromeDir);
++    if (const std::unique_ptr<base::Version> version(
++            installer::GetMaxVersionFromArchiveDir(files));
++        version) {
++      std::unique_ptr<WorkItemList> compression(WorkItem::CreateWorkItemList());
++      installer::AddWofCompressionWorkItems(
++          files.AppendASCII(version->GetString()), compression.get());
++      compression->Do();
++    }
++    return crescent::updater::FinishStaging(
++               folder, setup_exe,
++               base::WideToUTF8(install_static::GetBaseAppId()))
++               ? 0
++               : installer::INVALID_ARCHIVE;
++  }
++
+   int exit_code = 0;
+   if (HandleNonInstallCmdLineOptions(modify_params, cmd_line, prefs,
+                                      &exit_code)) {
+@@ -1709,6 +1768,11 @@ int SetupMain() {
+   std::unique_ptr<installer::SetupSingleton> setup_singleton(
+       installer::SetupSingleton::Acquire(cmd_line, prefs, &original_state,
+                                          &installer_state));
++  // Crescent: another setup.exe is at work (each call waits for it a while).
++  for (int i = 0; staged_update.active() && !setup_singleton && i < 20; ++i) {
++    setup_singleton = installer::SetupSingleton::Acquire(
++        cmd_line, prefs, &original_state, &installer_state);
++  }
+   if (!setup_singleton) {
+     installer_state.WriteInstallerResult(
+         installer::SETUP_SINGLETON_ACQUISITION_FAILED,
+@@ -1716,6 +1780,17 @@ int SetupMain() {
+     return installer::SETUP_SINGLETON_ACQUISITION_FAILED;
+   }
+ 
++  // Crescent: that one may have installed this release, or a newer one, or
++  // removed the browser.
++  if (staged_update.active() && !staged_update.StillDue()) {
++    staged_update.set_installed(true);
++    return 0;
++  }
++  // Or the browser was opened while this one waited for it.
++  if (staged_update.active() && staged_update.BrowserRuns()) {
++    return 0;
++  }
++
+   installer::InstallStatus install_status = installer::UNKNOWN_STATUS;
+   // If --uninstall option is given, uninstall the identified product(s)
+   if (is_uninstall) {
+@@ -1725,6 +1800,16 @@ int SetupMain() {
+     // If --uninstall option is not specified, we assume it is install case.
+     install_status = InstallProducts(original_state, setup_exe, cmd_line, prefs,
+                                      &installer_state);
++    if (staged_update.active()) {
++      while (InstallUtil::GetInstallReturnCode(install_status) != 0 &&
++             staged_update.MayTryAgain()) {
++        original_state.Initialize();
++        install_status = InstallProducts(original_state, setup_exe, cmd_line,
++                                         prefs, &installer_state);
++      }
++      staged_update.set_installed(
++          InstallUtil::GetInstallReturnCode(install_status) == 0);
++    }
+     DoLegacyCleanups(installer_state, install_status);
+   }
+ 
 diff --git a/chrome/installer/setup/uninstall.cc b/chrome/installer/setup/uninstall.cc
-index 823e20d1eb..86682d28c7 100644
+index 823e20d1eb..3382a7122f 100644
 --- a/chrome/installer/setup/uninstall.cc
 +++ b/chrome/installer/setup/uninstall.cc
-@@ -721,17 +721,25 @@ bool DeleteChromeRegistrationKeys(const InstallerState& installer_state,
+@@ -67,6 +67,7 @@
+ #include "chrome/installer/util/work_item.h"
+ #include "chrome/windows_services/elevated_tracing_service/service_integration.h"
+ #include "content/public/common/result_codes.h"
++#include "crescent/updater/staged_setup_win.h"
+ #include "rlz/lib/rlz_lib_clear.h"
+ #include "rlz/lib/supplementary_branding.h"
+ 
+@@ -721,17 +722,25 @@ bool DeleteChromeRegistrationKeys(const InstallerState& installer_state,
  
    // Delete the App Paths and Applications keys that let Explorer find Chrome:
    // http://msdn.microsoft.com/en-us/library/windows/desktop/ee872121
@@ -2268,7 +2722,7 @@ index 823e20d1eb..86682d28c7 100644
  
    // Cleanup OpenWithList and OpenWithProgids:
    // http://msdn.microsoft.com/en-us/library/bb166549
-@@ -746,7 +754,9 @@ bool DeleteChromeRegistrationKeys(const InstallerState& installer_state,
+@@ -746,7 +755,9 @@ bool DeleteChromeRegistrationKeys(const InstallerState& installer_state,
      open_with_list_key.clear();
      base::StrAppend(&open_with_list_key,
                      {file_assoc_key, L"OpenWithList\\", installer::kChromeExe});
@@ -2279,7 +2733,7 @@ index 823e20d1eb..86682d28c7 100644
  
      open_with_progids_key.clear();
      base::StrAppend(&open_with_progids_key,
-@@ -800,7 +810,7 @@ void RemoveChromeLegacyRegistryKeys(const base::FilePath& chrome_exe) {
+@@ -800,7 +811,7 @@ void RemoveChromeLegacyRegistryKeys(const base::FilePath& chrome_exe) {
  #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
    const wchar_t kChromeExtProgId[] = L"ChromeExt";
  #else
@@ -2288,7 +2742,7 @@ index 823e20d1eb..86682d28c7 100644
  #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING
  
    HKEY roots[] = {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
-@@ -817,11 +827,13 @@ void RemoveChromeLegacyRegistryKeys(const base::FilePath& chrome_exe) {
+@@ -817,11 +828,13 @@ void RemoveChromeLegacyRegistryKeys(const base::FilePath& chrome_exe) {
      ext_prog_id.append(suffix);
      DeleteRegistryKey(root, ext_prog_id, WorkItem::kWow64Default);
  
@@ -2302,6 +2756,39 @@ index 823e20d1eb..86682d28c7 100644
    }
  }
  
+@@ -1107,6 +1120,8 @@ InstallStatus UninstallProduct(const ModifyParams& modify_params,
+ 
+   DeleteResult delete_result = DeleteChromeFilesAndFolders(
+       installer_state, base::MakeAbsoluteFilePath(setup_exe));
++  // Crescent: and an in-app update that waits to be installed.
++  crescent::updater::RemoveStagedUpdates(installer_state.target_path().DirName());
+   if (delete_result == DELETE_FAILED) {
+     ret = installer::UNINSTALL_FAILED;
+   } else if (delete_result == DELETE_REQUIRES_REBOOT) {
+diff --git a/chrome/installer/util/file_conductor.cc b/chrome/installer/util/file_conductor.cc
+index 0949809e98..dddb3c851d 100644
+--- a/chrome/installer/util/file_conductor.cc
++++ b/chrome/installer/util/file_conductor.cc
+@@ -68,9 +68,16 @@ bool RemoveDirectoryWithRetry(const base::FilePath& path) {
+ bool MoveFileWithRetry(const base::FilePath& source,
+                        const base::FilePath& destination) {
+   return RetryOnFailure([&source, &destination]() {
+-    return ::MoveFileEx(source.value().c_str(), destination.value().c_str(),
+-                        /*dwFlags=*/MOVEFILE_COPY_ALLOWED) != 0
+-               ? OperationResult::kSucceeded
++    if (::MoveFileEx(source.value().c_str(), destination.value().c_str(),
++                     /*dwFlags=*/MOVEFILE_COPY_ALLOWED) != 0) {
++      return OperationResult::kSucceeded;
++    }
++    // Crescent: what is not there is not waited for (each installation moves
++    // several files aside that only some installations have, and a person waits
++    // for the browser to come back).
++    const auto error = ::GetLastError();
++    return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
++               ? OperationResult::kPersistentFailure
+                : OperationResult::kTransientFailure;
+   });
+ }
 diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_util.cc
 index c9a4a701a7..5094f4a692 100644
 --- a/chrome/installer/util/shell_util.cc

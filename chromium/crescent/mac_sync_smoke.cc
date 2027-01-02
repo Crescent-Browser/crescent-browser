@@ -614,6 +614,19 @@ void MassRemovals() {
 // B4/B6: notices, the look gap, wake sources and the long poll.
 void Phase_B_Rules() {
   Check(LookGapMs(0) == kLookEveryMs && LookGapMs(10) == kLookEveryMs && LookGapMs(80) == 8000 && LookGapMs(400) == 40000 && LookGapMs(-5) == kLookEveryMs, "the look gap is 100 times what a look costs, never under 5 s");
+  {
+    DeviceLook look;
+    Check(!DeviceLookDue(&look, 1000, 600), "nobody is at the computer: nothing is asked");
+    Check(DeviceLookDue(&look, 6000, 0), "somebody came: asked at once");
+    Check(!DeviceLookDue(&look, 11000, 0) && DeviceLookDue(&look, 16000, 3), "then every ten seconds");
+    int asked = 0;
+    for (int64_t now = 21000; now <= 126000; now += 5000) asked += DeviceLookDue(&look, now, 1);
+    Check(asked == 10, "for two minutes: " + std::to_string(asked));
+    asked = 0;
+    for (int64_t now = 131000; now <= 731000; now += 5000) asked += DeviceLookDue(&look, now, 20);
+    Check(asked == 20, "and twice a minute while it is used: " + std::to_string(asked));
+    Check(!DeviceLookDue(&look, 900000, 61) && DeviceLookDue(&look, 905000, 0) && !DeviceLookDue(&look, 910000, 0) && DeviceLookDue(&look, 915000, 0), "away and back");
+  }
   Check(LookGapMs(599) < kMaxLookGapMs && LookGapMs(3600) == kMaxLookGapMs && kMaxLookGapMs == 60000, "and never over a minute, whatever one look cost");
   Check(EffectOf(Wake::kLongPoll).pull_now && !EffectOf(Wake::kLongPoll).clear_backoff, "the long poll asks for a pull and keeps the back-off");
   Check(EffectOf(Wake::kNetworkChange).clear_backoff && EffectOf(Wake::kResume).clear_backoff && EffectOf(Wake::kResume).pull_now, "a network change and a wake forget the back-off");

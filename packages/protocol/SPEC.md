@@ -372,6 +372,7 @@ written with `collection.put`, as theme records do (6.11): no new op, collection
   | `look.<Profile>` | `theme` (the theme's id), `options` (what was set for it), `mode` (`"spectrum"` or `"mono"`, for the theme that has it) |
   | `look.<Space>` | `look` (the theme's id and options, for a Space with a look of its own), `color`, `color2` (`#RRGGBB`) |
   | `layout.<Profile>` | `tabs`: `"side"` or `"top"` |
+  | `order.spaces` (one record, no node) | `row`: the order of the Space row across Profiles, an array of at most 140 strings `<profile>` or `<profile>.<space>`, each part the first 12 lower-case hex digits of SHA-256 of the node's id |
 
   `{"v":1}` alone says the node has no look of its own (one that was taken off). A record whose `v` is another integer is a later format: ignored, and **never overwritten** by this version. Records are not deleted.
 - **Reading.** Records are untrusted input: a client uses a theme id only if it names a theme it has or the options say what it was, colours only of the shape above, and leaves out what it cannot read. A theme that is not on the computer is kept by its id, as a choice of
@@ -380,6 +381,8 @@ written with `collection.put`, as theme records do (6.11): no new op, collection
   - **Nothing remembered.** The record is used. The exception is the Hub desktop, or on a hosted vault the desktop that made it: where it has a look of its own, that one is sent. Where there is no record, a look the person chose is sent; a default never is.
   - **Changed here** since: it is sent, also over a newer record (the last one to reach the Hub wins). **Only the record changed:** it is used.
   - **A layout** is sent only by the desktop named in the exception above, and used by another only where nothing was chosen there, once: where a computer has its tabs is its own afterwards.
+  - **The order of the Space row** goes by the same rules. An entry that names a node the client does not have is passed over when the order is shown; one of a Profile the client does not have is written back where it was when the client sends its
+    own order. A Profile or Space that is not in the record shows where the client shows one that was never placed. The order of the Spaces **inside** a Profile is their `pos` (4), never this record.
 - The actor is `{"type":"user","name":"look-sync"}`, a command holds at most **64** ops, all of them such puts, and a vault holds at most **1024** look records. A joined desktop may send exactly that, and its guard checks it when the command is queued and again before it is sent.
 
 **6.14 Archive requests.** A person may ask, on one computer, that a tab open on another (6.10) be archived there. The reducer goes on refusing one device's write to another's tab (`NOT_OWNER`): this is a request, and the computer that has

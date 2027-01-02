@@ -253,6 +253,16 @@ class ReleaseGate(unittest.TestCase):
             verify.verify_platform(self.root, data, 'windows', unsigned_windows=True)
         self.assertIn("-ne 'NotSigned'", run.call_args.args[0][-1])  # a broken or foreign signature is no unsigned installer
         self.assertTrue(run.call_args.kwargs['check'])
+    def test_a_windows_installer_needs_its_update_manifest_too(self):
+        installer = 'Crescent-Browser-v0.1.0-windows-x64.exe'
+        data = {'tag': self.tag, 'targets': {'windows-x64': {'file': installer, 'sha256': '0' * 64}}}
+        (self.root / 'keys.json').write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'Missing regular update manifest: ' + installer):
+            verify.verify_update_manifests(self.root, data, self.root / 'keys.json')
+        self.assertEqual(verify.verify_update_manifests(self.root, data, self.root / 'keys.json', platform='macos'), [])  # each platform checks its own
+        result = subprocess.run([sys.executable, str(ROOT / 'tools/release/verify.py'), str(self.root), '--tag', self.tag, '--commit', self.commit,
+                                 '--platform', 'windows'], capture_output=True, text=True)
+        self.assertIn('needs --previous-manifest or --first-release', result.stderr)
     def test_only_the_windows_check_takes_the_unsigned_choice(self):
         result = subprocess.run([sys.executable, str(ROOT / 'tools/release/verify.py'), str(self.root), '--tag', self.tag, '--commit', self.commit,
                                  '--platform', 'macos', '--first-release', '--unsigned-windows'], capture_output=True, text=True)

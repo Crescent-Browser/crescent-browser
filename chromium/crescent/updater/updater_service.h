@@ -2,7 +2,7 @@
 // The in-app updater's browser service (docs/plans/in-app-updater.md): one per browser, on the UI thread. It owns the state machine
 // (native/core/update/updater.h), asks the website's release pointer and GitHub for the newest desktop release, checks the signed manifest,
 // downloads and checks the installer, stages the app and starts the swap helper, which waits for the browser to quit. It decides nothing itself: every
-// rule is in native/core/update and updater_policy.h. macOS only. Not yet compiled; see the plan's "Phase 2".
+// rule is in native/core/update and updater_policy.h. macOS and Windows; what differs is behind updater_install.h.
 #ifndef CRESCENT_UPDATER_UPDATER_SERVICE_H_
 #define CRESCENT_UPDATER_UPDATER_SERVICE_H_
 
@@ -22,7 +22,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/timer/wall_clock_timer.h"
-#include "crescent/updater/updater_install_mac.h"
+#include "crescent/updater/updater_install.h"
 #include "crescent/updater/updater_policy.h"
 #include "native/core/update/manifest.h"
 #include "native/core/update/pointer.h"

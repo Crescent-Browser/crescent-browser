@@ -70,6 +70,7 @@
 #include "crescent/space_pager_policy.h"
 #include "crescent/space_picture_policy.h"
 #include "crescent/space_row_order_policy.h"
+#include "crescent/space_row_shared_policy.h"
 #include "crescent/sidebar_card_look.h"
 #include "crescent/playing_notes.h"
 #include "crescent/proposal_memo.h"
@@ -1363,6 +1364,81 @@ void CheckOnce(const std::vector<SpaceRowProfile>& profiles, const std::vector<s
   CHECK(want == got);
 }
 }  // namespace
+
+// The order of the Space row as the computers of one library share it (SPEC 6.13: order.spaces).
+void SpaceRowShared() {
+  using namespace crescent;
+  // A part is made from the node's id, which is the same on every computer; the folders and the Spaces' ids here are not.
+  const auto part = [](char c) { return std::string(kSharedRowPart, c); };
+  const auto make = [](std::string folder, std::string of, std::map<std::string, std::string> spaces, bool loaded = true) {
+    SharedRowProfile one;
+    one.folder = std::move(folder), one.part = std::move(of), one.spaces = std::move(spaces), one.loaded = loaded;
+    return one;
+  };
+  // (what this computer's id of a Space stands for, also when its Profile is not loaded)
+  const auto part_of = [&](const SharedRowProfile&, const std::string& space) { return std::string(kSharedRowPart, space.back()); };
+  // The owner's two computers, 2027-01-02: five Profiles of one Space, in folders numbered as each computer made them.
+  const std::vector<SharedRowProfile> mac = {make("Default", part('1'), {{"m-a", part('a')}}), make("Profile 1", part('2'), {{"m-b", part('b')}}), make("Profile 2", part('3'), {{"m-c", part('c')}})};
+  const std::vector<SharedRowProfile> pc = {make("Default", part('1'), {{"w-a", part('a')}}), make("Profile 4", part('2'), {{"w-b", part('b')}}), make("Profile 7", part('3'), {{"w-c", part('c')}})};
+  const std::vector<std::string> on_mac = {"Profile 2/m-c", "Default/m-a", "Profile 1/m-b"};
+  const std::vector<std::string> shared = SharedRowOf(on_mac, mac, part_of);
+  CHECK_EQ(KeysText(shared), part('3') + "." + part('c') + " " + part('1') + "." + part('a') + " " + part('2') + "." + part('b'));
+  CHECK_EQ(KeysText(RowFromShared(shared, {}, pc, part_of)), "Profile 7/w-c Default/w-a Profile 4/w-b");
+  // There and back it is the same record: nothing goes back and forth.
+  CHECK(SharedRowOf(RowFromShared(shared, {}, pc, part_of), pc, part_of) == shared);
+  // A Profile that is not loaded keeps the places of its Spaces: the ones it knows by its own list, the others until they are known.
+  std::vector<SharedRowProfile> asleep = pc;
+  asleep[2] = make("Profile 7", part('3'), {}, false);
+  CHECK_EQ(KeysText(RowFromShared(shared, {"Profile 7/w-c"}, asleep, part_of)), "Profile 7/w-c Default/w-a Profile 4/w-b");
+  const std::vector<std::string> kept = RowFromShared(shared, {}, asleep, part_of);
+  CHECK_EQ(KeysText(kept), "Profile 7/~" + part('c') + " Default/w-a Profile 4/w-b");
+  CHECK(SharedRowOf(kept, asleep, part_of) == shared);
+  const std::vector<SpaceRowProfile> shows = {Expanded("Default", {"w-a"}), Expanded("Profile 4", {"w-b"}), {.profile = "Profile 7", .spaces = {}, .collapsed = true}};
+  CHECK_EQ(RowText(BuildSpaceRow(shows, kept)), "Profile 7 Default/w-a Profile 4/w-b");  // its one icon shows at the first of them
+  CHECK_EQ(KeysText(SettleSharedRowKeys(kept, pc)), "Profile 7/w-c Default/w-a Profile 4/w-b");
+  // An icon is dragged while a place is still kept for a Space that is not known yet: the place stays, and with it the record's.
+  {
+    const std::vector<SpaceRowItem> row = BuildSpaceRow(shows, kept);
+    const auto drop = PlanSpaceRowDrop(shows, kept, row, row, 2, 1);
+    CHECK(drop && KeysText(drop->keys) == "Profile 7/~" + part('c') + " Profile 4/w-b Default/w-a");
+    const auto its_own = PlanSpaceRowDrop(shows, kept, row, row, 0, 2);
+    CHECK(its_own && KeysText(its_own->keys) == "Default/w-a Profile 4/w-b Profile 7/~" + part('c'));
+    // (one that has not arrived in a Profile that is open)
+    const std::vector<SpaceRowProfile> open = {Expanded("Default", {"w-a"}), Expanded("Profile 4", {"w-b"})};
+    const std::vector<std::string> waits = {"Default/w-a", "Default/~" + part('e'), "Profile 4/w-b"};
+    const std::vector<SpaceRowItem> shown = BuildSpaceRow(open, waits);
+    CHECK_EQ(RowText(shown), "Default/w-a Profile 4/w-b");
+    const auto across = PlanSpaceRowDrop(open, waits, shown, shown, 1, 0);
+    CHECK(across.has_value());
+    CHECK_EQ(KeysText(WithUnsettledPlaces(across->keys, waits)), "Profile 4/w-b Default/w-a Default/~" + part('e'));
+    CHECK_EQ(RowText(BuildSpaceRow(open, WithUnsettledPlaces(across->keys, waits))), "Profile 4/w-b Default/w-a");
+    CHECK(WithUnsettledPlaces(drop->keys, kept) == drop->keys);
+  }
+  CHECK(SettleSharedRowKeys(kept, asleep) == kept);
+  // A Profile that is this computer's alone is not in the record, and keeps its place beside what it was beside.
+  const std::vector<std::string> with_own = {"Default/w-a", "Work here/x", "Profile 4/w-b", "Profile 7/w-c"};
+  CHECK_EQ(KeysText(SharedRowOf(with_own, pc, part_of)), part('1') + "." + part('a') + " " + part('2') + "." + part('b') + " " + part('3') + "." + part('c'));
+  CHECK_EQ(KeysText(RowFromShared(shared, with_own, pc, part_of)), "Profile 7/w-c Default/w-a Work here/x Profile 4/w-b");
+  CHECK_EQ(KeysText(RowFromShared(shared, {"Work here/x", "Default/w-a"}, pc, part_of)), "Work here/x Profile 7/w-c Default/w-a Profile 4/w-b");
+  // A Profile this computer does not have stays in the record it writes, where it was.
+  const std::vector<std::string> wide = {part('1'), part('9') + "." + part('d'), part('2'), part('3')};
+  CHECK_EQ(KeysText(SharedRowToSend({part('2'), part('1'), part('3')}, wide, pc)), part('2') + " " + part('1') + " " + part('9') + "." + part('d') + " " + part('3'));
+  // (a Space of a Profile it does have, and that is gone here, does not)
+  CHECK_EQ(KeysText(SharedRowToSend({part('1')}, {part('1'), part('2') + "." + part('e')}, pc)), part('1'));
+  // The record is anyone's to write.
+  CHECK(CleanSharedRow({"", ".", "x", part('1') + ".", part('1') + "./", part('A'), part('1') + "." + part('a') + "." + part('a'), "../../x", part('1'), part('1')}) == std::vector<std::string>{part('1')});
+  CHECK(CleanSharedRow(std::vector<std::string>(1, std::string(5000, 'a'))).empty());
+  std::vector<std::string> many;
+  for (int i = 0; i < 500; ++i) {
+    std::string n = std::to_string(i);
+    many.push_back(std::string(kSharedRowPart - n.size(), '0') + n + "." + part('a'));
+  }
+  CHECK(CleanSharedRow(many).size() == kMaxSharedRow);
+  size_t bytes = 20;
+  for (const std::string& entry : CleanSharedRow(many)) bytes += entry.size() + 3;
+  CHECK(bytes <= 4096);  // a `settings` value
+  std::cout << "SPACE_ROW_SHARED_PASS\n";
+}
 
 void SpaceRowOrder() {
   using crescent::BuildSpaceRow;
@@ -7886,6 +7962,7 @@ int main() {
   SpacesTodayCard();
   SpacesSnoozedCard();
   SpaceRowOrder();
+  SpaceRowShared();
   SpacesPageWidth();
   SidebarRefreshPolicy();
   SidebarHoverCardRules();

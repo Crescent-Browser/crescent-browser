@@ -3437,6 +3437,57 @@ bool LeaveOut(PublishSnapshot* snapshot, const std::set<std::string>& profiles) 
 
 // ---- Linking ----
 
+namespace {
+// Keys for `out[lo..hi)`, evenly between the two neighbours (null at an end): halved each time, so that a long run takes few characters. Throws POS_EXHAUSTED when there is no room.
+void KeysBetween(std::vector<std::string>* out, size_t lo, size_t hi, const std::string* before, const std::string* after) {
+  if (lo >= hi) return;
+  const size_t mid = lo + (hi - lo) / 2;
+  (*out)[mid] = KeyBetween(before, after);
+  const std::string key = (*out)[mid];
+  KeysBetween(out, lo, mid, before, &key);
+  KeysBetween(out, mid + 1, hi, &key, after);
+}
+
+// Positions for the things of one list that the record does not know yet (`known[k]`: what it says of the k-th thing as the browser shows them, "" for a new one). Together with the ones it knows they must be in the
+// browser's order: a new one that is out of it reads as moved by the person (PlanApply: BROWSER_CHANGED), and is sent. That is how the order of a library was lost that arrived in parts, each part's new things having
+// been given positions of their own, with no regard to those of the part before (2027-01-02).
+std::vector<std::string> KeysAmong(const std::vector<std::string>& ids, const std::vector<std::string>& known) {
+  const size_t n = ids.size();
+  // The longest run of the known ones that is still in the record's order: one the person moved since is not in it, and says nothing of where the others are.
+  std::vector<size_t> tails;
+  std::vector<long> prev(n, -1);
+  const auto before = [&](size_t a, size_t b) { return std::make_pair(known[a], ids[a]) < std::make_pair(known[b], ids[b]); };
+  for (size_t k = 0; k < n; ++k) {
+    if (known[k].empty()) continue;
+    const auto at = std::lower_bound(tails.begin(), tails.end(), k, before);
+    if (at != tails.begin()) prev[k] = static_cast<long>(*(at - 1));
+    if (at == tails.end()) tails.push_back(k); else *at = k;
+  }
+  std::vector<bool> kept(n, false);
+  for (long k = tails.empty() ? -1 : static_cast<long>(tails.back()); k >= 0; k = prev[static_cast<size_t>(k)]) kept[static_cast<size_t>(k)] = true;
+  std::vector<std::string> keys(n);
+  std::vector<size_t> run;  // the new ones since the last kept one
+  const std::string* from = nullptr;
+  std::string from_key;
+  const auto place = [&](const std::string* to) {
+    std::vector<std::string> made(run.size());
+    KeysBetween(&made, 0, made.size(), from, to);
+    for (size_t i = 0; i < run.size(); ++i) keys[run[i]] = std::move(made[i]);
+    run.clear();
+  };
+  for (size_t k = 0; k < n; ++k) {
+    if (known[k].empty()) { run.push_back(k); continue; }
+    if (!kept[k]) continue;
+    const std::string to = KeyOf(known[k]);
+    place(&to);
+    from_key = to;
+    from = &from_key;
+  }
+  place(nullptr);
+  return keys;
+}
+}  // namespace
+
 LinkResult LinkBaseline(const std::string& record_text, const std::string& profile, const PublishSnapshot& snapshot, const std::map<std::string, HubNode>& hub,
                         const std::string* own_name, const RemovalEvidence* evidence) {
   LinkResult result;
@@ -3491,8 +3542,32 @@ LinkResult LinkBaseline(const std::string& record_text, const std::string& profi
       if (!(live || went) || record.entries.count(item.node.id)) continue;
       by_parent[item.node.type == "profile" ? "root" : item.node.parent].push_back(&item);
     }
+    // (everything of each list that gets something new, as the browser shows it)
+    std::map<std::string, std::vector<const Item*>> lists;
+    for (const Item& item : items) {
+      const std::string parent = item.node.type == "profile" ? "root" : item.node.parent;
+      if (by_parent.count(parent)) lists[parent].push_back(&item);
+    }
     for (const auto& [parent, kids] : by_parent) {
-      const std::vector<std::string> keys = Spread(kids.size());
+      std::vector<std::string> keys;
+      try {
+        std::vector<std::string> ids, known, among;
+        const std::set<const Item*> fresh(kids.begin(), kids.end());
+        bool any = false;
+        for (const Item* item : lists[parent]) {
+          const auto told = record.entries.find(item->node.id);
+          const bool there = told != record.entries.end() && !told->second.gone_at && told->second.parent == parent && !told->second.pos.empty();
+          if (!there && !fresh.count(item)) continue;  // (the person's own, never sent: it is given its place when it is)
+          ids.push_back(item->node.id);
+          known.push_back(there ? told->second.pos : std::string());
+          any = any || there;
+        }
+        if (any) among = KeysAmong(ids, known);
+        for (size_t k = 0; k < among.size(); ++k) if (known[k].empty()) keys.push_back(among[k]);
+      } catch (const ProtocolError&) {
+        keys.clear();  // no room between two of them
+      }
+      if (keys.size() != kids.size()) keys = Spread(kids.size());
       for (size_t k = 0; k < kids.size(); ++k) {
         const Item& item = *kids[k];
         Published::Entry entry;

@@ -241,6 +241,25 @@ class RollbackFloor(Harness):
         self.github.add('ios-v1.0.0', bare=['Crescent-Browser-v1.0.0-macos-arm64.dmg'])  # another product's tag
         self.assertEqual(self.fetch()[:2], ('desktop-v0.1.0', 101))
 
+    def test_the_one_windows_release_from_before_windows_had_manifests_keeps_its_number(self):
+        def fetch():
+            return previous_manifest.fetch('windows-x64', self.keys, self.scratch)
+        old = 'Crescent-Browser-v0.1.6-windows-x64.exe'
+        self.github.add('desktop-v0.1.6', bare=[old])
+        self.assertEqual(fetch(), ('desktop-v0.1.6', 7, None))
+        output = self.root / 'windows.update.json'
+        def main(*argv):
+            with mock.patch('sys.stderr', io.StringIO()) as err, mock.patch('sys.stdout', io.StringIO()):
+                return previous_manifest.main(['--target', 'windows-x64', '--keys', str(self.keys_path), '--output', str(output), *argv]), err.getvalue()
+        self.assertEqual(main('--build', '8'), (0, ''))
+        self.assertFalse(output.exists())
+        self.assertIn('desktop-v0.1.6 is build 7', main('--build', '7')[1])
+        self.assertIn('not the first release', main('--first-release', '--build', '8')[1])
+        # Any other release without its manifest is an error for Windows as it is for macOS.
+        self.github.add('desktop-v0.1.7', bare=['Crescent-Browser-v0.1.7-windows-x64.exe'])
+        with self.assertRaisesRegex(ValueError, 'desktop-v0.1.7 carries'):
+            fetch()
+
     def test_a_draft_without_its_manifest_matters_only_when_drafts_do(self):
         self.add('0.1.0', 101)
         self.github.add('desktop-v0.2.0', draft=True, bare=[file_name('0.2.0')])

@@ -17,6 +17,9 @@ then it writes nothing. --first-release is refused once there is one, so it cann
 download that fails, or a manifest that does not verify or is not this target's for its release, fails too, and so does a
 release that carries an installer for the target but no manifest (its build number would be missing from the scan). Given
 `--build N`, N must be above the last release's build (the release workflow asks before it opens any secret).
+
+One release carries a Windows installer and no manifest for it, because Crescent for Windows did not update itself yet:
+BEFORE_MANIFESTS names it with its build number, which still counts as the floor. There is no file to write for it.
 """
 import argparse
 import json
@@ -30,6 +33,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tags  # noqa: E402
 import update_manifest  # noqa: E402
 import verify as release_verify  # noqa: E402
+
+
+# {target: {tag: build number}} of the releases made before the target had update manifests. Never to be added to: a later release
+# without its manifest is an error (see manifests()).
+BEFORE_MANIFESTS = {'windows-x64': {'desktop-v0.1.6': 7}}
 
 
 def gh(*args):
@@ -62,7 +70,7 @@ def manifests(target, drafts=False):
         name = f'{prefix}{extension}{release_verify.UPDATE_MANIFEST_SUFFIX}'
         names = [asset['name'] for asset in release['assets']]
         carried = [asset_name for asset_name in names if asset_name.startswith(prefix)]
-        if carried and name not in names:
+        if carried and name not in names and release['tag_name'] not in BEFORE_MANIFESTS.get(target, {}):
             raise ValueError(f'{release["tag_name"]} carries {", ".join(sorted(carried))} for {target} but not {name}: its build '
                              'number cannot be read, and leaving it out would let the floor fall below it. Every later release stays '
                              'refused until that manifest is back: the only remedy is to restore the missing manifest asset to this '
@@ -104,8 +112,9 @@ def fetch(target, keys, directory, drafts=False):
     must verify (a pinned key) AND be, in what it signs, this target's for the release it is published under: its product,
     channel, platform, architecture, version and installer URL. An asset that only has the right name (another
     architecture's manifest, a beta's, an older release's under a newer tag) stops the run, instead of lowering the floor
-    below the build that release really had. With `drafts` a draft counts too: its number is spoken for."""
-    candidates = []
+    below the build that release really had. With `drafts` a draft counts too: its number is spoken for. The path is None
+    when the highest is a release from before the target had manifests (BEFORE_MANIFESTS)."""
+    candidates = [(build, tag, None) for tag, build in BEFORE_MANIFESTS.get(target, {}).items()]
     for tag, name, asset_id, draft in manifests(target, drafts):
         path = download(tag, name, asset_id, draft, directory)
         try:
@@ -115,14 +124,14 @@ def fetch(target, keys, directory, drafts=False):
         candidates.append((build, tag, path))
     if not candidates:
         return None
-    build, tag, path = max(candidates)
+    build, tag, path = max(candidates, key=lambda one: one[:2])
     return tag, build, path
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--target', required=True, choices=sorted(
-        name for name, spec in release_verify.CONTRACT['targets'].items() if spec['os'] == 'macos'))
+        name for name, spec in release_verify.CONTRACT['targets'].items() if spec['os'] in release_verify.UPDATED_PLATFORMS))
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--keys', type=Path, default=release_verify.UPDATE_KEYS)
     parser.add_argument('--first-release', action='store_true', help='no published release has a manifest for this target yet')
@@ -148,6 +157,9 @@ def main(argv=None):
             if args.build is not None and args.build <= build:
                 raise ValueError(f'The build number {args.build} is not above the last release\'s: {tag} is build {build}. '
                                  'Dispatch the release again with a higher build.')
+            if path is None:
+                print(f'The last release is {tag}, build {build}, from before {args.target} had update manifests: there is no file.')
+                return 0
             shutil.copyfile(path, args.output)
             print(f'The last release is {tag}, build {build}: {args.output}')
     except (ValueError, OSError, KeyError, TypeError, RuntimeError) as error:

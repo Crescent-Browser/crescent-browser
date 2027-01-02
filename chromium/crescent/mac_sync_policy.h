@@ -525,6 +525,32 @@ inline int64_t BackoffMs(int failures) {
 inline constexpr int64_t kMaxLookGapMs = 60 * 1000;
 inline int64_t LookGapMs(int64_t cost_ms) { return std::clamp<int64_t>(std::max<int64_t>(0, cost_ms) * 100, kLookEveryMs, kMaxLookGapMs); }
 
+// ---- Whether a device asks to be let in, looked at because the person is here ----
+// The sync service tells the computers of a library at once when a device asks (hosted_watch_socket.h: "joining"). A laptop that slept, or has just got its network back, has no connection to be told over; its person
+// walks to it from the new device to press Allow. So the list is asked for when somebody begins to use this computer after a while, every ten seconds for two minutes, and then every half minute while it is used.
+// Nobody at the computer: nothing is asked for here (the account's own look, once a minute, goes on).
+inline constexpr int kAwaySeconds = 60;
+inline constexpr int64_t kBackForMs = 2 * 60 * 1000, kDeviceLookBackMs = 10 * 1000, kDeviceLookMs = 30 * 1000;
+struct DeviceLook {
+  bool away = true;
+  int64_t came_ms = 0, last_ms = -1;
+};
+// `idle_seconds`: since the last key or movement of the mouse.
+inline bool DeviceLookDue(DeviceLook* look, int64_t now_ms, int idle_seconds) {
+  if (idle_seconds >= kAwaySeconds) {
+    look->away = true;
+    return false;
+  }
+  if (look->away) {
+    look->away = false;
+    look->came_ms = now_ms;
+  }
+  const int64_t gap = now_ms - look->came_ms < kBackForMs ? kDeviceLookBackMs : kDeviceLookMs;
+  if (look->last_ms >= 0 && now_ms - look->last_ms < gap) return false;
+  look->last_ms = now_ms;
+  return true;
+}
+
 // ---- Wake sources ----
 // What starts a round besides the 10 s interval: the Hub's long poll (`changed`), a network change, the Mac waking from sleep, and a person's Sync now. A wake forgets the back-off (the network that
 // failed is not the network now) and asks for a pull at once; the long poll's answer only asks for the pull (the Hub is answering).

@@ -730,6 +730,12 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     AllowJavascript();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (crescent::sync_client::MayJoin() && standalone() && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
+      // A start that comes back to this screen (the browser quit during the pull) has no browser window yet, and it is the first window that starts the account and the sync (settings_services.cc). So they are
+      // started here: the windows the pull needs are made by the sync itself. Both do nothing when they run already.
+      if (PullPending()) {
+        phone_sync::PhoneSync::Get()->StartIfEnabled();
+        if (auto* account = cloud::CloudAccount::ForProfile(profile())) account->StartLinking();
+      }
       Resolve(args[0], base::Value(crescent::mac_sync::MacSync::Get()->PullFacts()));
       return;
     }

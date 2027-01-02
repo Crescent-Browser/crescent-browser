@@ -1,9 +1,10 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The order of the whole Space row in the sidebar's footer, across Profiles
 // (docs/plans/space-row-shuffle.md). Kept on this computer in Local State
-// (`crescent.space_row_order`), not synced: another computer may not have the
-// same Profiles. The order of Spaces inside one Profile stays the registry's
-// (synced) order. Pure; tested in sidebar_policy_smoke (SPACE_ROW_ORDER_PASS).
+// (`crescent.space_row_order`): another computer may not have the same Profiles.
+// The computers of one library share it as a record that names the library's
+// nodes (space_row_shared_policy.h). The order of Spaces inside one Profile stays
+// the registry's (synced) order. Pure; tested in sidebar_policy_smoke (SPACE_ROW_ORDER_PASS).
 #pragma once
 
 #include <algorithm>

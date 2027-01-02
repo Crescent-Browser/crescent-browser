@@ -57,6 +57,16 @@ void Expectations() {
     CHECK(!CodesignRequirement(bad));
   }
 
+  // Windows: the application id takes the place of the bundle identifier, and there is no team.
+  CHECK(IdentityOf("CrescentBrowser.Crescent") == Identity::kRelease);
+  CHECK(IdentityOf("CrescentBrowser.Dev") == Identity::kTestCopy);
+  const Expectation windows = ExpectationFor(Identity::kRelease, "CrescentBrowser.Crescent", "0.1.7");
+  CHECK_EQ(windows.bundle_id, std::string("CrescentBrowser.Crescent"));
+  CHECK(windows.team_id.empty());
+  CHECK(!CheckApp({"CrescentBrowser.Crescent", "0.1.7"}, windows));
+  CHECK(CheckApp({"CrescentBrowser.Dev", "0.1.7"}, windows).has_value());
+  CHECK_EQ(ExpectationFor(Identity::kTestCopy, "CrescentBrowser.Dev", "0.1.7").bundle_id, std::string("CrescentBrowser.Dev"));
+
   CHECK(!CheckApp({"com.crescentbrowser.macos", "0.1.2"}, release));
   CHECK(CheckApp({"com.crescentbrowser.macos.dev", "0.1.2"}, release).has_value());
   CHECK(CheckApp({"com.crescentbrowser.macos", "0.1.1"}, release).has_value());
@@ -102,9 +112,36 @@ void Paths() {
   CHECK_EQ(args[8], std::string("plain"));
 }
 
+void StagedOnWindows() {
+  const StagedFacts facts{"CrescentBrowser.Crescent", "0.1.7", 8};
+  const std::string text = StagedFactsText(facts);
+  const auto read = ParseStagedFacts(text);
+  CHECK(read && read->app_id == facts.app_id && read->version == "0.1.7" && read->build == 8);
+  for (size_t cut = 1; cut < text.size(); ++cut) {
+    // A file cut off at any byte never names another release: it is refused, or only its last line (the build) is missing.
+    const auto part = ParseStagedFacts(std::string_view(text).substr(0, cut));
+    CHECK(!part || (part->app_id == facts.app_id && part->version == "0.1.7" && part->build == 0));
+  }
+  CHECK(!ParseStagedFacts(""));
+  CHECK(!ParseStagedFacts("app CrescentBrowser.Crescent\nversion 0.1\n"));
+  CHECK(!ParseStagedFacts("version 0.1.7\n"));
+  CHECK(!ParseStagedFacts("app a\nversion ..\\x\n"));
+  CHECK_EQ(ParseBuildNumber("8"), int64_t{8});
+  CHECK_EQ(ParseBuildNumber("8\r\n"), int64_t{8});
+  for (const char* bad : {"", "-1", "8a", "1234567890", " 8"}) CHECK_EQ(ParseBuildNumber(bad), int64_t{0});
+  CHECK(StagedIsNewer(facts, "0.1.6", 7));
+  CHECK(StagedIsNewer(facts, "0.1.6", 0));
+  CHECK(StagedIsNewer(facts, "0.1.7", 7));   // the same release, built again
+  CHECK(!StagedIsNewer(facts, "0.1.7", 8));  // installed already
+  CHECK(!StagedIsNewer(facts, "0.1.7", 0));
+  CHECK(!StagedIsNewer(facts, "0.1.10", 7));  // by number, not by text
+  CHECK(StagedIsNewer(facts, "", 0));
+}
+
 }  // namespace
 
 int main() {
+  StagedOnWindows();
   Identities();
   Expectations();
   Paths();

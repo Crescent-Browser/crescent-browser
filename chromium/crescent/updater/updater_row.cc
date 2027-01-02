@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The sidebar's update row (updater_row.h). Not yet compiled: phase 2 of docs/plans/in-app-updater.md builds it and looks at it.
+// The sidebar's update row (updater_row.h).
 #include "crescent/updater/updater_row.h"
 
 #include <memory>
@@ -7,7 +7,7 @@
 #include "build/build_config.h"
 #include "ui/views/view.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 
 #include <string>
 #include <utility>
@@ -21,9 +21,11 @@
 #include "ui/accessibility/ax_enums.mojom.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/border.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/box_layout_view.h"
@@ -49,6 +51,7 @@ class UpdateRow : public views::BoxLayoutView, public UpdaterService::Observer {
     main_ = main;
     auto* close = AddChildView(std::make_unique<LibraryTextButton>(base::BindRepeating(&UpdateRow::OnClosePressed, base::Unretained(this)), u"×"));
     close->SetPreferredSize(gfx::Size(kCloseWidth, kRowHeight));
+    close->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(6, 2)));  // (with a button's usual sides Windows' wider × has no room and is not drawn)
     close->GetViewAccessibility().SetName(u"Hide this update until the next version");
     close->SetTooltipText(u"Hide this update until the next version");
     close_ = close;
@@ -104,9 +107,9 @@ std::unique_ptr<views::View> CreateUpdateRow(BrowserWindowInterface*) { return s
 
 }  // namespace crescent::updater
 
-#else  // BUILDFLAG(IS_MAC)
+#else  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 
-// No updater outside macOS yet: the sidebar still takes a view, which is never visible.
+// No updater on other systems: the sidebar still takes a view, which is never visible.
 namespace crescent::updater {
 
 std::unique_ptr<views::View> CreateUpdateRow(BrowserWindowInterface*) {
@@ -117,4 +120,4 @@ std::unique_ptr<views::View> CreateUpdateRow(BrowserWindowInterface*) {
 
 }  // namespace crescent::updater
 
-#endif  // BUILDFLAG(IS_MAC)
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
