@@ -6122,7 +6122,7 @@ void ControlRecord() {
   CheckEq(run({"record", "status"}, reply("\"state\":\"idle\"")).result.out, "Nothing is being recorded.\n", "nothing runs");
 
   // The video is copied to where it is wanted, and the browser is told no path.
-  ran = run({"record", "stop", films + "/a.mp4", "--background", "dusk", "--title", "My app"}, made);
+  ran = run({"record", "stop", films + "/a.mp4", "--background", "dusk", "--margin", "wide", "--title", "My app"}, made);
   CheckCode(ran.result.code, 0, "stop: " + ran.result.err);
   CheckEq(ran.result.out, films + "/a.mp4\n", "its path is printed");
   CheckHas(ran.result.err, "1:05.2 long.", "and how long it is");
@@ -6130,7 +6130,7 @@ void ControlRecord() {
   struct stat info = {};
   Check(lstat((films + "/a.mp4").c_str(), &info) == 0 && (info.st_mode & 07777) == 0600, "for the user alone");
   Check(NamesIn(films) == std::vector<std::string>{"a.mp4"}, "nothing else is left in the folder");
-  Check(ran.seen.size() == 2 && ran.seen[1].find("films") == std::string::npos && ran.seen[1].find("\"background\":\"dusk\"") != std::string::npos && ran.seen[1].find("My app") != std::string::npos,
+  Check(ran.seen.size() == 2 && ran.seen[1].find("films") == std::string::npos && ran.seen[1].find("\"background\":\"dusk\"") != std::string::npos && ran.seen[1].find("\"margin\":\"wide\"") != std::string::npos && ran.seen[1].find("My app") != std::string::npos,
         "the look is sent and the path is not");
   ran = run({"record", "stop"}, made);
   CheckEq(ran.result.out, video + "\n", "with no path, where Crescent keeps it");
@@ -6156,7 +6156,7 @@ void ControlRecord() {
     ran = run({"record", "stop", films + "/odd.mp4"}, reply("\"file\":\"" + odd + "\",\"durationMs\":1"));
     Check(ran.result.code == 1 && !fs::exists(films + "/odd.mp4"), "no video of it: " + odd);
   }
-  for (const std::vector<std::string>& wrong : {std::vector<std::string>{"record", "stop", "--background", "beach"}, {"record", "stop", "--title", "x"}, {"record", "stop", "--raw", "--no-zoom"},
+  for (const std::vector<std::string>& wrong : {std::vector<std::string>{"record", "stop", "--background", "beach"}, {"record", "stop", "--title", "x"}, {"record", "stop", "--margin", "wide"}, {"record", "stop", "--raw", "--no-zoom"},
                                                 {"record", "finish", "../x"}, {"record", "mark", " "}}) {
     ran = run(wrong, made);
     Check(ran.result.code == 2 && ran.seen.empty(), "makes no sense: " + wrong[1] + " " + wrong[2]);

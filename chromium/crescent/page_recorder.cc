@@ -492,7 +492,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   void Forget() {
     clock_ = RecordingClock();
     size_ = source_size_ = gfx::Size();
-    content_rect_ = gfx::Rect();
+    part_ = gfx::Rect();
+    film_rect_ = gfx::RectF();
+    part_since_ = base::TimeTicks();
     aimed_ = viz::FrameSinkId();
     last_surface_ = 0;
     freeze_until_ = freeze_all_until_ = last_plain_key_ = base::TimeTicks();
@@ -544,7 +546,8 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (!page() || !page()->GetRenderWidgetHostView() || !Area() || !Area()->GetWidget()) return GiveUp("no_window");
     const gfx::Size view = follows_tool_ ? page()->GetRenderWidgetHostView()->GetViewBounds().size() : Area()->size();
     size_ = gfx::ScaleToRoundedSize(view, page()->GetRenderWidgetHostView()->GetDeviceScaleFactor());
-    size_ = gfx::Size(size_.width() / 2 * 2, size_.height() / 2 * 2);
+    capture_size_ = size_ = gfx::Size(size_.width() / 2 * 2, size_.height() / 2 * 2);
+    if (!follows_tool_) size_ = RecordingPartInPicture(PartNow(), view, gfx::Rect(capture_size_)).size();
     if (size_.IsEmpty()) return GiveUp("no_picture");
     files_->PostTaskAndReplyWithResult(FROM_HERE,
                                        base::BindOnce(
@@ -580,7 +583,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     capturer_->SetMinSizeChangePeriod(base::TimeDelta());
     capturer_->SetAutoThrottlingEnabled(false);
     capturer_->SetAnimationFpsLockIn(false, 1.f);
-    capturer_->SetResolutionConstraints(size_, size_, /*use_fixed_aspect_ratio=*/true);
+    capturer_->SetResolutionConstraints(capture_size_, capture_size_, /*use_fixed_aspect_ratio=*/true);
     Aim();
     Capture();
     look_around_.Start(FROM_HERE, kLookAround, base::BindRepeating(&Impl::LookAround, base::Unretained(this)));
@@ -760,6 +763,14 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     return view ? view->multi_contents_view() : nullptr;
   }
 
+  // Of Area().
+  gfx::Rect PartNow() const {
+    if (!Area()) return gfx::Rect();
+    gfx::Rect part = FilmedPartOf(window_.get());
+    if (!part.IsEmpty()) part.Offset(-Area()->GetBoundsInScreen().OffsetFromOrigin());
+    return part;
+  }
+
   void Aim() {
     if (!capturer_) return;
     viz::VideoCaptureTarget target;
@@ -799,22 +810,6 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (!follows_tool_) return PagesShownIn(window_.get());
     return page() ? std::vector<content::WebContents*>{page()} : std::vector<content::WebContents*>();
   }
-  static std::vector<content::WebContents*> PagesShownIn(BrowserWindowInterface* window) {
-    std::vector<content::WebContents*> pages;
-    TabStripModel* const model = window ? window->GetTabStripModel() : nullptr;
-    tabs::TabInterface* const active = model ? model->GetActiveTab() : nullptr;
-    if (!active) return pages;
-    std::vector<tabs::TabInterface*> shown = {active};
-    if (const auto split = active->GetSplit()) {
-      if (const split_tabs::SplitTabData* both = model->GetSplitData(*split)) shown = both->ListTabs();
-    }
-    for (tabs::TabInterface* tab : shown) {
-      pages.push_back(tab->GetContents());
-      if (content::WebContents* over = PeekPageOf(tab)) pages.push_back(over);
-    }
-    return pages;
-  }
-
   // Keeps the pages in the film drawing, in front or not, and lets go of those that have left it.
   void KeepDrawing() {
     const std::vector<content::WebContents*> pages = PagesInFilm();
@@ -964,15 +959,31 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       problem_ = "the pictures are not in surfaces";
       return Broken();
     }
+    gfx::Rect part;
+    if (follows_tool_) {
+      film_rect_ = gfx::RectF(content_rect);
+    } else {
+      const gfx::Rect now = PartNow();
+      if (now != part_) {
+        if (!part_.IsEmpty()) part_since_ = base::TimeTicks::Now();
+        part_ = now;
+      }
+      if (now.IsEmpty() || base::TimeTicks::Now() - part_since_ < kRecordingSettles) {
+        ++frozen_;
+        look_again_ = true;
+        return;
+      }
+      part = RecordingPartInPicture(now, Area()->size(), content_rect);
+      film_rect_ = RecordingFitIn(part.size(), size_);
+    }
     source_size_ = source;
-    content_rect_ = content_rect;
     const gfx::GpuMemoryBufferHandle picture = std::move(data->get_gpu_memory_buffer_handle());
     // Asked for a picture when nothing new has reached the screen yet, the capturer sends its last one again, in the same surface.
     const uint32_t surface = RecordingPictureSurface(picture);
     const bool again = surface && surface == last_surface_;
     last_surface_ = surface;
     auto keep = std::make_unique<mojo::PendingRemote<viz::mojom::FrameSinkVideoConsumerFrameCallbacks>>(std::move(callbacks));
-    const RecordingFilm::Added added = film_->Add(picture, clock_.At(taken), base::DoNothingWithBoundArgs(std::move(keep)));
+    const RecordingFilm::Added added = film_->Add(picture, part, clock_.At(taken), base::DoNothingWithBoundArgs(std::move(keep)));
     if (added == RecordingFilm::Added::kFailed) {
       problem_ = film_->problem();
       return Broken();
@@ -1238,12 +1249,12 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     } else if (Area()) {
       const gfx::Rect area = Area()->GetBoundsInScreen();
       const gfx::Rect bounds = page_now->GetRenderWidgetHostView()->GetViewBounds();
-      box.Offset(bounds.x() - area.x(), bounds.y() - area.y());
-      view = area.size();
+      box.Offset(bounds.x() - area.x() - part_.x(), bounds.y() - area.y() - part_.y());
+      view = part_.size();
     }
     if (view.IsEmpty()) return box;
-    const float x = float{1} * content_rect_.width() / view.width(), y = float{1} * content_rect_.height() / view.height();
-    return gfx::RectF(content_rect_.x() + box.x() * x, content_rect_.y() + box.y() * y, box.width() * x, box.height() * y);
+    const float x = film_rect_.width() / view.width(), y = film_rect_.height() / view.height();
+    return gfx::RectF(film_rect_.x() + box.x() * x, film_rect_.y() + box.y() * y, box.width() * x, box.height() * y);
   }
 
   void Place(base::DictValue& note, content::WebContents* page_now, gfx::PointF at) {
@@ -1372,7 +1383,10 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   base::Time started_at_;
   gfx::Size size_;
   gfx::Size source_size_;
-  gfx::Rect content_rect_;
+  gfx::Size capture_size_;  // of the pictures the film is cut from
+  gfx::Rect part_;          // of Area(), where its pages are; for a film that follows a tool empty
+  base::TimeTicks part_since_;
+  gfx::RectF film_rect_;    // where in the film the page or that part is
   base::TimeTicks freeze_until_;      // pictures of another size
   base::TimeTicks freeze_all_until_;  // all pictures
   bool look_again_ = false;
@@ -1448,6 +1462,35 @@ void PageRecorder::NoteOf(const std::string& id, base::DictValue more) {
 }
 void PageRecorder::List(const std::string& by, Reply reply) {
   impl_->List(by, std::move(reply));
+}
+
+gfx::Rect FilmedPartOf(BrowserWindowInterface* window) {
+  BrowserView* const view = window ? BrowserView::GetBrowserViewForBrowser(window) : nullptr;
+  if (!view || !view->multi_contents_view()) return gfx::Rect();
+  TabStripModel* const model = window->GetTabStripModel();
+  gfx::Rect all;
+  for (content::WebContents* const page : PagesShownIn(window)) {
+    // A Peek lies over its page, and may reach past it.
+    if (model->GetIndexOfWebContents(page) != TabStripModel::kNoTab) all.Union(page->GetContainerBounds());
+  }
+  all.Intersect(view->multi_contents_view()->GetBoundsInScreen());
+  return all;
+}
+
+std::vector<content::WebContents*> PagesShownIn(BrowserWindowInterface* window) {
+  std::vector<content::WebContents*> pages;
+  TabStripModel* const model = window ? window->GetTabStripModel() : nullptr;
+  tabs::TabInterface* const active = model ? model->GetActiveTab() : nullptr;
+  if (!active) return pages;
+  std::vector<tabs::TabInterface*> shown = {active};
+  if (const auto split = active->GetSplit()) {
+    if (const split_tabs::SplitTabData* both = model->GetSplitData(*split)) shown = both->ListTabs();
+  }
+  for (tabs::TabInterface* tab : shown) {
+    pages.push_back(tab->GetContents());
+    if (content::WebContents* over = PeekPageOf(tab)) pages.push_back(over);
+  }
+  return pages;
 }
 
 }  // namespace crescent

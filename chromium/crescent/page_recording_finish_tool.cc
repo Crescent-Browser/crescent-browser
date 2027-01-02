@@ -22,6 +22,7 @@ int main(int argc, char** argv) {
   for (size_t i = 2; i < words.size(); ++i) {
     const std::string_view word = words[i];
     if (word.starts_with("background=")) request.look.background = crescent::RecordingBackgroundFrom(word.substr(11)).value_or(crescent::RecordingBackground::kNone);
+    if (word.starts_with("margin=")) request.look.margin = crescent::RecordingMarginFrom(word.substr(7)).value_or(crescent::RecordingMargin::kMedium);
     if (word.starts_with("picture=")) {
       request.look.background = crescent::RecordingBackground::kPicture;
       request.look.picture = base::FilePath(word.substr(8));

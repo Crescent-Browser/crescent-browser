@@ -1250,7 +1250,7 @@ int RunRecordVideo(const char* route, const char* verb, Json args, const std::op
   for (const char* flag : {"raw", "no-bar", "no-zoom", "no-captions"}) {
     if (invocation.Flag(flag)) args.Set(flag, true);
   }
-  for (const char* option : {"background", "title"}) {
+  for (const char* option : {"background", "margin", "title"}) {
     if (const std::optional<std::string> value = invocation.Option(option)) args.Set(option, *value);
   }
   control::Request request;

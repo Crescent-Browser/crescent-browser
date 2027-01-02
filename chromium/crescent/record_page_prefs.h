@@ -12,12 +12,16 @@ namespace crescent {
 
 inline constexpr char kRecordBackgroundPref[] = "crescent.record.background";  // a name of RecordingBackground
 inline constexpr char kRecordPicturePref[] = "crescent.record.picture";        // the file of the person's own picture, for "picture"
+inline constexpr char kRecordMarginPref[] = "crescent.record.margin";  // a name of RecordingMargin
+inline constexpr char kRecordBarPref[] = "crescent.record.bar";        // the window on the background has a title bar
 inline constexpr char kRecordPageSoundPref[] = "crescent.record.page_sound";
 inline constexpr char kRecordMicrophonePref[] = "crescent.record.microphone";
 
 inline void RegisterRecordPagePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kRecordBackgroundPref, "none");
   registry->RegisterFilePathPref(kRecordPicturePref, base::FilePath());
+  registry->RegisterStringPref(kRecordMarginPref, "medium");
+  registry->RegisterBooleanPref(kRecordBarPref, true);
   registry->RegisterBooleanPref(kRecordPageSoundPref, true);
   registry->RegisterBooleanPref(kRecordMicrophonePref, false);
 }

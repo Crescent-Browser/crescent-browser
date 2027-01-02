@@ -27,6 +27,7 @@ constexpr auto kWhats = std::to_array<std::pair<std::string_view, What>>({
     {"record.finish", What::kFinish},
 });
 constexpr auto kBackgrounds = std::to_array<std::string_view>({"none", "dawn", "dusk", "night", "paper"});
+constexpr auto kMargins = std::to_array<std::string_view>({"narrow", "medium", "wide"});
 
 std::optional<What> WhatOf(std::string_view verb) {
   for (const auto& [name, what] : kWhats) {
@@ -76,6 +77,8 @@ std::optional<Error> CheckRecordArgs(const Request& request) {
     if (Arg(request, "background") && std::ranges::find(kBackgrounds, background) == kBackgrounds.end()) return Bad("A background is none, dawn, dusk, night or paper.");
     if (Text(request, "title").size() > kLongestName) return Bad("A title is at most 200 bytes.");
     const bool framed = !background.empty() && background != "none";
+    if (Arg(request, "margin") && std::ranges::find(kMargins, Text(request, "margin")) == kMargins.end()) return Bad("A margin is narrow, medium or wide.");
+    if (!framed && Arg(request, "margin")) return Bad("The margin is what is seen of the background: give a --background too.");
     if (!framed && (Arg(request, "title") || Flag(request, "no-bar"))) return Bad("A title bar is part of the frame: give a --background too.");
     if (Flag(request, "no-bar") && Arg(request, "title")) return Bad("The title is in the title bar: give one of the two.");
     if (Flag(request, "raw") && (Arg(request, "background") || Flag(request, "no-zoom") || Flag(request, "no-captions"))) {
@@ -96,6 +99,7 @@ RecordAsk ReadRecordAsk(const Request& request) {
   ask.raw = Flag(request, "raw");
   ask.background = Text(request, "background");
   if (ask.background.empty()) ask.background = "none";
+  ask.margin = Arg(request, "margin") ? Text(request, "margin") : "medium";
   ask.title = Text(request, "title");
   ask.bar = !Flag(request, "no-bar");
   ask.zoom = !Flag(request, "no-zoom");

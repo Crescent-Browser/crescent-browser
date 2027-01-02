@@ -15,6 +15,7 @@ struct DesktopPictureAsk {
   base::FilePath file;  // empty when it names none
   std::string display;  // macOS: the id of the screen
   bool dark = false;    // macOS: some pictures have one for light and one for dark
+  bool operator==(const DesktopPictureAsk&) const = default;
 };
 // Of the screen `window` is on, or of the main one. On the UI thread.
 DesktopPictureAsk AskForDesktopPicture(gfx::NativeWindow window);

@@ -124,14 +124,14 @@ index b31706b..f85816a 100644
    };
    for (const auto& entry : kCrescentFileTitles) {
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 9efe29f..372c75a 100644
+index 9efe29f..36fa8c5 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -765,6 +765,7 @@ source_set("browser_view") {
    sources += [ "//crescent/download_rules.cc", "//crescent/download_rules.h" ]
    if (is_mac) {
      sources += [ "//crescent/download_rules_mac.h", "//crescent/download_rules_mac.mm" ]
-+    sources += [ "//crescent/page_recorder.cc", "//crescent/page_recorder.h", "//crescent/page_recorder_input.h", "//crescent/page_recorder_input_mac.mm", "//crescent/page_recorder_orders.cc", "//crescent/page_recorder_orders.h", "//crescent/page_recording_service.cc", "//crescent/page_recording_service.h", "//crescent/page_recording_sound.cc", "//crescent/page_recording_sound.h", "//crescent/record_page_indicator.h", "//crescent/record_page_indicator_mac.mm" ]
++    sources += [ "//crescent/page_recorder.cc", "//crescent/page_recorder.h", "//crescent/page_recorder_input.h", "//crescent/page_recorder_input_mac.mm", "//crescent/page_recorder_orders.cc", "//crescent/page_recorder_orders.h", "//crescent/page_recording_service.cc", "//crescent/page_recording_service.h", "//crescent/page_recording_sound.cc", "//crescent/page_recording_sound.h", "//crescent/record_page_indicator.h", "//crescent/record_page_indicator_mac.mm", "//crescent/record_setup_card.cc", "//crescent/record_setup_card.h" ]
    }
    if (is_mac) {
      sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/mission_control_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]

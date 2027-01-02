@@ -67,13 +67,13 @@ CRESCENT_VERB("record.pause", "record pause", kWrite, "record.control", "", "", 
 CRESCENT_VERB("record.resume", "record resume", kWrite, "record.control", "", "", "Go on filming", Args())
 CRESCENT_VERB("record.mark", "record mark", kWrite, "record.control", "", "", "Name this moment, as a caption of the video", Args(Need("name", kString)))
 CRESCENT_VERB("record.stop", "record stop", kWrite, "record.control", "", "", "End the recording and make its video",
-              Args(May("raw", kBool), May("background", kString), May("title", kString), May("no-bar", kBool), May("no-zoom", kBool), May("no-captions", kBool)))
+              Args(May("raw", kBool), May("background", kString), May("margin", kString), May("title", kString), May("no-bar", kBool), May("no-zoom", kBool), May("no-captions", kBool)))
 CRESCENT_VERB("record.cancel", "record cancel", kWrite, "record.control", "", "", "End the recording and delete it", Args())
 CRESCENT_VERB("record.restart", "record restart", kWrite, "record.control", "", "", "End the recording that runs and start another like it", Args())
 CRESCENT_VERB("record.status", "record status", kRead, "record.control", "", "", "Say what is being recorded", Args())
 CRESCENT_VERB("record.list", "record list", kRead, "record.control", "", "", "List the recordings scripts made in the last seven days", Args())
 CRESCENT_VERB("record.finish", "record finish", kWrite, "record.control", "", "", "Make the video of a recording again, in another look",
-              Args(May("id", kString), May("background", kString), May("title", kString), May("no-bar", kBool), May("no-zoom", kBool), May("no-captions", kBool)))
+              Args(May("id", kString), May("background", kString), May("margin", kString), May("title", kString), May("no-bar", kBool), May("no-zoom", kBool), May("no-captions", kBool)))
 
 // ---- Pages, in agent-browser's words ----
 CRESCENT_VERB("open", "open", kWrite, "open", "", "node.create", "Show an address in the session's tab", Args(Need("url", kString), May("focus", kBool), May("isolated", kBool)))

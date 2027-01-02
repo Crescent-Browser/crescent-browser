@@ -19,7 +19,7 @@ struct VerbArg {
   ArgType type = ArgType::kString;
   bool required = false;
 };
-inline constexpr size_t kMaxVerbArgs = 6;
+inline constexpr size_t kMaxVerbArgs = 7;
 struct VerbArgs {
   std::array<VerbArg, kMaxVerbArgs> items{};
   size_t count = 0;

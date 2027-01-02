@@ -6,10 +6,14 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <string_view>
 
 #include "base/time/time.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/geometry/size.h"
 
 namespace crescent {
 
@@ -108,6 +112,27 @@ inline constexpr base::TimeDelta kRecordingLongestHold = base::Milliseconds(300)
 // the screen when it was asked: right after the page drew, that is the picture from before.
 inline bool RecordingPictureShows(base::TimeTicks taken, base::TimeTicks drawn, bool again) {
   return !drawn.is_null() && taken >= drawn + (again ? kRecordingToScreen : base::TimeDelta());
+}
+
+// How long the film stands still when the pages of a window take another place in it: a picture taken before that would be cut where they are not yet.
+inline constexpr base::TimeDelta kRecordingSettles = base::Milliseconds(100);
+
+// Where `part` of a filmed area is in a picture of it that fills `content`. Even numbers, as a film's colours need, and never more than the part.
+inline gfx::Rect RecordingPartInPicture(const gfx::Rect& part, const gfx::Size& area, const gfx::Rect& content) {
+  if (area.IsEmpty()) return gfx::Rect();
+  const double x = double{1} * content.width() / area.width(), y = double{1} * content.height() / area.height();
+  const auto up = [](double at) { return static_cast<int>(std::ceil(at / 2 - 0.01)) * 2; };
+  const auto down = [](double at) { return static_cast<int>(std::floor(at / 2 + 0.01)) * 2; };
+  const int left = up(content.x() + part.x() * x), top = up(content.y() + part.y() * y);
+  return gfx::Rect(left, top, std::max(0, down(content.x() + part.right() * x) - left), std::max(0, down(content.y() + part.bottom() * y) - top));
+}
+
+// `part`, as large as it fits, in the middle of `size`.
+inline gfx::RectF RecordingFitIn(const gfx::Size& part, const gfx::Size& size) {
+  if (part.IsEmpty() || size.IsEmpty()) return gfx::RectF();
+  const float larger = std::min(float{1} * size.width() / part.width(), float{1} * size.height() / part.height());
+  const float w = part.width() * larger, h = part.height() * larger;
+  return gfx::RectF((size.width() - w) / 2, (size.height() - h) / 2, w, h);
 }
 
 // "r" and 16 lower-case hex digits, and nothing else: an id becomes the name of a folder.

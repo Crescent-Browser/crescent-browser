@@ -13,6 +13,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -20,6 +21,7 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "crescent/page_recording_finish.h"
+#include "ui/gfx/geometry/rect.h"
 
 class BrowserWindowInterface;
 
@@ -94,6 +96,12 @@ class PageRecorder {
   class Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+// Where the pages of a window are, on the screen: what a film of that window shows. The bars that Crescent puts over them are not in it, except the one between two that are one above the other.
+// Empty when no page is laid out.
+gfx::Rect FilmedPartOf(BrowserWindowInterface* window);
+// The pages that are on show in a window: the active tab's, those of its split, and a Peek over either, each after the one it covers.
+std::vector<content::WebContents*> PagesShownIn(BrowserWindowInterface* window);
 
 }  // namespace crescent
 

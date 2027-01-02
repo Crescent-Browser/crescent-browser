@@ -3,11 +3,13 @@
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreVideo/CoreVideo.h>
+#import <VideoToolbox/VideoToolbox.h>
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
 #include <utility>
 
+#include "base/apple/bridging.h"
 #include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
 #include "base/files/file_util.h"
@@ -41,7 +43,12 @@ CMTime FilmTime(base::TimeDelta at) {
 
 class MacFilm : public RecordingFilm {
  public:
+  ~MacFilm() override {
+    if (cutter_) VTPixelTransferSessionInvalidate(cutter_.get());
+  }
+
   bool Start(const base::FilePath& path, const gfx::Size& size) {
+    size_ = size;
     NSError* error = nil;
     writer_ = [[AVAssetWriter alloc] initWithURL:base::apple::FilePathToNSURL(path) fileType:AVFileTypeMPEG4 error:&error];
     if (!writer_) return Fail(error);
@@ -75,7 +82,7 @@ class MacFilm : public RecordingFilm {
     return true;
   }
 
-  Added Add(const gfx::GpuMemoryBufferHandle& picture, base::TimeDelta at, base::OnceClosure done) override {
+  Added Add(const gfx::GpuMemoryBufferHandle& picture, const gfx::Rect& part, base::TimeDelta at, base::OnceClosure done) override {
     base::ScopedClosureRunner now(std::move(done));
     if (writer_.status == AVAssetWriterStatusFailed) {
       Fail(writer_.error);
@@ -90,6 +97,20 @@ class MacFilm : public RecordingFilm {
     if (CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, picture.io_surface().get(), nullptr, pixels.InitializeInto()) != kCVReturnSuccess) {
       problem_ = "the surface does not open";
       return Added::kFailed;
+    }
+    if (!part.IsEmpty() && part != gfx::Rect(size_)) {
+      base::apple::ScopedCFTypeRef<CVPixelBufferRef> cut = Cut(pixels.get(), part);
+      if (!cut) {
+        problem_ = "the picture cannot be cut";
+        return Added::kFailed;
+      }
+      // The surface is free again at once: what goes to the encoder is a copy.
+      if (![adaptor_ appendPixelBuffer:cut.get() withPresentationTime:FilmTime(at)]) {
+        Fail(writer_.error);
+        return Added::kFailed;
+      }
+      last_ = at;
+      return Added::kYes;
     }
     CrescentPictureRelease* release = [[CrescentPictureRelease alloc] init];
     __block base::OnceClosure later = base::BindPostTaskToCurrentDefault(now.Release());
@@ -124,6 +145,33 @@ class MacFilm : public RecordingFilm {
   const std::string& problem() const override { return problem_; }
 
  private:
+  // `part` of a picture in one of the film's size, black where there is none of it. The video hardware does it.
+  base::apple::ScopedCFTypeRef<CVPixelBufferRef> Cut(CVPixelBufferRef from, const gfx::Rect& part) {
+    base::apple::ScopedCFTypeRef<CVPixelBufferRef> to;
+    if (!cutter_) {
+      if (VTPixelTransferSessionCreate(kCFAllocatorDefault, cutter_.InitializeInto()) != noErr) return to;
+      VTSessionSetProperty(cutter_.get(), kVTPixelTransferPropertyKey_ScalingMode, kVTScalingMode_Letterbox);
+      NSDictionary* const wanted = @{
+        (id)kCVPixelBufferPixelFormatTypeKey : @(CVPixelBufferGetPixelFormatType(from)),
+        (id)kCVPixelBufferWidthKey : @(size_.width()),
+        (id)kCVPixelBufferHeightKey : @(size_.height()),
+        (id)kCVPixelBufferIOSurfacePropertiesKey : @{},
+      };
+      CVPixelBufferPoolCreate(kCFAllocatorDefault, nullptr, base::apple::NSToCFPtrCast(wanted), pool_.InitializeInto());
+    }
+    if (!pool_ || CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool_.get(), to.InitializeInto()) != kCVReturnSuccess) return to;
+    // The middle of the part, from the middle of the picture.
+    NSDictionary* const shown = @{
+      (id)kCVImageBufferCleanApertureWidthKey : @(part.width()),
+      (id)kCVImageBufferCleanApertureHeightKey : @(part.height()),
+      (id)kCVImageBufferCleanApertureHorizontalOffsetKey : @(part.x() + part.width() / 2.0 - CVPixelBufferGetWidth(from) / 2.0),
+      (id)kCVImageBufferCleanApertureVerticalOffsetKey : @(part.y() + part.height() / 2.0 - CVPixelBufferGetHeight(from) / 2.0),
+    };
+    CVBufferSetAttachment(from, kCVImageBufferCleanApertureKey, (__bridge CFTypeRef)shown, kCVAttachmentMode_ShouldNotPropagate);
+    if (VTPixelTransferSessionTransferImage(cutter_.get(), from, to.get()) != noErr) to.reset();
+    return to;
+  }
+
   bool Fail(NSError* error) {
     problem_ = error ? base::SysNSStringToUTF8(error.localizedDescription) : "the encoder does not take this size";
     LOG(ERROR) << "Page recording: " << (error ? base::SysNSStringToUTF8(error.description) : problem_);
@@ -133,6 +181,9 @@ class MacFilm : public RecordingFilm {
   AVAssetWriter* __strong writer_;
   AVAssetWriterInput* __strong input_;
   AVAssetWriterInputPixelBufferAdaptor* __strong adaptor_;
+  base::apple::ScopedCFTypeRef<VTPixelTransferSessionRef> cutter_;
+  base::apple::ScopedCFTypeRef<CVPixelBufferPoolRef> pool_;
+  gfx::Size size_;
   base::TimeDelta last_ = base::Microseconds(-1);
   std::string problem_;
 };

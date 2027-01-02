@@ -76,7 +76,7 @@ class Orders {
     return options;
   }
 
-  // finish [id] [background=dusk] [nobar] [nozoom] [nocursor] [noclicks] [nocaptions] [cuts|nocuts] [title=...to the end]
+  // finish [id] [background=dusk] [margin=wide] [nobar] [nozoom] [nocursor] [noclicks] [nocaptions] [cuts|nocuts] [title=...to the end]
   void Finish(const std::string& text, const std::vector<std::string>& words, PageRecorder::Reply answer) {
     std::string id;
     RecordingEditOptions edit;
@@ -89,6 +89,7 @@ class Orders {
       if (word == "nocaptions") edit.captions = false;
       if (word == "cuts" || word == "nocuts") edit.cut_waits = word == "cuts";
       if (const auto name = base::RemovePrefix(word, "background=")) look.background = RecordingBackgroundFrom(*name).value_or(RecordingBackground::kNone);
+      if (const auto name = base::RemovePrefix(word, "margin=")) look.margin = RecordingMarginFrom(*name).value_or(RecordingMargin::kMedium);
       if (IsRecordingId(word)) id = word;
     }
     if (const size_t at = text.find("title="); at != std::string::npos) look.title = text.substr(at + 6);

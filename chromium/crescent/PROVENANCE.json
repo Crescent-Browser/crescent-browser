@@ -2271,6 +2271,12 @@
     "record_row.h": {
       "provenance": "crescent"
     },
+    "record_setup_card.cc": {
+      "provenance": "crescent"
+    },
+    "record_setup_card.h": {
+      "provenance": "crescent"
+    },
     "recovery_kit_file.h": {
       "provenance": "crescent"
     },

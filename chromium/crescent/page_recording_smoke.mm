@@ -118,7 +118,7 @@ gfx::GpuMemoryBufferHandle Picture(const gfx::Size& size, int n) {
 
 RecordingFilm::Added AddWhenReady(RecordingFilm& film, const gfx::GpuMemoryBufferHandle& picture, base::TimeDelta at, int& let_go) {
   for (int tries = 0; tries < 200; ++tries) {
-    const RecordingFilm::Added added = film.Add(picture, at, base::BindOnce([](int* count) { ++*count; }, &let_go));
+    const RecordingFilm::Added added = film.Add(picture, gfx::Rect(), at, base::BindOnce([](int* count) { ++*count; }, &let_go));
     if (added != RecordingFilm::Added::kNoRoom) return added;
     base::PlatformThread::Sleep(base::Milliseconds(5));
     base::RunLoop().RunUntilIdle();
@@ -149,7 +149,7 @@ void Films(const base::FilePath& folder, base::FilePath& cut_off) {
   int let_go = 0, added = 0;
   for (int n = 0; n < 240; ++n) added += AddWhenReady(*film, Picture(size, n), n * base::Seconds(1) / 30, let_go) == RecordingFilm::Added::kYes;
   Check(added == 240, "every picture is taken");
-  Check(film->Add(Picture(size, 3), base::Seconds(2), base::DoNothing()) == RecordingFilm::Added::kNoRoom, "time does not go back");
+  Check(film->Add(Picture(size, 3), gfx::Rect(), base::Seconds(2), base::DoNothing()) == RecordingFilm::Added::kNoRoom, "time does not go back");
   // As a crash leaves it: what is on the disk while the film still runs.
   base::PlatformThread::Sleep(base::Milliseconds(500));
   cut_off = folder.AppendASCII("cut.mp4");
@@ -508,7 +508,8 @@ void Sounds(const base::FilePath& folder) {
 }
 
 // The colour of a corner of a video's first picture, as 0xRRGGBB.
-uint32_t Corner(const base::FilePath& video) {
+// At (x, y) of the first picture, from its upper left corner.
+uint32_t Corner(const base::FilePath& video, int x = 10, int y = 10) {
   __block uint32_t colour = 0;
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   AVAssetImageGenerator* const pictures = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset URLAssetWithURL:base::apple::FilePathToNSURL(video) options:nil]];
@@ -517,7 +518,7 @@ uint32_t Corner(const base::FilePath& video) {
                                  uint8_t one[4] = {};
                                  base::apple::ScopedCFTypeRef<CGColorSpaceRef> space(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
                                  base::apple::ScopedCFTypeRef<CGContextRef> canvas(CGBitmapContextCreate(one, 1, 1, 8, 4, space.get(), static_cast<uint32_t>(kCGImageAlphaPremultipliedLast)));
-                                 if (image) CGContextDrawImage(canvas.get(), CGRectMake(-10, 11.0 - CGImageGetHeight(image), CGImageGetWidth(image), CGImageGetHeight(image)), image);
+                                 if (image) CGContextDrawImage(canvas.get(), CGRectMake(-x, y + 1.0 - CGImageGetHeight(image), CGImageGetWidth(image), CGImageGetHeight(image)), image);
                                  colour = one[0] << 16 | one[1] << 8 | one[2];
                                  dispatch_semaphore_signal(done);
                                }];
@@ -529,6 +530,34 @@ bool Like(uint32_t a, uint32_t b) {
     if (std::abs(static_cast<int>(a >> shift & 255) - static_cast<int>(b >> shift & 255)) > 12) return false;
   }
   return true;
+}
+
+// Only a part of each picture is in the film.
+void Parts(const base::FilePath& folder) {
+  const gfx::Size area(860, 800);
+  Check(RecordingPartInPicture(gfx::Rect(0, 44, 852, 748), area, gfx::Rect(0, 0, 1720, 1600)) == gfx::Rect(0, 88, 1704, 1496), "on a fine screen");
+  Check(RecordingPartInPicture(gfx::Rect(3, 45, 851, 747), area, gfx::Rect(area)) == gfx::Rect(4, 46, 850, 746), "even, and not more than the part");
+  Check(RecordingPartInPicture(gfx::Rect(0, 44, 852, 748), area, gfx::Rect(0, 100, 430, 400)) == gfx::Rect(0, 122, 426, 374), "in a picture that is smaller and lower");
+  Check(RecordingPartInPicture(gfx::Rect(0, 0, 10, 10), gfx::Size(), gfx::Rect(area)).IsEmpty(), "of nothing, nothing");
+  Check(RecordingFitIn(gfx::Size(200, 100), gfx::Size(400, 400)) == gfx::RectF(0, 100, 400, 200) && RecordingFitIn(gfx::Size(), area).IsEmpty(), "it fits in the middle");
+
+  // Picture(size, n) has one light bar, eight rows high, at 8 * n.
+  const gfx::Size picture(640, 480), size(320, 160);
+  const auto film_of = [&](const char* name, const gfx::Rect& part) {
+    std::string problem;
+    const base::FilePath path = folder.AppendASCII(name);
+    std::unique_ptr<RecordingFilm> film = RecordingFilm::Open(path, size, problem);
+    int let_go = 0;
+    Check(film && film->Add(Picture(picture, 20), part, base::TimeDelta(), base::BindOnce([](int* count) { ++*count; }, &let_go)) == RecordingFilm::Added::kYes && let_go == 1, "a part is taken, and its surface is free at once");
+    Check(film && CloseFilm(*film, base::Seconds(1)), "and the film closes");
+    return path;
+  };
+  const auto light = [](const base::FilePath& path, int x, int y) { return (Corner(path, x, y) & 255) > 140; };
+  // Rows 160 to 167 are light.
+  const base::FilePath one = film_of("one part.mp4", gfx::Rect(100, 150, 320, 160));
+  Check(!light(one, 160, 4) && light(one, 160, 14) && !light(one, 160, 24) && !light(one, 160, 150), "the right rows of it, the right way up");
+  const base::FilePath tall = film_of("tall part.mp4", gfx::Rect(0, 120, 80, 80));
+  Check((Corner(tall, 20, 80) & 255) < 10 && (Corner(tall, 300, 80) & 255) < 10 && light(tall, 160, 88) && !light(tall, 160, 60), "one of another shape is in the middle, as large as it fits");
 }
 
 // A picture file with one plain colour for light and one for dark, which says so as Apple's do.
@@ -633,6 +662,48 @@ void Desktops(const base::FilePath& folder) {
   base::WriteFile(folder.AppendASCII("text.mov"), "no film");
   request.look.picture = folder.AppendASCII("text.mov");
   Check(FinishRecording(request, go_on).background == RecordingBackground::kDusk, "nor a film that is none");
+
+  // More is seen around the window with a wider margin.
+  for (const auto& [margin, seen] : {std::pair{RecordingMargin::kNarrow, false}, std::pair{RecordingMargin::kMedium, false}, std::pair{RecordingMargin::kWide, true}}) {
+    request.look = {.background = RecordingBackground::kPicture, .margin = margin, .picture = own};
+    made = FinishRecording(request, go_on);
+    Check(made.problem.empty() && Like(Corner(request.to, 960, 90), 0xF0C030) == seen, std::string(RecordingMarginName(margin)) + " in the video: " + std::to_string(Corner(request.to, 960, 90)));
+  }
+
+  // The preview, before there is a film, is laid out as the video is.
+  const auto is = [](const SkBitmap& picture, int x, int y, uint32_t colour) {
+    const SkColor c = picture.getColor(x, y);
+    return Like(SkColorGetR(c) << 16 | SkColorGetG(c) << 8 | SkColorGetB(c), colour);
+  };
+  SkBitmap page;
+  page.allocN32Pixels(600, 400);
+  page.eraseColor(SkColorSetRGB(0x20, 0xA0, 0x40));
+  page.erase(SK_ColorRED, SkIRect::MakeLTRB(0, 0, 600, 200));  // its upper half
+  RecordingPreview preview;
+  RecordingLook look{.background = RecordingBackground::kPicture, .picture = own};
+  const auto top_of = [&](const SkBitmap& shown) {
+    int top = 0;
+    while (top < shown.height() && !is(shown, 480, top, 0xFF0000)) ++top;
+    return top;
+  };
+  std::vector<int> tops;
+  for (std::string_view name : {"narrow", "medium", "wide"}) {
+    Check(RecordingMarginFrom(name) && RecordingMarginName(*RecordingMarginFrom(name)) == name, name);
+    look.margin = *RecordingMarginFrom(name);
+    const SkBitmap shown = preview.Draw(look, page, gfx::Size(2400, 1600), 960);
+    Check(shown.width() == 960 && shown.height() == 540 && is(shown, 2, 2, 0xF0C030) && is(shown, 480, 200, 0xFF0000) && is(shown, 480, 420, 0x20A040), "the page on its background, the right way up");
+    tops.push_back(top_of(shown));
+  }
+  Check(!RecordingMarginFrom("64") && tops[0] + 15 < tops[1] && tops[1] + 25 < tops[2],
+        "and as far from its edge as it is said: " + std::to_string(tops[0]) + " " + std::to_string(tops[1]) + " " + std::to_string(tops[2]));
+  look.bar = false;
+  Check(top_of(preview.Draw(look, page, gfx::Size(2400, 1600), 960)) + 5 < tops[2], "it is drawn anew when only the title bar goes");
+  const SkBitmap plain = preview.Draw(RecordingLook(), page, gfx::Size(2400, 1600), 300);
+  Check(plain.width() == 300 && plain.height() == 200 && is(plain, 0, 0, 0xFF0000) && is(plain, 299, 199, 0x20A040), "without a background it is the page");
+  Check(preview.Draw(look, SkBitmap(), gfx::Size(2400, 1600), 300).drawsNothing() && preview.Draw(look, page, gfx::Size(), 300).drawsNothing(), "no page, no preview");
+  Check(is(RecordingSwatch(look, gfx::Size(60, 40)), 30, 20, 0xF0C030), "a background alone");
+  look.picture = list;
+  Check(RecordingSwatch(look, gfx::Size(60, 40)).drawsNothing(), "none of a picture that cannot be read");
 }
 
 // What a page shows as plain text and is covered all the same (crescent_secret_finder.h). The keys are made up, and put together here so that nobody takes this file for a leak.
@@ -831,6 +902,7 @@ int main(int argc, char** argv) {
     crescent::Rules();
     base::FilePath cut_off;
     crescent::Films(folder.GetPath(), cut_off);
+    crescent::Parts(folder.GetPath());
     crescent::Edits();
     crescent::Finished(folder.GetPath());
     crescent::Mixes();

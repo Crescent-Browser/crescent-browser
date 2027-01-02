@@ -1722,11 +1722,11 @@ if (!is_win) {
 if (is_mac) {
   source_set("page_recording") {
     sources = [ "desktop_picture.h", "desktop_picture_mac.mm", "page_recording_edit.cc", "page_recording_edit.h", "page_recording_film.h", "page_recording_film_mac.mm", "page_recording_finish.h", "page_recording_finish_mac.mm", "page_recording_mix.cc", "page_recording_mix.h", "page_recording_policy.h", "page_recording_store.cc", "page_recording_store.h" ]
-    public_deps = [ "//base", "//ui/gfx:native_ui_types", "//ui/gfx/geometry" ]
+    public_deps = [ "//base", "//skia", "//ui/gfx:native_ui_types", "//ui/gfx/geometry" ]
     deps = [ "//ui/gfx:memory_buffer" ]
-    frameworks = [ "AppKit.framework", "AVFoundation.framework", "ColorSync.framework", "CoreGraphics.framework", "CoreImage.framework", "CoreMedia.framework", "CoreText.framework", "CoreVideo.framework", "Foundation.framework", "ImageIO.framework", "IOSurface.framework" ]
+    frameworks = [ "AppKit.framework", "AVFoundation.framework", "ColorSync.framework", "CoreGraphics.framework", "CoreImage.framework", "CoreMedia.framework", "CoreText.framework", "CoreVideo.framework", "Foundation.framework", "ImageIO.framework", "IOSurface.framework", "VideoToolbox.framework" ]
   }
-  # Makes the finished video of a recording that is there: page_recording_finish_tool <folder of the recording> <video> [background=dusk|desktop] [picture=<file>] [title=...] [nobar] [nozoom] [nocursor] [nocuts]
+  # Makes the finished video of a recording that is there: page_recording_finish_tool <folder of the recording> <video> [background=dusk|desktop] [margin=narrow|wide] [picture=<file>] [title=...] [nobar] [nozoom] [nocursor] [nocuts]
   executable("page_recording_finish_tool") {
     testonly = true
     sources = [ "page_recording_finish_tool.cc" ]

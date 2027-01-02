@@ -48,6 +48,7 @@
 #include "crescent/page_recording_service.h"
 #include "crescent/record_page_indicator.h"
 #include "crescent/record_page_prefs.h"
+#include "crescent/record_setup_card.h"
 #include "ui/base/accelerators/menu_label_accelerator_util.h"
 #include "ui/base/base_window.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
@@ -83,15 +84,17 @@ constexpr base::TimeDelta kLeftOver = base::Seconds(45);
 // A saved video can be given another look for as long as it is shown.
 constexpr base::TimeDelta kSavedShows = base::Minutes(10);
 
-struct Background {
+// A choice by its name in the prefs, and as it is shown.
+struct Named {
   const char* name;
   const char16_t* title;
 };
-constexpr auto kBackgrounds = std::to_array<Background>({{"none", u"None"}, {"dawn", u"Dawn"}, {"dusk", u"Dusk"}, {"night", u"Night"}, {"paper", u"Paper"}, {"desktop", u"Your Desktop Picture"}, {"picture", u"Your Own Picture"}});
+constexpr auto kBackgrounds = std::to_array<Named>({{"none", u"None"}, {"dawn", u"Dawn"}, {"dusk", u"Dusk"}, {"night", u"Night"}, {"paper", u"Paper"}, {"desktop", u"Your Desktop Picture"}, {"picture", u"Your Own Picture"}});
+constexpr auto kMargins = std::to_array<Named>({{"narrow", u"Narrow Margin"}, {"medium", u"Medium Margin"}, {"wide", u"Wide Margin"}});
 // The first that is not drawn by Crescent.
 constexpr size_t kFirstPicture = 5;
 
-enum Item { kStop = 1, kPause, kDelete, kPageSound, kMicrophone, kBackground, kMaking, kShow, kDone, kChoosePicture, kFirstBackground = 100 };
+enum Item { kStop = 1, kPause, kDelete, kPageSound, kMicrophone, kBackground, kMaking, kShow, kDone, kChoosePicture, kFrame, kBar, kFirstMargin, kFirstBackground = 100 };
 
 PrefService* Choices() { return g_browser_process ? g_browser_process->local_state() : nullptr; }
 
@@ -113,6 +116,10 @@ PageRecordingService::Video VideoWanted(BrowserWindowInterface* filmed) {
   // A person who waits may be explaining, or showing how long something takes.
   video.edit.cut_waits = false;
   if (const PrefService* choices = Choices()) video.look.background = RecordingBackgroundFrom(choices->GetString(kRecordBackgroundPref)).value_or(RecordingBackground::kNone);
+  if (const PrefService* choices = Choices()) {
+    video.look.margin = RecordingMarginFrom(choices->GetString(kRecordMarginPref)).value_or(RecordingMargin::kMedium);
+    video.look.bar = choices->GetBoolean(kRecordBarPref);
+  }
   // The desktop's also says whether it is dark out, which a picture of the person's own may want to know.
   if (video.look.background == RecordingBackground::kDesktop || video.look.background == RecordingBackground::kPicture) {
     video.look.desktop = AskForDesktopPicture(NativeOf(filmed ? filmed : SomeWindow()));
@@ -203,6 +210,24 @@ class RecordPage : public ui::SelectFileDialog::Listener {
     return std::nullopt;
   }
 
+  // Nothing is filmed before the person has seen how it will look. Asked again while that shows, it starts.
+  void SetUp(BrowserWindowInterface* browser) {
+    if (StartFromRecordSetupCard(browser)) return;
+    RecordSetup setup;
+    setup.look = base::BindRepeating([](BrowserWindowInterface* window) {
+      // With what the other choices would show.
+      RecordingLook look = VideoWanted(window).look;
+      look.desktop = AskForDesktopPicture(NativeOf(window));
+      look.picture = Choices()->GetFilePath(kRecordPicturePref);
+      return look;
+    });
+    setup.microphone_on = base::BindRepeating(&RecordPage::MayHearMicrophone);
+    setup.toggle_microphone = base::BindRepeating(&RecordPage::ToggleMicrophone, weak_.GetWeakPtr());
+    setup.choose_picture = base::BindRepeating(&RecordPage::ChoosePicture, weak_.GetWeakPtr(), /*for_next=*/true);
+    setup.start = base::BindRepeating(&RecordPage::Start, weak_.GetWeakPtr());
+    ShowRecordSetupCard(browser, std::move(setup));
+  }
+
   void Start(BrowserWindowInterface* browser) {
     // One that is being made anew takes its place when it is done.
     if (making_.empty()) Dismiss();
@@ -211,7 +236,7 @@ class RecordPage : public ui::SelectFileDialog::Listener {
     options.longest = kRecordingLongest;
     options.sound = true;
     options.pages_sound = Choices() && Choices()->GetBoolean(kRecordPageSoundPref);
-    options.microphone = Choices() && Choices()->GetBoolean(kRecordMicrophonePref) && system_permission_settings::CheckSystemAudioCapturePermission() == SystemPermission::kAllowed;
+    options.microphone = MayHearMicrophone();
     options.ended = base::BindRepeating(&RecordPage::Ended, weak_.GetWeakPtr(), Folder(browser->GetProfile()));
     PageRecordingService::Get()->Start(Owner::kPerson, std::move(options), base::BindOnce([](base::DictValue answer) {
                                          const std::string* const error = answer.FindString("error");
@@ -227,18 +252,22 @@ class RecordPage : public ui::SelectFileDialog::Listener {
     PageRecordingService::Get()->Stop(Owner::kPerson, std::nullopt, base::DoNothing());
   }
 
+  // The person wants it, and the system lets Crescent.
+  static bool MayHearMicrophone() {
+    return Choices() && Choices()->GetBoolean(kRecordMicrophonePref) && system_permission_settings::CheckSystemAudioCapturePermission() == SystemPermission::kAllowed;
+  }
+
   void Listen() {
     const PrefService* const choices = Choices();
     const auto running = PageRecordingService::Get()->running();
     if (!choices || !running || running->owner != Owner::kPerson) return;
-    PageRecordingService::Get()->Listen(choices->GetBoolean(kRecordPageSoundPref),
-                                        choices->GetBoolean(kRecordMicrophonePref) && system_permission_settings::CheckSystemAudioCapturePermission() == SystemPermission::kAllowed);
+    PageRecordingService::Get()->Listen(choices->GetBoolean(kRecordPageSoundPref), MayHearMicrophone());
   }
 
   void ToggleMicrophone() {
     PrefService* const choices = Choices();
     if (!choices) return;
-    if (choices->GetBoolean(kRecordMicrophonePref) && system_permission_settings::CheckSystemAudioCapturePermission() == SystemPermission::kAllowed) {
+    if (MayHearMicrophone()) {
       choices->SetBoolean(kRecordMicrophonePref, false);
       return Listen();
     }
@@ -261,17 +290,22 @@ class RecordPage : public ui::SelectFileDialog::Listener {
     if (last_ && window && !InATest()) platform_util::ShowItemInFolder(window->GetProfile(), last_->video.file);
   }
 
-  // The background, for the next ones and for the one that was just saved.
-  void Use(std::string_view background) {
+  // For the next ones and for the one that was just saved.
+  void Use(const char* pref, std::string_view name) {
     PrefService* const choices = Choices();
     if (!choices) return;
-    choices->SetString(kRecordBackgroundPref, background);
-    if (!last_ || !making_.empty()) return;
-    last_ends_.Stop();
-    Make(last_->folder, last_->receipt.Clone());
+    choices->SetString(pref, name);
+    MakeLastAgain();
+  }
+  void UseBar(bool bar) {
+    PrefService* const choices = Choices();
+    if (!choices) return;
+    choices->SetBoolean(kRecordBarPref, bar);
+    MakeLastAgain();
   }
 
-  void ChoosePicture() {
+  // `for_next`: the one that was just saved stays as it is.
+  void ChoosePicture(bool for_next) {
     BrowserWindowInterface* const window = SomeWindow();
     if (!window) return;
     if (picker_) {
@@ -281,6 +315,7 @@ class RecordPage : public ui::SelectFileDialog::Listener {
       picker_.reset();
     }
     picked_over_ = window->GetWeakPtr();
+    picked_for_next_ = for_next;
     picker_ = ui::SelectFileDialog::Create(this, std::make_unique<ChromeSelectFilePolicy>(window->GetTabStripModel()->GetActiveWebContents()));
     if (!picker_) return;
     // While it is open the saved one stays.
@@ -292,8 +327,12 @@ class RecordPage : public ui::SelectFileDialog::Listener {
   // ui::SelectFileDialog::Listener:
   void FileSelected(const ui::SelectedFileInfo& file, int index) override {
     picker_.reset();
-    if (PrefService* const choices = Choices()) choices->SetFilePath(kRecordPicturePref, file.path());
-    Use("picture");
+    PrefService* const choices = Choices();
+    if (!choices) return;
+    choices->SetFilePath(kRecordPicturePref, file.path());
+    choices->SetString(kRecordBackgroundPref, "picture");
+    if (!picked_for_next_) return MakeLastAgain();
+    if (last_ && making_.empty()) LetGoLater();
   }
   void FileSelectionCanceled() override {
     picker_.reset();
@@ -306,6 +345,12 @@ class RecordPage : public ui::SelectFileDialog::Listener {
     base::FilePath folder;
     SavedVideo video;
   };
+
+  void MakeLastAgain() {
+    if (!last_ || !making_.empty()) return;
+    last_ends_.Stop();
+    Make(last_->folder, last_->receipt.Clone());
+  }
 
   void LetGoLater() { last_ends_.Start(FROM_HERE, kSavedShows, base::BindOnce(&RecordPage::Dismiss, base::Unretained(this))); }
   bool IsLast(const std::string& id) const { return last_ && *last_->receipt.FindString("id") == id; }
@@ -400,7 +445,7 @@ class RecordPage : public ui::SelectFileDialog::Listener {
       last_.reset();
     }
     NotMaking(id);
-    if (again) return Say(no_picture ? u"That picture could not be read, so the video is on Dusk" : u"The video has its new background");
+    if (again) return Say(no_picture ? u"That picture could not be read, so the video is on Dusk" : u"The video has its new look");
     if (video.empty()) return Say(u"The video could not be saved in your downloads folder. Crescent tries again after its next start.");
     if (Service()) Service()->Note(id, base::DictValue().Set("saved", true));
     Say(base::StrCat({WhyItEnded(reason), u"Recording saved to ", video.DirName().BaseName().LossyDisplayName(), no_picture ? u". The picture for its background could not be read, so it is on Dusk" : u""}));
@@ -465,6 +510,7 @@ class RecordPage : public ui::SelectFileDialog::Listener {
   base::OneShotTimer last_ends_;
   scoped_refptr<ui::SelectFileDialog> picker_;
   base::WeakPtr<BrowserWindowInterface> picked_over_;
+  bool picked_for_next_ = false;
   base::WeakPtr<BrowserWindowInterface> filmed_;  // the last one
   std::unique_ptr<RecordPageIndicator> indicator_;
   base::RepeatingTimer tick_;
@@ -480,14 +526,14 @@ std::unique_ptr<RecordPage>& Current() {
 
 class RecordMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Delegate {
  public:
-  explicit RecordMenu(const RecordPageState& state) : SimpleMenuModel(this), backgrounds_(this) {
+  explicit RecordMenu(const RecordPageState& state) : SimpleMenuModel(this), backgrounds_(this), frame_(this) {
     if (state.making) {
       AddItem(kMaking, u"Making the video\u2026");
       return;
     }
     if (state.saved) {
       AddItem(kShow, u"Show in Finder");
-      AddBackgrounds();
+      AddLooks();
       AddSeparator(ui::NORMAL_SEPARATOR);
       AddItem(kDone, u"Done");
       return;
@@ -500,17 +546,23 @@ class RecordMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Deleg
     AddSeparator(ui::NORMAL_SEPARATOR);
     AddCheckItem(kPageSound, u"Record the Page\u2019s Sound");
     AddCheckItem(kMicrophone, u"Record the Microphone");
-    AddBackgrounds();
+    AddLooks();
     paused_ = state.paused;
   }
 
   // ui::SimpleMenuModel::Delegate:
-  bool IsCommandIdEnabled(int id) const override { return id != kMaking; }
+  bool IsCommandIdEnabled(int id) const override {
+    // Without a background there is no window on it.
+    if (id == kFrame || id == kBar || IsMargin(id)) return Choices() && Choices()->GetString(kRecordBackgroundPref) != "none";
+    return id != kMaking;
+  }
   bool IsCommandIdChecked(int id) const override {
     const PrefService* const choices = Choices();
     if (!choices) return false;
     if (id == kPageSound) return choices->GetBoolean(kRecordPageSoundPref);
-    if (id == kMicrophone) return choices->GetBoolean(kRecordMicrophonePref) && system_permission_settings::CheckSystemAudioCapturePermission() == SystemPermission::kAllowed;
+    if (id == kMicrophone) return RecordPage::MayHearMicrophone();
+    if (id == kBar) return choices->GetBoolean(kRecordBarPref);
+    if (IsMargin(id)) return choices->GetString(kRecordMarginPref) == MarginOf(id).name;
     return id >= kFirstBackground && choices->GetString(kRecordBackgroundPref) == BackgroundOf(id).name;
   }
   void ExecuteCommand(int id, int event_flags) override {
@@ -535,14 +587,18 @@ class RecordMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Deleg
     } else if (id == kDone) {
       Current()->Dismiss();
     } else if (id == kChoosePicture) {
-      Current()->ChoosePicture();
+      Current()->ChoosePicture(/*for_next=*/false);
+    } else if (id == kBar) {
+      Current()->UseBar(!choices->GetBoolean(kRecordBarPref));
+    } else if (IsMargin(id)) {
+      Current()->Use(kRecordMarginPref, MarginOf(id).name);
     } else if (id >= kFirstBackground) {
-      Current()->Use(BackgroundOf(id).name);
+      Current()->Use(kRecordBackgroundPref, BackgroundOf(id).name);
     }
   }
 
  private:
-  void AddBackgrounds() {
+  void AddLooks() {
     const PrefService* const choices = Choices();
     const base::FilePath own = choices ? choices->GetFilePath(kRecordPicturePref) : base::FilePath();
     for (size_t i = 0; i < kBackgrounds.size(); ++i) {
@@ -556,11 +612,19 @@ class RecordMenu : public ui::SimpleMenuModel, public ui::SimpleMenuModel::Deleg
     }
     backgrounds_.AddItem(kChoosePicture, u"Choose Picture\u2026");
     AddSubMenu(kBackground, u"Background", &backgrounds_);
+    for (size_t i = 0; i < kMargins.size(); ++i) frame_.AddCheckItem(kFirstMargin + static_cast<int>(i), kMargins[i].title);
+    frame_.AddSeparator(ui::NORMAL_SEPARATOR);
+    frame_.AddCheckItem(kBar, u"Title Bar");
+    AddSubMenu(kFrame, u"Frame", &frame_);
   }
 
-  static const Background& BackgroundOf(int id) { return kBackgrounds[static_cast<size_t>(id - kFirstBackground)]; }
+  static const Named& BackgroundOf(int id) { return kBackgrounds[static_cast<size_t>(id - kFirstBackground)]; }
+
+  static bool IsMargin(int id) { return id >= kFirstMargin && id < kFirstMargin + static_cast<int>(kMargins.size()); }
+  static const Named& MarginOf(int id) { return kMargins[static_cast<size_t>(id - kFirstMargin)]; }
 
   ui::SimpleMenuModel backgrounds_;
+  ui::SimpleMenuModel frame_;
   bool paused_ = false;
 };
 
@@ -577,7 +641,7 @@ bool CanRecordPage(BrowserWindowInterface* browser) {
 
 void ToggleRecordPage(BrowserWindowInterface* browser) {
   if (!CanRecordPage(browser)) return;
-  PageRecordingService::Get()->running() ? StopRecordingPage() : Current()->Start(browser);
+  PageRecordingService::Get()->running() ? StopRecordingPage() : Current()->SetUp(browser);
 }
 
 std::u16string RecordPageCommandName() {
@@ -606,7 +670,10 @@ void StartRecordPageForBrowser() {
   if (!Current() && PageRecordingService::Get()) Current() = std::make_unique<RecordPage>();
 }
 
-void StopRecordPageForBrowser() { Current().reset(); }
+void StopRecordPageForBrowser() {
+  CloseRecordSetupCard();
+  Current().reset();
+}
 
 #else
 

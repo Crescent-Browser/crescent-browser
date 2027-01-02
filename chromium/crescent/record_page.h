@@ -22,7 +22,8 @@ class SimpleMenuModel;
 
 namespace crescent {
 
-// The command. While anything is being recorded it ends that, in any window; otherwise it records this one. Not in a private window.
+// The command. While anything is being recorded it ends that, in any window; otherwise it shows this window as it will look in the video (record_setup_card.h), and starts when it is run again. Not
+// in a private window.
 bool CanRecordPage(BrowserWindowInterface* browser);
 void ToggleRecordPage(BrowserWindowInterface* browser);
 // "Record Page", or "Stop Recording".
@@ -41,7 +42,7 @@ std::optional<RecordPageState> GetRecordPageState();
 std::u16string RecordPageWords(const RecordPageState& state);
 // Runs when that changes, each second while it runs.
 base::CallbackListSubscription AddRecordPageChanged(base::RepeatingClosure changed);
-// Stop, and for the person's own: pause, delete, the background, the sounds. Of a saved one: where it is, and another background.
+// Stop, and for the person's own: pause, delete, the background and the frame, the sounds. Of a saved one: where it is, and another look.
 std::unique_ptr<ui::SimpleMenuModel> CreateRecordPageMenu();
 void StopRecordingPage();
 // The saved one is no longer shown.

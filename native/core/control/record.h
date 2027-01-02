@@ -32,6 +32,7 @@ struct RecordAsk {
   // stop and finish: the finished video
   bool raw = false;  // stop: only the plain film
   std::string background;
+  std::string margin;
   std::string title;
   bool bar = true;
   bool zoom = true;

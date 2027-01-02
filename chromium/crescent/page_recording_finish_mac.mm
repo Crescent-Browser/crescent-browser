@@ -31,6 +31,9 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "crescent/page_recording_mix.h"
 #include "crescent/page_recording_policy.h"
+#include "skia/ext/skia_utils_mac.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/utils/mac/SkCGUtils.h"
 
 namespace crescent {
 namespace {
@@ -299,14 +302,26 @@ CIImage* Moved(CIImage* picture, double x, double y) { return [picture imageByAp
 
 // Where the film is in the finished picture, and what is around it. y goes up here, as in everything Apple draws.
 struct Stage {
-  double width, height;
-  CGRect film;
+  double width = 0, height = 0;
+  CGRect film = CGRectZero;
+  CGRect window = CGRectZero;  // the film and its title bar; empty when the film fills the picture
   CIImage* __strong under = nil;  // in `width` by `height`
   CIImage* __strong mask = nil;   // white where the film is
   RecordingBackground drawn = RecordingBackground::kNone;
 };
 
-Stage SetStage(const RecordingLook& look, const gfx::Size& film, const Colour& top_of_film) {
+constexpr double kCorner = 13;  // of the window
+
+// What the look leaves free around the window, above and below it. At its sides it is a little more.
+double RoomOf(RecordingMargin margin) {
+  switch (margin) {
+    case RecordingMargin::kNarrow: return 26;
+    case RecordingMargin::kMedium: return 64;
+    case RecordingMargin::kWide: return 130;
+  }
+}
+
+Stage LayOut(const RecordingLook& look, const gfx::Size& film) {
   Stage stage;
   const double w = film.width(), h = film.height();
   if (look.background == RecordingBackground::kNone) {
@@ -318,64 +333,85 @@ Stage SetStage(const RecordingLook& look, const gfx::Size& film, const Colour& t
   }
   stage.width = kStageWidth;
   stage.height = kStageHeight;
-  const double bar = look.bar ? 40 : 0, room = 64;
+  const double bar = look.bar ? 40 : 0, room = RoomOf(look.margin);
   const double larger = std::min({(stage.width - 2 * room - 40) / w, (stage.height - 2 * room - bar) / h, 2.0});
   const double fw = std::round(w * larger), fh = std::round(h * larger);
   // A little above the middle, where the shadow under it leaves it looking in the middle.
   stage.film = CGRectMake(std::round((stage.width - fw) / 2), std::round((stage.height - fh - bar) / 2) + 6, fw, fh);
-  const CGRect window = CGRectMake(stage.film.origin.x, stage.film.origin.y, fw, fh + bar);
-  constexpr double kRadius = 13;
+  stage.window = CGRectMake(stage.film.origin.x, stage.film.origin.y, fw, fh + bar);
+  return stage;
+}
 
-  const int sw = static_cast<int>(stage.width * kStageScale), sh = static_cast<int>(stage.height * kStageScale);
-  ScopedCFTypeRef<CGContextRef> canvas = Canvas(sw, sh);
-  CGContextRef c = canvas.get();
-  CGContextScaleCTM(c, kStageScale, kStageScale);
-  stage.drawn = look.background;
-  if (look.background == RecordingBackground::kDesktop || look.background == RecordingBackground::kPicture) {
-    const base::FilePath file = look.background == RecordingBackground::kPicture ? look.picture : FindDesktopPicture(look.desktop, DesktopPictureFolder());
-    if (!DrawPicture(c, ReadPicture(file, look.desktop.dark).get(), stage.width, stage.height)) stage.drawn = RecordingBackground::kDusk;
+// The background alone, as large as `w` by `h`. Returns what was drawn.
+RecordingBackground DrawBehind(CGContextRef c, const RecordingLook& look, double w, double h) {
+  RecordingBackground drawn = look.background;
+  if (drawn == RecordingBackground::kDesktop || drawn == RecordingBackground::kPicture) {
+    const base::FilePath file = drawn == RecordingBackground::kPicture ? look.picture : FindDesktopPicture(look.desktop, DesktopPictureFolder());
+    if (!DrawPicture(c, ReadPicture(file, look.desktop.dark).get(), w, h)) drawn = RecordingBackground::kDusk;
   }
-  DrawBackground(c, stage.drawn, stage.width, stage.height);
-  const bool light = Brightness(top_of_film) > 0.5;
+  DrawBackground(c, drawn, w, h);
+  return drawn;
+}
+
+// Everything but the film, on a canvas that has `scale` points for each of the stage's.
+void DrawUnder(CGContextRef c, const RecordingLook& look, double scale, bool light, Stage& stage) {
+  stage.drawn = DrawBehind(c, look, stage.width, stage.height);
   const Colour plate = light ? Hex(0xF3F3F6) : Hex(0x1F2027);
   const double dark = look.background == RecordingBackground::kPaper ? 0.26 : 0.46;
   for (const auto& [drop, blur, strength] : {std::tuple{26.0, 60.0, dark}, std::tuple{5.0, 12.0, dark * 0.5}}) {
     CGContextSaveGState(c);
-    CGContextSetShadowWithColor(c, CGSizeMake(0, -drop * kStageScale), blur * kStageScale, ColourRef({0, 0, 0, strength}).get());
-    RoundedBox(c, window, kRadius);
+    CGContextSetShadowWithColor(c, CGSizeMake(0, -drop * scale), blur * scale, ColourRef({0, 0, 0, strength}).get());
+    RoundedBox(c, stage.window, kCorner);
     CGContextSetFillColorWithColor(c, ColourRef(plate).get());
     CGContextFillPath(c);
     CGContextRestoreGState(c);
   }
   if (look.bar) {
-    const double y = CGRectGetMaxY(stage.film) + bar / 2;
+    const double y = (CGRectGetMaxY(stage.film) + CGRectGetMaxY(stage.window)) / 2, width = CGRectGetWidth(stage.window);
     int i = 0;
     for (uint32_t light_of : {0xFF5F57, 0xFEBC2E, 0x28C840}) {
       CGContextSetFillColorWithColor(c, ColourRef(Hex(light_of)).get());
-      CGContextFillEllipseInRect(c, CGRectMake(window.origin.x + 16 + 21 * i++, y - 6.5, 13, 13));
+      CGContextFillEllipseInRect(c, CGRectMake(stage.window.origin.x + 16 + 21 * i++, y - 6.5, 13, 13));
     }
     if (!look.title.empty()) {
-      const Line line = TextLine(look.title, 14, /*strong=*/false, light ? Hex(0x4B4D58) : Hex(0xB9BBC8), fw - 220);
-      CGContextSetTextPosition(c, window.origin.x + (fw - line.width) / 2, y - (line.up - line.down) / 2);
+      const Line line = TextLine(look.title, 14, /*strong=*/false, light ? Hex(0x4B4D58) : Hex(0xB9BBC8), width - 220);
+      CGContextSetTextPosition(c, stage.window.origin.x + (width - line.width) / 2, y - (line.up - line.down) / 2);
       CTLineDraw(line.line.get(), c);
     }
   }
   // A thin edge, so that a window as dark or as light as what is behind it has an end.
   CGContextSetStrokeColorWithColor(c, ColourRef(light ? Colour{0, 0, 0, 0.14} : Colour{1, 1, 1, 0.16}).get());
   CGContextSetLineWidth(c, 1);
-  RoundedBox(c, CGRectInset(window, -0.5, -0.5), kRadius + 0.5);
+  RoundedBox(c, CGRectInset(stage.window, -0.5, -0.5), kCorner + 0.5);
   CGContextStrokePath(c);
-  const CGAffineTransform smaller = CGAffineTransformMakeScale(1 / kStageScale, 1 / kStageScale);
-  stage.under = [Picture(c) imageByApplyingTransform:smaller];
+}
 
+// Only inside the film, whose corners are the window's.
+void ClipToFilm(CGContextRef c, const Stage& stage) {
+  CGContextClipToRect(c, stage.film);
+  if (CGRectIsEmpty(stage.window)) return;
+  RoundedBox(c, stage.window, kCorner);
+  CGContextClip(c);
+}
+
+Stage SetStage(const RecordingLook& look, const gfx::Size& film, const Colour& top_of_film) {
+  Stage stage = LayOut(look, film);
+  if (look.background == RecordingBackground::kNone) return stage;
+  const int sw = static_cast<int>(stage.width * kStageScale), sh = static_cast<int>(stage.height * kStageScale);
+  ScopedCFTypeRef<CGContextRef> canvas = Canvas(sw, sh);
+  CGContextScaleCTM(canvas.get(), kStageScale, kStageScale);
+  DrawUnder(canvas.get(), look, kStageScale, Brightness(top_of_film) > 0.5, stage);
+  const CGAffineTransform smaller = CGAffineTransformMakeScale(1 / kStageScale, 1 / kStageScale);
+  stage.under = [Picture(canvas.get()) imageByApplyingTransform:smaller];
+
+  const CGRect whole = CGRectMake(0, 0, stage.width, stage.height);
   ScopedCFTypeRef<CGContextRef> hole = Canvas(sw, sh);
   CGContextScaleCTM(hole.get(), kStageScale, kStageScale);
   CGContextSetFillColorWithColor(hole.get(), ColourRef({0, 0, 0}).get());
-  CGContextFillRect(hole.get(), CGRectMake(0, 0, stage.width, stage.height));
-  CGContextClipToRect(hole.get(), stage.film);
-  RoundedBox(hole.get(), window, kRadius);
+  CGContextFillRect(hole.get(), whole);
+  ClipToFilm(hole.get(), stage);
   CGContextSetFillColorWithColor(hole.get(), ColourRef({1, 1, 1}).get());
-  CGContextFillPath(hole.get());
+  CGContextFillRect(hole.get(), whole);
   stage.mask = [Picture(hole.get()) imageByApplyingTransform:smaller];
   return stage;
 }
@@ -602,6 +638,79 @@ std::string_view RecordingBackgroundName(RecordingBackground background) {
     case RecordingBackground::kPaper: return "paper";
     case RecordingBackground::kDesktop: return "desktop";
     case RecordingBackground::kPicture: return "picture";
+  }
+}
+
+std::optional<RecordingMargin> RecordingMarginFrom(std::string_view name) {
+  for (RecordingMargin one : {RecordingMargin::kNarrow, RecordingMargin::kMedium, RecordingMargin::kWide}) {
+    if (RecordingMarginName(one) == name) return one;
+  }
+  return std::nullopt;
+}
+
+std::string_view RecordingMarginName(RecordingMargin margin) {
+  switch (margin) {
+    case RecordingMargin::kNarrow: return "narrow";
+    case RecordingMargin::kMedium: return "medium";
+    case RecordingMargin::kWide: return "wide";
+  }
+}
+
+// What is behind the film in the last preview. Reading a large picture and drawing the shadows takes far longer than laying the page over them.
+struct RecordingPreview::Under {
+  RecordingLook look;
+  gfx::Size film;
+  int width = 0;
+  bool light = false;
+  Stage stage;
+  ScopedCFTypeRef<CGImageRef> picture;
+};
+RecordingPreview::RecordingPreview() = default;
+RecordingPreview::~RecordingPreview() = default;
+
+SkBitmap RecordingPreview::Draw(const RecordingLook& look, const SkBitmap& page, const gfx::Size& film, int width) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  if (film.IsEmpty() || width < 1 || page.drawsNothing()) return SkBitmap();
+  @autoreleasepool {
+    double bright = 0;
+    for (int x = 0; x < page.width(); ++x) {
+      const SkColor c = page.getColor(x, 0);
+      bright += Brightness({SkColorGetR(c) / 255.0, SkColorGetG(c) / 255.0, SkColorGetB(c) / 255.0});
+    }
+    const bool light = bright / page.width() > 0.5;
+    Stage laid = LayOut(look, film);
+    const double scale = width / laid.width;
+    const int height = std::max(1, static_cast<int>(std::lround(laid.height * scale)));
+    const CGRect whole = CGRectMake(0, 0, width, height);
+    ScopedCFTypeRef<CGContextRef> canvas = Canvas(width, height);
+    if (!canvas) return SkBitmap();
+    if (look.background != RecordingBackground::kNone) {
+      if (!under_ || under_->look != look || under_->film != film || under_->width != width || under_->light != light) {
+        ScopedCFTypeRef<CGContextRef> behind = Canvas(width, height);
+        CGContextScaleCTM(behind.get(), scale, scale);
+        DrawUnder(behind.get(), look, scale, light, laid);
+        under_ = std::make_unique<Under>(look, film, width, light, laid, ScopedCFTypeRef<CGImageRef>(CGBitmapContextCreateImage(behind.get())));
+      }
+      CGContextDrawImage(canvas.get(), whole, under_->picture.get());
+    }
+    ScopedCFTypeRef<CGColorSpaceRef> colours = Srgb();
+    ScopedCFTypeRef<CGImageRef> shown(SkCreateCGImageRefWithColorspace(page, colours.get()));
+    CGContextScaleCTM(canvas.get(), scale, scale);
+    ClipToFilm(canvas.get(), laid);
+    CGContextSetInterpolationQuality(canvas.get(), kCGInterpolationHigh);
+    if (shown) CGContextDrawImage(canvas.get(), laid.film, shown.get());
+    ScopedCFTypeRef<CGImageRef> made(CGBitmapContextCreateImage(canvas.get()));
+    return made ? skia::CGImageToSkBitmap(made.get()) : SkBitmap();
+  }
+}
+
+SkBitmap RecordingSwatch(const RecordingLook& look, const gfx::Size& size) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  @autoreleasepool {
+    ScopedCFTypeRef<CGContextRef> canvas = Canvas(size.width(), size.height());
+    if (!canvas || look.background == RecordingBackground::kNone || DrawBehind(canvas.get(), look, size.width(), size.height()) != look.background) return SkBitmap();
+    ScopedCFTypeRef<CGImageRef> made(CGBitmapContextCreateImage(canvas.get()));
+    return made ? skia::CGImageToSkBitmap(made.get()) : SkBitmap();
   }
 }
 

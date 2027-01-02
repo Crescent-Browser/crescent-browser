@@ -1008,6 +1008,7 @@ CommandTable DefaultCommands() {
       "The command was used wrongly, something is at that path already, its folder is not there or cannot be used, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds "
       "something that cannot be used.";
   const std::vector<Arg> look = {{"background", Arg::Kind::kOption, "name", "Show the page as a window on a background: dawn, dusk, night or paper. Without it the page fills the video."},
+                                 {"margin", Arg::Kind::kOption, "size", "How much of the background shows around the window: narrow, medium or wide. Medium without it."},
                                  {"title", Arg::Kind::kOption, "text", "What the window's title bar says; nothing without it."},
                                  {"no-bar", Arg::Kind::kFlag, "", "The window has no title bar."},
                                  {"no-zoom", Arg::Kind::kFlag, "", "Do not move closer to what is used."},

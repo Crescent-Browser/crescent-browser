@@ -13,6 +13,7 @@
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/time/time.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 
 namespace gfx {
@@ -31,7 +32,8 @@ class RecordingFilm {
   enum class Added { kYes, kNoRoom, kFailed };
   // One picture, on screen from `at` until the next one's own time, however long that is. The surface it was drawn into goes to the encoder as it is, and `done` runs when the encoder has let
   // go of it, also when the picture was not taken. kNoRoom: the encoder is behind, or the time did not move.
-  virtual Added Add(const gfx::GpuMemoryBufferHandle& picture, base::TimeDelta at, base::OnceClosure done) = 0;
+  // `part`: only that much of the picture is in the film, as large as it fits, and is copied for it unless it is all of a picture of the film's size. Empty: all of it.
+  virtual Added Add(const gfx::GpuMemoryBufferHandle& picture, const gfx::Rect& part, base::TimeDelta at, base::OnceClosure done) = 0;
   // Ends the film at `end` and closes the file. Called once; `closed` runs on this sequence, with false when the writer says it failed.
   virtual void Close(base::TimeDelta end, base::OnceCallback<void(bool)> closed) = 0;
   virtual const std::string& problem() const = 0;

@@ -689,6 +689,7 @@ PageRecordingService::Video VideoOf(const control::RecordAsk& ask) {
   video.edit.zoom = ask.zoom;
   video.edit.captions = ask.captions;
   video.look.background = RecordingBackgroundFrom(ask.background).value_or(RecordingBackground::kNone);
+  video.look.margin = RecordingMarginFrom(ask.margin).value_or(RecordingMargin::kMedium);
   video.look.bar = ask.bar;
   video.look.title = ask.title;
   return video;

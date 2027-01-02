@@ -1774,15 +1774,18 @@ void Dispatch() {
   CheckEq(code(check("record.stop", Object({{"background", "/tmp/a.png"}}))), "bad_args", "a background is one of Crescent's");
   CheckEq(code(check("record.stop", Object({{"title", "My app"}}))), "bad_args", "no title without a frame");
   CheckEq(code(check("record.stop", Object({{"background", "none"}, {"no-bar", true}}))), "bad_args", "nor a bar to leave out");
+  CheckEq(code(check("record.stop", Object({{"background", "dusk"}, {"margin", "wide"}}))), "", "a margin");
+  CheckEq(code(check("record.stop", Object({{"background", "dusk"}, {"margin", "64"}}))), "bad_args", "a margin is one of three");
+  CheckEq(code(check("record.stop", Object({{"margin", "wide"}}))), "bad_args", "and none without a background");
   CheckEq(code(check("record.stop", Object({{"raw", true}, {"background", "dusk"}}))), "bad_args", "nothing is drawn in the plain film");
   {
     Request request;
     request.verb = "record.stop";
-    request.args = Object({{"background", "night"}, {"no-zoom", true}, {"title", "T"}});
+    request.args = Object({{"background", "night"}, {"margin", "wide"}, {"no-zoom", true}, {"title", "T"}});
     const RecordAsk ask = ReadRecordAsk(request);
-    Check(ask.what == RecordAsk::What::kStop && ask.background == "night" && !ask.zoom && ask.captions && ask.bar && ask.title == "T" && !ask.raw, "what is asked for is read");
+    Check(ask.what == RecordAsk::What::kStop && ask.background == "night" && ask.margin == "wide" && !ask.zoom && ask.captions && ask.bar && ask.title == "T" && !ask.raw, "what is asked for is read");
     request.args = Json::MakeObject();
-    Check(ReadRecordAsk(request).background == "none" && ReadRecordAsk(request).zoom, "and what is not asked for is the usual");
+    Check(ReadRecordAsk(request).background == "none" && ReadRecordAsk(request).margin == "medium" && ReadRecordAsk(request).zoom, "and what is not asked for is the usual");
     Check(WorkLimitMs(request) >= 600000, "a long film may take its time at the end");
     for (const char* why : {"already_recording", "already_finishing", "no_recording", "no_window", "disk_low", "no_picture", "too_many_marks", "cancelled", "unsupported", "finish_failed"}) {
       const Error error = RecordError(why, "");
