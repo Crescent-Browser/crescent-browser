@@ -1868,10 +1868,25 @@ std::string CloudAccount::HostedProblem() const {
 void CloudAccount::LookForJoiningDevices() {
   for (CloudAccount* account : LiveAccounts()) {
     if (account->phase_ != Phase::kSignedIn || !account->hosted_sync_ || !account->ReplicaJoined()) continue;
-    // Not every computer of the vault in the same instant: the first to answer lets the device in, and the others find nothing to do.
-    account->setup_timer_.Start(FROM_HERE, base::Milliseconds(base::RandIntInclusive(0, 1500)), account, &CloudAccount::ContinueSetup);
+    account->LookForDevices(0);
     return;  // (the Profiles signed in here share one account and one pairing)
   }
+}
+
+// The list of the waiting devices alone. The whole look at the account (ContinueSetup) asks the service for other things first, and a person is waiting in front of the other computer.
+void CloudAccount::LookForDevices(int tries) {
+  if (phase_ != Phase::kSignedIn || !hosted_sync_ || !ReplicaJoined()) return;
+  if (hosted_flow_ || hosted_loader_) {  // (the account makes one request at a time)
+    if (tries < 40) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&CloudAccount::LookForDevices, weak_.GetWeakPtr(), tries + 1), base::Milliseconds(250));
+    } else {
+      setup_timer_.Start(FROM_HERE, base::Seconds(5), this, &CloudAccount::ContinueSetup);
+    }
+    return;
+  }
+  RunHosted(base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done) {
+    if (self) self->LetDevicesIn(base::BindOnce(std::move(done), "connected"));
+  }, weak_.GetWeakPtr()), base::DoNothing());
 }
 
 std::u16string CloudAccount::HostedJoinedNote() const {
@@ -2418,8 +2433,8 @@ void CloudAccount::LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int t
     std::move(done).Run();
     return;
   }
-  // A pull is under way: the core does one thing at a time.
-  if (DesktopSyncJoin::Get()->view().busy) {
+  // A pull is under way: the core does one thing at a time. (The person is asked meanwhile, and a refusal is told: neither needs it.)
+  if (hosted_allowed_.contains(waiting.front().id) && !hosted_refused_.contains(waiting.front().id) && DesktopSyncJoin::Get()->view().busy) {
     if (tries >= 40) {
       std::move(done).Run();  // (the next look is at most a minute away)
       return;
@@ -2505,7 +2520,7 @@ void CloudAccount::AnswerAboutDevice(std::string id, std::string device, bool al
     hosted_refused_.insert(std::move(id));
     ++hosted_turned_away_[device];
   }
-  setup_timer_.Start(FROM_HERE, base::TimeDelta(), this, &CloudAccount::ContinueSetup);
+  LookForDevices(0);  // (the look that carries it out: somebody waits at the other computer)
 }
 
 // This Profile no longer speaks for the account: a question on screen goes with it, and no answer given for one account counts for another.

@@ -45,6 +45,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "ui/base/base_window.h"
+#include "ui/base/idle/idle.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_avatar_icon_util.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -131,6 +132,7 @@ constexpr char kFirstJoinFile[] = "first-join.json";  // exists once the Hub's o
 constexpr int kMaxOwnIdLoadFailures = 3;  // ReleaseGone: tries to open a Profile the Hub deleted, to give it an id of its own, before it is let go of as it is
 constexpr char kQaSwitch[] = "crescent-mac-sync-qa";
 constexpr char kQaEditsSwitch[] = "crescent-mac-sync-qa-edits";
+constexpr int64_t kPullGoesOnMs = 10 * 1000;  // EndRound
 
 std::string Json(base::DictValue dict) {
   return base::WriteJson(dict).value_or("{}");
@@ -917,6 +919,7 @@ void MacSync::Start() {
   started_ = true;
   LearnSyncedAccounts();
   timer_.Start(FROM_HERE, base::Milliseconds(kLookEveryMs), base::BindRepeating(&MacSync::Tick, base::Unretained(this)));
+  if (PullPending()) QueueHostedTick();  // (the person waits for it)
   sweep_due_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch() + kSweepAfterStartMs;
   share_subscription_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&MacSync::OnShareChanged, base::Unretained(this)));
   phone_sync::ShareStore::Get()->EnsureLoaded();
@@ -1690,6 +1693,8 @@ void MacSync::Tick() {
   EnsurePullWindows();
   EvaluatePull();
   const bool hosted = MaintainHostedWatch();
+  // The service says it at once when a device asks to be let in, and a hint can be missed: a laptop that slept has no connection for a while. Whoever asks is soon at this computer to allow it.
+  if (hosted && view_.linked && DeviceLookDue(&device_look_, NowMs(), ui::CalculateIdleTime())) cloud::CloudAccount::LookForJoiningDevices();
   if (round_) return;
   RunQaEdits();
   if (!qa_edits_text_.empty()) ProcessQaEdits(std::string());
@@ -1863,7 +1868,9 @@ void MacSync::EndRound(uint64_t id, bool failed) {
   CutLinkShort();  // a link that never completed must not leave the Hub Profile's id on this Profile
   round_.reset();  // (this tells the Spaces the round removed: Round::spaces_gone)
   if (!failed) RescueAfterRound();
-  if (!failed && hosted_pull_pending_) QueueHostedTick();  // (something changed while the round ran)
+  // The person waits for the library: what this round made possible (a Profile's first window, its link) is gone on with now, as long as something still comes of it, and not at the next look.
+  if (!failed && pull_.state == first_pull::State::kPending && pull_progress_.started && NowMs() - pull_progress_.last_progress_ms < kPullGoesOnMs) requested_ = true;
+  if (!failed && (hosted_pull_pending_ || (requested_ && pull_.state == first_pull::State::kPending))) QueueHostedTick();  // (something changed while the round ran)
   Notify();
 }
 
@@ -4954,6 +4961,7 @@ void MacSync::Qa(base::DictValue event) {
   const base::FilePath file = SyncQaFile(kQaSwitch, "client-trace.jsonl");
   if (file.empty()) return;
   event.Set("phase", static_cast<int>(view_.phase));
+  event.Set("at", static_cast<double>(NowMs()));
   base::FilePath user_data;
   if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
   // The one writer of the trace, so this is where a data folder that was not made for a test is refused (sync_qa_folder.h).

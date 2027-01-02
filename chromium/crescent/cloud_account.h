@@ -115,7 +115,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   bool HostedJoinWaiting() const { return !hosted_enrollment_.empty(); }
   // The number the other computer shows beside Allow while this Mac waits ("" when it does not wait).
   std::u16string HostedJoinNumberHere() const { return HostedJoinWaiting() ? hosted_join_number_ : std::u16string(); }
-  // A device asks to join the vault (the sync service's hint, hosted_watch_socket.h): the computers of the vault look now instead of at their next minute. Each asks the person, and the one where
+  // A device asks to join the vault (the sync service's hint, hosted_watch_socket.h), or the person came to this computer (mac_sync_policy.h: DeviceLookDue): it looks now instead of at its next minute. Each asks the person, and the one where
   // Allow is chosen lets it in, as long as the plan has room: the key stays with the person's devices, so one of them has to do it. (From 2026-12-19 to 2026-12-29 nobody was asked.)
   static void LookForJoiningDevices();
   // Said in Settings on the Mac that let a device in, until it is dismissed. "" when there is nothing to say.
@@ -356,6 +356,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   void SetupHostedFounder(std::string action, SetupReply done);
   void StartHostedEnrollment(base::DictValue identity, SetupReply done);
   void PollHostedEnrollment(SetupReply done);
+  void LookForDevices(int tries);
   void LetDevicesIn(base::OnceClosure done);
   void LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int tries, base::OnceClosure done);
   void LetDeviceIn(HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done);

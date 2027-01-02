@@ -480,6 +480,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::string hosted_watch_key_;  // vault and Hub key of the replica the socket is for
   uint64_t hosted_watch_generation_ = 0;
   bool hosted_watch_starting_ = false;
+  DeviceLook device_look_;
   bool hosted_watch_open_ = false;
   bool hosted_pull_pending_ = false;
   int hosted_watch_failures_ = 0;
