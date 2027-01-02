@@ -2492,7 +2492,7 @@ void CloudAccount::AskAboutDevice(const HostedJoinRequest& request, size_t waiti
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device, *qa), base::Seconds(1));
   }
   const HostedJoinQuestion question = HostedJoinQuestionText(base::UTF8ToUTF16(session_->email), HostedJoinNumber(*key), waiting);
-  phone_sync::ShowJoinPrompt(question.title, question.text, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device));
+  phone_sync::ShowJoinPrompt({question.title, question.text, question.caption, question.number}, base::BindOnce(&CloudAccount::AnswerAboutDevice, weak_.GetWeakPtr(), request.id, *device));
 }
 
 void CloudAccount::AnswerAboutDevice(std::string id, std::string device, bool allow) {

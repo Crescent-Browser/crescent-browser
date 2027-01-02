@@ -3757,7 +3757,7 @@ void PhoneSync::UpdateJoinPrompt() {
   const AskToJoin ask = AskToJoinText(*view_.request);
   auto answer = base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-  ShowJoinPrompt(ask.title, ask.text, std::move(answer));
+  ShowJoinPrompt({ask.title, ask.text, ask.caption, ask.number}, std::move(answer));
 #if BUILDFLAG(IS_WIN)
   if (qa) {
     // (Two seconds: a dialog takes no press in the first moment it is on screen.)
@@ -3770,7 +3770,7 @@ void PhoneSync::UpdateJoinPrompt() {
   }
 #endif
 #else
-  chrome::ShowQuestionMessageBoxAsync(gfx::NativeWindow(), ask.title, ask.text + u"\n\nAllow it?",
+  chrome::ShowQuestionMessageBoxAsync(gfx::NativeWindow(), ask.title, ask.text + u"\n\n" + ask.caption + u" " + ask.number + u".\n\nAllow it?",
                                       base::BindOnce([](base::OnceCallback<void(bool)> answer, chrome::MessageBoxResult result) {
                                         std::move(answer).Run(result == chrome::MESSAGE_BOX_RESULT_YES);
                                       }, std::move(answer)));
