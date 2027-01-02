@@ -86,6 +86,7 @@ inline constexpr SettingsShortcutCommand kSettingsShortcutCommands[] = {
     SettingsCommand("capture.select_area"),
     SettingsCommand("capture.copy_full_page"),
     SettingsCommand("capture.save_portrait"),
+    SettingsCommand("capture.record_page"),
     SettingsCommand("snapshot.take"),
     SettingsCommand("sidebar.toggle_collapse"),
     SettingsCommand("tab.next"),

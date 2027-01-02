@@ -303,6 +303,23 @@ does not produce this file.
 
 `0030-shared-files.patch` is made against the stack through `0028`; no patch has the number 0029 here. It only adds lines, in one file: `chrome/browser/ui/views/frame/BUILD.gn` compiles `chromium/crescent/shared_files_dialog.cc`, with `//crescent:shared_files`, and not on Windows. Nothing of Chromium calls the dialogs: only Settings does.
 
+## Page recorder (0031, hand-written)
+
+`0031-page-recorder.patch` is made against the stack through `0030`. It is what `chromium/crescent/page_recorder.cc` needs to hear from Chromium while it films; with nothing filming, each hook is null and costs one check. See `docs/plans/v0.2/page-recording.md`.
+
+- `content/public/browser/crescent_film_hooks.h` and its `.cc`: the hooks, and which page a widget draws for.
+- `devtools_session.*`: every debugging protocol command may be held back before anything handles it, so a tool's press waits for the page to be in the film.
+- `render_widget_host_impl.cc`: every input event a page's widget gets. `render_frame_host_impl.cc`: what is asked for through accessibility, which is no input event.
+- `chrome_devtools_manager_delegate.cc`: a Peek's page is a page to tools from the moment it exists, so a tool that waits for the page its click opens finds it.
+- `chrome/browser/ui/views/frame/`: compiles the recorder on macOS and, in builds that are not official ones, looks for the orders of a test (`page_recorder_orders.h`).
+
+## The cover of private fields (0032, hand-written)
+
+`0032-private-field-cover.patch` is made against the stack through `0031`. While a film is being made, passwords, card fields and one-time codes are painted as a plain bar, in every page, frame and open window. What they hold never gets to the pictures, so nothing has to be blurred later.
+
+- `core/paint/crescent_private_cover.*`: which fields, and which pages are covered. `text_fragment_painter.cc` leaves the text out, `box_fragment_painter.cc` paints the bar, `caret_display_item_client.cc` leaves the caret out (it would give the length away). `html_input_element.cc` and `html_form_control_element.cc` have a field drawn again when it becomes private later.
+- A web preference, `cover_private_fields`, carries it to every renderer: set in `chrome_content_browser_client.cc`, read in `web_view_impl.cc`. `page_handler.cc` puts a page's preferences back after a screenshot, but not this one, which may have changed meanwhile. `render_view_host_impl.cc` tells a page that comes back, or was made ready beforehand, what it did not hear while it was away.
+
 ## Windows (0090 and 0091)
 
 `0090-windows.patch` holds the Windows edits to upstream files, and `0091-windows-brand-assets.patch` the Windows icons

@@ -133,6 +133,17 @@ int RunFindPlaceholder(const Invocation& invocation, Context& context);
 int RunFindTestid(const Invocation& invocation, Context& context);
 int RunEval(const Invocation& invocation, Context& context);
 int RunScreenshot(const Invocation& invocation, Context& context);
+// `record …`: films pages and gives the video.
+int RunRecordStart(const Invocation& invocation, Context& context);
+int RunRecordPause(const Invocation& invocation, Context& context);
+int RunRecordResume(const Invocation& invocation, Context& context);
+int RunRecordMark(const Invocation& invocation, Context& context);
+int RunRecordStop(const Invocation& invocation, Context& context);
+int RunRecordCancel(const Invocation& invocation, Context& context);
+int RunRecordRestart(const Invocation& invocation, Context& context);
+int RunRecordStatus(const Invocation& invocation, Context& context);
+int RunRecordList(const Invocation& invocation, Context& context);
+int RunRecordFinish(const Invocation& invocation, Context& context);
 
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {

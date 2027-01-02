@@ -214,6 +214,17 @@ The command prints where the picture is. Without a name it goes to a new folder 
 
 To see how a theme looks before you choose it, there is `crescent theme look <id>`. See [Look at a theme before you use it](themes.md#look-at-a-theme-before-you-use-it).
 
+## Film what is done
+
+```sh
+crescent record start --session form
+crescent record mark "Fill in the form"
+crescent fill "#name" "Ada" --session form
+crescent record stop form.mp4
+```
+
+Crescent asks you before it films, and shows that it does. The video has a cursor, moves closer to what is used, and shows each `mark` as a caption. `--background dusk` shows the page as a window on a background. To see the same recording in another look, run `crescent record finish --background night --out night.mp4`: nothing is filmed again. More is in [Recording pages](agents.md#recording-pages).
+
 ## When you are done
 
 End your sessions:
@@ -236,6 +247,7 @@ Some things need no permission: `status`, the lists without addresses, opening a
 | Move or mute tabs, move pins and folders, pin a tab | Once, for all of these |
 | Run one of Crescent's commands that acts on what you have open | Once, for all commands of that kind |
 | Put a mod where you review it | Once |
+| Film your pages, with the sound they play (`record start`) | Once, and never for always |
 | Read a site's pages or take pictures of them | For each site, in each Profile |
 | Click, type or submit on a site, or go back, forward or reload there | For each site, in each Profile |
 | Use a tab that you have open | When a session first takes that tab |
@@ -244,7 +256,7 @@ How long "once" lasts depends on the button:
 
 | Button | What it allows |
 | --- | --- |
-| **Always allow** | Every script, until you remove it in Settings. Never offered for a site. |
+| **Always allow** | Every script, until you remove it in Settings. Never offered for a site or for filming. |
 | **Allow all scripts until I quit**, or for a site **Allow until I quit** | Every script, until you quit Crescent. |
 | **Allow for this script session** | Only for a site, and only when the script showed the session's key: this session, until it ends, 15 minutes pass without use, or 4 hours pass. |
 | **Allow once** | This one run of `crescent`. The next command asks again. |

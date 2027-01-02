@@ -73,3 +73,13 @@ mods.update mods update
 theme.look theme look
 mode.list mode list
 mode.set mode set
+record.start record start
+record.pause record pause
+record.resume record resume
+record.mark record mark
+record.stop record stop
+record.cancel record cancel
+record.restart record restart
+record.status record status
+record.list record list
+record.finish record finish

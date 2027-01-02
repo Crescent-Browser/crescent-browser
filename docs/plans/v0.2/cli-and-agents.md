@@ -204,6 +204,8 @@ Each write a verb makes runs inside `ScopedChangeOrigin(ChangeActor::kScript, "c
 | `commands.all` | `commands run` for ids of class `ask` | **prompt** |
 | `page.read:<site>` | `snapshot`, `get`, `is`, `wait`, `screenshot` on that site in the person's Profile | **prompt**, per site and Profile |
 | `page.act:<site>` | the above plus `click`, `fill`, `type`, `press`, … | **prompt**, per site and Profile |
+| `page.record` | `record start`: film pages into a video ([page-recording.md](page-recording.md)). Never offered for always | asked |
+| `record.control` | what follows, for a recording a script was allowed to start | granted |
 | `page.isolated` | every page verb, and `eval`, in a throwaway session (section 4.3) | granted |
 
 The defaults are the ones issue #280 decided. Moves are behind a prompt because nothing can undo them yet.
@@ -403,7 +405,7 @@ Facts about agent-browser's syntax come from its README and commands page, read 
 
 **Later** (each is a small PR on the same base): `snapshot --delta`, `screenshot --annotate`, `pdf <path>`, `upload`, `download` and `wait --download`, `frame`, `dialog`, `drag`, `mouse`, `keydown`/`keyup`, `wait --fn`, `wait … --state`, `find alt|title|first|last|nth`, `console`, `errors`, `batch`. `snapshot --delta` is left out of step 4 only because its output format was not on the pages read; it needs fixtures first.
 
-**Never** (`unsupported`, with a sentence saying why): `cookies`, `storage`, `network`, `set headers|credentials`, `state`, `auth`, `clipboard`, `--cdp`, `--profile <path>`, `connect`, `record`, `trace`, `stream`, `chat`. These read secrets or open the raw protocol.
+**Never** (`unsupported`, with a sentence saying why): `cookies`, `storage`, `network`, `set headers|credentials`, `state`, `auth`, `clipboard`, `--cdp`, `--profile <path>`, `connect`, `trace`, `stream`, `chat`. These read secrets or open the raw protocol.
 
 **Differences a script may notice,** all stricter:
 

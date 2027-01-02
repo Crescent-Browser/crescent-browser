@@ -145,6 +145,7 @@ CRESCENT_COMMAND("url.email", IDC_EMAIL_PAGE_LOCATION, "links", kWebsite, "Email
 CRESCENT_COMMAND("capture.select_area", IDC_SHARING_HUB_SCREENSHOT, "capture", kBrowser, "Capture Area", "Mod+Shift+2", "", "Mod+Shift+2")
 CRESCENT_COMMAND("capture.copy_full_page", kCopyFullPageCaptureCommand, "capture", kBrowser, "Copy Full-Page Capture", "", "", "")
 CRESCENT_COMMAND("capture.save_portrait", kCapturePortraitCommand, "capture", kBrowser, "Capture in Portrait Mode", "", "", "")
+CRESCENT_COMMAND("capture.record_page", kRecordPageCommand, "capture", kBrowser, "Record Page", "", "", "")
 CRESCENT_COMMAND("snapshot.take", kTakeSnapshotCommand, "capture", kBrowser, "Take Snapshot", "Mod+Shift+D", "", "Alt+Shift+S")
 CRESCENT_COMMAND("snapshot.open_live_page", kOpenLivePageCommand, "capture", kBrowser, "Open Live Page", "", "", "")
 

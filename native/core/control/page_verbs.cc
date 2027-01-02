@@ -7,6 +7,7 @@
 
 #include "native/core/control/capabilities.h"
 #include "native/core/control/page_act.h"
+#include "native/core/control/record.h"
 #include "native/core/control/verbs.h"
 
 namespace crescent::control {

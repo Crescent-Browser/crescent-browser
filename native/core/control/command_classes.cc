@@ -128,6 +128,7 @@ constexpr auto kClasses = std::to_array<CommandClassEntry>({
     {"capture.select_area", kAsk, kKeeps},
     {"capture.copy_full_page", kAsk, kKeeps},
     {"capture.save_portrait", kAsk, kKeeps},
+    {"capture.record_page", kNever, kKeeps},  // the person's own, with their microphone; scripts have the record verbs, which ask
     {"snapshot.take", kAsk, kKeeps},
     {"snapshot.open_live_page", kSafe, kKeeps},
     // Library

@@ -23,6 +23,7 @@
 #include "native/core/control/page_act.h"
 #include "native/core/control/page_read.h"
 #include "native/core/control/page_verbs.h"
+#include "native/core/control/record.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/server.h"
 #include "native/core/fs/fs.h"
@@ -31,6 +32,8 @@
 #include <cerrno>
 #include <cstdlib>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace crescent::cli {
@@ -1025,23 +1028,23 @@ std::optional<std::string> OpenChosen(const std::string& folder, PicturePlace* p
 }
 
 // Whether nothing has this name in the folder; `shown` is what the person is told of. Says what is wrong otherwise.
-std::optional<std::string> NameTaken(const fs::Folder& folder, const std::string& name, const std::string& shown) {
+std::optional<std::string> NameTaken(const fs::Folder& folder, const std::string& name, const std::string& shown, const std::string& what = "picture") {
   int error = 0;
   const fs::PathKind there = folder.Kind(name, &error);
   if (there == fs::PathKind::kInaccessible) return fs::ShownName(shown) + " cannot be looked at: " + fs::ErrnoText(error) + ".";
-  if (there != fs::PathKind::kAbsent) return "There is something at " + fs::ShownName(shown) + " already. A picture is written to a new file only.";
+  if (there != fs::PathKind::kAbsent) return "There is something at " + fs::ShownName(shown) + " already. A " + what + " is written to a new file only.";
   return std::nullopt;
 }
 
 // The place a person named: an entry that is not there, of a folder that is. Says what is wrong otherwise.
-std::optional<std::string> PlaceFor(const std::string& word, PicturePlace* place) {
-  if (word.empty() || word.find('\0') != std::string::npos || !fs::ValidUtf8(word)) return "That is no path for a picture.";
+std::optional<std::string> PlaceFor(const std::string& word, PicturePlace* place, const std::string& what = "picture") {
+  if (word.empty() || word.find('\0') != std::string::npos || !fs::ValidUtf8(word)) return "That is no path for a " + what + ".";
   const size_t slash = word.rfind('/');
   const std::string folder = slash == std::string::npos ? "." : slash == 0 ? "/" : word.substr(0, slash);
   place->name = slash == std::string::npos ? word : word.substr(slash + 1);
-  if (place->name.empty() || place->name == "." || place->name == "..") return "Name a file for the picture, not a folder.";
+  if (place->name.empty() || place->name == "." || place->name == "..") return "Name a file for the " + what + ", not a folder.";
   if (std::optional<std::string> wrong = OpenChosen(folder, place)) return wrong;
-  return NameTaken(place->folder, place->name, word);
+  return NameTaken(place->folder, place->name, word, what);
 }
 
 // A new folder of this picture's own in the user's temporary folder, which only the user may look in. `folder` is the start of its name.
@@ -1123,6 +1126,222 @@ int RunScreenshot(const Invocation& invocation, Context& context) {
   }
   context.out << fs::ShownName(path) << "\n";
   if (cut) context.err << "The page is larger than a picture may be: it was cut.\n";
+  return kExitOk;
+}
+
+// ---- Recording ----
+
+namespace {
+
+// Copies the video the browser named into the place, as a new file for the user alone. Nothing has the public name until all of it is there, and nothing is written over.
+std::optional<std::string> CopyVideo(const std::string& from, const PicturePlace& place, Context& context) {
+  const std::string path = fs::Join(place.path, place.name);
+  const auto not_written = [&path](int error) { return "The video could not be written to " + fs::ShownName(path) + ": " + fs::ErrnoText(error) + "."; };
+  const int source = open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  struct stat there{};
+  if (source < 0 || fstat(source, &there) != 0 || !S_ISREG(there.st_mode) || there.st_uid != geteuid()) {
+    const int error = errno;
+    if (source >= 0) close(source);
+    return "The video Crescent made could not be read: " + fs::ErrnoText(error) + ".";
+  }
+  // In a folder of its own beside the place: a name there is nobody else's.
+  std::string own = fs::Join(place.path, ".crescent-video-XXXXXX");
+  if (!mkdtemp(own.data())) {
+    const int error = errno;
+    close(source);
+    return not_written(error);
+  }
+  fs::OpenResult opened = fs::OpenResult::kFailed;
+  int error = 0;
+  const std::string part = fs::Join(own, "video.mp4");
+  const int copy = open(part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (copy < 0) error = errno;
+  std::vector<char> held(size_t{1} << 20);
+  while (error == 0) {
+    const ssize_t got = read(source, held.data(), held.size());
+    if (got == 0) break;
+    if (got < 0) {
+      if (errno != EINTR) error = errno;
+      continue;
+    }
+    for (ssize_t done = 0; done < got && error == 0;) {
+      const ssize_t put = write(copy, held.data() + done, static_cast<size_t>(got - done));
+      if (put >= 0) done += put;
+      else if (errno != EINTR) error = errno;
+    }
+  }
+  close(source);
+  if (copy >= 0 && close(copy) != 0 && error == 0) error = errno;
+  if (error == 0) {
+    if (context.before_change) context.before_change(path);
+    const fs::Folder folder = fs::Folder::Open(own, &opened, &error);
+    if (folder.ok()) error = folder.MoveEntryTo("video.mp4", place.folder, place.name);
+    // A disk from another system may not know how to rename without replacing. The name is taken first then, as an empty file of our own.
+    if (error == ENOTSUP || error == EINVAL || error == ENOSYS) {
+      const int held_name = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+      error = held_name < 0 ? errno : 0;
+      if (held_name >= 0) close(held_name);
+      if (error == 0 && rename(part.c_str(), path.c_str()) != 0) {
+        error = errno;
+        unlink(path.c_str());
+      }
+    }
+  }
+  unlink(part.c_str());
+  rmdir(own.c_str());
+  if (error == EEXIST) return "Something came to " + fs::ShownName(path) + " meanwhile. It was left as it is, and the video was not written.";
+  if (error != 0) return not_written(error);
+  return std::nullopt;
+}
+
+std::optional<int> AskRecord(const std::string& route, control::Request& request, const Invocation& invocation, Context& context, CallResult& call) {
+  // Said here, before any browser is looked for: the browser would refuse the same.
+  if (const std::optional<control::Error> wrong = control::CheckRecordArgs(request)) return Fail(route, *wrong, nullptr, invocation, context);
+  // The video of a long recording takes longer than a reply does otherwise.
+  const bool video = request.verb == "record.stop" || request.verb == "record.finish";
+  const bool start = request.verb == "record.start" || request.verb == "record.restart";
+  const int saved = context.control_timeouts.reply_ms;
+  context.control_timeouts.reply_ms = saved + static_cast<int>(video ? control::kRecordFinishLimitMs : start ? control::kRecordStartLimitMs : 0);
+  Browser browser;
+  const std::optional<int> failed = Ask(route, request, invocation, context, browser, call);
+  context.control_timeouts.reply_ms = saved;
+  return failed;
+}
+
+// A number as a person types it: digits alone, and no more than a small number has.
+std::optional<int64_t> WholeNumber(const std::string& text) {
+  if (text.empty() || text.size() > 9 || !std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; })) return std::nullopt;
+  return std::stoll(text);
+}
+
+// "1:05.2" of milliseconds.
+std::string Length(const Json& data, const char* key) {
+  const Json* value = data.is_object() ? data.Get(key) : nullptr;
+  if (!value || !value->is_int()) return "?";
+  const int64_t tenths = std::max<int64_t>(0, value->as_int()) / 100;
+  const int64_t seconds = tenths / 10;
+  return std::to_string(seconds / 60) + ":" + (seconds % 60 < 10 ? "0" : "") + std::to_string(seconds % 60) + "." + std::to_string(tenths % 10);
+}
+
+void PrintRecording(const Json& data, Context& context) {
+  const std::string state = Member(data, "state");
+  if (state == "idle") {
+    context.out << "Nothing is being recorded.\n";
+    return;
+  }
+  context.out << (state == "paused" ? "Paused" : state == "recording" ? "Recording" : fs::ShownName(state)) << ", " << Length(data, "durationMs") << " so far";
+  if (const std::string id = Member(data, "id"); !id.empty()) context.out << " (" << fs::ShownName(id) << ")";
+  context.out << ".\n";
+}
+
+// start, pause, resume, mark, restart and status: what is recorded now.
+int RunRecordNow(const char* route, const char* verb, Json args, const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = verb;
+  request.args = std::move(args);
+  CallResult call;
+  if (const std::optional<int> failed = AskRecord(route, request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  PrintRecording(call.data, context);
+  return kExitOk;
+}
+
+// stop and finish: a video, copied to where the person wants it.
+int RunRecordVideo(const char* route, const char* verb, Json args, const std::optional<std::string>& path, const Invocation& invocation, Context& context) {
+  const auto fail = [&](ErrorCode code, const std::string& message) { return Fail(route, control::MakeError(code, message), nullptr, invocation, context); };
+  // Looked at before the browser is asked, so that a recording is not ended for a video that has nowhere to go. The path is not sent.
+  PicturePlace place;
+  if (path) {
+    if (const std::optional<std::string> wrong = PlaceFor(*path, &place, "video")) return fail(ErrorCode::kBadArgs, *wrong);
+  }
+  for (const char* flag : {"raw", "no-bar", "no-zoom", "no-captions"}) {
+    if (invocation.Flag(flag)) args.Set(flag, true);
+  }
+  for (const char* option : {"background", "margin", "title"}) {
+    if (const std::optional<std::string> value = invocation.Option(option)) args.Set(option, *value);
+  }
+  control::Request request;
+  request.verb = verb;
+  request.args = std::move(args);
+  if (!invocation.Flag("json") && !invocation.Flag("raw")) context.err << "Making the video…\n";
+  CallResult call;
+  if (const std::optional<int> failed = AskRecord(route, request, invocation, context, call)) return *failed;
+  std::string file = Member(call.data, "file");
+  if (file.empty() || file[0] != '/') return fail(ErrorCode::kInternal, "The browser's reply names no video.");
+  if (path) {
+    const std::string to = fs::Join(place.path, place.name);
+    if (const std::optional<std::string> wrong = CopyVideo(file, place, context)) {
+      return fail(ErrorCode::kInternal, *wrong + " It is kept for seven days: " + fs::ShownName(file));
+    }
+    file = to;
+    call.data.Set("file", fs::DisplayName(file));
+  }
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << fs::ShownName(file) << "\n";
+  context.err << Length(call.data, "durationMs") << " long.";
+  if (!path) context.err << " Crescent keeps it for seven days: copy it, or name a file next time.";
+  context.err << "\n";
+  return kExitOk;
+}
+
+}  // namespace
+
+int RunRecordStart(const Invocation& invocation, Context& context) {
+  Json args = Json::MakeObject();
+  if (invocation.Flag("window")) args.Set("window", true);
+  if (invocation.Flag("sound")) args.Set("sound", true);
+  if (const std::optional<std::string> longest = invocation.Option("longest")) {
+    const std::optional<int64_t> seconds = WholeNumber(*longest);
+    if (!seconds) return Fail("record start", control::MakeError(ErrorCode::kBadArgs, "--longest is a number of seconds, 1 to 3600."), nullptr, invocation, context);
+    args.Set("longest", *seconds);
+  }
+  return RunRecordNow("record start", "record.start", std::move(args), invocation, context);
+}
+int RunRecordPause(const Invocation& invocation, Context& context) { return RunRecordNow("record pause", "record.pause", Json::MakeObject(), invocation, context); }
+int RunRecordResume(const Invocation& invocation, Context& context) { return RunRecordNow("record resume", "record.resume", Json::MakeObject(), invocation, context); }
+int RunRecordRestart(const Invocation& invocation, Context& context) { return RunRecordNow("record restart", "record.restart", Json::MakeObject(), invocation, context); }
+int RunRecordStatus(const Invocation& invocation, Context& context) { return RunRecordNow("record status", "record.status", Json::MakeObject(), invocation, context); }
+int RunRecordMark(const Invocation& invocation, Context& context) {
+  Json args = Json::MakeObject();
+  args.Set("name", invocation.positionals.front());
+  return RunRecordNow("record mark", "record.mark", std::move(args), invocation, context);
+}
+int RunRecordStop(const Invocation& invocation, Context& context) {
+  return RunRecordVideo("record stop", "record.stop", Json::MakeObject(), invocation.positionals.empty() ? std::nullopt : std::optional(invocation.positionals.front()), invocation, context);
+}
+int RunRecordFinish(const Invocation& invocation, Context& context) {
+  Json args = Json::MakeObject();
+  if (!invocation.positionals.empty()) args.Set("id", invocation.positionals.front());
+  return RunRecordVideo("record finish", "record.finish", std::move(args), invocation.Option("out"), invocation, context);
+}
+int RunRecordCancel(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "record.cancel";
+  request.args = Json::MakeObject();
+  CallResult call;
+  if (const std::optional<int> failed = AskRecord("record cancel", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << "The recording was ended and deleted.\n";
+  return kExitOk;
+}
+int RunRecordList(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "record.list";
+  request.args = Json::MakeObject();
+  CallResult call;
+  if (const std::optional<int> failed = AskRecord("record list", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  const Json* items = call.data.is_object() ? call.data.Get("recordings") : nullptr;
+  if (!items || !items->is_array()) return Fail("record list", control::MakeError(ErrorCode::kInternal, "The browser's reply holds no list."), nullptr, invocation, context);
+  if (items->items().empty()) {
+    context.out << "No script made a recording in the last seven days.\n";
+    return kExitOk;
+  }
+  std::vector<std::vector<std::string>> rows = {{"ID", "STARTED", "STATE", "LENGTH", "FILE"}};
+  for (const Json& item : items->items()) {
+    rows.push_back({Cell(Member(item, "id")), Cell(Member(item, "startedAt")), Cell(Member(item, "state")), Length(item, "durationMs"), Cell(Member(item, "file"), 200)});
+  }
+  PrintTable(rows, context);
   return kExitOk;
 }
 

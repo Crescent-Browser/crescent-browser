@@ -806,6 +806,15 @@
     "defaults/themes/prism/crescent.toml": {
       "provenance": "crescent"
     },
+    "desktop_picture.h": {
+      "provenance": "crescent"
+    },
+    "desktop_picture_mac.mm": {
+      "provenance": "crescent"
+    },
+    "desktop_picture_win.cc": {
+      "provenance": "crescent"
+    },
     "desktop_sync_join.cc": {
       "provenance": "crescent"
     },
@@ -1905,6 +1914,75 @@
     "page_icon.h": {
       "provenance": "crescent"
     },
+    "page_recorder.cc": {
+      "provenance": "crescent"
+    },
+    "page_recorder.h": {
+      "provenance": "crescent"
+    },
+    "page_recorder_input.h": {
+      "provenance": "crescent"
+    },
+    "page_recorder_input_mac.mm": {
+      "provenance": "crescent"
+    },
+    "page_recorder_orders.cc": {
+      "provenance": "crescent"
+    },
+    "page_recorder_orders.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_edit.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_edit.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_film.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_film_mac.mm": {
+      "provenance": "crescent"
+    },
+    "page_recording_finish.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_finish_mac.mm": {
+      "provenance": "crescent"
+    },
+    "page_recording_finish_tool.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_mix.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_mix.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_policy.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_service.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_service.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_smoke.mm": {
+      "provenance": "crescent"
+    },
+    "page_recording_sound.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_sound.h": {
+      "provenance": "crescent"
+    },
+    "page_recording_store.cc": {
+      "provenance": "crescent"
+    },
+    "page_recording_store.h": {
+      "provenance": "crescent"
+    },
     "pages/page.css": {
       "provenance": "crescent"
     },
@@ -2170,6 +2248,33 @@
       "provenance": "crescent"
     },
     "read_regular_file.h": {
+      "provenance": "crescent"
+    },
+    "record_page.cc": {
+      "provenance": "crescent"
+    },
+    "record_page.h": {
+      "provenance": "crescent"
+    },
+    "record_page_indicator.h": {
+      "provenance": "crescent"
+    },
+    "record_page_indicator_mac.mm": {
+      "provenance": "crescent"
+    },
+    "record_page_prefs.h": {
+      "provenance": "crescent"
+    },
+    "record_row.cc": {
+      "provenance": "crescent"
+    },
+    "record_row.h": {
+      "provenance": "crescent"
+    },
+    "record_setup_card.cc": {
+      "provenance": "crescent"
+    },
+    "record_setup_card.h": {
       "provenance": "crescent"
     },
     "recovery_kit_file.h": {
@@ -3278,6 +3383,8 @@
       "0027-crash-note.patch",
       "0028-blocking-pack.patch",
       "0030-shared-files.patch",
+      "0031-page-recorder.patch",
+      "0032-private-field-cover.patch",
       "0090-windows.patch",
       "0091-windows-brand-assets.patch"
     ]

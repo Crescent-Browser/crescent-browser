@@ -6068,6 +6068,107 @@ void ControlPages() {
 }
 
 // `screenshot`: where the picture goes. The browser is given no path, and nothing that is there is ever written over.
+void ControlRecord() {
+  g_section = "record";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const std::string base = fs::canonical(root.path).string(), films = base + "/films", kept = base + "/kept";
+  PrivateFolder(films);
+  PrivateFolder(kept);
+  const std::string video = kept + "/finished.mp4", bytes(size_t{3} << 20, 'v');  // larger than what is copied at once
+  { std::ofstream(video, std::ios::binary) << bytes; }
+  const auto reply = [](const std::string& members) { return "{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":{" + members + "}}"; };
+  const std::string made = reply("\"id\":\"r0123456789abcdef\",\"file\":\"" + video + "\",\"durationMs\":65250");
+  struct Ran {
+    Result result;
+    std::vector<std::string> seen;
+  };
+  const auto run = [&](std::vector<std::string> args, const std::string& answer, std::function<void(const std::string&)> before = {}) {
+    FakeBrowser browser(launch.socket, Answering({answer}));
+    args.insert(args.end(), {"--user-data-dir", data});
+    cli::Environment env;
+    env.os = config::Os::kMac;
+    env.vars.emplace("HOME", root.path + "/home");
+    env.darwin_temp_dir = root.path;
+    std::ostringstream out, err;
+    cli::Context context{env, out, err};
+    context.control_timeouts = {10000, 30000};
+    context.before_change = std::move(before);
+    Ran ran;
+    ran.result.code = cli::Run(args, cli::DefaultCommands(), context);
+    ran.result.out = out.str();
+    ran.result.err = err.str();
+    ran.seen = browser.Stop();
+    return ran;
+  };
+  const auto held = [](const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return in ? std::string(std::istreambuf_iterator<char>(in), {}) : std::string("<none>");
+  };
+
+  Ran ran = run({"record", "start", "--window", "--longest", "90"}, reply("\"state\":\"recording\",\"id\":\"r0123456789abcdef\",\"durationMs\":40"));
+  CheckCode(ran.result.code, 0, "start: " + ran.result.err);
+  CheckEq(ran.result.out, "Recording, 0:00.0 so far (r0123456789abcdef).\n", "what it says");
+  Check(ran.seen.size() == 2 && ran.seen[1].find("\"window\":true") != std::string::npos && ran.seen[1].find("\"longest\":90") != std::string::npos, "what is asked for");
+  Check(ran.seen[1].find("sound") == std::string::npos, "no sound that was not asked for");
+  ran = run({"record", "start", "--sound"}, reply("\"state\":\"recording\",\"id\":\"r0123456789abcdef\",\"durationMs\":40"));
+  Check(ran.result.code == 0 && ran.seen.size() == 2 && ran.seen[1].find("\"sound\":true") != std::string::npos, "with the pages' sound");
+  for (const char* longest : {"0", "3601", "ten", "-1", "1.5", "99999999999999999999"}) {
+    ran = run({"record", "start", "--longest", longest}, made);
+    Check(ran.result.code == 2 && ran.seen.empty(), std::string("no length: ") + longest);
+  }
+  CheckEq(run({"record", "status"}, reply("\"state\":\"idle\"")).result.out, "Nothing is being recorded.\n", "nothing runs");
+
+  // The video is copied to where it is wanted, and the browser is told no path.
+  ran = run({"record", "stop", films + "/a.mp4", "--background", "dusk", "--margin", "wide", "--title", "My app"}, made);
+  CheckCode(ran.result.code, 0, "stop: " + ran.result.err);
+  CheckEq(ran.result.out, films + "/a.mp4\n", "its path is printed");
+  CheckHas(ran.result.err, "1:05.2 long.", "and how long it is");
+  Check(held(films + "/a.mp4") == bytes && held(video) == bytes, "all of it is there, and in Crescent's folder too");
+  struct stat info = {};
+  Check(lstat((films + "/a.mp4").c_str(), &info) == 0 && (info.st_mode & 07777) == 0600, "for the user alone");
+  Check(NamesIn(films) == std::vector<std::string>{"a.mp4"}, "nothing else is left in the folder");
+  Check(ran.seen.size() == 2 && ran.seen[1].find("films") == std::string::npos && ran.seen[1].find("\"background\":\"dusk\"") != std::string::npos && ran.seen[1].find("\"margin\":\"wide\"") != std::string::npos && ran.seen[1].find("My app") != std::string::npos,
+        "the look is sent and the path is not");
+  ran = run({"record", "stop"}, made);
+  CheckEq(ran.result.out, video + "\n", "with no path, where Crescent keeps it");
+  CheckHas(ran.result.err, "seven days", "and for how long");
+  ran = run({"record", "finish", "r0123456789abcdef", "--out", films + "/b.mp4", "--json"}, made);
+  Check(ran.result.code == 0 && ran.result.out.find("\"file\":\"" + films + "/b.mp4\"") != std::string::npos && held(films + "/b.mp4") == bytes, "finish, with --json: " + ran.result.out);
+
+  // What is there stays, and the recording is not ended for a video that has nowhere to go.
+  { std::ofstream(films + "/mine.mp4") << "mine"; }
+  fs::create_symlink("nowhere", films + "/dangling.mp4");
+  for (const std::string& bad : {films + "/mine.mp4", films + "/dangling.mp4", films, films + "/none/a.mp4", std::string("")}) {
+    ran = run({"record", "stop", bad}, made);
+    Check(ran.result.code == 2 && ran.seen.empty(), "no place for a video: " + bad);
+  }
+  ran = run({"record", "stop", films + "/late.mp4"}, made, [](const std::string& path) { std::ofstream(path) << "late"; });
+  Check(ran.result.code == 1 && held(films + "/late.mp4") == "late", "a file that came meanwhile is as it was");
+  CheckHas(ran.result.err, video, "and it says where the video is");
+  for (const std::string& name : NamesIn(films)) Check(name.rfind(".crescent-video-", 0) != 0, "nothing half done is left: " + name);
+
+  // A browser that names something else.
+  fs::create_symlink(video, kept + "/link.mp4");
+  for (const std::string& odd : {std::string("relative.mp4"), kept + "/none.mp4", kept + "/link.mp4", kept}) {
+    ran = run({"record", "stop", films + "/odd.mp4"}, reply("\"file\":\"" + odd + "\",\"durationMs\":1"));
+    Check(ran.result.code == 1 && !fs::exists(films + "/odd.mp4"), "no video of it: " + odd);
+  }
+  for (const std::vector<std::string>& wrong : {std::vector<std::string>{"record", "stop", "--background", "beach"}, {"record", "stop", "--title", "x"}, {"record", "stop", "--margin", "wide"}, {"record", "stop", "--raw", "--no-zoom"},
+                                                {"record", "finish", "../x"}, {"record", "mark", " "}}) {
+    ran = run(wrong, made);
+    Check(ran.result.code == 2 && ran.seen.empty(), "makes no sense: " + wrong[1] + " " + wrong[2]);
+  }
+
+  ran = run({"record", "list"}, reply("\"recordings\":[{\"id\":\"r0123456789abcdef\",\"startedAt\":\"2027-01-01T10:00:00.000Z\",\"state\":\"done\",\"durationMs\":65250,\"file\":\"" + video + "\"}]"));
+  CheckHas(ran.result.out, "1:05.2", "the list: " + ran.result.out);
+  CheckHas(run({"record", "list"}, reply("\"recordings\":[]")).result.out, "No script made a recording", "an empty one");
+  ran = run({"record", "stop"}, "{\"v\":1,\"id\":\"1\",\"ok\":false,\"error\":{\"code\":\"not_found\",\"message\":\"No recording of a script's is there for that.\"}}");
+  Check(ran.result.code != 0 && ran.result.out.empty(), "nothing to stop");
+}
+
 void ControlScreenshot() {
   g_section = "screenshot";
   ShortFolder root;
@@ -8421,6 +8522,7 @@ int main(int argc, char** argv) {
   ControlPages();
   ControlReads();
   ControlScreenshot();
+  ControlRecord();
   ControlThemeLook();
   ControlInstances();
   ControlBundle();

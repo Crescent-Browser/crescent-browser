@@ -917,6 +917,15 @@ linux = []
 windows = []
 
 [[command]]
+id = "capture.record_page"
+description = "Record Page"
+group = "capture"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
 id = "snapshot.take"
 description = "Take Snapshot"
 group = "capture"

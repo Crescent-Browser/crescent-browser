@@ -98,6 +98,7 @@ url.email IDC_EMAIL_PAGE_LOCATION
 capture.select_area IDC_SHARING_HUB_SCREENSHOT
 capture.copy_full_page kCopyFullPageCaptureCommand
 capture.save_portrait kCapturePortraitCommand
+capture.record_page kRecordPageCommand
 snapshot.take kTakeSnapshotCommand
 snapshot.open_live_page kOpenLivePageCommand
 archive.show kViewArchiveCommand

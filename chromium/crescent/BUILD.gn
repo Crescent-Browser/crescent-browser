@@ -1718,6 +1718,37 @@ if (!is_win) {
     deps = [ ":config_history", ":config_service", ":smoke_files", "//base", "//base/test:test_support" ]
   }
 }
+# Page recordings without a browser: the rules, the files, and the film. The recorder itself is compiled with the browser window.
+if (is_mac) {
+  source_set("page_recording") {
+    sources = [ "desktop_picture.h", "desktop_picture_mac.mm", "page_recording_edit.cc", "page_recording_edit.h", "page_recording_film.h", "page_recording_film_mac.mm", "page_recording_finish.h", "page_recording_finish_mac.mm", "page_recording_mix.cc", "page_recording_mix.h", "page_recording_policy.h", "page_recording_store.cc", "page_recording_store.h" ]
+    public_deps = [ "//base", "//skia", "//ui/gfx:native_ui_types", "//ui/gfx/geometry" ]
+    deps = [ "//ui/gfx:memory_buffer" ]
+    frameworks = [ "AppKit.framework", "AVFoundation.framework", "ColorSync.framework", "CoreGraphics.framework", "CoreImage.framework", "CoreMedia.framework", "CoreText.framework", "CoreVideo.framework", "Foundation.framework", "ImageIO.framework", "IOSurface.framework", "VideoToolbox.framework" ]
+  }
+  # Makes the finished video of a recording that is there: page_recording_finish_tool <folder of the recording> <video> [background=dusk|desktop] [margin=narrow|wide] [picture=<file>] [title=...] [nobar] [nozoom] [nocursor] [nocuts]
+  executable("page_recording_finish_tool") {
+    testonly = true
+    sources = [ "page_recording_finish_tool.cc" ]
+    deps = [ ":page_recording", "//base" ]
+  }
+  # Real films of made-up pictures, one of them cut off in the middle, and everything the store does with files.
+  executable("page_recording_smoke") {
+    testonly = true
+    sources = [ "page_recording_smoke.mm" ]
+    deps = [ ":page_recording", "//base", "//base/test:test_support", "//ui/gfx:memory_buffer" ]
+    frameworks = [ "AVFoundation.framework", "CoreMedia.framework", "CoreVideo.framework", "IOSurface.framework" ]
+  }
+}
+# The desktop's picture, for when recordings are made on Windows too. Nothing uses it yet.
+if (is_win) {
+  source_set("desktop_picture") {
+    sources = [ "desktop_picture.h", "desktop_picture_win.cc" ]
+    public_deps = [ "//base", "//ui/gfx:native_ui_types" ]
+    deps = [ "//ui/aura" ]
+    libs = [ "ole32.lib", "shell32.lib", "user32.lib" ]
+  }
+}
 # The service: one per browser, files read off the UI thread, a watcher, config-status.json, the write path.
 # It also holds settings.toml's layer above every Profile's preferences (file_settings.*), which listens to the service.
 # Hooks (hooks/ in the config folder, hook_*.{h,cc}) are here too: the service lists them, the runner starts them. So is the runner of the programs that commands,
@@ -2284,6 +2315,8 @@ if (!is_win) {
       "native/core/control/page_session.h",
       "native/core/control/page_verbs.cc",
       "native/core/control/page_verbs.h",
+      "native/core/control/record.cc",
+      "native/core/control/record.h",
       "native/core/control/protocol.cc",
       "native/core/control/protocol.h",
       "native/core/control/run_dir.cc",
@@ -2353,6 +2386,18 @@ source_set("script_marks") {
 # Where the browser starts and stops it (crescent/control_browser.cc, compiled into chrome/browser/ui/views/frame by patch 0013).
 source_set("control_browser_public") {
   public = [ "control_browser.h" ]
+}
+# What the person chose last for their recordings (crescent/record_page_prefs.h).
+source_set("record_page_prefs") {
+  public = [ "record_page_prefs.h" ]
+  public_deps = [ "//components/prefs" ]
+}
+# Where the browser starts and stops the page recorder (crescent/page_recording_service.cc, compiled into chrome/browser/ui/views/frame by patch 0031).
+if (is_mac) {
+  source_set("page_recording_public") {
+    public = [ "page_recorder.h", "page_recording_service.h" ]
+    public_deps = [ ":page_recording", "//base" ]
+  }
 }
 # ---- The command-line tool (issue #280): `crescent`, which checks the config folder and links the shipped agent skills into coding agents ----
 # The portable half (native/core/cli, tested by CMake) built as its own program. It is not linked into the browser. On macOS it ships as Contents/MacOS/crescent

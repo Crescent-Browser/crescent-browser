@@ -14,6 +14,7 @@
 #include "native/core/control/command_classes.h"
 #include "native/core/control/listing.h"
 #include "native/core/control/page_verbs.h"
+#include "native/core/control/record.h"
 #include "native/core/fs/fs.h"
 
 namespace crescent::control {
@@ -43,7 +44,8 @@ constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "co
                                                             "is.enabled", "is.checked", "click", "dblclick", "fill", "type",
                                                             "press", "hover", "focus", "select", "check", "uncheck", "scroll",
                                                             "scrollintoview", "find.role", "find.text", "find.label", "find.placeholder",
-                                                            "find.testid", "eval", "screenshot"});
+                                                            "find.testid", "eval", "screenshot", "record.start", "record.pause", "record.resume", "record.mark", "record.stop",
+                                                            "record.cancel", "record.restart", "record.status", "record.list", "record.finish"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 
@@ -444,6 +446,7 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   if (std::optional<Error> error = CheckListArgs(request)) return error;
   if (std::optional<Error> error = CheckActionArgs(request)) return error;
   if (std::optional<Error> error = CheckPageArgs(request)) return error;
+  if (std::optional<Error> error = CheckRecordArgs(request)) return error;
   if (std::optional<Error> error = CheckModArgs(request)) return error;
   if (std::optional<Error> error = CheckLookArgs(request)) return error;
   if (std::optional<Error> error = CheckModeArgs(request)) return error;

@@ -46,12 +46,13 @@ void ScriptRuns::Clear() {
   sessions_.clear();
 }
 
-std::string ScriptStoppedText(size_t connections, size_t sessions) {
+std::string ScriptStoppedText(size_t connections, size_t sessions, bool film) {
   const auto count = [](size_t number, const char* one, const char* many) { return std::to_string(number) + " " + (number == 1 ? one : many); };
-  if (connections == 0 && sessions == 0) return "This script was not connected any more. Nothing had to be stopped.";
+  if (connections == 0 && sessions == 0 && !film) return "This script was not connected any more. Nothing had to be stopped.";
   std::string done;
   if (connections > 0) done = "closed " + count(connections, "connection", "connections");
   if (sessions > 0) done += (done.empty() ? "ended " : " and ended ") + count(sessions, "script session", "script sessions");
+  if (film) done += done.empty() ? "ended its recording" : " and ended its recording";
   return "Stopped: Crescent " + done +
          ", and took back what you allowed it once or for its session. What you allowed every script stays, under Allowed to scripts. A program that goes on "
          "running can connect again.";

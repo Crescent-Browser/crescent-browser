@@ -198,6 +198,13 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
     }
     pending.asked_about = plan.target;
   }
+  if (request.verb == "record.start") {
+    std::string live;
+    if (std::optional<control::Error> nowhere = PlaceFilm(pending, &live)) {
+      answer.error = std::move(*nowhere);
+      return Finish(std::move(pending), std::move(answer));
+    }
+  }
   // A request that would ask the person, a read as much as a write (a list with its addresses), is busy too: the question is a dialog of the window, and it
   // takes the focus from the picker. What the stored grants already allow still answers. ShowNext looks again, for grants not read yet.
   if (!GrantedToAll(pending.capability) && grants_->loaded() && !grants_->gate().Holds(AskFor(pending))) {
@@ -563,6 +570,7 @@ void ControlDispatcher::DropAll() {
   CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kConnectionLost, "The channel closed before the page was read."));
   EndLook(control::MakeError(control::ErrorCode::kConnectionLost, "The channel closed before the theme was drawn."));
   pages_.EndAll();  // CloseAll() has ended what they were allowed
+  host_->StopScriptFilm();
   runs_.Clear();
   ShowSessions();
   ShowNext();
@@ -586,6 +594,7 @@ void ControlDispatcher::Run(Pending pending) {
     return Finish(std::move(pending), std::move(refused));
   }
   if (control::IsPageVerb(request.verb)) return RunPage(std::move(pending));
+  if (control::IsRecordVerb(request.verb)) return RunRecord(std::move(pending));
   const control::Verb* verb = control::FindVerb(request.verb);
   control::Reply answer;
   answer.id = pending.call.line.id;
@@ -672,6 +681,68 @@ void ControlDispatcher::Run(Pending pending) {
   }
   Finish(std::move(pending), std::move(answer));
 }
+
+std::optional<control::Error> ControlDispatcher::PlaceFilm(Pending& pending, std::string* live) {
+  const control::Request& request = *pending.call.line.request;
+  control::BrowsingFacts facts;
+  if (std::optional<control::Error> nowhere = Place(request, pending.profile_dir, &pending.place, &facts)) return nowhere;
+  const control::PageSession* const session = pages_.Find(pending.place, request.session);
+  const control::SessionTab* const tab = session ? session->Active() : nullptr;
+  *live = tab ? tab->live : std::string();
+  pending.of_session = session ? session->name : std::string();
+  pending.about = session ? session->holder() : std::string();
+  if (!control::IsIsolatedPlace(pending.place)) return std::nullopt;
+  // The pages of a throwaway session are the script's own. Never the person's instead, when it has none to show.
+  if (!tab) return control::RecordError("no_window", {});
+  pending.capability = "page.isolated";
+  return std::nullopt;
+}
+
+void ControlDispatcher::RunRecord(Pending pending) {
+  control::RecordAsk ask = control::ReadRecordAsk(*pending.call.line.request);
+  control::Reply answer;
+  answer.id = pending.call.line.id;
+  if (ask.what == control::RecordAsk::What::kStart) {
+    const std::string allowed = pending.capability;
+    std::string live;
+    std::optional<control::Error> nowhere = PlaceFilm(pending, &live);
+    // The session may have changed while the call waited: what was allowed for one's own pages is not for the person's.
+    if (!nowhere && allowed == "page.isolated" && !control::IsIsolatedPlace(pending.place)) nowhere = NotTheSession();
+    if (nowhere) {
+      answer.error = std::move(*nowhere);
+      return Finish(std::move(pending), std::move(answer));
+    }
+    ask.profile_dir = pending.place;
+    ask.live = live;
+  }
+  // A caller that leaves changes nothing: the film goes on, and a video that is being made is kept.
+  if (ask.what == control::RecordAsk::What::kStart && !host_->ScriptFilms()) {
+    film_run_ = control::RunOf(*pending.call.line.request, pending.call.pid);
+    film_session_ = pending.about;
+  }
+  host_->Record(std::move(ask), base::BindOnce(&ControlDispatcher::RecordDone, weak_.GetWeakPtr(), std::move(pending)));
+}
+
+void ControlDispatcher::RecordDone(Pending pending, std::optional<control::Error> error, control::Json data) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  control::Reply answer;
+  answer.id = pending.call.line.id;
+  if (error) {
+    answer.error = std::move(*error);
+  } else {
+    answer.ok = true;
+    answer.data = std::move(data);
+  }
+  Finish(std::move(pending), std::move(answer));
+}
+
+void ControlHost::Record(control::RecordAsk, base::OnceCallback<void(std::optional<control::Error>, control::Json)> done) {
+  std::move(done).Run(control::RecordError("unsupported", {}), control::Json());
+}
+
+bool ControlHost::StopScriptFilm() { return false; }
+
+bool ControlHost::ScriptFilms() { return false; }
 
 control::Reply ControlDispatcher::AnswerModes(const control::Request& request) {
   control::Reply answer;
@@ -1135,6 +1206,11 @@ void ControlDispatcher::EndSessions(const std::vector<std::string>& holders) {
   bool asks_gone = false;
   for (const std::string& holder : holders) {
     runs_.SessionEnded(holder);
+    // A film that began in it would go on with whatever page shows next, and that is the person's.
+    if (!film_session_.empty() && film_session_ == holder) {
+      host_->StopScriptFilm();
+      film_session_.clear();
+    }
     // What still waits for the stored grants would be planned again once they are read, and make the session anew.
     for (auto at = loading_.begin(); at != loading_.end();) {
       if (at->second.about != holder) {
@@ -1190,6 +1266,7 @@ void ControlDispatcher::StopTab(const std::string& live, const std::string& site
   if (!session) return;
   const std::string profile_dir = session->profile_dir;
   const std::string name = session->name;
+  if (film_session_ == session->holder()) host_->StopScriptFilm();
   // Its tabs have no other session to go to, and nothing in them is the person's to keep: Stop on one ends it all.
   if (session->isolated()) return EndThrowaway(profile_dir);
   if (!site.empty()) {
@@ -1296,6 +1373,7 @@ void ControlDispatcher::StopSessions() {
   for (auto& [ticket, one] : loads) Finish(std::move(one.pending), std::move(one.reply));
   CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kTabGone, "The scripts were stopped. Nothing more was read or done."));
   EndLook(control::MakeError(control::ErrorCode::kConnectionLost, "The scripts were stopped before the theme was drawn."));
+  host_->StopScriptFilm();
   EndSessions(pages_.EndAll());
   ShowSessions();
   ShowNext();
@@ -1309,6 +1387,7 @@ ControlDispatcher::RunStopped ControlDispatcher::StopRun(const control::ScriptRu
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   RunStopped stopped;
   stopped.connections = runs_.ConnectionsOf(run);
+  if (film_run_ == run) stopped.film = host_->StopScriptFilm();
   for (const std::string& holder : runs_.SessionsOf(run)) {
     const control::PageSession* const session = pages_.ByHolder(holder);
     if (!session) continue;

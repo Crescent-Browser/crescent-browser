@@ -30,6 +30,8 @@ constexpr auto kCapabilities = std::to_array<CapabilityInfo>({
     {"mods.add", kPrompt, false, "mods add and mods update: put a mod where a person reviews it"},
     {"page.read", kPrompt, true, "see a site's pages and take pictures of them"},
     {"page.act", kPrompt, true, "also click, type and submit on a site's pages"},
+    {"page.record", kPrompt, false, "record start: film pages into a video file"},
+    {"record.control", kGranted, false, "pause, name a moment of, stop and finish a recording a script was allowed to start"},
     {"page.isolated", kGranted, false, "every page verb, and eval, in a throwaway session"},
 });
 
@@ -52,7 +54,7 @@ constexpr auto kNever = std::to_array<NeverItem>({
 });
 
 constexpr auto kUnsupportedWords = std::to_array<std::string_view>({
-    "cookies", "storage", "network", "set headers", "set credentials", "state", "auth", "clipboard", "--cdp", "--profile <path>", "connect", "record", "trace", "stream",
+    "cookies", "storage", "network", "set headers", "set credentials", "state", "auth", "clipboard", "--cdp", "--profile <path>", "connect", "trace", "stream",
     "chat",
 });
 
@@ -174,7 +176,8 @@ std::span<const std::string_view> UnsupportedPageWords() { return kUnsupportedWo
 
 bool ScopeOffered(const Capability& capability, GrantScope scope) {
   if (!capability.tab.empty()) return scope == GrantScope::kThisTime;
-  return scope != GrantScope::kAlways || capability.site.empty();
+  // A film shows whatever the person goes to while it runs.
+  return scope != GrantScope::kAlways || (capability.site.empty() && capability.name != "page.record");
 }
 
 Grant::Grant() = default;

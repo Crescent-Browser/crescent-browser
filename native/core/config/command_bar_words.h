@@ -14,7 +14,7 @@ struct CommandBarWords {
   std::array<std::u16string_view, 3> words;  // empty: none
 };
 
-inline constexpr std::array<CommandBarWords, 16> kCommandBarWords = {{
+inline constexpr std::array<CommandBarWords, 17> kCommandBarWords = {{
     {"split.add_right", {u"split right", u"new split", u"split view"}},
     {"split.add_left", {u"split left", u"", u""}},
     {"space.create", {u"new space", u"add space", u""}},
@@ -24,6 +24,7 @@ inline constexpr std::array<CommandBarWords, 16> kCommandBarWords = {{
     {"site.toggle_blocking", {u"turn off blocking", u"turn on blocking", u"block ads"}},
     {"superboost.toggle_site", {u"turn off superboost", u"turn on superboost", u"boost"}},
     {"superboost.zap", {u"zap", u"hide element", u"remove element"}},
+    {"capture.record_page", {u"record screen", u"stop recording", u"video"}},
     {"snapshot.take", {u"snapshot", u"save page", u"save a copy"}},
     {"snapshot.open_live_page", {u"live page", u"original page", u""}},
     {"settings.open", {u"preferences", u"options", u""}},

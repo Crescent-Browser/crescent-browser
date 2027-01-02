@@ -1,0 +1,507 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index bea03f0..dc9c1b9 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1829,6 +1829,7 @@ source_set("core") {
+       ":global_keyboard_shortcuts_mac",
+       "//crescent:shortcut_prefs",
+       "//crescent:keychain_startup",
++      "//crescent:page_recording_public",
+       "//crescent:notices_public",
+       ":shutdown_watchdog_mac",
+       "//chrome/app_shim",
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index 0c1375e..26e2b48 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -134,6 +134,9 @@
+ #include "crescent/blocking_pack_service.h"
+ #include "crescent/config_service.h"
+ #include "crescent/control_browser.h"
++#if BUILDFLAG(IS_MAC)
++#include "crescent/page_recording_service.h"
++#endif
+ #include "crescent/updater/updater_service.h"
+ #include "media/audio/audio_manager.h"
+ #include "media/base/localized_strings.h"
+@@ -1851,6 +1854,8 @@ int ChromeBrowserMainParts::PreMainMessageLoopRunImpl() {
+ #if BUILDFLAG(IS_MAC)
+   // Crescent: the in-app updater (crescent/updater/updater_service.h): a check a little after launch and every day, in the release only.
+   crescent::updater::UpdaterService::Start(user_data_dir_);
++  // Crescent: films pages, for the `crescent` tool and for the person (crescent/page_recording_service.h). Before the control channel.
++  crescent::PageRecordingService::StartForBrowser(user_data_dir_);
+   // Crescent: the blocking pack (crescent/blocking_pack_service.h). Does nothing while no pack is pinned.
+   crescent::BlockingPackService::Start(
+       crescent::updater::UpdaterService::Get()->crescent_version());
+@@ -2325,6 +2330,9 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+   // Crescent: the control channel closes and removes its files first, since it reads the config service.
+   crescent::StopControlService();
+ #endif
++#if BUILDFLAG(IS_MAC)
++  crescent::PageRecordingService::StopForBrowser();
++#endif
+ 
+   // Crescent: stop watching the config folder (a write that already runs
+   // finishes whole).
+diff --git a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
+index 76c0b65..eefc22a 100644
+--- a/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
++++ b/chrome/browser/devtools/chrome_devtools_manager_delegate.cc
+@@ -60,6 +60,7 @@
+ #include "components/keep_alive_registry/scoped_keep_alive.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/desktop_media_id.h"
+ #include "content/public/browser/devtools_agent_host.h"
+@@ -354,6 +355,10 @@ std::string ChromeDevToolsManagerDelegate::GetTargetType(
+   if (tabs::TabInterface::MaybeGetFromContents(web_contents)) {
+     return DevToolsAgentHost::kTypePage;
+   }
++  // Crescent: a Peek's page, before its view has it.
++  if (web_contents->GetUserData(content::kCrescentPeekPageKey)) {
++    return DevToolsAgentHost::kTypePage;
++  }
+ 
+   std::string extension_name;
+   std::string extension_type;
+diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
+index aae7ee4..c03c0a6 100644
+--- a/chrome/browser/prefs/BUILD.gn
++++ b/chrome/browser/prefs/BUILD.gn
+@@ -59,6 +59,7 @@ source_set("impl") {
+   deps = [
+     "//crescent:config_service",
+     "//crescent:content_blocking_prefs",
++    "//crescent:record_page_prefs",
+     "//crescent:workspace_prefs",
+     "//crescent:shortcut_prefs",
+     "//crescent:sidebar_commands",
+diff --git a/chrome/browser/prefs/browser_prefs.cc b/chrome/browser/prefs/browser_prefs.cc
+index 4502a65..e14c2fd 100644
+--- a/chrome/browser/prefs/browser_prefs.cc
++++ b/chrome/browser/prefs/browser_prefs.cc
+@@ -7,6 +7,7 @@
+ #include "crescent/workspace_prefs.h"
+ #include "crescent/keychain_namespace.h"
+ #include "crescent/memory_defaults.h"
++#include "crescent/record_page_prefs.h"
+ #include "crescent/settings_shortcuts.h"
+ #include "crescent/space_row_order_policy.h"
+ #include "crescent/tabs_left_tip_policy.h"
+@@ -1797,6 +1798,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
+   crescent::RegisterBlockingLocalStatePrefs(registry);
+   // Crescent: the in-app updater's salt, dismissed version and installed build (crescent/updater/updater_prefs.h).
+   crescent::updater::RegisterUpdaterLocalStatePrefs(registry);
++#if BUILDFLAG(IS_MAC)
++  // Crescent: what the person chose last for their recordings (crescent/record_page_prefs.h).
++  crescent::RegisterRecordPagePrefs(registry);
++#endif
+   // Crescent: the keychain item's backup record (crescent/keychain_namespace.h).
+   registry->RegisterStringPref(crescent::keychain::kRecordPref, std::string());
+   registry->RegisterDictionaryPref(crescent::kShortcutOverrides);
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index b31706b..f85816a 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -187,6 +187,9 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+                   .command_id(crescent::kCopyFullPageCaptureCommand),
+               Item(IDS_SAVE_PAGE_MAC)
+                   .command_id(crescent::kCapturePortraitCommand),
++              // Crescent: films this window's pages (crescent/record_page.h).
++              Item(IDS_SAVE_PAGE_MAC)
++                  .command_id(crescent::kRecordPageCommand),
+               Item(IDS_SAVE_PAGE_MAC)
+                   .command_id(IDC_SAVE_PAGE),
+               Item(IDS_PRINT)
+@@ -217,6 +220,7 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+       {IDC_SHARING_HUB_SCREENSHOT, @"Capture\u2026"},
+       {crescent::kCopyFullPageCaptureCommand, @"Capture Full Page"},
+       {crescent::kCapturePortraitCommand, @"Capture in Portrait Mode"},
++      {crescent::kRecordPageCommand, @"Record Page"},
+       {IDC_SAVE_PAGE, @"Save Page As\u2026"},
+   };
+   for (const auto& entry : kCrescentFileTitles) {
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 08b9a38..f2d3f5b 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -764,6 +764,7 @@ source_set("browser_view") {
+   sources += [ "//crescent/download_rules.cc", "//crescent/download_rules.h" ]
+   if (is_mac) {
+     sources += [ "//crescent/download_rules_mac.h", "//crescent/download_rules_mac.mm" ]
++    sources += [ "//crescent/page_recorder.cc", "//crescent/page_recorder.h", "//crescent/page_recorder_input.h", "//crescent/page_recorder_input_mac.mm", "//crescent/page_recorder_orders.cc", "//crescent/page_recorder_orders.h", "//crescent/page_recording_service.cc", "//crescent/page_recording_service.h", "//crescent/page_recording_sound.cc", "//crescent/page_recording_sound.h", "//crescent/record_page_indicator.h", "//crescent/record_page_indicator_mac.mm", "//crescent/record_setup_card.cc", "//crescent/record_setup_card.h" ]
+   }
+   if (is_mac) {
+     sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
+@@ -780,6 +781,8 @@ source_set("browser_view") {
+     sources += [ "//crescent/code_trust_prompt.cc", "//crescent/control_browser.cc", "//crescent/control_prompt.cc", "//crescent/page_devtools_client.cc" ]
+     sources += [ "//crescent/script_contexts.cc" ]  # the browser contexts of scripts' throwaway sessions
+   }
++  # Crescent: Record Page (crescent/record_page.h) and the sidebar footer's row while something is recorded (crescent/record_row.h).
++  sources += [ "//crescent/record_page.cc", "//crescent/record_page.h", "//crescent/record_page_prefs.h", "//crescent/record_row.cc", "//crescent/record_row.h" ]
+   # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
+   sources += [ "//crescent/script_row.cc" ]
+   # Crescent: the widget lines of the sidebar (crescent/sidebar_widgets.h).
+@@ -1136,6 +1139,18 @@ source_set("browser_view") {
+   deps += [ "//crescent:key_trigger_hooks", "//crescent:key_triggers" ]
+   if (is_mac) {
+     deps += [ "//chrome/browser/lifetime:termination_notification", "//crescent:key_sequences_mac" ]
++    # page_recorder.cc takes the window's pictures from viz and hands them to the film.
++    deps += [
++      "//components/viz/host",
++      "//crescent:page_recording",
++      "//chrome/browser/permissions/system",
++      "//media/capture/mojom:video_capture",
++      "//media/mojo/mojom",
++      "//services/audio/public/cpp",
++      "//ui/menus",
++      "//services/viz/privileged/mojom/compositing",
++      "//third_party/inspector_protocol:crdtp",
++    ]
+   }
+   if (!is_win) {
+     deps += [ "//crescent:control_service" ]
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 6629e8e..e3dbbcb 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -73,6 +73,7 @@
+ #include "build/build_config.h"
+ #if BUILDFLAG(IS_MAC)
+ #include "crescent/first_pull_gate.h"
++#include "crescent/page_recorder_orders.h"
+ #endif
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
+@@ -941,6 +942,9 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+       exclusive_access_context_(
+           std::make_unique<ExclusiveAccessContextImpl>(*this)),
+       browser_(browser) {
++#if BUILDFLAG(IS_MAC)
++  crescent::TakePageRecorderOrdersIfAsked();
++#endif
+   if (auto* manager = InitialWebUIWindowMetricsManager::From(browser_.get())) {
+     manager->OnBrowserWindowCreated();
+   }
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 3900391..1f57369 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -8,6 +8,7 @@
+ #include "crescent/now_playing.h"
+ #include "crescent/prism_views.h"
+ #include "crescent/profile_handoff.h"
++#include "crescent/record_row.h"
+ #include "crescent/script_row.h"
+ #include "crescent/sidebar_commands.h"
+ #include "crescent/sidebar_list_scroll.h"
+@@ -240,6 +241,10 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   content_area_view_->AddChildView(crescent::CreateScriptRow())
+       ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
+                                                           region_horizontal_padding));
++  // Crescent: what is being recorded, with Stop, only while something is (crescent/record_row.h).
++  content_area_view_->AddChildView(crescent::CreateRecordRow())
++      ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
++                                                          region_horizontal_padding));
+   content_area_view_->AddChildView(crescent::CreateSidebarFolderActions(browser_view->browser()));
+ 
+   // Views that go into the content area above
+diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
+index dfb3b59..c7451b2 100644
+--- a/content/browser/BUILD.gn
++++ b/content/browser/BUILD.gn
+@@ -832,6 +832,7 @@ source_set("browser") {
+     "devtools/devtools_preload_storage.h",
+     "devtools/devtools_renderer_channel.cc",
+     "devtools/devtools_renderer_channel.h",
++    "crescent_film_hooks.cc",
+     "devtools/devtools_session.cc",
+     "devtools/devtools_session.h",
+     "devtools/devtools_stream_blob.cc",
+diff --git a/content/browser/crescent_film_hooks.cc b/content/browser/crescent_film_hooks.cc
+new file mode 100644
+index 0000000..ffc9a81
+--- /dev/null
++++ b/content/browser/crescent_film_hooks.cc
+@@ -0,0 +1,47 @@
++// Copyright 2027 Crescent Authors. MIT License.
++#include "content/public/browser/crescent_film_hooks.h"
++
++#include "base/no_destructor.h"
++#include "content/browser/renderer_host/render_widget_host_delegate.h"
++#include "content/browser/renderer_host/render_widget_host_impl.h"
++#include "content/browser/web_contents/web_contents_impl.h"
++#include "third_party/blink/public/common/web_preferences/web_preferences.h"
++
++namespace content {
++
++const void* const kCrescentPeekPageKey = &kCrescentPeekPageKey;
++
++CrescentFilmHooks::CrescentFilmHooks() = default;
++CrescentFilmHooks::~CrescentFilmHooks() = default;
++
++CrescentFilmHooks& GetCrescentFilmHooks() {
++  static base::NoDestructor<CrescentFilmHooks> hooks;
++  return *hooks;
++}
++
++std::vector<WebContents*> UpdateWebPreferencesForFilm() {
++  GetCrescentFilmHooks().has_filmed = true;
++  std::vector<WebContents*> open;
++  for (WebContentsImpl* contents : WebContentsImpl::GetAllWebContents()) {
++    // Only this one: a tool may have changed others for a screenshot.
++    blink::web_pref::WebPreferences prefs =
++        contents->GetOrCreateWebPreferences();
++    prefs.cover_private_fields = GetCrescentFilmHooks().cover_private_fields;
++    contents->SetWebPreferences(prefs);
++    open.push_back(contents);
++  }
++  return open;
++}
++
++WebContents* GetWebContentsOfWidget(RenderWidgetHost* widget) {
++  const RenderWidgetHostDelegate* delegate =
++      static_cast<RenderWidgetHostImpl*>(widget)->delegate();
++  for (WebContentsImpl* contents : WebContentsImpl::GetAllWebContents()) {
++    if (static_cast<RenderWidgetHostDelegate*>(contents) == delegate) {
++      return contents;
++    }
++  }
++  return nullptr;
++}
++
++}  // namespace content
+diff --git a/content/browser/devtools/devtools_session.cc b/content/browser/devtools/devtools_session.cc
+index 447b4a1..5a04c77 100644
+--- a/content/browser/devtools/devtools_session.cc
++++ b/content/browser/devtools/devtools_session.cc
+@@ -19,6 +19,7 @@
+ #include "content/browser/devtools/protocol/devtools_domain_handler.h"
+ #include "content/browser/devtools/protocol/protocol.h"
+ #include "content/browser/devtools/render_frame_devtools_agent_host.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/devtools_external_agent_proxy_delegate.h"
+ #include "content/public/browser/devtools_manager_delegate.h"
+ #include "content/public/browser/network_service_instance.h"
+@@ -421,6 +422,15 @@ void DevToolsSession::DispatchProtocolMessageInternal(
+ 
+   DevToolsManagerDelegate* delegate =
+       DevToolsManager::GetInstance()->delegate();
++  // Crescent: a film holds a tool's press until the page has drawn.
++  if (const auto& film = GetCrescentFilmHooks().on_tool_command;
++      film && delegate && !dispatchable.Method().empty()) {
++    film.Run(this, message,
++             base::BindOnce(&DevToolsSession::CrescentHandleHeldCommand,
++                            weak_factory_.GetWeakPtr(),
++                            std::vector<uint8_t>(message.begin(), message.end())));
++    return;
++  }
+   if (delegate && !dispatchable.Method().empty()) {
+     delegate->HandleCommand(this, message, handle_command_callback_);
+   } else {
+@@ -428,6 +438,13 @@ void DevToolsSession::DispatchProtocolMessageInternal(
+   }
+ }
+ 
++void DevToolsSession::CrescentHandleHeldCommand(std::vector<uint8_t> message) {
++  if (DevToolsManagerDelegate* delegate =
++          DevToolsManager::GetInstance()->delegate()) {
++    delegate->HandleCommand(this, message, handle_command_callback_);
++  }
++}
++
+ void DevToolsSession::HandleCommand(base::span<const uint8_t> message) {
+   HandleCommandInternal(
+       crdtp::Dispatchable(
+diff --git a/content/browser/devtools/devtools_session.h b/content/browser/devtools/devtools_session.h
+index a4f4337..935eee0 100644
+--- a/content/browser/devtools/devtools_session.h
++++ b/content/browser/devtools/devtools_session.h
+@@ -196,6 +196,7 @@ class DevToolsSession : public protocol::FrontendChannel,
+ 
+   void MojoConnectionDestroyed();
+   void DispatchToAgent(const PendingMessage& message);
++  void CrescentHandleHeldCommand(std::vector<uint8_t> message);
+   void HandleCommand(base::span<const uint8_t> message);
+   void HandleCommandInternal(crdtp::Dispatchable dispatchable,
+                              base::span<const uint8_t> message);
+diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
+index 434ddba..2d7c351 100644
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -198,6 +198,7 @@
+ #include "content/common/lazy_shared_url_loader_factory.h"
+ #include "content/common/navigation_client.mojom.h"
+ #include "content/common/navigation_params_utils.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/active_url_message_filter.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_task_traits.h"
+@@ -4195,6 +4196,50 @@ void RenderFrameHostImpl::AccessibilityPerformAction(
+     }
+   }
+ 
++  // Crescent: a press through accessibility is no input event, so a film hears
++  // of it here, and may hold it until the page has drawn. Whatever comes after
++  // it waits behind it.
++  if (const auto& film = GetCrescentFilmHooks().on_accessibility_action) {
++    std::string_view kind;
++    switch (action_data.action) {
++      case ax::mojom::Action::kDoDefault:
++      case ax::mojom::Action::kShowContextMenu:
++        kind = "press";
++        break;
++      case ax::mojom::Action::kFocus:
++        kind = "focus";
++        break;
++      case ax::mojom::Action::kSetValue:
++        kind = "value";
++        break;
++      default:
++        break;
++    }
++    gfx::Rect box;
++    if (auto* manager = kind.empty() ? nullptr : browser_accessibility_manager()) {
++      if (auto* node = manager->GetFromID(action_data.target_node_id)) {
++        box = node->GetBoundsRect(ui::AXCoordinateSystem::kRootFrame,
++                                  ui::AXClippingBehavior::kClipped);
++      }
++    }
++    film.Run(
++        WebContents::FromRenderFrameHost(this), box, kind,
++        base::BindOnce(
++            [](base::WeakPtr<RenderFrameHostImpl> frame,
++               ui::AXActionData data) {
++              // What was asked above may have changed while it waited.
++              if (frame &&
++                  !frame->IsInactiveAndDisallowActivation(
++                      DisallowActivationReasonId::kAXPerformAction) &&
++                  frame->render_accessibility_ &&
++                  !frame->delegate()->ShouldIgnoreInputEvents()) {
++                frame->render_accessibility_->PerformAction(data);
++              }
++            },
++            weak_ptr_factory_.GetWeakPtr(), action_data));
++    return;
++  }
++
+   render_accessibility_->PerformAction(action_data);
+ }
+ 
+diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
+index de7d66f..3ab8670 100644
+--- a/content/browser/renderer_host/render_widget_host_impl.cc
++++ b/content/browser/renderer_host/render_widget_host_impl.cc
+@@ -101,6 +101,7 @@
+ #include "content/common/input/synthetic_gesture.h"
+ #include "content/common/input/synthetic_gesture_controller.h"
+ #include "content/common/input/synthetic_gesture_target.h"
++#include "content/public/browser/crescent_film_hooks.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/content_browser_client.h"
+@@ -3007,6 +3008,10 @@ void RenderWidgetHostImpl::NotifyObserversOfInputEventWithSource(
+     const WebInputEvent& event,
+     input::InputEventSource source,
+     bool dispatched_to_renderer) {
++  // Crescent: a film's list of what was done.
++  if (const auto& film = GetCrescentFilmHooks().on_input) {
++    film.Run(this, event);
++  }
+   for (auto& observer : input_event_observers_) {
+     observer.OnInputEvent(*this, event, source);
+   }
+diff --git a/content/public/browser/BUILD.gn b/content/public/browser/BUILD.gn
+index 873df4a..ed99787 100644
+--- a/content/public/browser/BUILD.gn
++++ b/content/public/browser/BUILD.gn
+@@ -141,6 +141,7 @@ source_set("browser_sources") {
+     "desktop_media_id.h",
+     "desktop_streams_registry.h",
+     "device_service.h",
++    "crescent_film_hooks.h",
+     "devtools_agent_host.h",
+     "devtools_agent_host_client.cc",
+     "devtools_agent_host_client.h",
+diff --git a/content/public/browser/crescent_film_hooks.h b/content/public/browser/crescent_film_hooks.h
+new file mode 100644
+index 0000000..82c5bc9
+--- /dev/null
++++ b/content/public/browser/crescent_film_hooks.h
+@@ -0,0 +1,74 @@
++// Copyright 2027 Crescent Authors. MIT License.
++// What the recorder (crescent/page_recorder.h) needs to hear from content while a
++// film is being made. Every callback is null, and costs one check, otherwise.
++#ifndef CONTENT_PUBLIC_BROWSER_CRESCENT_FILM_HOOKS_H_
++#define CONTENT_PUBLIC_BROWSER_CRESCENT_FILM_HOOKS_H_
++
++#include <stdint.h>
++
++#include <string_view>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/functional/callback.h"
++#include "content/common/content_export.h"
++
++namespace blink {
++class WebInputEvent;
++}
++namespace gfx {
++class Rect;
++}
++
++namespace content {
++
++class DevToolsAgentHostClientChannel;
++class RenderFrameHost;
++class RenderWidgetHost;
++class WebContents;
++
++struct CONTENT_EXPORT CrescentFilmHooks {
++  CrescentFilmHooks();
++  ~CrescentFilmHooks();
++
++  // Pages leave out what private fields hold; UpdateWebPreferencesForFilm()
++  // tells the open ones.
++  bool cover_private_fields = false;
++  // A film has been made since the browser started. A page that was kept for
++  // going back, or made ready beforehand, did not hear of the cover then.
++  bool has_filmed = false;
++
++  // Each event a page's widget gets, in every frame, whatever sent it.
++  base::RepeatingCallback<void(RenderWidgetHost*, const blink::WebInputEvent&)>
++      on_input;
++
++  // An action asked for through accessibility, which is no input event. `go`
++  // passes it on. `kind` is "press", "focus" or "value", or empty for the
++  // others, which only keep their place in the order. The box is the element's,
++  // in the page's view.
++  base::RepeatingCallback<void(WebContents*,
++                               const gfx::Rect& box,
++                               std::string_view kind,
++                               base::OnceClosure go)>
++      on_accessibility_action;
++
++  // A debugging protocol command, before anything handles it. `go` passes it on.
++  base::RepeatingCallback<void(DevToolsAgentHostClientChannel*,
++                               base::span<const uint8_t> message,
++                               base::OnceClosure go)>
++      on_tool_command;
++};
++
++CONTENT_EXPORT CrescentFilmHooks& GetCrescentFilmHooks();
++// Answers with every page that is open.
++CONTENT_EXPORT std::vector<WebContents*> UpdateWebPreferencesForFilm();
++// The page a widget draws for, its frames from other sites too.
++CONTENT_EXPORT WebContents* GetWebContentsOfWidget(RenderWidgetHost*);
++
++// WebContents user data that says a page is a Peek's: it is a page to tools from
++// the moment it exists.
++CONTENT_EXPORT extern const void* const kCrescentPeekPageKey;
++
++}  // namespace content
++
++#endif  // CONTENT_PUBLIC_BROWSER_CRESCENT_FILM_HOOKS_H_

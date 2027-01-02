@@ -997,6 +997,57 @@ CommandTable DefaultCommands() {
              "holds something that cannot be used.",
              RunScreenshot);
 
+  // ---- Recording ----
+  const char* const record_failed =
+      "The browser answered with an error (nothing is recorded, or something is already; the recording is not a script's; no page to film; a disk that is too full), its reply could not be used, it "
+      "did not answer in time, or it closed the connection after it got the request, so it may have acted.";
+  const char* const video_failed =
+      "The browser answered with an error (no such recording of a script's, or another video is being made), its reply could not be used, it did not answer in time, or the file could not be written. "
+      "The recording is kept for seven days: `crescent record list`.";
+  const char* const wrong_video =
+      "The command was used wrongly, something is at that path already, its folder is not there or cannot be used, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds "
+      "something that cannot be used.";
+  const std::vector<Arg> look = {{"background", Arg::Kind::kOption, "name", "Show the page as a window on a background: dawn, dusk, night or paper. Without it the page fills the video."},
+                                 {"margin", Arg::Kind::kOption, "size", "How much of the background shows around the window: narrow, medium or wide. Medium without it."},
+                                 {"title", Arg::Kind::kOption, "text", "What the window's title bar says; nothing without it."},
+                                 {"no-bar", Arg::Kind::kFlag, "", "The window has no title bar."},
+                                 {"no-zoom", Arg::Kind::kFlag, "", "Do not move closer to what is used."},
+                                 {"no-captions", Arg::Kind::kFlag, "", "Do not show the names of moments."}};
+  add_action("record start", "Film pages into a video, with what is done in them",
+             {{"window", Arg::Kind::kFlag, "", "Film what you see in Crescent's window. Without it the film goes with the pages that a script or another tool works in, also behind your tab."},
+              {"longest", Arg::Kind::kOption, "seconds", "End by itself after this long; 600 without it, 3600 at most."},
+              {"sound", Arg::Kind::kFlag, "", "Keep the sound that the pages play too, never the microphone. The question you are asked names it."},
+              session},
+             {{"crescent record start", "The session's tab, or the page you see when the session has none. Crescent asks you first."}, {"crescent record start --window --longest 60", "A minute of your window."}},
+             "It is filming: the first picture is taken.", record_failed, wrong_use, RunRecordStart);
+  add_action("record pause", "Leave out what comes until it resumes", {}, {{"crescent record pause", "The video has no gap where it was."}}, "It is paused.", record_failed, wrong_use, RunRecordPause);
+  add_action("record resume", "Go on filming after a pause", {}, {{"crescent record resume", "Filming goes on."}}, "It is filming.", record_failed, wrong_use, RunRecordResume);
+  add_action("record mark", "Name this moment, as a caption of the video",
+             {{"name", Arg::Kind::kPositional, "", "The caption, at most 200 bytes.", true}}, {{"crescent record mark \"Add a customer\"", "Shown from here to the next one, seven seconds at most."}},
+             "The moment has its name.", record_failed, wrong_use, RunRecordMark);
+  {
+    std::vector<Arg> args = {{"path", Arg::Kind::kPositional, "", "The file to write. Its folder is there and the file is not: nothing is written over. Without it Crescent keeps the video for seven days."},
+                             {"raw", Arg::Kind::kFlag, "", "The plain film: no cursor, zoom or captions, and nothing cut."}};
+    args.insert(args.end(), look.begin(), look.end());
+    add_action("record stop", "End the recording and make its video, with a cursor, zoom and captions", std::move(args),
+               {{"crescent record stop demo.mp4", "The video, in demo.mp4 of this folder."}, {"crescent record stop demo.mp4 --background dusk --title \"My app\"", "As a window on a background."}},
+               "The video is there, and its full path printed.", video_failed, wrong_video, RunRecordStop);
+  }
+  {
+    std::vector<Arg> args = {{"id", Arg::Kind::kPositional, "", "The recording, from `record list`; the newest without it."},
+                             {"out", Arg::Kind::kOption, "path", "The file to write. Its folder is there and the file is not: nothing is written over."}};
+    args.insert(args.end(), look.begin(), look.end());
+    add_action("record finish", "Make the video of a recording again, in another look", std::move(args),
+               {{"crescent record finish --background night --out night.mp4", "The last one, without filming again."}}, "The video is there, and its full path printed.", video_failed, wrong_video,
+               RunRecordFinish);
+  }
+  add_action("record restart", "End the recording that runs and start another like it", {}, {{"crescent record restart", "A second take. The first one is kept too."}},
+             "The new one is filming.", record_failed, wrong_use, RunRecordRestart);
+  add_action("record cancel", "End the recording and delete it", {}, {{"crescent record cancel", "Nothing of it is kept."}}, "It is gone.", record_failed, wrong_use, RunRecordCancel);
+  add_action("record status", "Say what is being recorded", {}, {{"crescent record status --json", "state is idle, starting, recording, paused or finishing."}}, "The state was printed.", record_failed,
+             wrong_use, RunRecordStatus);
+  add_read("record list", "List the recordings scripts made in the last seven days", {}, {{"crescent record list", "Each with its id, length and file."}}, unanswered, RunRecordList);
+
   // ---- Acting on the page, in agent-browser's words ----
   const char* const act_failed =
       "The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds "

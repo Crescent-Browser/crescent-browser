@@ -49,6 +49,7 @@
 #include "base/message_loop/message_pump_type.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/run_loop.h"
+#include "base/strings/string_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/synchronization/lock.h"
@@ -87,6 +88,7 @@
 #include "native/core/control/page_reader.h"
 #include "native/core/control/page_rules.h"
 #include "native/core/control/page_verbs.h"
+#include "native/core/control/record.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/server_files.h"
@@ -244,6 +246,14 @@ struct HostState {
   bool hold_looks = false;
   std::vector<base::OnceClosure> held_looks;
   std::vector<scoped_refptr<crescent::ControlHost::LookStop>> look_stops;  // of each look, in order
+
+  // For the record verbs: what was asked of the recorder, what it answers, and whether a script's film runs.
+  std::vector<control::RecordAsk> records;
+  std::optional<control::Error> record_error;
+  bool filming = false;
+  int film_stops = 0;
+  bool hold_records = false;
+  std::vector<base::OnceClosure> held_records;
 
   // The listed tab with this id in the window with this number, in any Profile's facts.
   control::TabFacts* Listed(const std::string& window, const std::string& id) {
@@ -517,6 +527,26 @@ class FakeHost : public crescent::ControlHost {
     }
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(answer));
   }
+  void Record(control::RecordAsk ask, base::OnceCallback<void(std::optional<control::Error>, Json)> done) override {
+    if (!state_->record_error && ask.what == control::RecordAsk::What::kStart) state_->filming = true;
+    if (!state_->record_error && ask.what == control::RecordAsk::What::kStop) state_->filming = false;
+    state_->records.push_back(std::move(ask));
+    Json data = Json::MakeObject();
+    data.Set("state", state_->filming ? "recording" : "idle");
+    base::OnceClosure answer = base::BindOnce(std::move(done), state_->record_error, std::move(data));
+    if (state_->hold_records) {
+      state_->held_records.push_back(std::move(answer));
+      return;
+    }
+    std::move(answer).Run();
+  }
+  bool StopScriptFilm() override {
+    if (!state_->filming) return false;
+    state_->filming = false;
+    ++state_->film_stops;
+    return true;
+  }
+  bool ScriptFilms() override { return state_->filming; }
   void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions, const std::vector<std::string>& places) override {
     state_->held.clear();
     for (const control::HeldTab& tab : tabs) state_->held.push_back(tab.live);
@@ -5120,6 +5150,166 @@ void StopOneScript() {
   Check(Until([&] { return !world.service->HasScript(two); }), "the channel is off");
 }
 
+// The `record` verbs: starting one is asked for, in a throwaway session it is not, what follows never is, and every Stop of the person's ends a script's film.
+void Recordings() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "the grants are read");
+  const auto of = [](const char* cause, control::Request request) {
+    request.cause = cause;
+    return request;
+  };
+  const auto start = [&](const char* session, const char* cause = "r-film", bool window = false) {
+    Json args = Json::MakeObject();
+    if (window) args.Set("window", true);
+    return of(cause, PageRequest("record.start", args, std::string(), session));
+  };
+
+  // What makes no sense is refused before anybody is asked.
+  const std::vector<std::pair<std::string, Json>> wrong = {{"record.start", Args("longest", Json(0))}, {"record.start", Args("longest", Json(3601))}, {"record.mark", Args("name", Json("  "))},
+                                                           {"record.stop", Args("background", Json("beach"))}, {"record.stop", Args("title", Json("No frame"))}, {"record.finish", Args("id", Json("../x"))}};
+  for (const auto& [verb, args] : wrong) Check(Code(Call(world, verb, args)) == "bad_args", verb + " " + Written(args));
+  Check(world.host.records.empty() && world.host.shown == 0, "and neither the person nor the recorder hears of it");
+
+  // With no session: what the person sees. They are asked, and "always" is not offered.
+  std::shared_ptr<Asking> asking = AskFor(world, start("default"));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked");
+  if (!world.host.prompt) return;
+  Check(world.host.prompt->text.title == "Allow a script to film your pages?" && std::ranges::count(world.host.prompt->choices, control::PromptChoice::kAlways) == 0, "about filming, and never for always");
+  Check(world.host.records.empty(), "nothing is filmed before the answer");
+  world.host.Press(control::PromptChoice::kNotNow);
+  Check(!asking->Outcome().empty() && world.host.records.empty(), "nor after a no: " + asking->Outcome());
+  Settle(base::Milliseconds(100));
+  asking = AskFor(world, start("default"));
+  if (!Until([&] { return world.host.prompt.has_value(); }, base::Seconds(3))) {
+    // The rest after a no.
+    Check(asking->Outcome() == "grant_required", "asked again at once, the script is told to wait: " + asking->Outcome());
+  } else {
+    world.host.Press(control::PromptChoice::kNotNow);
+  }
+  asking->Outcome();
+}
+
+// The same, in a browser where nobody has said no.
+void RecordingsAllowed() {
+  using What = control::RecordAsk::What;
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "the grants are read");
+  const auto of = [](const char* cause, control::Request request) {
+    request.cause = cause;
+    return request;
+  };
+  const auto record = [&](const char* verb, const char* session, const char* cause = "r-film") { return of(cause, PageRequest(verb, Json::MakeObject(), std::string(), session)); };
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  std::string line = ReplyBytes(caller, of("r-film", PageRequest("open", Args("url", Json("https://a.example/")), std::string(), "demo")));
+  Check(Has(line, "\"sessionKey\":\"secret-1\""), "a session: " + line);
+
+  std::shared_ptr<Asking> asking = AskFor(world, record("record.start", "demo"));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked");
+  if (!world.host.prompt) return;
+  world.host.Press(control::PromptChoice::kOnce);
+  Check(asking->Outcome().empty() && world.host.records.size() == 1, "and allows it: " + asking->Outcome());
+  Check(world.host.records.back().what == What::kStart && world.host.records.back().live == "live-page-1" && world.host.records.back().profile_dir == "Default" && !world.host.records.back().window,
+        "the film begins at the session's tab");
+  const int shown = world.host.shown;
+  for (const char* verb : {"record.pause", "record.resume", "record.restart", "record.status", "record.list", "record.stop", "record.cancel"}) {
+    line = ReplyBytes(caller, record(verb, "demo"));
+    Check(Has(line, "\"ok\":true"), std::string(verb) + ": " + line);
+  }
+  Check(world.host.shown == shown && world.host.records.size() == 8, "what follows asks nobody");
+
+  // Once is once: the next film is asked for again.
+  asking = AskFor(world, record("record.start", "demo"));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the next film is asked for");
+  Check(world.host.prompt && !world.host.prompt->text.lines.empty() && Has(base::JoinString(world.host.prompt->text.lines, " "), "with the sound they play") && Has(base::JoinString(world.host.prompt->text.lines, " "), "microphone is not used"), "the question says what may be heard");
+  if (!world.host.prompt) return;
+  world.host.Press(control::PromptChoice::kUntilQuit);
+  Check(asking->Outcome().empty() && world.host.filming, "allowed until the browser quits");
+
+  // Each Stop of the person's.
+  Check(world.service->HasScript({"r-film", 0}), "the script can be stopped");
+  const std::string said = world.service->StopScript({"r-film", 0});
+  Check(!world.host.filming && world.host.film_stops == 1 && Has(said, "ended its recording"), "Stop this script ends its film: " + said);
+  Raw next(world.SocketFile());
+  Check(!next.Greet(world.Token()).empty(), "hello again");
+  Check(Has(ReplyBytes(next, record("record.start", "default", "r-next")), "\"ok\":true") && world.host.records.back().live.empty() && !world.host.records.back().sound, "with no session, what the person sees, and no sound unasked");
+  Settle(base::Milliseconds(300));
+  world.service->StopScript({"r-other", 0});
+  Check(world.host.filming, "another script's Stop leaves it");
+  world.service->StopAllScripts();
+  Check(!world.host.filming && world.host.film_stops == 2, "Stop all scripts ends it");
+
+  // A session that is started, filmed and taken back.
+  Raw third(world.SocketFile());
+  Check(!third.Greet(world.Token()).empty(), "hello once more");
+  line = ReplyBytes(third, of("r-third", PageRequest("open", Args("url", Json("https://b.example/")), std::string(), "third")));
+  const std::string live = world.host.held.empty() ? std::string() : world.host.held.back();
+  Check(Has(ReplyBytes(third, of("r-third", PageRequest("record.start", Args("sound", Json(true)), std::string(), "third"))), "\"ok\":true") && world.host.records.back().live == live && !live.empty() &&
+            world.host.records.back().sound,
+        "filmed, with sound when it asks");
+  world.service->StopTab("live-none", std::string());
+  Check(world.host.filming, "Stop on another tab leaves it");
+  world.service->StopTab(live, std::string());
+  Check(!world.host.filming && world.host.film_stops == 3, "Stop on its tab ends it");
+
+  // The recorder's own reason is the answer.
+  world.host.record_error = control::RecordError("already_recording", {});
+  Check(Has(ReplyBytes(third, record("record.start", "default", "r-third")), "\"code\":\"busy\""), "one that runs already");
+  world.host.record_error.reset();
+
+  // An answer that comes after the channel closed is nobody's.
+  world.host.hold_records = true;
+  asking = AskFor(world, record("record.stop", "default"));
+  Check(Until([&] { return world.host.held_records.size() == 1; }), "a video is being made");
+  world.Switch(false);
+  Settle(base::Milliseconds(300));
+  std::move(world.host.held_records.front()).Run();
+  Settle(base::Milliseconds(100));
+  Check(!asking->Outcome().empty(), "its caller was told that the channel closed");
+}
+
+// A throwaway session is filmed without a question, never with the person's pages in its place.
+void RecordingsOfAThrowawaySession() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "the grants are read");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  Json args = Args("url", Json("https://t.example/"));
+  args.Set("isolated", true);
+  std::string line = ReplyBytes(caller, PageRequest("open", args, std::string(), "own"));
+  Check(Has(line, "\"ok\":true") && world.host.places.size() == 1, "a throwaway session: " + line);
+  line = ReplyBytes(caller, PageRequest("record.start", Json::MakeObject(), std::string(), "own"));
+  Check(Has(line, "\"ok\":true") && world.host.shown == 0, "nobody is asked: " + line);
+  Check(world.host.records.size() == 1 && world.host.records[0].profile_dir == world.host.places[0] && !world.host.records[0].live.empty(), "its own page, in its own place");
+  ReplyBytes(caller, PageRequest("record.stop", Json::MakeObject(), std::string(), "own"));
+  // Closing the session ends its film: what shows next is the person's.
+  line = ReplyBytes(caller, PageRequest("open", args, std::string(), "brief"));
+  line = ReplyBytes(caller, PageRequest("record.start", Json::MakeObject(), std::string(), "brief"));
+  const int ended = world.host.film_stops;
+  Check(Has(line, "\"ok\":true") && world.host.filming, "another one films: " + line);
+  line = ReplyBytes(caller, PageRequest("close", Json::MakeObject(), std::string(), "brief"));
+  Check(!world.host.filming && world.host.film_stops == ended + 1, "its film ends with it: " + line);
+  world.host.records.pop_back();
+  // It ends with its window. The script does not hear of it, and asks once more.
+  const std::string place = world.host.places[0];
+  world.host.browsing[place].windows.clear();
+  world.service->ThrowawayChanged(place, false);
+  line = ReplyBytes(caller, PageRequest("record.start", Json::MakeObject(), std::string(), "own"));
+  Check(Has(line, "\"code\":\"tab_gone\"") && world.host.records.size() == 2 && !world.host.prompt, "after its end, nothing of the person's is filmed or asked for: " + line);
+}
+
 int main(int argc, char** argv) {
   std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(240));
@@ -5175,6 +5365,9 @@ int main(int argc, char** argv) {
   AnAllowThatEndsBeforeTheCallRuns();
   ACallWhoseTabMovedBeforeItRan();
   StopOneScript();
+  Recordings();
+  RecordingsAllowed();
+  RecordingsOfAThrowawaySession();
 
   io.Stop();
   printf("%d checks, %d failures\n", g_checks, g_failures);

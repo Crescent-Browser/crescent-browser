@@ -109,6 +109,19 @@ Add `--json`, before a `--` if there is one: a failure is `{"success":false,"err
 | 5 | `version_mismatch` | The tool and the browser are of different versions. Ask the person to restart Crescent. |
 | 6 | | Input was sent, and it is not known that the act was done. Look at the page. Never just run it again. |
 
+## A video of what you do
+
+To show the person how something works, or that it works, film it:
+
+```sh
+crescent record start --session work      # asks the person; not in a throwaway session
+crescent record mark "Add a customer"     # a caption, from here on
+crescent click @e3 --session work
+crescent record stop demo.mp4             # prints where the video is
+```
+
+`record start` answers when the first picture is taken. Waits are cut, and a cursor, zoom and captions are drawn for you, so do not add pauses. Name each step with `record mark` just before you do it, in a few words. `--background dusk --title "My app"` on `stop` shows the page as a window on a background, for a demo (`--margin narrow` or `wide` for less or more of it); leave it out for a bug report. `crescent record finish --background night --out night.mp4` makes the same recording again in another look. Always end with `stop` or `cancel`. `record start --sound` keeps what the pages play too, never the microphone, and then no wait is cut. Look at the page for secrets in plain text before you film it: password, card and code fields are covered, and so are card numbers and the usual shapes of keys in text, but not a name, an address or a password written out.
+
 ## A throwaway session
 
 Use one when the page needs no sign-in: a page you are building, a public page to read, a form to try out. It has a window of its own with no cookie and no sign-in of the person's, so nobody is asked about its sites, and only there does `eval` run. `eval` sees all that the page's own scripts see, passwords typed there included. Say `--isolated` once:

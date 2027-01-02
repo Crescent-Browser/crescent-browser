@@ -38,7 +38,7 @@ constexpr auto kStartsNothing = std::to_array<std::string_view>({
     "page.find", "page.find_next", "page.find_previous", "page.print", "page.print_system_dialog", "page.save_as", "zoom.in", "zoom.out",
     "zoom.reset", "reading_mode.show", "caret_browsing.toggle", "site.toggle_blocking", "superboost.zap",
     "url.copy_clean", "url.copy_markdown", "url.copy_quote",
-    "capture.select_area", "capture.copy_full_page", "capture.save_portrait", "snapshot.take", "snapshot.open_live_page",
+    "capture.select_area", "capture.copy_full_page", "capture.save_portrait", "capture.record_page", "snapshot.take", "snapshot.open_live_page",
     "archive.show", "snoozed.show", "downloads.open", "history.open", "bookmarks.open_manager", "bookmarks_bar.toggle", "bookmarks.add_tab",
     "bookmarks.add_all_tabs",
     "devtools.open", "devtools.toggle", "devtools.open_console", "devtools.inspect", "page.view_source",

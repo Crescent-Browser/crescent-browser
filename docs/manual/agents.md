@@ -100,6 +100,7 @@ With it on, a program of your own user can ask the browser these things:
 | `snapshot`, `get text`, `get value`, `get attr`, `get title`, `get url`, `get count`, `get box`, `is visible`, `is enabled`, `is checked`, `wait` | Reads a page in a tab of a script's own. See [Reading a page](#reading-a-page). |
 | `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `select`, `check`, `uncheck`, `scroll`, `scrollintoview`, `find` | Acts on a page in a tab of a script's own. See [Acting on a page](#acting-on-a-page). |
 | `screenshot` | Takes a picture of a page in a tab of a script's own. See [Taking a picture of a page](#taking-a-picture-of-a-page). |
+| `record start`, `record pause`, `record resume`, `record mark`, `record stop`, `record restart`, `record cancel`, `record status`, `record list`, `record finish` | Films pages and gives a video. See [Recording pages](#recording-pages). |
 | `eval` | Runs JavaScript in a page of a throwaway session. See [Throwaway sessions](#throwaway-sessions). |
 | `log` | Gives the recent lines of the script log. |
 
@@ -407,6 +408,29 @@ crescent screenshot page.png --full
 * A picture of a whole page is at most 16 000 pixels a side and 32 million in all, counted as your screen counts them (twice as many each way on a Retina display). A longer page is cut at the bottom, and the command says so (`"cut": true` with `--json`). While it is taken, the page can jump for a moment if you are looking at it.
 * The tool cannot take a picture of a page that your organization protects from screenshots (`not_for_scripts`, exit code 4). A picture whose file would be over about 18 MB is `too_large`.
 * One picture of a tab is taken at a time. A second command, or one that acts on the tab meanwhile, gets `busy`.
+
+### Recording pages
+
+`crescent record` films pages while something is done in them, and makes a video of it with a cursor, zoom and captions. macOS only so far.
+
+```sh
+crescent record start --session demo
+crescent record mark "Add a customer"
+crescent click "#new" --session demo
+crescent record stop demo.mp4
+```
+
+* **What is filmed.** Without `--window`, the film goes with the pages that are worked in, also in tabs behind yours. It begins at the active tab of the session, or at the page you see when the session has none. It does not matter which tool works there: `crescent`, or another program that drives the browser. With `--window` it films the page area of your window, as you see it. The film stays in the Profile it began in, and never goes into a private window unless that is the throwaway session it began in.
+* **What you are asked.** `record start` asks you, and the answer is never kept for always: a film shows whatever page comes up while it runs. In a throwaway session nobody is asked. What follows asks nobody, and works only on recordings that a script started; those belong to all scripts together, so one can stop or finish what another filmed. Crescent shows that it is filming for as long as it does, and you can stop it there.
+* **Sound.** `--sound` records what the filmed pages play too, unless the tab is muted or its site's sound is blocked. Never your microphone. Such a video keeps its waits, since cutting them would cut the sound. Where the picture stands still a moment to show a press, the sound is silent for that moment.
+* **What is left out.** What is in password, card and one-time-code fields is not in the film, nor are card numbers and well-known kinds of keys that a page shows as plain text (see [What is filmed](recording.md#what-is-filmed)), and what was typed is in no list. A page can still show another secret as plain text.
+* **How long.** It ends by itself after ten minutes, or after `--longest` seconds (3600 at most). `record restart` begins again with what is left of that time. **Stop all scripts**, **Stop this script** and the end of the session it films end it too. What was filmed is kept.
+* **The video.** `record stop` prints where it is. With a path, the tool copies it there: a new file that only you can read, never over one that is there. Crescent keeps its own copy for seven days, and `record list` lists those.
+* **The look.** `--background dawn`, `dusk`, `night` or `paper` shows the page as a window on a background. `--margin narrow`, `medium` or `wide` says how much of it shows around the window, and `--title` writes in the title bar. `--no-zoom`, `--no-captions` and `--no-bar` leave something out. `record stop --raw` gives the plain film, without sound. `record finish` makes the video again in another look, without filming again.
+
+`record start` answers once the first picture is taken, so what you do next is in the film. While a recording runs, a press waits until the film shows the page it acts on, 0.3 seconds at most. Time in which nothing is done is cut from the video unless it has sound, so a slow script does not make a slow video; a video of what you did yourself keeps its pauses.
+
+With `--json`, `start` and `status` give `state`, `id` and `durationMs`; `stop` and `finish` give `file`, `durationMs`, `width`, `height`, `zooms`, `presses`, `captions` and `sound`.
 
 ### Acting on a page
 
@@ -877,6 +901,66 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `screenshot` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `screenshot` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `screenshot` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record start` | 0 | It is filming: the first picture is taken. |
+| `record start` | 1 | The browser answered with an error (nothing is recorded, or something is already; the recording is not a script's; no page to film; a disk that is too full), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `record start` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record start` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record start` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record start` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record pause` | 0 | It is paused. |
+| `record pause` | 1 | The browser answered with an error (nothing is recorded, or something is already; the recording is not a script's; no page to film; a disk that is too full), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `record pause` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record pause` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record pause` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record pause` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record resume` | 0 | It is filming. |
+| `record resume` | 1 | The browser answered with an error (nothing is recorded, or something is already; the recording is not a script's; no page to film; a disk that is too full), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `record resume` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record resume` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record resume` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record resume` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record mark` | 0 | The moment has its name. |
+| `record mark` | 1 | The browser answered with an error (nothing is recorded, or something is already; the recording is not a script's; no page to film; a disk that is too full), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `record mark` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record mark` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record mark` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record mark` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record stop` | 0 | The video is there, and its full path printed. |
+| `record stop` | 1 | The browser answered with an error (no such recording of a script's, or another video is being made), its reply could not be used, it did not answer in time, or the file could not be written. The recording is kept for seven days: `crescent record list`. |
+| `record stop` | 2 | The command was used wrongly, something is at that path already, its folder is not there or cannot be used, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record stop` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record stop` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record stop` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record finish` | 0 | The video is there, and its full path printed. |
+| `record finish` | 1 | The browser answered with an error (no such recording of a script's, or another video is being made), its reply could not be used, it did not answer in time, or the file could not be written. The recording is kept for seven days: `crescent record list`. |
+| `record finish` | 2 | The command was used wrongly, something is at that path already, its folder is not there or cannot be used, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record finish` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record finish` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record finish` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record restart` | 0 | The new one is filming. |
+| `record restart` | 1 | The browser answered with an error (nothing is recorded, or something is already; the recording is not a script's; no page to film; a disk that is too full), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `record restart` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record restart` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record restart` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record restart` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record cancel` | 0 | It is gone. |
+| `record cancel` | 1 | The browser answered with an error (nothing is recorded, or something is already; the recording is not a script's; no page to film; a disk that is too full), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `record cancel` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record cancel` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record cancel` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record cancel` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record status` | 0 | The state was printed. |
+| `record status` | 1 | The browser answered with an error (nothing is recorded, or something is already; the recording is not a script's; no page to film; a disk that is too full), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `record status` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record status` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record status` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record status` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `record list` | 0 | The list was printed; it may be empty. |
+| `record list` | 1 | The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `record list` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `record list` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `record list` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `record list` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `click` | 0 | It was pressed. |
 | `click` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, is covered or takes no such act, a field that holds a secret, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. An act is never sent twice: look at the page before you run it again. |
 | `click` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
