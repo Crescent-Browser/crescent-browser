@@ -150,7 +150,7 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
     icon.translatesAutoresizingMaskIntoConstraints = NO;
     [icon.widthAnchor constraintEqualToConstant:compact ? 64 : 112].active = YES;
     [icon.heightAnchor constraintEqualToConstant:compact ? 64 : 112].active = YES;
-    icon.accessibilityElement = NO;
+    icon.cell.accessibilityElement = NO;  // (the cell is what accessibility sees of an image view)
     NSTextField* title = Label(base::SysUTF16ToNSString(text.title), [NSFont systemFontOfSize:compact ? 26 : 42 weight:NSFontWeightBold], NSColor.labelColor, wide);
     NSTextField* body = Label(base::SysUTF16ToNSString(text.text), [NSFont systemFontOfSize:compact ? 14 : 17], NSColor.secondaryLabelColor, column);
     NSMutableArray<NSView*>* rows = [NSMutableArray arrayWithArray:@[ icon, title, body ]];
