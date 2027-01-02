@@ -49,6 +49,37 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
 
 }  // namespace
 
+// "Allow" in the accent colour. AppKit colours a button only in the window that has the keys, and this one does not take them: both buttons would be grey, so this one paints itself.
+@interface CrescentAllowButton : NSButton
+@end
+
+@implementation CrescentAllowButton
+
+- (NSBezierPath*)shape {
+  const CGFloat radius = NSHeight(self.bounds) / 2;
+  return [NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:radius yRadius:radius];
+}
+
+- (void)drawRect:(NSRect)dirty {
+  NSColor* fill = NSColor.controlAccentColor;
+  if (self.highlighted) fill = [fill shadowWithLevel:0.2] ?: fill;
+  [fill setFill];
+  [[self shape] fill];
+  NSAttributedString* title = self.attributedTitle;
+  const NSSize size = title.size;
+  [title drawAtPoint:NSMakePoint(NSMidX(self.bounds) - size.width / 2, NSMidY(self.bounds) - size.height / 2)];
+}
+
+- (NSRect)focusRingMaskBounds {
+  return self.bounds;
+}
+
+- (void)drawFocusRingMask {
+  [[self shape] fill];
+}
+
+@end
+
 // The rounded box behind the number, in the person's accent colour; its colours follow light and dark.
 @interface CrescentNumberBox : NSView
 - (instancetype)initWithNumber:(NSString*)number compact:(BOOL)compact;
@@ -138,11 +169,12 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
     words.translatesAutoresizingMaskIntoConstraints = NO;
 
     NSButton* refuse = Button(@"Don’t Allow", self, @selector(refuse:), @"\e");
-    NSButton* allow = Button(@"Allow", self, @selector(allow:), @"");
-    // AppKit colours the default button only in the window that has the keys, which this one does not take: the two would look the same.
-    allow.bezelColor = NSColor.controlAccentColor;
+    NSButton* allow = [CrescentAllowButton buttonWithTitle:@"Allow" target:self action:@selector(allow:)];
+    allow.bordered = NO;
+    allow.font = refuse.font;
     allow.attributedTitle = [[NSAttributedString alloc] initWithString:allow.title
-                                                            attributes:@{NSForegroundColorAttributeName : NSColor.whiteColor, NSFontAttributeName : allow.font}];
+                                                            attributes:@{NSForegroundColorAttributeName : NSColor.alternateSelectedControlTextColor, NSFontAttributeName : allow.font}];
+    allow.translatesAutoresizingMaskIntoConstraints = NO;
     NSStackView* buttons = [NSStackView stackViewWithViews:@[ refuse, allow ]];
     buttons.spacing = 16;
     buttons.translatesAutoresizingMaskIntoConstraints = NO;
@@ -155,6 +187,7 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
       [words.centerXAnchor constraintEqualToAnchor:content.centerXAnchor], middle,
       [words.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:compact ? 16 : 28],
       [buttons.topAnchor constraintGreaterThanOrEqualToAnchor:words.bottomAnchor constant:compact ? 14 : 24],
+      [allow.widthAnchor constraintEqualToAnchor:refuse.widthAnchor], [allow.heightAnchor constraintEqualToAnchor:refuse.heightAnchor],
       [buttons.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
       [buttons.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:compact ? -20 : -40],
     ]];
