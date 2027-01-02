@@ -88,6 +88,17 @@ void Rules() {
   Check(RecordingPictureShows(At(1), At(1), false), "a new picture from then does");
   Check(!RecordingPictureShows(At(1.010), At(1), true), "the last picture sent again right after is the one from before");
   Check(RecordingPictureShows(At(1.020), At(1), true), "sent again a turn of the screen later, nothing had changed");
+
+  RecordingBlockedPages blocked;
+  blocked.See(false, At(1));
+  Check(!blocked.MayShow(At(0.9)) && !blocked.MayShow(At(1)), "no protected page was there");
+  blocked.See(true, At(2));
+  Check(blocked.MayShow(At(2)) && blocked.MayShow(At(9)), "one is there");
+  blocked.See(false, At(3));
+  Check(blocked.MayShow(At(2.99)) && blocked.MayShow(At(3.1)), "a picture from before it left, or from just after, comes when it is gone");
+  Check(!blocked.MayShow(At(3.15)), "a later one does not show it");
+  blocked.See(false, At(3.2));
+  Check(blocked.MayShow(At(3.1)) && !blocked.MayShow(At(3.15)), "and looking again changes nothing");
   Check(IsRecordingId("r0123456789abcdef"), "an id");
   for (const char* bad : {"", "r", "r0123456789abcde", "r0123456789abcdef0", "r0123456789ABCDEF", "x0123456789abcdef", "r../../../../../..", "r0123456789abcde/"})
     Check(!IsRecordingId(bad), std::string("no id: ") + bad);
@@ -116,9 +127,9 @@ gfx::GpuMemoryBufferHandle Picture(const gfx::Size& size, int n) {
   return gfx::GpuMemoryBufferHandle(std::move(surface));
 }
 
-RecordingFilm::Added AddWhenReady(RecordingFilm& film, const gfx::GpuMemoryBufferHandle& picture, base::TimeDelta at, int& let_go) {
+RecordingFilm::Added AddWhenReady(RecordingFilm& film, const gfx::GpuMemoryBufferHandle& picture, base::TimeDelta at, int& let_go, const gfx::Rect& part = gfx::Rect()) {
   for (int tries = 0; tries < 200; ++tries) {
-    const RecordingFilm::Added added = film.Add(picture, gfx::Rect(), at, base::BindOnce([](int* count) { ++*count; }, &let_go));
+    const RecordingFilm::Added added = film.Add(picture, part, at, base::BindOnce([](int* count) { ++*count; }, &let_go));
     if (added != RecordingFilm::Added::kNoRoom) return added;
     base::PlatformThread::Sleep(base::Milliseconds(5));
     base::RunLoop().RunUntilIdle();
@@ -548,8 +559,19 @@ void Parts(const base::FilePath& folder) {
     const base::FilePath path = folder.AppendASCII(name);
     std::unique_ptr<RecordingFilm> film = RecordingFilm::Open(path, size, problem);
     int let_go = 0;
-    Check(film && film->Add(Picture(picture, 20), part, base::TimeDelta(), base::BindOnce([](int* count) { ++*count; }, &let_go)) == RecordingFilm::Added::kYes && let_go == 1, "a part is taken, and its surface is free at once");
-    Check(film && CloseFilm(*film, base::Seconds(1)), "and the film closes");
+    auto passing = std::make_unique<gfx::Rect>(part);  // it may be gone once the call is over
+    Check(film && film->Add(Picture(picture, 20), *passing, base::TimeDelta(), base::BindOnce([](int* count) { ++*count; }, &let_go)) == RecordingFilm::Added::kYes, "a part is taken");
+    *passing = gfx::Rect(-9, -9, 1, 1);
+    passing.reset();
+    for (int tries = 0; tries < 200 && let_go == 0; ++tries) {
+      base::PlatformThread::Sleep(base::Milliseconds(5));
+      base::RunLoop().RunUntilIdle();
+    }
+    Check(let_go == 1, "its surface is free before the film closes");
+    for (int n = 1; n <= 30; ++n) Check(film && AddWhenReady(*film, Picture(picture, 20), n * base::Seconds(1) / 30, let_go, part) == RecordingFilm::Added::kYes, "the next ones are taken");
+    Check(film && CloseFilm(*film, base::Seconds(2)), "and the film closes, with the last one in it");
+    const std::optional<RecordingFilmFacts> facts = ReadRecordingFilm(path);
+    Check(facts && facts->pictures == 31, "all of them are there");
     return path;
   };
   const auto light = [](const base::FilePath& path, int x, int y) { return (Corner(path, x, y) & 255) > 140; };

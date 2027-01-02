@@ -7,6 +7,7 @@
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 #include "base/apple/bridging.h"
@@ -44,6 +45,7 @@ CMTime FilmTime(base::TimeDelta at) {
 class MacFilm : public RecordingFilm {
  public:
   ~MacFilm() override {
+    WaitForCut();
     if (cutter_) VTPixelTransferSessionInvalidate(cutter_.get());
   }
 
@@ -84,6 +86,8 @@ class MacFilm : public RecordingFilm {
 
   Added Add(const gfx::GpuMemoryBufferHandle& picture, const gfx::Rect& part, base::TimeDelta at, base::OnceClosure done) override {
     base::ScopedClosureRunner now(std::move(done));
+    if (cutting_.load(std::memory_order_acquire)) return Added::kNoRoom;
+    if (cut_failed_) return Added::kFailed;
     if (writer_.status == AVAssetWriterStatusFailed) {
       Fail(writer_.error);
       return Added::kFailed;
@@ -99,16 +103,25 @@ class MacFilm : public RecordingFilm {
       return Added::kFailed;
     }
     if (!part.IsEmpty() && part != gfx::Rect(size_)) {
-      base::apple::ScopedCFTypeRef<CVPixelBufferRef> cut = Cut(pixels.get(), part);
-      if (!cut) {
-        problem_ = "the picture cannot be cut";
-        return Added::kFailed;
-      }
-      // The surface is free again at once: what goes to the encoder is a copy.
-      if (![adaptor_ appendPixelBuffer:cut.get() withPresentationTime:FilmTime(at)]) {
-        Fail(writer_.error);
-        return Added::kFailed;
-      }
+      // Cutting takes some milliseconds, too many for the thread that the windows are on. One at a time: until it is done, `cutting_` keeps this object's other functions away. One that fails is
+      // told with the next picture. The surface is free again after it: what goes to the encoder is a copy.
+      const gfx::Rect wanted = part;  // a block keeps a reference as one, and what `part` refers to is gone by then
+      __block base::OnceClosure after = base::BindPostTaskToCurrentDefault(now.Release());
+      cutting_.store(true, std::memory_order_relaxed);
+      dispatch_async(cut_queue_, ^{
+        @autoreleasepool {
+          base::apple::ScopedCFTypeRef<CVPixelBufferRef> cut = Cut(pixels.get(), wanted);
+          if (!cut) {
+            problem_ = "the picture cannot be cut";
+            cut_failed_ = true;
+          } else if (![adaptor_ appendPixelBuffer:cut.get() withPresentationTime:FilmTime(at)]) {
+            Fail(writer_.error);
+            cut_failed_ = true;
+          }
+        }
+        cutting_.store(false, std::memory_order_release);
+        std::move(after).Run();
+      });
       last_ = at;
       return Added::kYes;
     }
@@ -127,6 +140,7 @@ class MacFilm : public RecordingFilm {
   }
 
   void Close(base::TimeDelta end, base::OnceCallback<void(bool)> closed) override {
+    WaitForCut();
     __block base::OnceCallback<void(bool)> after = base::BindPostTaskToCurrentDefault(std::move(closed));
     if (writer_.status != AVAssetWriterStatusWriting) {
       std::move(after).Run(false);
@@ -145,6 +159,12 @@ class MacFilm : public RecordingFilm {
   const std::string& problem() const override { return problem_; }
 
  private:
+  // A cut that is under way takes a few milliseconds.
+  void WaitForCut() {
+    dispatch_sync(cut_queue_, ^{
+                  });
+  }
+
   // `part` of a picture in one of the film's size, black where there is none of it. The video hardware does it.
   base::apple::ScopedCFTypeRef<CVPixelBufferRef> Cut(CVPixelBufferRef from, const gfx::Rect& part) {
     base::apple::ScopedCFTypeRef<CVPixelBufferRef> to;
@@ -185,6 +205,10 @@ class MacFilm : public RecordingFilm {
   base::apple::ScopedCFTypeRef<CVPixelBufferPoolRef> pool_;
   gfx::Size size_;
   base::TimeDelta last_ = base::Microseconds(-1);
+  dispatch_queue_t __strong cut_queue_ =
+      dispatch_queue_create("com.crescentbrowser.film", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+  std::atomic<bool> cutting_ = false;
+  bool cut_failed_ = false;  // written while `cutting_`
   std::string problem_;
 };
 

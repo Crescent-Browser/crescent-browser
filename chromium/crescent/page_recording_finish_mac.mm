@@ -718,7 +718,11 @@ RecordingFinished FinishRecording(const RecordingFinishRequest& request, const b
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::WILL_BLOCK);
   @autoreleasepool {
     std::string list;
-    base::ReadFileToStringWithMaxSize(request.list, &list, kListLargest);  // without it the film is only made larger
+    // Without it the film is only made larger. A part of it would show a cursor that stops.
+    if (!base::ReadFileToStringWithMaxSize(request.list, &list, kListLargest)) {
+      LOG(ERROR) << "Page recording: the list of what was done is not read";
+      list.clear();
+    }
     AVURLAsset* asset = [AVURLAsset URLAssetWithURL:base::apple::FilePathToNSURL(request.film) options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
     AVAssetTrack* track = TrackOf(asset, AVMediaTypeVideo);
     if (!track) return Problem("the film does not open");

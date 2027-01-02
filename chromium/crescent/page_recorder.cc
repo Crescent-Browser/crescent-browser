@@ -90,6 +90,8 @@ constexpr char kSoundFile[] = "sound.m4a";
 constexpr base::TimeDelta kAskAgain = base::Seconds(1);
 // At most one line for plain keys in this time: one for each would give away how long a password is, and the rhythm it is typed in.
 constexpr base::TimeDelta kKeysApart = base::Seconds(1);
+// The cursor is drawn no oftener than the film has pictures. A fast mouse says much more, and would fill the list.
+constexpr base::TimeDelta kMovesApart = base::Milliseconds(15);
 
 // The hooks in content are for one recording.
 bool g_recording = false;
@@ -176,6 +178,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     if (state_ == RecordingState::kIdle) return;
     // Nothing may be held again by what goes on now. The film is not closed: the next start finds it.
     state_ = RecordingState::kFinishing;
+    WriteList();
     Unhook();
     g_recording = false;
   }
@@ -497,7 +500,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     part_since_ = base::TimeTicks();
     aimed_ = viz::FrameSinkId();
     last_surface_ = 0;
-    freeze_until_ = freeze_all_until_ = last_plain_key_ = base::TimeTicks();
+    freeze_until_ = freeze_all_until_ = last_plain_key_ = last_move_ = last_wheel_ = base::TimeTicks();
+    blocked_ = RecordingBlockedPages();
+    resting_.reset();
     look_again_ = false;
     before_.clear();
     waited_.clear();
@@ -860,11 +865,14 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     return waits;
   }
 
+  void LookForBlocked() { blocked_.See(std::ranges::any_of(PagesInFilm(), &IsCaptureBlocked), base::TimeTicks::Now()); }
+
   void Follow(content::WebContents* page_now, const char* why) {
     // Never from one Profile into another, nor into a private window.
     if (page_now == page() || page_now->GetBrowserContext()->UniqueId() != context_) return;
     if (page_now->GetPrimaryMainFrame()->GetRenderWidgetHost() == nullptr) return;
     WaitsForCover(base::TimeTicks::Now());  // what leaves now is in pictures that are under way
+    LookForBlocked();
     page_watch_ = std::make_unique<PageWatch>(this, page_now);
     gone_ = false;
     if (BrowserWindowInterface* const there = WindowOf(page_now)) window_ = there->GetWeakPtr();
@@ -876,8 +884,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
 
   void LookAround() {
     const base::TimeTicks now = base::TimeTicks::Now();
+    LookForBlocked();
     // A still page sends no other picture by itself after one that was held back.
-    if (look_again_ && capturer_ && state_ != RecordingState::kPaused && !WaitsForCover(now) && now > freeze_all_until_) {
+    if (look_again_ && !blocked_.MayShow(now) && capturer_ && state_ != RecordingState::kPaused && !WaitsForCover(now) && now > freeze_all_until_) {
       look_again_ = false;
       capturer_->RequestRefreshFrame();
     }
@@ -943,11 +952,11 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       look_again_ = true;
       return;
     }
-    // A page that no picture may be taken of: the film stands still while it shows, and goes on after it.
-    if (std::ranges::any_of(PagesInFilm(), &IsCaptureBlocked)) {
+    // A page that no picture may be taken of: the film stands still while it shows, and goes on with the first picture that was taken after it.
+    LookForBlocked();
+    if (blocked_.MayShow(taken)) {
       ++frozen_;
       look_again_ = true;
-      freeze_all_until_ = base::TimeTicks::Now() + kRecordingCoverToScreen;
       return;
     }
     if (WaitsForCover(taken)) {
@@ -999,6 +1008,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
     }
     // A picture the encoder had no room for is not in the film: nothing goes on for it.
     if (added != RecordingFilm::Added::kYes) {
+      look_again_ = true;  // it may have been the last one of a page that is still now
       if (!waits_.empty()) capturer_->RequestRefreshFrame();
       return;
     }
@@ -1278,8 +1288,9 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       case Type::kKeyDown: kind = "key"; break;
       default: return;
     }
+    if (state_ != RecordingState::kRecording) return;
     content::WebContents* from = content::GetWebContentsOfWidget(widget);
-    if (state_ != RecordingState::kRecording || !InFilm(from) || !widget->GetView()) return;
+    if (!InFilm(from) || !widget->GetView()) return;
     base::DictValue note;
     if (blink::WebInputEvent::IsMouseEventType(type) || type == Type::kMouseWheel) {
       const auto& mouse = static_cast<const blink::WebMouseEvent&>(event);
@@ -1305,15 +1316,38 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
       note.Set("via", "person");
     }
     if (type == Type::kMouseDown || type == Type::kTouchStart) ++actions_;
+    if (type == Type::kMouseMove) {
+      const base::TimeTicks now = base::TimeTicks::Now();
+      if (now - last_move_ < kMovesApart) {
+        // Where the cursor comes to rest is said all the same: the last one is written before what comes next.
+        Stamp(kind, note);
+        resting_ = std::move(note);
+        return;
+      }
+      last_move_ = now;
+      resting_.reset();
+    } else if (type == Type::kMouseWheel) {
+      const base::TimeTicks now = base::TimeTicks::Now();
+      if (now - last_wheel_ < kMovesApart) return;
+      last_wheel_ = now;
+    }
     Note(kind, std::move(note));
   }
 
   double FilmMs() const { return clock_.At(base::TimeTicks::Now()).InMillisecondsF(); }
 
-  void Note(std::string_view kind, base::DictValue note = base::DictValue()) {
+  void Stamp(std::string_view kind, base::DictValue& note) const {
     note.Set("t", FilmMs() / 1000);
     note.Set("k", kind);
     note.Set("wall", base::Time::Now().InMillisecondsFSinceUnixEpoch());
+  }
+  void WriteResting() {
+    if (const std::optional<base::DictValue> note = std::exchange(resting_, std::nullopt)) base::StrAppend(&list_, {base::WriteJson(*note).value_or("{}"), "\n"});
+  }
+
+  void Note(std::string_view kind, base::DictValue note = base::DictValue()) {
+    WriteResting();
+    Stamp(kind, note);
     base::StrAppend(&list_, {base::WriteJson(note).value_or("{}"), "\n"});
     if (!write_list_.IsRunning()) write_list_.Start(FROM_HERE, kListWritten, base::BindOnce(&Impl::WriteList, base::Unretained(this)));
   }
@@ -1325,6 +1359,7 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   }
 
   void WriteList() {
+    WriteResting();
     if (list_.empty()) return;
     files_->PostTask(FROM_HERE, base::BindOnce([](PageRecordingStore* store, std::string id, std::string lines) { store->AddEvents(id, lines); }, store_.get(), id_, std::exchange(list_, {})));
   }
@@ -1390,7 +1425,11 @@ class PageRecorder::Impl : public viz::mojom::FrameSinkVideoConsumer, public Pag
   base::TimeTicks freeze_until_;      // pictures of another size
   base::TimeTicks freeze_all_until_;  // all pictures
   bool look_again_ = false;
+  RecordingBlockedPages blocked_;
   base::TimeTicks last_plain_key_;
+  base::TimeTicks last_move_;
+  base::TimeTicks last_wheel_;
+  std::optional<base::DictValue> resting_;  // a move that came too soon after another
   uint32_t last_surface_ = 0;
   int pictures_ = 0, dropped_ = 0, frozen_ = 0, uncovered_pictures_ = 0, actions_ = 0, held_ = 0, gave_up_ = 0;
   base::TimeDelta held_longest_, held_total_;

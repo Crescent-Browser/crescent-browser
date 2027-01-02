@@ -887,7 +887,7 @@ index 0000000..d6d251b
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_PAINT_CRESCENT_SECRET_FINDER_H_
 diff --git a/third_party/blink/renderer/core/paint/text_fragment_painter.cc b/third_party/blink/renderer/core/paint/text_fragment_painter.cc
-index 3cfacc2..f7919e4 100644
+index 3cfacc2..9849f74 100644
 --- a/third_party/blink/renderer/core/paint/text_fragment_painter.cc
 +++ b/third_party/blink/renderer/core/paint/text_fragment_painter.cc
 @@ -22,6 +22,7 @@
@@ -898,7 +898,7 @@ index 3cfacc2..f7919e4 100644
  #include "third_party/blink/renderer/core/paint/highlight_painter.h"
  #include "third_party/blink/renderer/core/paint/inline_paint_context.h"
  #include "third_party/blink/renderer/core/paint/line_relative_rect.h"
-@@ -346,6 +347,25 @@ void TextFragmentPainter::Paint(const PaintInfo& paint_info,
+@@ -346,6 +347,27 @@ void TextFragmentPainter::Paint(const PaintInfo& paint_info,
    const TextFragmentPaintInfo& fragment_paint_info =
        cursor_.Current()->TextPaintInfo(cursor_.Items());
    const LayoutObject* layout_object = text_item.GetLayoutObject();
@@ -917,6 +917,8 @@ index 3cfacc2..f7919e4 100644
 +                fragment_paint_info.from, fragment_paint_info.to);
 +  if (!secrets.empty() &&
 +      (text_item.IsSvgText() || style.TextShadow() ||
++       style.HighlightData().StylesDependOnFunc(
++           [](const ComputedStyle& mark) { return !!mark.TextShadow(); }) ||
 +       paint_info.phase == PaintPhase::kTextClip ||
 +       IsA<LayoutTextCombine>(layout_object->Parent()))) {
 +    return;
@@ -924,7 +926,7 @@ index 3cfacc2..f7919e4 100644
    const Document& document = layout_object->GetDocument();
    const bool is_printing = document.Printing();
    // Don't paint selections when rendering a mask, clip-path (as a mask),
-@@ -710,6 +730,20 @@ void TextFragmentPainter::Paint(const PaintInfo& paint_info,
+@@ -710,6 +732,20 @@ void TextFragmentPainter::Paint(const PaintInfo& paint_info,
      }
    }
  

@@ -114,6 +114,22 @@ inline bool RecordingPictureShows(base::TimeTicks taken, base::TimeTicks drawn, 
   return !drawn.is_null() && taken >= drawn + (again ? kRecordingToScreen : base::TimeDelta());
 }
 
+// Whether a page that no picture may be taken of can be in a picture. It still is in those under way when it has just left the film, and for as long as the screen takes to show what came
+// after it.
+class RecordingBlockedPages {
+ public:
+  // What the film shows at `now`; asked for every picture, and often between them.
+  void See(bool blocked, base::TimeTicks now) {
+    if (blocked || blocked_) clear_from_ = now + kRecordingCoverToScreen;
+    blocked_ = blocked;
+  }
+  bool MayShow(base::TimeTicks taken) const { return blocked_ || taken < clear_from_; }
+
+ private:
+  bool blocked_ = false;
+  base::TimeTicks clear_from_;
+};
+
 // How long the film stands still when the pages of a window take another place in it: a picture taken before that would be cut where they are not yet.
 inline constexpr base::TimeDelta kRecordingSettles = base::Milliseconds(100);
 

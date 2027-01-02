@@ -13,7 +13,7 @@ One encoder runs from start to stop. Only the source of its pictures changes, so
 
 Pictures go from the compositor to the hardware encoder in the same graphics memory, up to 30 a second, and only when something changed. A still page costs next to nothing.
 
-A film of a window is cut from a picture of its whole page area, in which Crescent's own bars lie too: only the pages are in the film (`FilmedPartOf`), and not the bars with their addresses. That takes one copy, made by the video hardware. When the pages take another place, as when the sidebar is hidden or a split opens, the film stands still for 100 ms, so that no bar comes into it meanwhile. Between two pages that are one above the other the lower one's bar is still seen.
+A film of a window is cut from a picture of its whole page area, in which Crescent's own bars lie too: only the pages are in the film (`FilmedPartOf`), and not the bars with their addresses. That takes one copy, made by the video hardware and off the browser's main thread (5 to 8 ms for a picture of a Retina window). When the pages take another place, as when the sidebar is hidden or a split opens, the film stands still for 100 ms, so that no bar comes into it meanwhile. Between two pages that are one above the other the lower one's bar is still seen.
 
 ## What is kept out
 
@@ -24,9 +24,9 @@ A film of a window is cut from a picture of its whole page area, in which Cresce
 - The list never has what was typed, an address or a page's title. It has where and when something was pressed, and the names of Enter, Tab and Escape.
 - A tool's screenshots and its highlights of elements do not show in the film.
 
-Known gaps, all filmed as they are: a secret in plain text that is none of these kinds, one that a page cuts into pieces with something between them, one that is typed and not complete yet, a field that says nothing about what it is for (the boxes of a code after the first one often do not), editable page content, canvas and PDF fields. In a list of several rows the chosen row can be seen, without its text. In a text area the bar is as tall as the text.
+Known gaps, all filmed as they are: a secret in plain text that is none of these kinds, one that a page cuts into pieces with something between them, one that is typed and not complete yet, a field that says nothing about what it is for (the boxes of a code after the first one often do not), editable page content, canvas and PDF fields. A page in a `<fencedframe>` that was open before the recording is not covered. In a list of several rows the chosen row can be seen, without its text. In a text area the bar is as tall as the text.
 
-- A page that may not be captured (an organization's rule, or a page that forbids it) cannot begin a recording: `capture_blocked`. While one is among the filmed pages, no picture is taken and it is not heard; the last picture stands.
+- A page that may not be captured (an organization's rule, or a page that forbids it) cannot begin a recording: `capture_blocked`. While one is among the filmed pages, no picture is taken and it is not heard; the last picture stands. A picture that was taken up to 150 ms after it left is not used either.
 
 ## Presses wait for the film
 
