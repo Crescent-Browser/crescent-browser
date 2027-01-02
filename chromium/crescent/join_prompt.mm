@@ -2,6 +2,7 @@
 #include "crescent/join_prompt.h"
 
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 #include <utility>
 
@@ -35,6 +36,7 @@ NSTextField* Label(NSString* text, NSFont* font, NSColor* color, CGFloat width) 
 NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
   NSButton* button = [NSButton buttonWithTitle:title target:target action:action];
   button.controlSize = NSControlSizeLarge;
+  button.bezelStyle = NSBezelStyleFlexiblePush;  // (the usual push button keeps its own height, whatever the constraint says)
   button.font = [NSFont systemFontOfSize:17 weight:NSFontWeightMedium];
   button.keyEquivalent = key;
   button.translatesAutoresizingMaskIntoConstraints = NO;
@@ -44,6 +46,46 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
 }
 
 }  // namespace
+
+// The rounded box behind the number, in the person's accent colour; its colours follow light and dark.
+@interface CrescentNumberBox : NSView
+- (instancetype)initWithNumber:(NSString*)number compact:(BOOL)compact;
+@end
+
+@implementation CrescentNumberBox
+
+- (instancetype)initWithNumber:(NSString*)number compact:(BOOL)compact {
+  if ((self = [super initWithFrame:NSZeroRect])) {
+    self.wantsLayer = YES;
+    self.translatesAutoresizingMaskIntoConstraints = NO;
+    NSTextField* label = [NSTextField labelWithString:number];
+    label.font = [NSFont monospacedDigitSystemFontOfSize:compact ? 40 : 64 weight:NSFontWeightSemibold];
+    label.textColor = NSColor.labelColor;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    [self addSubview:label];
+    [NSLayoutConstraint activateConstraints:@[
+      [label.topAnchor constraintEqualToAnchor:self.topAnchor constant:compact ? 6 : 12],
+      [label.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:compact ? -6 : -12],
+      [label.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:44],
+      [label.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-44],
+    ]];
+  }
+  return self;
+}
+
+- (BOOL)wantsUpdateLayer {
+  return YES;
+}
+
+- (void)updateLayer {
+  self.layer.cornerRadius = 20;
+  self.layer.cornerCurve = kCACornerCurveContinuous;
+  self.layer.backgroundColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.16].CGColor;
+  self.layer.borderColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.35].CGColor;
+  self.layer.borderWidth = 1;
+}
+
+@end
 
 @implementation CrescentJoinPrompt {
   NSPanel* __strong _panel;
@@ -64,47 +106,52 @@ NSButton* Button(NSString* title, id target, SEL action, NSString* key) {
     _panel.titleVisibility = NSWindowTitleHidden;
     _panel.movableByWindowBackground = YES;
     NSView* content = _panel.contentView;
-    const CGFloat column = MIN(640, width - 96);
+    const CGFloat column = MIN(640, width - 96), wide = MIN(880, width - 96);
+    const BOOL compact = height < crescent::phone_sync::kJoinPromptCompactBelow;
 
     NSImageView* icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
     icon.imageScaling = NSImageScaleProportionallyUpOrDown;
     icon.translatesAutoresizingMaskIntoConstraints = NO;
-    [icon.widthAnchor constraintEqualToConstant:112].active = YES;
-    [icon.heightAnchor constraintEqualToConstant:112].active = YES;
+    [icon.widthAnchor constraintEqualToConstant:compact ? 64 : 112].active = YES;
+    [icon.heightAnchor constraintEqualToConstant:compact ? 64 : 112].active = YES;
     icon.accessibilityElement = NO;
-    NSTextField* title = Label(base::SysUTF16ToNSString(text.title), [NSFont systemFontOfSize:32 weight:NSFontWeightBold], NSColor.labelColor, column);
-    NSTextField* body = Label(base::SysUTF16ToNSString(text.text), [NSFont systemFontOfSize:17], NSColor.secondaryLabelColor, column);
+    NSTextField* title = Label(base::SysUTF16ToNSString(text.title), [NSFont systemFontOfSize:compact ? 26 : 42 weight:NSFontWeightBold], NSColor.labelColor, wide);
+    NSTextField* body = Label(base::SysUTF16ToNSString(text.text), [NSFont systemFontOfSize:compact ? 14 : 17], NSColor.secondaryLabelColor, column);
     NSMutableArray<NSView*>* rows = [NSMutableArray arrayWithArray:@[ icon, title, body ]];
     if (!text.number.empty()) {
       [rows addObject:Label(base::SysUTF16ToNSString(text.caption), [NSFont systemFontOfSize:15 weight:NSFontWeightMedium], NSColor.secondaryLabelColor, column)];
-      [rows addObject:Label(base::SysUTF16ToNSString(text.number), [NSFont monospacedDigitSystemFontOfSize:60 weight:NSFontWeightSemibold], NSColor.labelColor, column)];
+      [rows addObject:[[CrescentNumberBox alloc] initWithNumber:base::SysUTF16ToNSString(text.number) compact:compact]];
     }
     NSStackView* words = [NSStackView stackViewWithViews:rows];
     words.orientation = NSUserInterfaceLayoutOrientationVertical;
     words.alignment = NSLayoutAttributeCenterX;
-    words.spacing = 20;
+    words.spacing = compact ? 10 : 20;
     if (rows.count > 3) {
-      [words setCustomSpacing:36 afterView:body];
-      [words setCustomSpacing:4 afterView:rows[3]];
+      [words setCustomSpacing:compact ? 16 : 36 afterView:body];
+      [words setCustomSpacing:compact ? 8 : 14 afterView:rows[3]];
     }
     words.translatesAutoresizingMaskIntoConstraints = NO;
 
     NSButton* refuse = Button(@"Don’t Allow", self, @selector(refuse:), @"\e");
     NSButton* allow = Button(@"Allow", self, @selector(allow:), @"\r");
+    // AppKit colours the default button only in the window that has the keys, which this one does not take: the two would look the same.
+    allow.bezelColor = NSColor.controlAccentColor;
+    allow.attributedTitle = [[NSAttributedString alloc] initWithString:allow.title
+                                                            attributes:@{NSForegroundColorAttributeName : NSColor.whiteColor, NSFontAttributeName : allow.font}];
     NSStackView* buttons = [NSStackView stackViewWithViews:@[ refuse, allow ]];
     buttons.spacing = 16;
     buttons.translatesAutoresizingMaskIntoConstraints = NO;
 
     [content addSubview:words];
     [content addSubview:buttons];
-    NSLayoutConstraint* middle = [words.centerYAnchor constraintEqualToAnchor:content.centerYAnchor constant:-36];
+    NSLayoutConstraint* middle = [words.centerYAnchor constraintEqualToAnchor:content.centerYAnchor constant:compact ? -28 : -36];
     middle.priority = NSLayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
       [words.centerXAnchor constraintEqualToAnchor:content.centerXAnchor], middle,
-      [words.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:28],
-      [buttons.topAnchor constraintGreaterThanOrEqualToAnchor:words.bottomAnchor constant:24],
+      [words.topAnchor constraintGreaterThanOrEqualToAnchor:content.topAnchor constant:compact ? 16 : 28],
+      [buttons.topAnchor constraintGreaterThanOrEqualToAnchor:words.bottomAnchor constant:compact ? 14 : 24],
       [buttons.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
-      [buttons.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-40],
+      [buttons.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:compact ? -20 : -40],
     ]];
     _panel.title = base::SysUTF16ToNSString(text.title);  // (not drawn; this is what VoiceOver and the window list say)
   }

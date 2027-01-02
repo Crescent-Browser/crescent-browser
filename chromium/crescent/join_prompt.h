@@ -18,6 +18,8 @@ struct JoinPromptText {
 inline constexpr int kJoinPromptWidth = 1024, kJoinPromptHeight = 758;
 // How much of the screen's free area it takes at most.
 inline constexpr double kJoinPromptShareOfScreen = 0.85;
+// Below this height the icon, the letters and the gaps are smaller, or the contents would not fit.
+inline constexpr int kJoinPromptCompactBelow = 640;
 
 // The window a computer shows by itself when a device of the person's account asks to sync with it (phone_sync_model.h: AskToJoinText; cloud_account_policy.h: HostedJoinQuestionText): the
 // app's icon, a title, what the device gets, the number to compare and Don’t Allow / Allow. It floats above every app and Space, never takes the keyboard from what the person is doing, and blocks nothing. One at a time: a new

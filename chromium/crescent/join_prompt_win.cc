@@ -24,6 +24,7 @@
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/size.h"
+#include "ui/views/background.h"
 #include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
@@ -64,6 +65,9 @@ void Finish(views::Widget::ClosedReason reason) {
   if (answer) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(answer), allow));
 }
 
+// The row of buttons stands below the contents and is part of the window's height.
+constexpr int kButtonRow = 72;
+
 // One centred line or paragraph. `pixels` is the height of its font.
 std::unique_ptr<views::Label> Words(const std::u16string& text, int pixels, gfx::Font::Weight weight, ui::ColorId color, int width) {
   auto label = std::make_unique<views::Label>(text);
@@ -79,18 +83,23 @@ std::unique_ptr<views::Label> Words(const std::u16string& text, int pixels, gfx:
 // The icon, the question, what the device gets and the number, one below the other in the middle of `size`.
 std::unique_ptr<views::View> Contents(const JoinPromptText& text, const gfx::Size& size) {
   auto view = std::make_unique<views::View>();
-  auto* layout = view->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(24), 20));
+  auto* layout = view->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(compact ? 12 : 24), compact ? 10 : 20));
   layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
   layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-  const int width = std::min(640, size.width() - 96);
+  const int width = std::min(640, size.width() - 96), wide = std::min(880, size.width() - 96);
+  const bool compact = size.height() < kJoinPromptCompactBelow - kButtonRow;
   auto icon = std::make_unique<views::ImageView>(ui::ImageModel::FromImageSkia(*ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(IDR_PRODUCT_LOGO_128)));
-  icon->SetImageSize(gfx::Size(112, 112));
+  icon->SetImageSize(compact ? gfx::Size(56, 56) : gfx::Size(112, 112));
   view->AddChildView(std::move(icon));
-  view->AddChildView(Words(text.title, 32, gfx::Font::Weight::BOLD, ui::kColorLabelForeground, width));
-  view->AddChildView(Words(text.text, 17, gfx::Font::Weight::NORMAL, ui::kColorLabelForegroundSecondary, width));
+  view->AddChildView(Words(text.title, compact ? 24 : 42, gfx::Font::Weight::BOLD, ui::kColorLabelForeground, wide));
+  view->AddChildView(Words(text.text, compact ? 13 : 17, gfx::Font::Weight::NORMAL, ui::kColorLabelForegroundSecondary, width));
   if (!text.number.empty()) {
-    view->AddChildView(Words(text.caption, 15, gfx::Font::Weight::MEDIUM, ui::kColorLabelForegroundSecondary, width));
-    view->AddChildView(Words(text.number, 60, gfx::Font::Weight::SEMIBOLD, ui::kColorLabelForeground, width));
+    view->AddChildView(Words(text.caption, compact ? 12 : 15, gfx::Font::Weight::MEDIUM, ui::kColorLabelForegroundSecondary, width));
+    auto box = std::make_unique<views::View>();
+    box->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, compact ? gfx::Insets::VH(4, 28) : gfx::Insets::VH(14, 44)));
+    box->SetBackground(views::CreateRoundedRectBackground(ui::kColorSysTonalContainer, 20));
+    box->AddChildView(Words(text.number, compact ? 36 : 64, gfx::Font::Weight::SEMIBOLD, ui::kColorSysOnTonalContainer, width));
+    view->AddChildView(std::move(box));
   }
   view->SetPreferredSize(size);
   return view;
@@ -111,8 +120,6 @@ void ShowJoinPrompt(const JoinPromptText& text, base::OnceCallback<void(bool)> a
   delegate->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Allow");
   delegate->SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Don’t Allow");
   delegate->SetDefaultButton(static_cast<int>(ui::mojom::DialogButton::kOk));
-  // The row of buttons stands below the contents and is part of the window's height.
-  constexpr int kButtonRow = 72;
   const gfx::Size free = display::Screen::Get()->GetPrimaryDisplay().work_area().size();
   delegate->set_margins(gfx::Insets());
   delegate->SetContentsView(Contents(text, gfx::Size(std::min(kJoinPromptWidth, static_cast<int>(free.width() * kJoinPromptShareOfScreen)),
