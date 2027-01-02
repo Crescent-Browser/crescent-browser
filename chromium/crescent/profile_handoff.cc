@@ -59,7 +59,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/webui_url_constants.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/first_pull_gate.h"
 #endif
 #include "components/viz/common/frame_timing_details.h"
@@ -2026,7 +2026,7 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
   const auto found = data.find(kHandedOffWindowKey);
   const bool marked = found != data.end() && found->second == "1";
   if (marked) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     // While a Mac's first pull holds the browser's windows (first_pull_gate.h), BrowserView::Show keeps this one hidden from the start: it is marked, never shown and hidden again.
     if (FirstPullHoldsWindow(browser)) {
       MarkHidden(browser, true);

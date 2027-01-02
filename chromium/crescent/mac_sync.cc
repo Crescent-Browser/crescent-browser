@@ -1595,6 +1595,15 @@ std::set<std::string> MacSync::SourceFolders() const {
   return folders;
 }
 
+std::map<std::string, std::string> MacSync::SourceProfiles() const {
+  const std::set<std::string> folders = SourceFolders();
+  std::map<std::string, std::string> profiles;
+  for (const auto& [folder, remote] : links_) {
+    if (folders.contains(folder)) profiles[folder] = remote;
+  }
+  return profiles;
+}
+
 Profile* MacSync::SignedInProfile() const {
   auto* manager = g_browser_process->profile_manager();
   if (!manager) return nullptr;

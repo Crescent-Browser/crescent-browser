@@ -2065,6 +2065,9 @@
     "space_row_order_policy.h": {
       "provenance": "crescent"
     },
+    "space_row_shared_policy.h": {
+      "provenance": "crescent"
+    },
     "space_switch_policy.h": {
       "provenance": "crescent"
     },

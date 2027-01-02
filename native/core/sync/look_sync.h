@@ -5,6 +5,7 @@
 //
 // Records: `look.<node>` (a Profile's or a Space's look) and `layout.<node>` (where a Profile has its tabs), <node> being the first 32 hex digits of SHA-256 of the node's id. The value is an
 // object with "v":1 and the look's members; with "v":1 alone the node has no look of its own. A client that does not know them keeps and ignores them, so no reader version is needed.
+// One more record of the same kind, `order.spaces`, is the order of the whole Space row, across Profiles (crescent/space_row_shared_policy.h makes and reads it).
 #pragma once
 
 #include <cstddef>
@@ -24,6 +25,7 @@ namespace crescent::sync {
 
 inline constexpr char kLookPrefix[] = "look.";
 inline constexpr char kLayoutPrefix[] = "layout.";
+inline constexpr char kSpaceRowKey[] = "order.spaces";
 inline constexpr char kLookActorName[] = "look-sync";
 inline constexpr int64_t kLookRecordVersion = 1;
 inline constexpr size_t kMaxLookValueBytes = 4096;  // a `settings` value (SPEC 6.4)

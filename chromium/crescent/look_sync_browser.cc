@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/look_sync_browser.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -36,6 +37,8 @@
 #include "crescent/profile_restoring.h"
 #include "crescent/settings_icons.h"
 #include "crescent/space_operations.h"
+#include "crescent/space_row.h"
+#include "crescent/space_row_shared_policy.h"
 #include "crescent/themes.h"
 #include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
@@ -43,7 +46,7 @@
 #include <native/core/sync/look_sync.h>
 #include <native/core/sync/providers/openssl_crypto.h>
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/mac_sync.h"
 #include "crescent/sync_replica_service.h"
@@ -67,7 +70,7 @@ struct Place {
 
 Place WhereThisComputerStands() {
   Place place;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (mac_sync::MacSync::Get()->view().linked) {
     const auto replica = DesktopSyncJoin::Get()->view();
     place.available = !replica.vault.empty();
@@ -90,7 +93,7 @@ Place WhereThisComputerStands() {
 // snapshot behind it).
 void AskTheVault([[maybe_unused]] bool joined, const std::string& action, const std::string& args, base::OnceCallback<void(std::string)> done) {
   base::OnceCallback<void(std::string)> reply = base::BindPostTaskToCurrentDefault(std::move(done));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (joined) {
     auto split = base::SplitOnceCallback(std::move(reply));
     const bool posted = DesktopSyncJoin::Get()->PostToReplica<std::string>(
@@ -209,6 +212,24 @@ bool UseLayout(Profile* profile, const base::DictValue& value) {
   return true;
 }
 
+// The order of the Space row, as a record: "" for none (the natural order, or nothing of the library in it).
+std::string SpaceRowText(const std::vector<std::string>& entries) {
+  if (entries.empty()) return std::string();
+  base::ListValue row;
+  for (const std::string& entry : entries) row.Append(entry);
+  return RecordText(base::DictValue().Set("row", std::move(row)));
+}
+std::vector<std::string> SpaceRowEntries(const std::string& text) {
+  std::vector<std::string> entries;
+  const std::optional<base::DictValue> value = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  const base::ListValue* row = value ? value->FindList("row") : nullptr;
+  if (!row) return entries;
+  for (const base::Value& entry : *row) {
+    if (entry.is_string()) entries.push_back(entry.GetString());
+  }
+  return CleanSharedRow(entries);
+}
+
 // A look of this computer's, and where it is.
 struct Local {
   base::WeakPtr<Profile> profile;
@@ -234,6 +255,73 @@ class LookSync {
   friend class base::NoDestructor<LookSync>;
   LookSync() = default;
 
+  // ---- The order of the Space row (space_row_shared_policy.h) ----
+  static std::string PartOf(const std::string& node) {
+    sync::providers::OpenSslCrypto provider;
+    const std::string key = sync::LookKey(sync::Crypto(provider.table()), node);  // ("look." and 32 hex digits)
+    return key.size() > sizeof(sync::kLookPrefix) - 1 + kSharedRowPart ? key.substr(sizeof(sync::kLookPrefix) - 1, kSharedRowPart) : std::string();
+  }
+  static const phone_sync::NodeIds& IdsOf([[maybe_unused]] const Place& place) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (place.joined) return mac_sync::MacSync::Get()->node_ids();
+#endif
+    return phone_sync::PhoneSync::Get()->node_ids();
+  }
+  // The library's Profiles on this computer; none while the saved order names one that may be the library's and cannot be told yet (on the Hub computer: one that was not opened in this run).
+  std::optional<std::vector<SharedRowProfile>> RowProfiles(const Place& place) {
+    auto* manager = g_browser_process->profile_manager();
+    if (!manager || !SpaceRowOrderWritable()) return std::nullopt;
+    std::set<std::string> left_out;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    if (place.joined) profile_ids_ = mac_sync::MacSync::Get()->SourceProfiles();
+#endif
+    if (!place.joined) left_out = phone_sync::PhoneSync::Get()->FoldersNotToRead();
+    const std::vector<std::string> saved = SavedSpaceRowOrder();
+    std::vector<SharedRowProfile> out;
+    for (auto* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+      const std::string folder = SpaceRowProfileName(entry->GetPath());
+      if (entry->IsEphemeral() || left_out.contains(folder)) continue;
+      Profile* profile = manager->GetProfileByPath(entry->GetPath());
+      if (profile && !place.joined) {
+        const std::string id = profile->IsRegularProfile() && !ProfileIsRestoring(profile) ? phone_sync::ProfileSyncIdOf(profile->GetPrefs()) : std::string();
+        if (id.empty()) continue;
+        profile_ids_[folder] = id;
+      }
+      const auto id = profile_ids_.find(folder);
+      if (id == profile_ids_.end()) {
+        if (place.joined) continue;  // this computer's alone
+        for (const std::string& key : saved) {
+          if (const auto item = ParseSpaceRowKey(key); item && item->profile == folder) return std::nullopt;
+        }
+        continue;
+      }
+      SharedRowProfile one;
+      one.folder = folder;
+      one.part = PartOf(id->second);
+      one.loaded = profile != nullptr;
+      if (one.part.empty()) continue;
+      if (profile) {
+        for (const std::string& space : RowSpaceIds(&profile->GetPrefs()->GetValue(kWorkspaceRegistryPref))) one.spaces[space] = PartOf(IdsOf(place).HubId(id->second, space));
+      }
+      out.push_back(std::move(one));
+    }
+    return out;
+  }
+  SharedRowPartOf PartOfSpace(const Place& place) const {
+    return [ids = profile_ids_, place](const SharedRowProfile& profile, const std::string& space) {
+      const auto id = ids.find(profile.folder);
+      return id == ids.end() ? std::string() : PartOf(IdsOf(place).HubId(id->second, space));
+    };
+  }
+  // A place that was kept for a Space whose Profile was not loaded, or that had not arrived, is given to it.
+  void SettleSpaceRow(const Place& place) {
+    const std::vector<std::string> saved = SavedSpaceRowOrder();
+    if (std::ranges::none_of(saved, [](const std::string& key) { return key.find(std::string("/") + kUnsettledSpace) != std::string::npos; })) return;
+    const auto profiles = RowProfiles(place);
+    if (!profiles) return;
+    if (const std::vector<std::string> settled = SettleSharedRowKeys(saved, *profiles); settled != saved) WriteSpaceRowOrder(settled);
+  }
+
   // The Profiles that sync, as they are now: on the Hub computer all that are published, on a joined one the linked ones. One that is not open is looked at when it is.
   void Collect(const Place& place, std::vector<sync::LookItem>* items, std::map<std::string, Local>* where) {
     auto* manager = g_browser_process->profile_manager();
@@ -242,7 +330,7 @@ class LookSync {
     const sync::Crypto crypto(provider.table());
     std::set<std::string> linked, left_out;
     const phone_sync::NodeIds* ids = nullptr;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (place.joined) {
       linked = mac_sync::MacSync::Get()->SourceFolders();
       ids = &mac_sync::MacSync::Get()->node_ids();
@@ -274,6 +362,7 @@ class LookSync {
         add(sync::LookKey(crypto, ids->HubId(id, raw)), SpaceLookText(space.GetDict()), raw, false);
       }
     }
+    if (const auto profiles = RowProfiles(place)) items->push_back({sync::kSpaceRowKey, SpaceRowText(SharedRowOf(SavedSpaceRowOrder(), *profiles, PartOfSpace(place)))});
   }
 
   void Look() {
@@ -285,6 +374,7 @@ class LookSync {
     if (!g_browser_process || g_browser_process->IsShuttingDown()) return;
     const Place place = WhereThisComputerStands();
     if (!place.available || place.held) return;
+    SettleSpaceRow(place);
     std::vector<sync::LookItem> items;
     std::map<std::string, Local> where;
     Collect(place, &items, &where);
@@ -318,7 +408,7 @@ class LookSync {
     sync::providers::OpenSslCrypto provider;
     const sync::Crypto crypto(provider.table());
     std::map<std::string, sync::LookMemory> memory = ReadMemory(now.library);
-    const sync::LookPlan plan = sync::PlanLooks(crypto, items, records, memory, now.leads);
+    sync::LookPlan plan = sync::PlanLooks(crypto, items, records, memory, now.leads);
     bool remembered = false;
     for (const auto& [key, agreed] : plan.agreed) {
       memory[key] = agreed;
@@ -326,6 +416,18 @@ class LookSync {
     }
     std::set<Profile*> changed;
     for (const sync::LookItem& item : plan.take) {
+      if (item.key == sync::kSpaceRowKey) {
+        const auto profiles = RowProfiles(now);
+        if (!profiles) continue;
+        const SharedRowPartOf part_of = PartOfSpace(now);
+        const std::vector<std::string> record = SpaceRowEntries(item.mine), saved = SavedSpaceRowOrder();
+        if (!record.empty()) {
+          if (const std::vector<std::string> keys = RowFromShared(record, saved, *profiles, part_of); keys != saved) WriteSpaceRowOrder(keys);
+        }
+        memory[item.key] = {sync::LookFingerprint(crypto, SpaceRowText(SharedRowOf(SavedSpaceRowOrder(), *profiles, part_of))), sync::LookFingerprint(crypto, item.mine)};
+        remembered = true;
+        continue;
+      }
       const Local& local = where[item.key];
       Profile* profile = local.profile.get();
       if (!profile) continue;
@@ -342,11 +444,23 @@ class LookSync {
     if (remembered) WriteMemory(now.library, memory);
     for (Profile* profile : changed) ApplyCrescentTheme(profile);
     if (!settled || plan.send.empty()) return;
-    std::map<std::string, std::string> prints;
-    for (const sync::LookItem& item : plan.send) prints[item.key] = sync::LookFingerprint(crypto, item.mine);
+    std::map<std::string, sync::LookMemory> prints;
+    for (sync::LookItem& item : plan.send) {
+      const std::string mine = sync::LookFingerprint(crypto, item.mine);
+      if (item.key == sync::kSpaceRowKey) {
+        // What the record says of Profiles that are not on this computer stays in it.
+        const auto profiles = RowProfiles(now);
+        const auto record = records.values.find(item.key);
+        if (profiles && record != records.values.end()) {
+          const std::string text = SpaceRowText(SharedRowToSend(SpaceRowEntries(item.mine), SpaceRowEntries(record->second), *profiles));
+          if (!text.empty()) item.mine = text;
+        }
+      }
+      prints[item.key] = {mine, sync::LookFingerprint(crypto, item.mine)};
+    }
     for (const sync::LookCommand& command : sync::LookCommands(plan.send)) {
       std::map<std::string, sync::LookMemory> sent;
-      for (const std::string& key : command.keys) sent[key] = {prints[key], prints[key]};
+      for (const std::string& key : command.keys) sent[key] = prints[key];
       AskTheVault(now.joined, "command", command.args, base::BindOnce(&LookSync::OnSent, weak_.GetWeakPtr(), now.library, std::move(sent)));
     }
   }
@@ -394,6 +508,7 @@ class LookSync {
   base::TimeTicks asked_at_;
   std::string library_;
   std::map<std::string, std::string> seen_, asked_;  // key -> text: at the last look, and when the vault was last asked
+  std::map<std::string, std::string> profile_ids_;   // folder -> the Profile's id in the library, as far as it is known (RowProfiles)
   base::WeakPtrFactory<LookSync> weak_{this};
 };
 

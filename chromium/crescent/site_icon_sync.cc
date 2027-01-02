@@ -65,7 +65,7 @@
 
 #include <native/core/sync/providers/openssl_crypto.h>
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/mac_sync.h"
 #include "crescent/sync_replica_service.h"
@@ -93,7 +93,7 @@ struct Place {
 
 Place WhereThisComputerStands() {
   Place place;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (mac_sync::MacSync::Get()->view().linked) {
     const mac_sync::View joined = mac_sync::MacSync::Get()->view();
     place.available = true;
@@ -112,7 +112,7 @@ Place WhereThisComputerStands() {
 // and sent at once, as theme commands are (nothing else sends a command that has no snapshot behind it).
 void AskTheVault([[maybe_unused]] bool joined, const std::string& action, const std::string& args, base::OnceCallback<void(std::string)> done) {
   base::OnceCallback<void(std::string)> reply = base::BindPostTaskToCurrentDefault(std::move(done));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (joined) {
     auto split = base::SplitOnceCallback(std::move(reply));
     const bool posted = DesktopSyncJoin::Get()->PostToReplica<std::string>(
@@ -282,7 +282,7 @@ class SiteIconSync {
     pass_ = std::make_unique<Pass>();
     pass_->id = ++run_;
     pass_->joined = !place.hub;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     // A joined computer reads only the Profiles it has linked to its Hub, as they are now.
     if (pass_->joined) pass_->folders = mac_sync::MacSync::Get()->SourceFolders();
 #endif

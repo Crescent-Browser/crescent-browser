@@ -410,6 +410,8 @@ struct Mac {
   ApprovedRemovals send_confirmed;          // what the person agreed to remove ("Remove them")
   std::map<std::string, std::string> archive;  // this computer's Archive: a closed page, and the Space it is kept under
   std::string draft_first;                     // a Space not finished, at the front of this computer's registry: the snapshot leaves it out
+  size_t at_once = 0;                          // the first actions of a plan the browser makes in one round, the rest left for the next (0: all; mac_sync_policy.h: kActionsAtOnce)
+  bool sends_partly = false;                   // it sends after a part too, which the browser does not do (mac_sync.cc, SendStep: what the Hub has comes first)
   bool cannot_delete_last = false;             // no other Profile here has a Space for the window to move to: Delete Space refuses a Profile's last Space (space_menu.cc)
   // Removals without questions (docs/plans/removals-without-questions.md): this computer notes every removal the person makes (PublishSnapshot::removals_noted), with a marker each, kept until the
   // send reports it carried out or kept; and moves the orphans it sees (RescueOrphans).
@@ -935,7 +937,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     std::vector<bool> done;
     m->going.clear();
     for (const ApplyAction& a : plan.actions) if (a.kind == ApplyAction::Kind::kMove && a.type == "pin") m->going[a.id] = a.parent;
-    for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back(!(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
+    for (size_t i = 0; i < plan.actions.size(); ++i) done.push_back((!m->at_once || i < m->at_once) && !(failing && Pick(3) == 0) && Make(m, plan.actions[i]));
     if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (size_t i = 0; i < plan.actions.size(); ++i) std::fprintf(stderr, "PLAN %s kind %d %s %s -> %s %s\n", m->tag.c_str(), static_cast<int>(plan.actions[i].kind), plan.actions[i].type.c_str(), plan.actions[i].id.c_str(), plan.actions[i].parent.c_str(), done[i] ? "done" : "NOT DONE");
     if (std::getenv("CRESCENT_TWO_DESKTOP_PLAN")) for (const ApplySkip& k : plan.skipped) std::fprintf(stderr, "PLAN %s skip %s %s\n", m->tag.c_str(), k.id.c_str(), k.reason.c_str());
     c.actions += plan.actions.size();
@@ -946,6 +948,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
       m->record = RecordTextAfterApply(plan, m->record, done, m->ApplyView(&nodes));
       Acknowledge(m);
     }
+    if (m->at_once && !m->sends_partly && plan.actions.size() > m->at_once) break;
     // What an earlier failed send left in the outbox goes out with this one: it counts as sent, since the Hub Mac has not seen it yet.
     const Json waiting = w->join->Status();
     c.ops += static_cast<size_t>(std::max<int64_t>(0, waiting.Get("pending") && waiting.Get("pending")->is_int() ? waiting.Get("pending")->as_int() : 0));
@@ -966,6 +969,7 @@ Counts JoinedRound(World* w, Mac* m, bool failing) {
     c.ops += result.ops;
     c.owes = result.apply_owed;
     if (!result.apply_owed && std::all_of(done.begin(), done.end(), [](bool d) { return d; })) break;
+    if (m->at_once) break;
     failing = false;
   }
   c.ops += RescueRound(m, [w](const std::string& a, const std::string& b) { return w->Watched(false, a, b); });
@@ -4942,6 +4946,131 @@ void ProfileDeletedOnHub(uint64_t seed) {
 }
 
 // A send that would trash most of a Profile waits, on either Mac; "keep" brings the pages back from the Hub, "remove" sends the Trash (and the other Mac then holds it too).
+// A computer that joins gets a large library a part at a time. Whatever its person does meanwhile, and whatever the browser shows so far, the Hub loses nothing the person did not delete by hand, and the order of everything is as it
+// was: what has not arrived is never taken for deleted (publisher.h: only a marker removes). `kills`: the browser is killed in between, with the pages of an earlier moment on disk. `sends`: it even sends after every part, which the
+// browser does not do; the order of lists that are only partly there is not kept then, and everything is still there.
+void ALibraryThatArrivesInParts(uint64_t seed, bool kills, bool sends) {
+  g_scenario = std::string("a library that arrives in parts") + (sends ? ", each followed by a send" : "") + (kills ? ", with kills" : "") + ", seed " + std::to_string(seed);
+  g_rng = seed * 0x9e3779b97f4a7c15ull + 0x632be59bd9b4e019ull;
+  g_removed_by_person.clear();
+  g_removed_from.clear();
+  g_rescue_clock = 0;
+  g_rescued.clear();
+  g_reissued.clear();
+  g_empty_folders_removed.clear();
+  g_empty_folders_gone.clear();
+  g_late.clear();
+  auto scene = std::make_unique<Scene>();
+  World& w = scene->w;
+  Mac &a = scene->hub_mac, &b = scene->joined;
+  a.tag = "a"; b.tag = "b";
+  a.profile = b.profile = "pa";
+  a.noted = b.noted = true;
+  a.linked = {"pa"};
+  a.snap.nodes = {Group("pa", "profile", "root", "Work")};
+  std::vector<std::string> holders;
+  for (int s = 0; s < 3; ++s) {
+    const std::string space = "pa_s" + std::to_string(s);
+    a.snap.nodes.push_back(Group(space, "space", "pa", "Space " + std::to_string(s)));
+    holders.push_back(space);
+    for (int f = 0; f < 3; ++f) {
+      const std::string folder = space + "f" + std::to_string(f);
+      a.snap.nodes.push_back(Group(folder, "folder", f == 2 ? space + "f1" : space, "Folder " + std::to_string(f)));
+      holders.push_back(folder);
+    }
+  }
+  for (int i = 0; i < 140; ++i) a.snap.nodes.push_back(Pin("pa_p" + std::to_string(i), holders[static_cast<size_t>(i) % holders.size()], "https://example.com/p" + std::to_string(i), "Page " + std::to_string(i)));
+  for (int i = 0; i < 8; ++i) a.snap.nodes.push_back(Pin("pa_v" + std::to_string(i), "fav:pa", "https://example.com/v" + std::to_string(i), "Favorite " + std::to_string(i)));
+  FirstPublish(&w, &a);
+  HubRound(&w, &a, false);
+  w.Join();
+  const std::map<std::string, HubNode> before = w.HubTree();
+  const std::set<std::string> live_before = LiveUnder(&w, "pa");
+  Check(live_before.size() == a.snap.nodes.size(), "the library is on the Hub");
+  b.linked = {"pa"};
+  b.joined = true;
+  b.at_once = 5 + Pick(25);
+  b.sends_partly = sends;
+  b.snap.nodes = {Group("pa", "profile", "root", "Starter Profile"), Group("pa_s0", "space", "pa", "Space 0")};
+  const LinkResult seeded = LinkBaseline("", "pa", b.View(&before), before);
+  Check(seeded.error.empty(), "the baseline is made");
+  b.record = seeded.record;
+  Check(Ok(w.join->LinkProfile("Default", "pa")), "the Profile is linked");
+  std::set<std::string> deleted, added, moved;  // (`moved`: whose place is not looked at, also a page that was deleted and that a kill brought back)
+  // What is on the disk: the Profile's preferences (its pages, the markers, what they say of themselves) and the record are written at different moments, and the preferences never say less than a record that was written after them.
+  struct Disk { PublishSnapshot snap; std::map<std::string, PublishSnapshot::Removal> removals; std::map<std::string, ProfileStamp> stamps; std::map<std::string, std::string> held; std::string record; };
+  const auto as_now = [&b] { return Disk{b.snap, b.removals, b.stamps, b.held, b.record}; };
+  Disk disk = as_now();
+  const auto any = [&](const std::string& type) -> PublishNode* {
+    std::vector<PublishNode*> of;
+    for (PublishNode& n : b.snap.nodes) if (n.type == type) of.push_back(&n);
+    return of.empty() ? nullptr : of[Pick(of.size())];
+  };
+  int parts = 0;
+  for (bool arrived = false; !arrived && parts < 200; ++parts) {
+    // The person meanwhile: deletes a page, writes one, moves one, gives one a name.
+    if (parts && Pick(2) == 0) {
+      switch (Pick(4)) {
+        case 0:
+          if (PublishNode* page = any("pin")) { const std::string id = page->id; deleted.insert(id); moved.insert(id); added.erase(id); b.RememberProfiles(); RemoveFrom(&b, {id}); }
+          break;
+        case 1:
+          if (PublishNode* space = any("space")) { const std::string parent = space->id, id = b.NewId("new"); added.insert(id); b.snap.nodes.push_back(Pin(id, parent, "https://new.example.com/" + id, "New")); }
+          break;
+        case 2:
+          if (PublishNode* page = any("pin"); page && !IsFav(page->parent)) { const std::string id = page->id; PublishNode* to = any(Pick(2) ? "space" : "folder"); if (to) { Find(&b.snap, id)->parent = to->id; moved.insert(id); } }
+          break;
+        case 3:
+          if (PublishNode* page = any("pin")) page->title = "Named here";
+          break;
+      }
+    }
+    if (kills && Pick(4) == 0) {
+      // Killed: everything on the disk is of an earlier moment, or only the record is.
+      if (Pick(2)) {
+        for (const PublishNode& n : b.snap.nodes) if (!Find(&disk.snap, n.id) && !live_before.count(n.id)) added.erase(n.id);
+        b.snap = disk.snap;
+        b.removals = disk.removals;
+        b.stamps = disk.stamps;
+        b.held = disk.held;
+      }
+      b.record = disk.record;
+    } else if (kills && Pick(3) == 0) {
+      disk = as_now();
+    }
+    const Counts c = JoinedRound(&w, &b, false);
+    // At every moment, not only at the end.
+    const std::set<std::string> live = LiveUnder(&w, "pa");
+    for (const std::string& id : live_before) if (!live.count(id) && !deleted.count(id)) Check(false, "part " + std::to_string(parts) + ": " + id + " is gone from the Hub, and nobody deleted it");
+    arrived = c.actions == 0 && c.ops == 0;
+    if (!sends && !kills && c.actions > b.at_once) Check(live.size() == live_before.size(), "nothing is sent before all of it is here");
+  }
+  Check(parts > 4 && parts < 200, "it took several parts: " + std::to_string(parts));
+  b.at_once = 0;
+  Settle(scene.get(), "the whole library");
+  Converged(&w, &a, &b, "the whole library");
+  const std::map<std::string, HubNode> after = w.HubTree();
+  const std::set<std::string> live = LiveUnder(&w, "pa");
+  for (const std::string& id : live_before) if (!deleted.count(id)) Check(live.count(id) && Find(&a.snap, id) && Find(&b.snap, id), id + " is on the Hub and on both computers");
+  for (const std::string& id : added) Check(live.count(id) && Find(&a.snap, id), "what the person added is everywhere: " + id);
+  if (!kills) for (const std::string& id : deleted) Check(!live.count(id) && !Find(&a.snap, id), "what the person deleted is gone: " + id);
+  // The order of what nobody moved.
+  std::map<std::string, std::vector<std::pair<std::string, std::string>>> was, is;
+  for (const auto& [id, n] : before) if (live.count(id) && live_before.count(id) && !moved.count(id)) was[n.parent].push_back({n.pos, id});
+  for (const auto& [id, n] : after) if (live.count(id) && live_before.count(id) && !moved.count(id)) is[n.parent].push_back({n.pos, id});
+  if (sends) was.clear();
+  for (auto& [parent, list] : was) {
+    std::vector<std::pair<std::string, std::string>>& now = is[parent];
+    std::sort(list.begin(), list.end());
+    std::sort(now.begin(), now.end());
+    std::string x, y;
+    for (const auto& [pos, id] : list) x += id + " ";
+    for (const auto& [pos, id] : now) y += id + " ";
+    Check(x == y, "the order under " + parent + " is as it was: " + x + "/ " + y);
+  }
+  Check(w.refused == 0, "nothing refused");
+}
+
 void MassRemoval(uint64_t seed, bool joined_side, bool keep) {
   Options o;
   o.starter = true;
@@ -5591,7 +5720,7 @@ extern "C" char** environ;
 #endif
 void RefuseUnknownVariables() {
   static const char* const kKnown[] = {"CRESCENT_TWO_DESKTOP_DEBUG", "CRESCENT_TWO_DESKTOP_DEBUG_END", "CRESCENT_TWO_DESKTOP_PLAN", "CRESCENT_TWO_DESKTOP_TRACE", "CRESCENT_TWO_DESKTOP_BACK", "CRESCENT_TWO_DESKTOP_WATCH",
-                                       "CRESCENT_TWO_DESKTOP_SEEDS", "CRESCENT_TWO_DESKTOP_TABS", "CRESCENT_TWO_DESKTOP_ONE", "CRESCENT_TWO_DESKTOP_ADDED", "CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE", "CRESCENT_TWO_DESKTOP_REMOVALS",
+                                       "CRESCENT_TWO_DESKTOP_SEEDS", "CRESCENT_TWO_DESKTOP_TABS", "CRESCENT_TWO_DESKTOP_ONE", "CRESCENT_TWO_DESKTOP_ADDED", "CRESCENT_TWO_DESKTOP_ARRIVAL", "CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE", "CRESCENT_TWO_DESKTOP_REMOVALS",
                                        "CRESCENT_TWO_DESKTOP_REMOVAL_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL2_SEEDS", "CRESCENT_TWO_DESKTOP_REMOVAL2_FROM", "CRESCENT_TWO_DESKTOP_REMOVAL_ONE",
                                        "CRESCENT_TWO_DESKTOP_KEEP_GOING", "CRESCENT_TWO_DESKTOP_NAMES", "CRESCENT_TWO_DESKTOP_SPLITS", "CRESCENT_TWO_DESKTOP_MOVES", "CRESCENT_TWO_DESKTOP_MOVES_FROM", "CRESCENT_TWO_DESKTOP_MOVES_TO", "CRESCENT_TWO_DESKTOP_CLOSED", "CRESCENT_TWO_DESKTOP_CLOSED_ONE"};
   for (char** at = environ; at && *at; ++at) {
@@ -5609,6 +5738,12 @@ int main() {
   g_apply.spaces_follow_trash = std::getenv("CRESCENT_TWO_DESKTOP_NO_SPACE_DELETE") == nullptr;
   g_apply.hold_mass_removals = true;  // as both desktops run it
   g_apply.last_space_follows_trash = true;
+  // CRESCENT_TWO_DESKTOP_ARRIVAL=N: only the first arrival of a library, with N histories of each kind.
+  if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_ARRIVAL")) {
+    for (uint64_t i = 1, n = std::strtoull(more, nullptr, 10); i <= n; ++i) for (bool kills : {false, true}) for (bool sends : {false, true}) ALibraryThatArrivesInParts(i, kills, sends);
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+  }
   OpenTabsOnBothComputers();
   RevokedMemberSeenByAnotherMember();
   if (const char* more = std::getenv("CRESCENT_TWO_DESKTOP_SPLITS")) {  // (=N: only split views, with N histories)
@@ -5711,6 +5846,7 @@ int main() {
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
   }
+  for (uint64_t seed = 1; seed <= 10; ++seed) for (bool kills : {false, true}) for (bool sends : {false, true}) ALibraryThatArrivesInParts(seed, kills, sends);
   SpaceOrder();
   SpaceOrderAdjacentSwap(false);
   SpaceOrderAdjacentSwap(true);

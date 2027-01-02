@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// What the Chromium patches ask while a Mac's first pull is under way (first_pull_policy.h; mac_sync.h: PullPending): is the pull screen the only thing to show? While it is, NO browser window shows
+// What the Chromium patches ask while the first pull of a Mac or a Windows computer is under way (first_pull_policy.h; mac_sync.h: PullPending): is the pull screen the only thing to show? While it is, NO browser window shows
 // (the windows of the Hub's Profiles exist, hidden), and everything that would have made one is queued instead and delivered once, in order, into the window that is revealed
 // (first_pull_policy.h: Queue):
 //   - Chromium's original startup requests (the command line's pages, a file, the first-run pages): FirstPullKeepStartup, called where the first-run flow drops them (kept only by the pull that owns the
@@ -8,7 +8,9 @@
 //   - a notification's "settings": FirstPullQueueNotificationSettings;
 //   - the Dock icon and the main menu: FirstPullSwallowActivation / FirstPullSwallowCommand;
 //   - and the show paths themselves (BrowserView::Show): FirstPullHoldsWindow.
-// Implemented in mac_sync.cc (macOS only: every call site is under BUILDFLAG(IS_MAC)).
+// On Windows there is no Dock, main menu or openURLs: a link another app opens there is a second start, which comes back to the first-run window (FirstRunService::OpenFirstRunIfNeeded) and is kept as a startup
+// request is.
+// Implemented in mac_sync.cc (macOS and Windows: every call site is under BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN), or in a macOS file).
 #ifndef CRESCENT_FIRST_PULL_GATE_H_
 #define CRESCENT_FIRST_PULL_GATE_H_
 

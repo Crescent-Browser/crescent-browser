@@ -362,6 +362,28 @@ index e5ec35a6b5..4c52de8aa4 100644
    // Timer for the total time spent running beforeunload handlers across all
    // browsers during a shutdown attempt.
    // This is emplaced when TryToCloseBrowsers() begins processing and is reset
+diff --git a/chrome/browser/notifications/notification_common.cc b/chrome/browser/notifications/notification_common.cc
+index a66a2c8596..8838d1961f 100644
+--- a/chrome/browser/notifications/notification_common.cc
++++ b/chrome/browser/notifications/notification_common.cc
+@@ -10,7 +10,7 @@
+ #include "chrome/browser/ui/scoped_tabbed_browser_displayer.h"
+ #include "content/public/browser/browser_context.h"
+ #include "ui/message_center/public/cpp/notifier_id.h"
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ #include "crescent/first_pull_gate.h"
+ #endif
+ 
+@@ -59,7 +59,7 @@ void NotificationCommon::OpenNotificationSettings(Profile* profile,
+   // through the tray's setting panel.
+   NOTREACHED();
+ #else
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: while a Mac's first pull holds the browser's windows, this must
+   // not show one: the settings page waits for the reveal (first_pull_gate.h).
+   if (crescent::FirstPullQueueNotificationSettings()) {
 diff --git a/chrome/browser/password_manager/password_manager_util_win.cc b/chrome/browser/password_manager/password_manager_util_win.cc
 index 0d21181df9..90e197efed 100644
 --- a/chrome/browser/password_manager/password_manager_util_win.cc
@@ -671,12 +693,38 @@ index 7d6931f17e..17f116c627 100644
    WaitForViewportSizeToMatchDisplay(new_browser);
  }
  #endif  // BUILDFLAG(IS_WIN)
+diff --git a/chrome/browser/ui/startup/first_run_service.cc b/chrome/browser/ui/startup/first_run_service.cc
+index e6a03c9081..86af12aca7 100644
+--- a/chrome/browser/ui/startup/first_run_service.cc
++++ b/chrome/browser/ui/startup/first_run_service.cc
+@@ -32,7 +32,7 @@
+ #include "components/signin/public/identity_manager/identity_manager.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_thread.h"
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ #include "crescent/first_pull_gate.h"
+ #endif
+ 
+@@ -182,7 +182,7 @@ void FirstRunService::OnFirstRunHasExited(
+ 
+ void FirstRunService::FinishFirstRun(
+     ProfilePicker::FirstRunFinishReason reason) {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: the picker's Quit shortcut reports an abandoned flow before its
+   // window closes. While a Mac's first pull holds the flow (or a Mac that joined
+   // a Hub has not begun it) setup is not finished: first run stays unfinished
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
-index 2de1dc7813..ce0b5397e9 100644
+index 2de1dc7813..90aaa53e29 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
-@@ -44,6 +44,9 @@
- #if BUILDFLAG(IS_MAC)
+@@ -41,9 +41,12 @@
+ #include "base/trace_event/trace_event.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
  #include "crescent/first_pull_gate.h"
  #endif
 +#if BUILDFLAG(IS_WIN)
@@ -685,6 +733,15 @@ index 2de1dc7813..ce0b5397e9 100644
  #include "chrome/browser/app_mode/app_mode_utils.h"
  #include "chrome/browser/apps/app_service/app_service_proxy.h"
  #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
+@@ -559,7 +562,7 @@ void OpenNewWindowForFirstRun(const base::CommandLine& command_line,
+                               chrome::startup::IsFirstRun is_first_run,
+                               bool proceed) {
+   if (!proceed) {
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+     // Crescent: a Mac whose first pull ends with its prepared window revealed
+     // ends the flow without this continuation (an abandoned flow). What it was
+     // going to open (the command line's pages and files, the first-run pages)
 @@ -1595,6 +1598,10 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
      // Crescent: its windows were open when the browser last ran; the ones a
      // Space switch had hidden are hidden again (crescent/crash_recovery.h).
@@ -1449,7 +1506,7 @@ index 2f31b7b4b6..ea2669597e 100644
      return base::DoNothing();
    }
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 1632eccbb2..9e596aa05f 100644
+index 1632eccbb2..863dee9ed8 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -21,6 +21,7 @@
@@ -1460,6 +1517,42 @@ index 1632eccbb2..9e596aa05f 100644
  #include "crescent/plan_end_gate.h"
  #include "crescent/quick_window.h"
  #include "base/task/single_thread_task_runner.h"
+@@ -67,7 +68,7 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ #include "crescent/first_pull_gate.h"
+ #endif
+ #include "chrome/app/chrome_command_ids.h"
+@@ -1472,7 +1473,7 @@ void BrowserView::Show() {
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: while a Mac's first pull holds the browser's windows, none shows
+   // or comes to the front (crescent/first_pull_gate.h).
+   if (crescent::FirstPullHoldsWindow(browser())) {
+@@ -1545,7 +1546,7 @@ void BrowserView::ShowInactive() {
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: while a Mac's first pull holds the browser's windows, none shows
+   // or comes to the front (crescent/first_pull_gate.h).
+   if (crescent::FirstPullHoldsWindow(browser())) {
+@@ -1619,7 +1620,7 @@ void BrowserView::Activate() {
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_MAC)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+   // Crescent: while a Mac's first pull holds the browser's windows, none shows
+   // or comes to the front (crescent/first_pull_gate.h).
+   if (crescent::FirstPullHoldsWindow(browser())) {
 @@ -1634,6 +1635,16 @@ void BrowserView::Activate() {
      }
    }

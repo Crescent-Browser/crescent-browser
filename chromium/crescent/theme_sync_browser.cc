@@ -24,7 +24,7 @@
 #include "crescent/phone_sync.h"
 #include "crescent/workspace_prefs.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/mac_sync.h"
 #include "crescent/sync_replica_service.h"
@@ -36,7 +36,7 @@ namespace {
 
 constexpr char kMemoryFileName[] = "Crescent Theme Sync.json";
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 bool JoinedHere() { return mac_sync::MacSync::Get()->view().linked; }
 #endif
 
@@ -50,7 +50,7 @@ ThemeSyncHost::Place WhereThisComputerStands() {
   const PrefService* local = g_browser_process->local_state();
   place.on = local && local->GetBoolean(kSyncThemesPref);
   if (!MayWriteThemes()) return place;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (JoinedHere()) {
     place.available = true;
     place.held = !mac_sync::MacSync::Get()->RecordsCurrent();
@@ -66,7 +66,7 @@ ThemeSyncHost::Place WhereThisComputerStands() {
 void AskTheVault(const std::string& action, const std::string& args, base::OnceCallback<void(std::string)> done) {
   // Never answered inside this call (the host relies on it).
   base::OnceCallback<void(std::string)> reply = base::BindPostTaskToCurrentDefault(std::move(done));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (JoinedHere()) {
     auto split = base::SplitOnceCallback(std::move(reply));
     const bool posted = DesktopSyncJoin::Get()->PostToReplica<std::string>(

@@ -3666,8 +3666,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         PhoneSyncCard();
         if (!plan) HostedMoveOfferCard();
         VpnCard();
-        // Themes follow a library on macOS only (theme_sync_browser.cc); elsewhere only a Hub that runs here shares them, and a computer that joined one is offered nothing.
-        if (phone_sync::PhoneSync::Get()->view().kind == phone_sync::View::Kind::kOn) ThemeSyncCard();
+        ThemeSyncCard();
       }
 #endif
     }
@@ -3675,7 +3674,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (phone_sync::PhoneSyncAvailable() || sync_client::MayJoin()) {
       PhoneSyncCard();
       VpnCard();
-      // Themes follow a library on macOS only (theme_sync_browser.cc); elsewhere only a Hub that runs here shares them, and a computer that joined one is offered nothing.
+      // Themes follow a library on macOS and Windows only (theme_sync_browser.cc); elsewhere only a Hub that runs here shares them, and a computer that joined one is offered nothing.
       if (phone_sync::PhoneSync::Get()->view().kind == phone_sync::View::Kind::kOn) ThemeSyncCard();
     }
 #endif

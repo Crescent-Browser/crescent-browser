@@ -220,6 +220,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // Nobody is signed in who could sync this computer.
   bool SignedOut() const { return !SignedInProfile(); }
   std::set<std::string> SourceFolders() const;
+  // The same with the Hub's id of each Profile (the order of the Space row names Profiles that are not loaded too: look_sync_browser.cc).
+  std::map<std::string, std::string> SourceProfiles() const;
   // The Hub's ids of the browser's nodes, as the last round left them.
   const phone_sync::NodeIds& node_ids() const { return ids_cache_; }
   // The same, or null while they are not known: before the first round of a run has read them, or when they are lost.
