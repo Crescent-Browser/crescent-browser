@@ -990,7 +990,7 @@ void HostedCrescentCloud() {
   // Both computers show the same number: it comes from the key the device asks with, and another key has another number.
   CHECK(HostedJoinNumber("k1") == u"570 987" && HostedJoinNumber("k2") != HostedJoinNumber("k1"));
   const auto question = HostedJoinQuestionText(u"ana@example.com", HostedJoinNumber("k1"), 1);
-  CHECK(question.text.find(u"ana@example.com") != std::u16string::npos && question.text.find(HostedJoinNumber("k1")) != std::u16string::npos);
+  CHECK(question.text.find(u"ana@example.com") != std::u16string::npos && question.number == HostedJoinNumber("k1") && !question.caption.empty());
   CHECK(HostedJoinQuestionText(u"", u"1", 1).text.find(u"your Crescent account") != std::u16string::npos);
   CHECK(HostedJoinQuestionText(u"", u"1", 2).text.size() > HostedJoinQuestionText(u"", u"1", 1).text.size());
   // Asking again and again does not bring more and more questions.

@@ -216,7 +216,8 @@ AskToJoin AskToJoinText(const Request& request) {
   const std::u16string name = request.name.empty() ? u"A device" : u"“" + base::UTF8ToUTF16(request.name) + u"”";
   const std::u16string kind = request.platform == "macos" ? u"This Mac" : request.platform == "windows" ? u"This Windows computer" : request.platform == "ios" ? u"This iPhone or iPad" : request.platform == "android" ? u"This Android phone" : u"This device";
   return {name + u" wants to sync with this computer",
-          kind + u" is signed in to your Crescent account. If you allow it, it gets your Spaces, folders, pins and open tabs.\n\nIts screen shows " + base::UTF8ToUTF16(request.check_number) + u"."};
+          kind + u" is signed in to your Crescent account. If you allow it, it gets your Spaces, folders, pins and open tabs.",
+          u"Its screen shows", base::UTF8ToUTF16(request.check_number)};
 }
 
 base::TimeDelta TurnedAwayFor(int times) { return times <= 1 ? base::TimeDelta() : times == 2 ? base::Minutes(10) : base::TimeDelta::Max(); }

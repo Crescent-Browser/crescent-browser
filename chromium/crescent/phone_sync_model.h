@@ -80,7 +80,7 @@ std::u16string BonjourNote(int error);
 bool IsRetryable(std::string_view code);
 // What a Hub computer asks when a device signed in to the person's account wants to sync with it.
 struct AskToJoin {
-  std::u16string title, text;
+  std::u16string title, text, caption, number;  // (join_prompt.h: JoinPromptText)
 };
 AskToJoin AskToJoinText(const Request& request);
 // How long a device the person turned away is refused without the question. After the first time not at all: a device asks again only when its person says so ("Ask again"), and the window

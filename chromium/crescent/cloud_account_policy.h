@@ -350,13 +350,13 @@ inline std::u16string HostedJoinNumber(std::string_view public_key) {
 
 // What a computer of the vault asks before it lets a device in (join_prompt.h shows it). An iPhone, and a Mac with an older version, show no number.
 struct HostedJoinQuestion {
-  std::u16string title, text;
+  std::u16string title, text, caption, number;  // (join_prompt.h: JoinPromptText)
 };
 inline HostedJoinQuestion HostedJoinQuestionText(std::u16string_view email, std::u16string_view number, size_t waiting) {
   return {u"Let a new device into your library?",
           std::u16string(u"A device signed in to ") + std::u16string(email.empty() ? u"your Crescent account" : email) +
-              u" asks to join your Crescent Cloud library. If you allow it, it gets your Spaces, folders, pins and open tabs.\n\nAllow it only if you are setting up that device now. If its screen shows a number, it must be " +
-              std::u16string(number) + u"." + (waiting > 1 ? u" More than one device is asking: compare the number." : u"")};
+              u" asks to join your Crescent Cloud library. If you allow it, it gets your Spaces, folders, pins and open tabs.\n\nAllow it only if you are setting up that device now." + (waiting > 1 ? u" More than one device is asking: compare the number." : u""),
+          u"If the new device shows a number, it must be", std::u16string(number)};
 }
 
 // Whether a request is put to the person. Not for a device they turned away twice, nor after four refusals of any device: somebody who asks until a tired person allows it gets no more questions

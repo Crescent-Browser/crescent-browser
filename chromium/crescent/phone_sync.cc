@@ -3757,7 +3757,7 @@ void PhoneSync::UpdateJoinPrompt() {
   const AskToJoin ask = AskToJoinText(*view_.request);
   auto answer = base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-  ShowJoinPrompt(ask.title, ask.text, std::move(answer));
+  ShowJoinPrompt({ask.title, ask.text, ask.caption, ask.number}, std::move(answer));
 #if BUILDFLAG(IS_WIN)
   if (qa) {
     // (Two seconds: a dialog takes no press in the first moment it is on screen.)

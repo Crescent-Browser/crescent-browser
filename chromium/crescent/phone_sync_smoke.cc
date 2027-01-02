@@ -280,7 +280,7 @@ void Words() {
   Check(base::UTF16ToUTF8(BonjourNote(-65548)).find("-65548") != std::string::npos && base::UTF16ToUTF8(BonjourNote(-65548)).find("Pairing with the code works") != std::string::npos, "another code is said with its number");
   {
     const crescent::phone_sync::AskToJoin ask = crescent::phone_sync::AskToJoinText({"id", "Ana's iPhone", "ios", "482 913"});
-    Check(ask.title == u"“Ana's iPhone” wants to sync with this computer" && ask.text.find(u"482 913") != std::u16string::npos && ask.text.starts_with(u"This iPhone or iPad is signed in to your Crescent account."),
+    Check(ask.title == u"“Ana's iPhone” wants to sync with this computer" && ask.number == u"482 913" && ask.caption == u"Its screen shows" && ask.text.starts_with(u"This iPhone or iPad is signed in to your Crescent account."),
           "what a Hub computer asks");
     Check(crescent::phone_sync::AskToJoinText({"id", "", "", "1"}).title.starts_with(u"A device wants"), "a device with no name");
     Check(crescent::phone_sync::TurnedAwayFor(1).is_zero() && crescent::phone_sync::TurnedAwayFor(2) == base::Minutes(10) && crescent::phone_sync::TurnedAwayFor(3).is_max(),
